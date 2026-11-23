@@ -1,0 +1,2942 @@
+{
+  "fileKey": "unsaved-mwrivnor-kr5es0hc",
+  "revision": "v10-expression-system",
+  "newFrames": [
+    {
+      "id": "16-avatar-motion",
+      "nodeId": "20:2997",
+      "nodeName": "16 · Bot 外观与动作",
+      "parentId": "8:1960",
+      "x": 3040,
+      "y": 6060,
+      "width": 1440,
+      "height": 900,
+      "layerCount": 54,
+      "expectedLayerCount": 54,
+      "activeSourceLayerCount": 54,
+      "activeContentNodeId": "24:4433",
+      "preservedHiddenNodeIds": [
+        "22:3826"
+      ]
+    },
+    {
+      "id": "m07-new-bot",
+      "nodeId": "20:3182",
+      "nodeName": "M07 · 新建 Bot 外观",
+      "parentId": "8:1960",
+      "x": 940,
+      "y": 7080,
+      "width": 390,
+      "height": 844,
+      "layerCount": 102,
+      "expectedLayerCount": 102,
+      "activeSourceLayerCount": 130,
+      "activeContentNodeId": "24:4636",
+      "preservedHiddenNodeIds": [
+        "22:4011"
+      ]
+    },
+    {
+      "id": "17-flat-eyes",
+      "nodeId": "24:4994",
+      "nodeName": "17 · 平面效果与眼神",
+      "parentId": "8:1960",
+      "x": 0,
+      "y": 8040,
+      "width": 1440,
+      "height": 900,
+      "layerCount": 161,
+      "expectedLayerCount": 161
+    },
+    {
+      "id": "18-eye-system",
+      "nodeId": "24:5419",
+      "nodeName": "18 · 表情与状态规范",
+      "parentId": "8:1960",
+      "x": 1520,
+      "y": 8040,
+      "width": 1440,
+      "height": 900,
+      "layerCount": 111,
+      "expectedLayerCount": 111
+    }
+  ],
+  "modal": {
+    "targetNodeId": "8:3405",
+    "nodeId": "24:4273",
+    "nodeName": "New Bot expression controls",
+    "parentId": "8:3405",
+    "x": 0,
+    "y": 0,
+    "width": 448,
+    "height": 576,
+    "layerCount": 59,
+    "expectedLayerCount": 59
+  },
+  "avatars": [
+    {
+      "screen": "01-conversation",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "01 / 对话",
+        "Compact Bot navigation",
+        "Bot/研究助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "8:2004",
+      "oldChildIds": [
+        "8:2005",
+        "8:2006",
+        "8:2007",
+        "8:2008"
+      ],
+      "activeContentNodeId": "24:5744",
+      "preservedHiddenChildIds": [
+        "20:1559"
+      ],
+      "previousActiveContentNodeId": "20:1559",
+      "layerCount": 2
+    },
+    {
+      "screen": "01-conversation",
+      "key": "写作搭档",
+      "status": "waiting",
+      "appearance": {
+        "color": "red",
+        "shape": "capsule",
+        "style": "volume",
+        "eyes": "curious",
+        "followState": true
+      },
+      "path": [
+        "01 / 对话",
+        "Compact Bot navigation",
+        "Bot/写作搭档",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/red-capsule-waiting-28.00-28.00.json",
+      "nodeId": "8:2014",
+      "oldChildIds": [
+        "8:2015",
+        "8:2016",
+        "8:2017",
+        "8:2018"
+      ],
+      "activeContentNodeId": "24:5763",
+      "preservedHiddenChildIds": [
+        "20:1575"
+      ],
+      "previousActiveContentNodeId": "20:1575",
+      "layerCount": 2
+    },
+    {
+      "screen": "01-conversation",
+      "key": "代码助手",
+      "status": "idle",
+      "appearance": {
+        "color": "mint",
+        "shape": "hexagon",
+        "style": "volume",
+        "eyes": "focused",
+        "followState": true
+      },
+      "path": [
+        "01 / 对话",
+        "Compact Bot navigation",
+        "Bot/代码助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/mint-hexagon-idle-28.00-28.00.json",
+      "nodeId": "8:2024",
+      "oldChildIds": [
+        "8:2025",
+        "8:2026",
+        "8:2027",
+        "8:2028"
+      ],
+      "activeContentNodeId": "24:5784",
+      "preservedHiddenChildIds": [
+        "22:3444"
+      ],
+      "previousActiveContentNodeId": "22:3444",
+      "layerCount": 2
+    },
+    {
+      "screen": "01-conversation",
+      "key": "通用助手",
+      "status": "idle",
+      "appearance": {
+        "color": "purple",
+        "shape": "round",
+        "style": "volume",
+        "eyes": "round",
+        "followState": true
+      },
+      "path": [
+        "01 / 对话",
+        "Compact Bot navigation",
+        "Bot/通用助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/purple-round-idle-28.00-28.00.json",
+      "nodeId": "8:2033",
+      "oldChildIds": [
+        "8:2034",
+        "8:2035",
+        "8:2036",
+        "8:2037"
+      ],
+      "activeContentNodeId": "24:5803",
+      "preservedHiddenChildIds": [
+        "20:1607"
+      ],
+      "previousActiveContentNodeId": "20:1607",
+      "layerCount": 2
+    },
+    {
+      "screen": "01-conversation",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "01 / 对话",
+        "Compact header",
+        "Bot avatar"
+      ],
+      "x": 20,
+      "y": 16,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "8:2056",
+      "oldChildIds": [
+        "8:2057",
+        "8:2058",
+        "8:2059",
+        "8:2060"
+      ],
+      "activeContentNodeId": "24:5823",
+      "preservedHiddenChildIds": [
+        "20:1623"
+      ],
+      "previousActiveContentNodeId": "20:1623",
+      "layerCount": 2
+    },
+    {
+      "screen": "01-conversation",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "01 / 对话",
+        "Bot avatar"
+      ],
+      "x": 310,
+      "y": 220,
+      "width": 24,
+      "height": 24,
+      "source": "avatar-layers/blue-square-working-24.00-24.00.json",
+      "nodeId": "8:2073",
+      "oldChildIds": [
+        "8:2074",
+        "8:2075",
+        "8:2076",
+        "8:2077"
+      ],
+      "activeContentNodeId": "24:5842",
+      "preservedHiddenChildIds": [
+        "20:1639"
+      ],
+      "previousActiveContentNodeId": "20:1639",
+      "layerCount": 2
+    },
+    {
+      "screen": "02-takeover",
+      "key": "研究助手",
+      "status": "paused",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "02 / 全屏浏览器",
+        "Fullscreen control bar",
+        "Bot avatar"
+      ],
+      "x": 12,
+      "y": 10,
+      "width": 20,
+      "height": 20,
+      "source": "avatar-layers/blue-square-paused-20.00-20.00.json",
+      "nodeId": "11:3911",
+      "oldChildIds": [
+        "11:3912",
+        "11:3913",
+        "11:3914",
+        "11:3915"
+      ],
+      "activeContentNodeId": "24:5861",
+      "preservedHiddenChildIds": [
+        "20:1655"
+      ],
+      "previousActiveContentNodeId": "20:1655",
+      "layerCount": 2
+    },
+    {
+      "screen": "03-files",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "03 / 文件",
+        "Compact Bot navigation",
+        "Bot/研究助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "8:2453",
+      "oldChildIds": [
+        "8:2454",
+        "8:2455",
+        "8:2456",
+        "8:2457"
+      ],
+      "activeContentNodeId": "24:5880",
+      "preservedHiddenChildIds": [
+        "20:1671"
+      ],
+      "previousActiveContentNodeId": "20:1671",
+      "layerCount": 2
+    },
+    {
+      "screen": "03-files",
+      "key": "写作搭档",
+      "status": "waiting",
+      "appearance": {
+        "color": "red",
+        "shape": "capsule",
+        "style": "volume",
+        "eyes": "curious",
+        "followState": true
+      },
+      "path": [
+        "03 / 文件",
+        "Compact Bot navigation",
+        "Bot/写作搭档",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/red-capsule-waiting-28.00-28.00.json",
+      "nodeId": "8:2463",
+      "oldChildIds": [
+        "8:2464",
+        "8:2465",
+        "8:2466",
+        "8:2467"
+      ],
+      "activeContentNodeId": "24:5899",
+      "preservedHiddenChildIds": [
+        "20:1687"
+      ],
+      "previousActiveContentNodeId": "20:1687",
+      "layerCount": 2
+    },
+    {
+      "screen": "03-files",
+      "key": "代码助手",
+      "status": "idle",
+      "appearance": {
+        "color": "mint",
+        "shape": "hexagon",
+        "style": "volume",
+        "eyes": "focused",
+        "followState": true
+      },
+      "path": [
+        "03 / 文件",
+        "Compact Bot navigation",
+        "Bot/代码助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/mint-hexagon-idle-28.00-28.00.json",
+      "nodeId": "8:2473",
+      "oldChildIds": [
+        "8:2474",
+        "8:2475",
+        "8:2476",
+        "8:2477"
+      ],
+      "activeContentNodeId": "24:5920",
+      "preservedHiddenChildIds": [
+        "22:3460"
+      ],
+      "previousActiveContentNodeId": "22:3460",
+      "layerCount": 2
+    },
+    {
+      "screen": "03-files",
+      "key": "通用助手",
+      "status": "idle",
+      "appearance": {
+        "color": "purple",
+        "shape": "round",
+        "style": "volume",
+        "eyes": "round",
+        "followState": true
+      },
+      "path": [
+        "03 / 文件",
+        "Compact Bot navigation",
+        "Bot/通用助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/purple-round-idle-28.00-28.00.json",
+      "nodeId": "8:2482",
+      "oldChildIds": [
+        "8:2483",
+        "8:2484",
+        "8:2485",
+        "8:2486"
+      ],
+      "activeContentNodeId": "24:5939",
+      "preservedHiddenChildIds": [
+        "20:1719"
+      ],
+      "previousActiveContentNodeId": "20:1719",
+      "layerCount": 2
+    },
+    {
+      "screen": "03-files",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "03 / 文件",
+        "Compact header",
+        "Bot avatar"
+      ],
+      "x": 20,
+      "y": 16,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "8:2505",
+      "oldChildIds": [
+        "8:2506",
+        "8:2507",
+        "8:2508",
+        "8:2509"
+      ],
+      "activeContentNodeId": "24:5959",
+      "preservedHiddenChildIds": [
+        "20:1735"
+      ],
+      "previousActiveContentNodeId": "20:1735",
+      "layerCount": 2
+    },
+    {
+      "screen": "05-routines",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "05 / 定时例程",
+        "Compact Bot navigation",
+        "Bot/研究助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "8:2835",
+      "oldChildIds": [
+        "8:2836",
+        "8:2837",
+        "8:2838",
+        "8:2839"
+      ],
+      "activeContentNodeId": "24:5978",
+      "preservedHiddenChildIds": [
+        "20:1751"
+      ],
+      "previousActiveContentNodeId": "20:1751",
+      "layerCount": 2
+    },
+    {
+      "screen": "05-routines",
+      "key": "写作搭档",
+      "status": "waiting",
+      "appearance": {
+        "color": "red",
+        "shape": "capsule",
+        "style": "volume",
+        "eyes": "curious",
+        "followState": true
+      },
+      "path": [
+        "05 / 定时例程",
+        "Compact Bot navigation",
+        "Bot/写作搭档",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/red-capsule-waiting-28.00-28.00.json",
+      "nodeId": "8:2845",
+      "oldChildIds": [
+        "8:2846",
+        "8:2847",
+        "8:2848",
+        "8:2849"
+      ],
+      "activeContentNodeId": "24:5997",
+      "preservedHiddenChildIds": [
+        "20:1767"
+      ],
+      "previousActiveContentNodeId": "20:1767",
+      "layerCount": 2
+    },
+    {
+      "screen": "05-routines",
+      "key": "代码助手",
+      "status": "idle",
+      "appearance": {
+        "color": "mint",
+        "shape": "hexagon",
+        "style": "volume",
+        "eyes": "focused",
+        "followState": true
+      },
+      "path": [
+        "05 / 定时例程",
+        "Compact Bot navigation",
+        "Bot/代码助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/mint-hexagon-idle-28.00-28.00.json",
+      "nodeId": "8:2855",
+      "oldChildIds": [
+        "8:2856",
+        "8:2857",
+        "8:2858",
+        "8:2859"
+      ],
+      "activeContentNodeId": "24:6018",
+      "preservedHiddenChildIds": [
+        "22:3476"
+      ],
+      "previousActiveContentNodeId": "22:3476",
+      "layerCount": 2
+    },
+    {
+      "screen": "05-routines",
+      "key": "通用助手",
+      "status": "idle",
+      "appearance": {
+        "color": "purple",
+        "shape": "round",
+        "style": "volume",
+        "eyes": "round",
+        "followState": true
+      },
+      "path": [
+        "05 / 定时例程",
+        "Compact Bot navigation",
+        "Bot/通用助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/purple-round-idle-28.00-28.00.json",
+      "nodeId": "8:2864",
+      "oldChildIds": [
+        "8:2865",
+        "8:2866",
+        "8:2867",
+        "8:2868"
+      ],
+      "activeContentNodeId": "24:6037",
+      "preservedHiddenChildIds": [
+        "20:1799"
+      ],
+      "previousActiveContentNodeId": "20:1799",
+      "layerCount": 2
+    },
+    {
+      "screen": "05-routines",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "05 / 定时例程",
+        "Compact header",
+        "Bot avatar"
+      ],
+      "x": 20,
+      "y": 16,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "8:2887",
+      "oldChildIds": [
+        "8:2888",
+        "8:2889",
+        "8:2890",
+        "8:2891"
+      ],
+      "activeContentNodeId": "24:6057",
+      "preservedHiddenChildIds": [
+        "20:1815"
+      ],
+      "previousActiveContentNodeId": "20:1815",
+      "layerCount": 2
+    },
+    {
+      "screen": "06-bot-settings",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "06 / Bot 设置",
+        "Compact Bot navigation",
+        "Bot/研究助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "8:2992",
+      "oldChildIds": [
+        "8:2993",
+        "8:2994",
+        "8:2995",
+        "8:2996"
+      ],
+      "activeContentNodeId": "24:6076",
+      "preservedHiddenChildIds": [
+        "20:1831"
+      ],
+      "previousActiveContentNodeId": "20:1831",
+      "layerCount": 2
+    },
+    {
+      "screen": "06-bot-settings",
+      "key": "写作搭档",
+      "status": "waiting",
+      "appearance": {
+        "color": "red",
+        "shape": "capsule",
+        "style": "volume",
+        "eyes": "curious",
+        "followState": true
+      },
+      "path": [
+        "06 / Bot 设置",
+        "Compact Bot navigation",
+        "Bot/写作搭档",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/red-capsule-waiting-28.00-28.00.json",
+      "nodeId": "8:3002",
+      "oldChildIds": [
+        "8:3003",
+        "8:3004",
+        "8:3005",
+        "8:3006"
+      ],
+      "activeContentNodeId": "24:6095",
+      "preservedHiddenChildIds": [
+        "20:1847"
+      ],
+      "previousActiveContentNodeId": "20:1847",
+      "layerCount": 2
+    },
+    {
+      "screen": "06-bot-settings",
+      "key": "代码助手",
+      "status": "idle",
+      "appearance": {
+        "color": "mint",
+        "shape": "hexagon",
+        "style": "volume",
+        "eyes": "focused",
+        "followState": true
+      },
+      "path": [
+        "06 / Bot 设置",
+        "Compact Bot navigation",
+        "Bot/代码助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/mint-hexagon-idle-28.00-28.00.json",
+      "nodeId": "8:3012",
+      "oldChildIds": [
+        "8:3013",
+        "8:3014",
+        "8:3015",
+        "8:3016"
+      ],
+      "activeContentNodeId": "24:6116",
+      "preservedHiddenChildIds": [
+        "22:3492"
+      ],
+      "previousActiveContentNodeId": "22:3492",
+      "layerCount": 2
+    },
+    {
+      "screen": "06-bot-settings",
+      "key": "通用助手",
+      "status": "idle",
+      "appearance": {
+        "color": "purple",
+        "shape": "round",
+        "style": "volume",
+        "eyes": "round",
+        "followState": true
+      },
+      "path": [
+        "06 / Bot 设置",
+        "Compact Bot navigation",
+        "Bot/通用助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/purple-round-idle-28.00-28.00.json",
+      "nodeId": "8:3021",
+      "oldChildIds": [
+        "8:3022",
+        "8:3023",
+        "8:3024",
+        "8:3025"
+      ],
+      "activeContentNodeId": "24:6135",
+      "preservedHiddenChildIds": [
+        "20:1879"
+      ],
+      "previousActiveContentNodeId": "20:1879",
+      "layerCount": 2
+    },
+    {
+      "screen": "06-bot-settings",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "06 / Bot 设置",
+        "Compact header",
+        "Bot avatar"
+      ],
+      "x": 20,
+      "y": 16,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "8:3044",
+      "oldChildIds": [
+        "8:3045",
+        "8:3046",
+        "8:3047",
+        "8:3048"
+      ],
+      "activeContentNodeId": "24:6155",
+      "preservedHiddenChildIds": [
+        "20:1895"
+      ],
+      "previousActiveContentNodeId": "20:1895",
+      "layerCount": 2
+    },
+    {
+      "screen": "06-bot-settings",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "06 / Bot 设置",
+        "Bot management navigation",
+        "Bot avatar"
+      ],
+      "x": 18.093457943925234,
+      "y": 19.68,
+      "width": 43.68,
+      "height": 43.68,
+      "source": "avatar-layers/blue-square-working-43.68-43.68.json",
+      "nodeId": "8:3064",
+      "oldChildIds": [
+        "8:3065",
+        "8:3066",
+        "8:3067",
+        "8:3068"
+      ],
+      "activeContentNodeId": "24:6174",
+      "preservedHiddenChildIds": [
+        "20:1911"
+      ],
+      "previousActiveContentNodeId": "20:1911",
+      "layerCount": 2
+    },
+    {
+      "screen": "07-app-settings",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "07 / 应用设置",
+        "Compact Bot navigation",
+        "Bot/研究助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "8:3154",
+      "oldChildIds": [
+        "8:3155",
+        "8:3156",
+        "8:3157",
+        "8:3158"
+      ],
+      "activeContentNodeId": "24:6193",
+      "preservedHiddenChildIds": [
+        "20:1927"
+      ],
+      "previousActiveContentNodeId": "20:1927",
+      "layerCount": 2
+    },
+    {
+      "screen": "07-app-settings",
+      "key": "写作搭档",
+      "status": "waiting",
+      "appearance": {
+        "color": "red",
+        "shape": "capsule",
+        "style": "volume",
+        "eyes": "curious",
+        "followState": true
+      },
+      "path": [
+        "07 / 应用设置",
+        "Compact Bot navigation",
+        "Bot/写作搭档",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/red-capsule-waiting-28.00-28.00.json",
+      "nodeId": "8:3164",
+      "oldChildIds": [
+        "8:3165",
+        "8:3166",
+        "8:3167",
+        "8:3168"
+      ],
+      "activeContentNodeId": "24:6212",
+      "preservedHiddenChildIds": [
+        "20:1943"
+      ],
+      "previousActiveContentNodeId": "20:1943",
+      "layerCount": 2
+    },
+    {
+      "screen": "07-app-settings",
+      "key": "代码助手",
+      "status": "idle",
+      "appearance": {
+        "color": "mint",
+        "shape": "hexagon",
+        "style": "volume",
+        "eyes": "focused",
+        "followState": true
+      },
+      "path": [
+        "07 / 应用设置",
+        "Compact Bot navigation",
+        "Bot/代码助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/mint-hexagon-idle-28.00-28.00.json",
+      "nodeId": "8:3174",
+      "oldChildIds": [
+        "8:3175",
+        "8:3176",
+        "8:3177",
+        "8:3178"
+      ],
+      "activeContentNodeId": "24:6233",
+      "preservedHiddenChildIds": [
+        "22:3508"
+      ],
+      "previousActiveContentNodeId": "22:3508",
+      "layerCount": 2
+    },
+    {
+      "screen": "07-app-settings",
+      "key": "通用助手",
+      "status": "idle",
+      "appearance": {
+        "color": "purple",
+        "shape": "round",
+        "style": "volume",
+        "eyes": "round",
+        "followState": true
+      },
+      "path": [
+        "07 / 应用设置",
+        "Compact Bot navigation",
+        "Bot/通用助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/purple-round-idle-28.00-28.00.json",
+      "nodeId": "8:3183",
+      "oldChildIds": [
+        "8:3184",
+        "8:3185",
+        "8:3186",
+        "8:3187"
+      ],
+      "activeContentNodeId": "24:6252",
+      "preservedHiddenChildIds": [
+        "20:1975"
+      ],
+      "previousActiveContentNodeId": "20:1975",
+      "layerCount": 2
+    },
+    {
+      "screen": "07-app-settings",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "07 / 应用设置",
+        "Compact header",
+        "Bot avatar"
+      ],
+      "x": 20,
+      "y": 16,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "8:3206",
+      "oldChildIds": [
+        "8:3207",
+        "8:3208",
+        "8:3209",
+        "8:3210"
+      ],
+      "activeContentNodeId": "24:6272",
+      "preservedHiddenChildIds": [
+        "20:1991"
+      ],
+      "previousActiveContentNodeId": "20:1991",
+      "layerCount": 2
+    },
+    {
+      "screen": "08-new-bot",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "08 / 新建 Bot",
+        "Compact Bot navigation",
+        "Bot/研究助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "8:3316",
+      "oldChildIds": [
+        "8:3317",
+        "8:3318",
+        "8:3319",
+        "8:3320"
+      ],
+      "activeContentNodeId": "24:6291",
+      "preservedHiddenChildIds": [
+        "20:2007"
+      ],
+      "previousActiveContentNodeId": "20:2007",
+      "layerCount": 2
+    },
+    {
+      "screen": "08-new-bot",
+      "key": "写作搭档",
+      "status": "waiting",
+      "appearance": {
+        "color": "red",
+        "shape": "capsule",
+        "style": "volume",
+        "eyes": "curious",
+        "followState": true
+      },
+      "path": [
+        "08 / 新建 Bot",
+        "Compact Bot navigation",
+        "Bot/写作搭档",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/red-capsule-waiting-28.00-28.00.json",
+      "nodeId": "8:3326",
+      "oldChildIds": [
+        "8:3327",
+        "8:3328",
+        "8:3329",
+        "8:3330"
+      ],
+      "activeContentNodeId": "24:6310",
+      "preservedHiddenChildIds": [
+        "20:2023"
+      ],
+      "previousActiveContentNodeId": "20:2023",
+      "layerCount": 2
+    },
+    {
+      "screen": "08-new-bot",
+      "key": "代码助手",
+      "status": "idle",
+      "appearance": {
+        "color": "mint",
+        "shape": "hexagon",
+        "style": "volume",
+        "eyes": "focused",
+        "followState": true
+      },
+      "path": [
+        "08 / 新建 Bot",
+        "Compact Bot navigation",
+        "Bot/代码助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/mint-hexagon-idle-28.00-28.00.json",
+      "nodeId": "8:3336",
+      "oldChildIds": [
+        "8:3337",
+        "8:3338",
+        "8:3339",
+        "8:3340"
+      ],
+      "activeContentNodeId": "24:6331",
+      "preservedHiddenChildIds": [
+        "22:3524"
+      ],
+      "previousActiveContentNodeId": "22:3524",
+      "layerCount": 2
+    },
+    {
+      "screen": "08-new-bot",
+      "key": "通用助手",
+      "status": "idle",
+      "appearance": {
+        "color": "purple",
+        "shape": "round",
+        "style": "volume",
+        "eyes": "round",
+        "followState": true
+      },
+      "path": [
+        "08 / 新建 Bot",
+        "Compact Bot navigation",
+        "Bot/通用助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/purple-round-idle-28.00-28.00.json",
+      "nodeId": "8:3346",
+      "oldChildIds": [
+        "8:3347",
+        "8:3348",
+        "8:3349",
+        "8:3350"
+      ],
+      "activeContentNodeId": "24:6350",
+      "preservedHiddenChildIds": [
+        "20:2055"
+      ],
+      "previousActiveContentNodeId": "20:2055",
+      "layerCount": 2
+    },
+    {
+      "screen": "08-new-bot",
+      "key": "通用助手",
+      "status": "idle",
+      "appearance": {
+        "color": "purple",
+        "shape": "round",
+        "style": "volume",
+        "eyes": "round",
+        "followState": true
+      },
+      "path": [
+        "08 / 新建 Bot",
+        "Compact header",
+        "Bot avatar"
+      ],
+      "x": 20,
+      "y": 16,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/purple-round-idle-28.00-28.00.json",
+      "nodeId": "8:3369",
+      "oldChildIds": [
+        "8:3370",
+        "8:3371",
+        "8:3372",
+        "8:3373"
+      ],
+      "activeContentNodeId": "24:6370",
+      "preservedHiddenChildIds": [
+        "20:2071"
+      ],
+      "previousActiveContentNodeId": "20:2071",
+      "layerCount": 2
+    },
+    {
+      "screen": "08-new-bot",
+      "key": "通用助手",
+      "status": "idle",
+      "appearance": {
+        "color": "purple",
+        "shape": "round",
+        "style": "volume",
+        "eyes": "round",
+        "followState": true
+      },
+      "path": [
+        "08 / 新建 Bot",
+        "Bot avatar"
+      ],
+      "x": 805.2932330827068,
+      "y": 200.22,
+      "width": 60.48,
+      "height": 60.48,
+      "source": "avatar-layers/purple-round-idle-60.48-60.48.json",
+      "nodeId": "8:3382",
+      "oldChildIds": [
+        "8:3383",
+        "8:3384",
+        "8:3385",
+        "8:3386"
+      ],
+      "activeContentNodeId": "24:6390",
+      "preservedHiddenChildIds": [
+        "20:2087"
+      ],
+      "previousActiveContentNodeId": "20:2087",
+      "layerCount": 2
+    },
+    {
+      "screen": "m01-bots",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "M01 / Bot 列表",
+        "Bot/研究助手",
+        "Bot avatar"
+      ],
+      "x": 12,
+      "y": 16.02,
+      "width": 36.08,
+      "height": 36.08,
+      "source": "avatar-layers/blue-square-working-36.08-36.08.json",
+      "nodeId": "8:3492",
+      "oldChildIds": [
+        "8:3493",
+        "8:3494",
+        "8:3495",
+        "8:3496"
+      ],
+      "activeContentNodeId": "24:6410",
+      "preservedHiddenChildIds": [
+        "20:2103"
+      ],
+      "previousActiveContentNodeId": "20:2103",
+      "layerCount": 2
+    },
+    {
+      "screen": "m01-bots",
+      "key": "写作搭档",
+      "status": "waiting",
+      "appearance": {
+        "color": "red",
+        "shape": "capsule",
+        "style": "volume",
+        "eyes": "curious",
+        "followState": true
+      },
+      "path": [
+        "M01 / Bot 列表",
+        "Bot/写作搭档",
+        "Bot avatar"
+      ],
+      "x": 12,
+      "y": 16.02,
+      "width": 36.08,
+      "height": 36.08,
+      "source": "avatar-layers/red-capsule-waiting-36.08-36.08.json",
+      "nodeId": "8:3501",
+      "oldChildIds": [
+        "8:3502",
+        "8:3503",
+        "8:3504",
+        "8:3505"
+      ],
+      "activeContentNodeId": "24:6429",
+      "preservedHiddenChildIds": [
+        "20:2119"
+      ],
+      "previousActiveContentNodeId": "20:2119",
+      "layerCount": 2
+    },
+    {
+      "screen": "m01-bots",
+      "key": "代码助手",
+      "status": "idle",
+      "appearance": {
+        "color": "mint",
+        "shape": "hexagon",
+        "style": "volume",
+        "eyes": "focused",
+        "followState": true
+      },
+      "path": [
+        "M01 / Bot 列表",
+        "Bot/代码助手",
+        "Bot avatar"
+      ],
+      "x": 12,
+      "y": 16.02,
+      "width": 36.08,
+      "height": 36.08,
+      "source": "avatar-layers/mint-hexagon-idle-36.08-36.08.json",
+      "nodeId": "8:3511",
+      "oldChildIds": [
+        "8:3512",
+        "8:3513",
+        "8:3514",
+        "8:3515"
+      ],
+      "activeContentNodeId": "24:6450",
+      "preservedHiddenChildIds": [
+        "22:3540"
+      ],
+      "previousActiveContentNodeId": "22:3540",
+      "layerCount": 2
+    },
+    {
+      "screen": "m01-bots",
+      "key": "通用助手",
+      "status": "idle",
+      "appearance": {
+        "color": "purple",
+        "shape": "round",
+        "style": "volume",
+        "eyes": "round",
+        "followState": true
+      },
+      "path": [
+        "M01 / Bot 列表",
+        "Bot/通用助手",
+        "Bot avatar"
+      ],
+      "x": 12,
+      "y": 16.02,
+      "width": 36.08,
+      "height": 36.08,
+      "source": "avatar-layers/purple-round-idle-36.08-36.08.json",
+      "nodeId": "8:3520",
+      "oldChildIds": [
+        "8:3521",
+        "8:3522",
+        "8:3523",
+        "8:3524"
+      ],
+      "activeContentNodeId": "24:6469",
+      "preservedHiddenChildIds": [
+        "20:2151"
+      ],
+      "previousActiveContentNodeId": "20:2151",
+      "layerCount": 2
+    },
+    {
+      "screen": "m02-chat",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "M02 / 对话",
+        "Bot avatar"
+      ],
+      "x": 53,
+      "y": 56.019999999999996,
+      "width": 29.52,
+      "height": 29.52,
+      "source": "avatar-layers/blue-square-working-29.52-29.52.json",
+      "nodeId": "8:3557",
+      "oldChildIds": [
+        "8:3558",
+        "8:3559",
+        "8:3560",
+        "8:3561"
+      ],
+      "activeContentNodeId": "24:6489",
+      "preservedHiddenChildIds": [
+        "20:2167"
+      ],
+      "previousActiveContentNodeId": "20:2167",
+      "layerCount": 2
+    },
+    {
+      "screen": "m02-chat",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "M02 / 对话",
+        "Bot avatar"
+      ],
+      "x": 20,
+      "y": 238.47,
+      "width": 22.959999999999997,
+      "height": 22.959999999999997,
+      "source": "avatar-layers/blue-square-working-22.96-22.96.json",
+      "nodeId": "8:3570",
+      "oldChildIds": [
+        "8:3571",
+        "8:3572",
+        "8:3573",
+        "8:3574"
+      ],
+      "activeContentNodeId": "24:6508",
+      "preservedHiddenChildIds": [
+        "20:2183"
+      ],
+      "previousActiveContentNodeId": "20:2183",
+      "layerCount": 2
+    },
+    {
+      "screen": "10-design-system",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "10 / 界面规范",
+        "Bot avatar"
+      ],
+      "x": 760,
+      "y": 749.84,
+      "width": 36.96,
+      "height": 36.96,
+      "source": "avatar-layers/blue-square-working-36.96-36.96.json",
+      "nodeId": "8:3853",
+      "oldChildIds": [
+        "8:3854",
+        "8:3855",
+        "8:3856",
+        "8:3857"
+      ],
+      "activeContentNodeId": "24:6527",
+      "preservedHiddenChildIds": [
+        "20:2199"
+      ],
+      "previousActiveContentNodeId": "20:2199",
+      "layerCount": 2
+    },
+    {
+      "screen": "10-design-system",
+      "key": "写作搭档",
+      "status": "waiting",
+      "appearance": {
+        "color": "red",
+        "shape": "capsule",
+        "style": "volume",
+        "eyes": "curious",
+        "followState": true
+      },
+      "path": [
+        "10 / 界面规范",
+        "Bot avatar"
+      ],
+      "x": 825,
+      "y": 749.84,
+      "width": 36.96,
+      "height": 36.96,
+      "source": "avatar-layers/red-capsule-waiting-36.96-36.96.json",
+      "nodeId": "8:3858",
+      "oldChildIds": [
+        "8:3859",
+        "8:3860",
+        "8:3861",
+        "8:3862"
+      ],
+      "activeContentNodeId": "24:6546",
+      "preservedHiddenChildIds": [
+        "20:2215"
+      ],
+      "previousActiveContentNodeId": "20:2215",
+      "layerCount": 2
+    },
+    {
+      "screen": "10-design-system",
+      "key": "代码助手",
+      "status": "idle",
+      "appearance": {
+        "color": "mint",
+        "shape": "hexagon",
+        "style": "volume",
+        "eyes": "focused",
+        "followState": true
+      },
+      "path": [
+        "10 / 界面规范",
+        "Bot avatar"
+      ],
+      "x": 890,
+      "y": 749.84,
+      "width": 36.96,
+      "height": 36.96,
+      "source": "avatar-layers/mint-hexagon-idle-36.96-36.96.json",
+      "nodeId": "8:3863",
+      "oldChildIds": [
+        "8:3864",
+        "8:3865",
+        "8:3866",
+        "8:3867"
+      ],
+      "activeContentNodeId": "24:6567",
+      "preservedHiddenChildIds": [
+        "22:3556"
+      ],
+      "previousActiveContentNodeId": "22:3556",
+      "layerCount": 2
+    },
+    {
+      "screen": "10-design-system",
+      "key": "通用助手",
+      "status": "idle",
+      "appearance": {
+        "color": "purple",
+        "shape": "round",
+        "style": "volume",
+        "eyes": "round",
+        "followState": true
+      },
+      "path": [
+        "10 / 界面规范",
+        "Bot avatar"
+      ],
+      "x": 955,
+      "y": 749.84,
+      "width": 36.96,
+      "height": 36.96,
+      "source": "avatar-layers/purple-round-idle-36.96-36.96.json",
+      "nodeId": "8:3868",
+      "oldChildIds": [
+        "8:3869",
+        "8:3870",
+        "8:3871",
+        "8:3872"
+      ],
+      "activeContentNodeId": "24:6586",
+      "preservedHiddenChildIds": [
+        "20:2247"
+      ],
+      "previousActiveContentNodeId": "20:2247",
+      "layerCount": 2
+    },
+    {
+      "screen": "11-bot-menu",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "11 / Bot 右键菜单",
+        "Compact Bot navigation",
+        "Bot/研究助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "16:43",
+      "oldChildIds": [
+        "16:44",
+        "16:45",
+        "16:46",
+        "16:47"
+      ],
+      "activeContentNodeId": "24:6606",
+      "preservedHiddenChildIds": [
+        "20:2263"
+      ],
+      "previousActiveContentNodeId": "20:2263",
+      "layerCount": 2
+    },
+    {
+      "screen": "11-bot-menu",
+      "key": "写作搭档",
+      "status": "waiting",
+      "appearance": {
+        "color": "red",
+        "shape": "capsule",
+        "style": "volume",
+        "eyes": "curious",
+        "followState": true
+      },
+      "path": [
+        "11 / Bot 右键菜单",
+        "Compact Bot navigation",
+        "Bot/写作搭档",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/red-capsule-waiting-28.00-28.00.json",
+      "nodeId": "16:53",
+      "oldChildIds": [
+        "16:54",
+        "16:55",
+        "16:56",
+        "16:57"
+      ],
+      "activeContentNodeId": "24:6625",
+      "preservedHiddenChildIds": [
+        "20:2279"
+      ],
+      "previousActiveContentNodeId": "20:2279",
+      "layerCount": 2
+    },
+    {
+      "screen": "11-bot-menu",
+      "key": "代码助手",
+      "status": "idle",
+      "appearance": {
+        "color": "mint",
+        "shape": "hexagon",
+        "style": "volume",
+        "eyes": "focused",
+        "followState": true
+      },
+      "path": [
+        "11 / Bot 右键菜单",
+        "Compact Bot navigation",
+        "Bot/代码助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/mint-hexagon-idle-28.00-28.00.json",
+      "nodeId": "16:63",
+      "oldChildIds": [
+        "16:64",
+        "16:65",
+        "16:66",
+        "16:67"
+      ],
+      "activeContentNodeId": "24:6646",
+      "preservedHiddenChildIds": [
+        "22:3572"
+      ],
+      "previousActiveContentNodeId": "22:3572",
+      "layerCount": 2
+    },
+    {
+      "screen": "11-bot-menu",
+      "key": "通用助手",
+      "status": "idle",
+      "appearance": {
+        "color": "purple",
+        "shape": "round",
+        "style": "volume",
+        "eyes": "round",
+        "followState": true
+      },
+      "path": [
+        "11 / Bot 右键菜单",
+        "Compact Bot navigation",
+        "Bot/通用助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/purple-round-idle-28.00-28.00.json",
+      "nodeId": "16:72",
+      "oldChildIds": [
+        "16:73",
+        "16:74",
+        "16:75",
+        "16:76"
+      ],
+      "activeContentNodeId": "24:6665",
+      "preservedHiddenChildIds": [
+        "20:2311"
+      ],
+      "previousActiveContentNodeId": "20:2311",
+      "layerCount": 2
+    },
+    {
+      "screen": "11-bot-menu",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "11 / Bot 右键菜单",
+        "Compact header",
+        "Bot avatar"
+      ],
+      "x": 20,
+      "y": 16,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "16:95",
+      "oldChildIds": [
+        "16:96",
+        "16:97",
+        "16:98",
+        "16:99"
+      ],
+      "activeContentNodeId": "24:6685",
+      "preservedHiddenChildIds": [
+        "20:2327"
+      ],
+      "previousActiveContentNodeId": "20:2327",
+      "layerCount": 2
+    },
+    {
+      "screen": "11-bot-menu",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "11 / Bot 右键菜单",
+        "Bot avatar"
+      ],
+      "x": 310,
+      "y": 220,
+      "width": 24,
+      "height": 24,
+      "source": "avatar-layers/blue-square-working-24.00-24.00.json",
+      "nodeId": "16:111",
+      "oldChildIds": [
+        "16:112",
+        "16:113",
+        "16:114",
+        "16:115"
+      ],
+      "activeContentNodeId": "24:6704",
+      "preservedHiddenChildIds": [
+        "20:2343"
+      ],
+      "previousActiveContentNodeId": "20:2343",
+      "layerCount": 2
+    },
+    {
+      "screen": "12-message-menu",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "12 / Bot 消息右键菜单",
+        "Compact Bot navigation",
+        "Bot/研究助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "16:324",
+      "oldChildIds": [
+        "16:325",
+        "16:326",
+        "16:327",
+        "16:328"
+      ],
+      "activeContentNodeId": "24:6723",
+      "preservedHiddenChildIds": [
+        "20:2359"
+      ],
+      "previousActiveContentNodeId": "20:2359",
+      "layerCount": 2
+    },
+    {
+      "screen": "12-message-menu",
+      "key": "写作搭档",
+      "status": "waiting",
+      "appearance": {
+        "color": "red",
+        "shape": "capsule",
+        "style": "volume",
+        "eyes": "curious",
+        "followState": true
+      },
+      "path": [
+        "12 / Bot 消息右键菜单",
+        "Compact Bot navigation",
+        "Bot/写作搭档",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/red-capsule-waiting-28.00-28.00.json",
+      "nodeId": "16:334",
+      "oldChildIds": [
+        "16:335",
+        "16:336",
+        "16:337",
+        "16:338"
+      ],
+      "activeContentNodeId": "24:6742",
+      "preservedHiddenChildIds": [
+        "20:2375"
+      ],
+      "previousActiveContentNodeId": "20:2375",
+      "layerCount": 2
+    },
+    {
+      "screen": "12-message-menu",
+      "key": "代码助手",
+      "status": "idle",
+      "appearance": {
+        "color": "mint",
+        "shape": "hexagon",
+        "style": "volume",
+        "eyes": "focused",
+        "followState": true
+      },
+      "path": [
+        "12 / Bot 消息右键菜单",
+        "Compact Bot navigation",
+        "Bot/代码助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/mint-hexagon-idle-28.00-28.00.json",
+      "nodeId": "16:344",
+      "oldChildIds": [
+        "16:345",
+        "16:346",
+        "16:347",
+        "16:348"
+      ],
+      "activeContentNodeId": "24:6763",
+      "preservedHiddenChildIds": [
+        "22:3588"
+      ],
+      "previousActiveContentNodeId": "22:3588",
+      "layerCount": 2
+    },
+    {
+      "screen": "12-message-menu",
+      "key": "通用助手",
+      "status": "idle",
+      "appearance": {
+        "color": "purple",
+        "shape": "round",
+        "style": "volume",
+        "eyes": "round",
+        "followState": true
+      },
+      "path": [
+        "12 / Bot 消息右键菜单",
+        "Compact Bot navigation",
+        "Bot/通用助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/purple-round-idle-28.00-28.00.json",
+      "nodeId": "16:353",
+      "oldChildIds": [
+        "16:354",
+        "16:355",
+        "16:356",
+        "16:357"
+      ],
+      "activeContentNodeId": "24:6782",
+      "preservedHiddenChildIds": [
+        "20:2407"
+      ],
+      "previousActiveContentNodeId": "20:2407",
+      "layerCount": 2
+    },
+    {
+      "screen": "12-message-menu",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "12 / Bot 消息右键菜单",
+        "Compact header",
+        "Bot avatar"
+      ],
+      "x": 20,
+      "y": 16,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "16:376",
+      "oldChildIds": [
+        "16:377",
+        "16:378",
+        "16:379",
+        "16:380"
+      ],
+      "activeContentNodeId": "24:6802",
+      "preservedHiddenChildIds": [
+        "20:2423"
+      ],
+      "previousActiveContentNodeId": "20:2423",
+      "layerCount": 2
+    },
+    {
+      "screen": "12-message-menu",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "12 / Bot 消息右键菜单",
+        "Bot avatar"
+      ],
+      "x": 310,
+      "y": 220,
+      "width": 24,
+      "height": 24,
+      "source": "avatar-layers/blue-square-working-24.00-24.00.json",
+      "nodeId": "16:392",
+      "oldChildIds": [
+        "16:393",
+        "16:394",
+        "16:395",
+        "16:396"
+      ],
+      "activeContentNodeId": "24:6821",
+      "preservedHiddenChildIds": [
+        "20:2439"
+      ],
+      "previousActiveContentNodeId": "20:2439",
+      "layerCount": 2
+    },
+    {
+      "screen": "13-user-message-menu",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "13 / 用户消息右键菜单",
+        "Compact Bot navigation",
+        "Bot/研究助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "16:599",
+      "oldChildIds": [
+        "16:600",
+        "16:601",
+        "16:602",
+        "16:603"
+      ],
+      "activeContentNodeId": "24:6840",
+      "preservedHiddenChildIds": [
+        "20:2455"
+      ],
+      "previousActiveContentNodeId": "20:2455",
+      "layerCount": 2
+    },
+    {
+      "screen": "13-user-message-menu",
+      "key": "写作搭档",
+      "status": "waiting",
+      "appearance": {
+        "color": "red",
+        "shape": "capsule",
+        "style": "volume",
+        "eyes": "curious",
+        "followState": true
+      },
+      "path": [
+        "13 / 用户消息右键菜单",
+        "Compact Bot navigation",
+        "Bot/写作搭档",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/red-capsule-waiting-28.00-28.00.json",
+      "nodeId": "16:609",
+      "oldChildIds": [
+        "16:610",
+        "16:611",
+        "16:612",
+        "16:613"
+      ],
+      "activeContentNodeId": "24:6859",
+      "preservedHiddenChildIds": [
+        "20:2471"
+      ],
+      "previousActiveContentNodeId": "20:2471",
+      "layerCount": 2
+    },
+    {
+      "screen": "13-user-message-menu",
+      "key": "代码助手",
+      "status": "idle",
+      "appearance": {
+        "color": "mint",
+        "shape": "hexagon",
+        "style": "volume",
+        "eyes": "focused",
+        "followState": true
+      },
+      "path": [
+        "13 / 用户消息右键菜单",
+        "Compact Bot navigation",
+        "Bot/代码助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/mint-hexagon-idle-28.00-28.00.json",
+      "nodeId": "16:619",
+      "oldChildIds": [
+        "16:620",
+        "16:621",
+        "16:622",
+        "16:623"
+      ],
+      "activeContentNodeId": "24:6880",
+      "preservedHiddenChildIds": [
+        "22:3604"
+      ],
+      "previousActiveContentNodeId": "22:3604",
+      "layerCount": 2
+    },
+    {
+      "screen": "13-user-message-menu",
+      "key": "通用助手",
+      "status": "idle",
+      "appearance": {
+        "color": "purple",
+        "shape": "round",
+        "style": "volume",
+        "eyes": "round",
+        "followState": true
+      },
+      "path": [
+        "13 / 用户消息右键菜单",
+        "Compact Bot navigation",
+        "Bot/通用助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/purple-round-idle-28.00-28.00.json",
+      "nodeId": "16:628",
+      "oldChildIds": [
+        "16:629",
+        "16:630",
+        "16:631",
+        "16:632"
+      ],
+      "activeContentNodeId": "24:6899",
+      "preservedHiddenChildIds": [
+        "20:2503"
+      ],
+      "previousActiveContentNodeId": "20:2503",
+      "layerCount": 2
+    },
+    {
+      "screen": "13-user-message-menu",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "13 / 用户消息右键菜单",
+        "Compact header",
+        "Bot avatar"
+      ],
+      "x": 20,
+      "y": 16,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "16:651",
+      "oldChildIds": [
+        "16:652",
+        "16:653",
+        "16:654",
+        "16:655"
+      ],
+      "activeContentNodeId": "24:6919",
+      "preservedHiddenChildIds": [
+        "20:2519"
+      ],
+      "previousActiveContentNodeId": "20:2519",
+      "layerCount": 2
+    },
+    {
+      "screen": "13-user-message-menu",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "13 / 用户消息右键菜单",
+        "Bot avatar"
+      ],
+      "x": 310,
+      "y": 220,
+      "width": 24,
+      "height": 24,
+      "source": "avatar-layers/blue-square-working-24.00-24.00.json",
+      "nodeId": "16:667",
+      "oldChildIds": [
+        "16:668",
+        "16:669",
+        "16:670",
+        "16:671"
+      ],
+      "activeContentNodeId": "24:6938",
+      "preservedHiddenChildIds": [
+        "20:2535"
+      ],
+      "previousActiveContentNodeId": "20:2535",
+      "layerCount": 2
+    },
+    {
+      "screen": "14-delete-bot",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "14 / 删除 Bot 确认",
+        "Compact Bot navigation",
+        "Bot/研究助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "16:868",
+      "oldChildIds": [
+        "16:869",
+        "16:870",
+        "16:871",
+        "16:872"
+      ],
+      "activeContentNodeId": "24:6957",
+      "preservedHiddenChildIds": [
+        "20:2551"
+      ],
+      "previousActiveContentNodeId": "20:2551",
+      "layerCount": 2
+    },
+    {
+      "screen": "14-delete-bot",
+      "key": "写作搭档",
+      "status": "waiting",
+      "appearance": {
+        "color": "red",
+        "shape": "capsule",
+        "style": "volume",
+        "eyes": "curious",
+        "followState": true
+      },
+      "path": [
+        "14 / 删除 Bot 确认",
+        "Compact Bot navigation",
+        "Bot/写作搭档",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/red-capsule-waiting-28.00-28.00.json",
+      "nodeId": "16:878",
+      "oldChildIds": [
+        "16:879",
+        "16:880",
+        "16:881",
+        "16:882"
+      ],
+      "activeContentNodeId": "24:6976",
+      "preservedHiddenChildIds": [
+        "20:2567"
+      ],
+      "previousActiveContentNodeId": "20:2567",
+      "layerCount": 2
+    },
+    {
+      "screen": "14-delete-bot",
+      "key": "代码助手",
+      "status": "idle",
+      "appearance": {
+        "color": "mint",
+        "shape": "hexagon",
+        "style": "volume",
+        "eyes": "focused",
+        "followState": true
+      },
+      "path": [
+        "14 / 删除 Bot 确认",
+        "Compact Bot navigation",
+        "Bot/代码助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/mint-hexagon-idle-28.00-28.00.json",
+      "nodeId": "16:888",
+      "oldChildIds": [
+        "16:889",
+        "16:890",
+        "16:891",
+        "16:892"
+      ],
+      "activeContentNodeId": "24:6997",
+      "preservedHiddenChildIds": [
+        "22:3620"
+      ],
+      "previousActiveContentNodeId": "22:3620",
+      "layerCount": 2
+    },
+    {
+      "screen": "14-delete-bot",
+      "key": "通用助手",
+      "status": "idle",
+      "appearance": {
+        "color": "purple",
+        "shape": "round",
+        "style": "volume",
+        "eyes": "round",
+        "followState": true
+      },
+      "path": [
+        "14 / 删除 Bot 确认",
+        "Compact Bot navigation",
+        "Bot/通用助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/purple-round-idle-28.00-28.00.json",
+      "nodeId": "16:897",
+      "oldChildIds": [
+        "16:898",
+        "16:899",
+        "16:900",
+        "16:901"
+      ],
+      "activeContentNodeId": "24:7016",
+      "preservedHiddenChildIds": [
+        "20:2599"
+      ],
+      "previousActiveContentNodeId": "20:2599",
+      "layerCount": 2
+    },
+    {
+      "screen": "14-delete-bot",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "14 / 删除 Bot 确认",
+        "Compact header",
+        "Bot avatar"
+      ],
+      "x": 20,
+      "y": 16,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "16:920",
+      "oldChildIds": [
+        "16:921",
+        "16:922",
+        "16:923",
+        "16:924"
+      ],
+      "activeContentNodeId": "25:7036",
+      "preservedHiddenChildIds": [
+        "20:2615"
+      ],
+      "previousActiveContentNodeId": "20:2615",
+      "layerCount": 2
+    },
+    {
+      "screen": "14-delete-bot",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "14 / 删除 Bot 确认",
+        "Bot avatar"
+      ],
+      "x": 310,
+      "y": 220,
+      "width": 24,
+      "height": 24,
+      "source": "avatar-layers/blue-square-working-24.00-24.00.json",
+      "nodeId": "16:936",
+      "oldChildIds": [
+        "16:937",
+        "16:938",
+        "16:939",
+        "16:940"
+      ],
+      "activeContentNodeId": "25:7055",
+      "preservedHiddenChildIds": [
+        "20:2631"
+      ],
+      "previousActiveContentNodeId": "20:2631",
+      "layerCount": 2
+    },
+    {
+      "screen": "15-delete-message",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "15 / 删除消息确认",
+        "Compact Bot navigation",
+        "Bot/研究助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "16:1124",
+      "oldChildIds": [
+        "16:1125",
+        "16:1126",
+        "16:1127",
+        "16:1128"
+      ],
+      "activeContentNodeId": "25:7074",
+      "preservedHiddenChildIds": [
+        "20:2647"
+      ],
+      "previousActiveContentNodeId": "20:2647",
+      "layerCount": 2
+    },
+    {
+      "screen": "15-delete-message",
+      "key": "写作搭档",
+      "status": "waiting",
+      "appearance": {
+        "color": "red",
+        "shape": "capsule",
+        "style": "volume",
+        "eyes": "curious",
+        "followState": true
+      },
+      "path": [
+        "15 / 删除消息确认",
+        "Compact Bot navigation",
+        "Bot/写作搭档",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/red-capsule-waiting-28.00-28.00.json",
+      "nodeId": "16:1134",
+      "oldChildIds": [
+        "16:1135",
+        "16:1136",
+        "16:1137",
+        "16:1138"
+      ],
+      "activeContentNodeId": "25:7093",
+      "preservedHiddenChildIds": [
+        "20:2663"
+      ],
+      "previousActiveContentNodeId": "20:2663",
+      "layerCount": 2
+    },
+    {
+      "screen": "15-delete-message",
+      "key": "代码助手",
+      "status": "idle",
+      "appearance": {
+        "color": "mint",
+        "shape": "hexagon",
+        "style": "volume",
+        "eyes": "focused",
+        "followState": true
+      },
+      "path": [
+        "15 / 删除消息确认",
+        "Compact Bot navigation",
+        "Bot/代码助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/mint-hexagon-idle-28.00-28.00.json",
+      "nodeId": "16:1144",
+      "oldChildIds": [
+        "16:1145",
+        "16:1146",
+        "16:1147",
+        "16:1148"
+      ],
+      "activeContentNodeId": "25:7114",
+      "preservedHiddenChildIds": [
+        "22:3636"
+      ],
+      "previousActiveContentNodeId": "22:3636",
+      "layerCount": 2
+    },
+    {
+      "screen": "15-delete-message",
+      "key": "通用助手",
+      "status": "idle",
+      "appearance": {
+        "color": "purple",
+        "shape": "round",
+        "style": "volume",
+        "eyes": "round",
+        "followState": true
+      },
+      "path": [
+        "15 / 删除消息确认",
+        "Compact Bot navigation",
+        "Bot/通用助手",
+        "Bot avatar"
+      ],
+      "x": 10,
+      "y": 13,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/purple-round-idle-28.00-28.00.json",
+      "nodeId": "16:1153",
+      "oldChildIds": [
+        "16:1154",
+        "16:1155",
+        "16:1156",
+        "16:1157"
+      ],
+      "activeContentNodeId": "25:7133",
+      "preservedHiddenChildIds": [
+        "20:2695"
+      ],
+      "previousActiveContentNodeId": "20:2695",
+      "layerCount": 2
+    },
+    {
+      "screen": "15-delete-message",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "15 / 删除消息确认",
+        "Compact header",
+        "Bot avatar"
+      ],
+      "x": 20,
+      "y": 16,
+      "width": 28,
+      "height": 28,
+      "source": "avatar-layers/blue-square-working-28.00-28.00.json",
+      "nodeId": "16:1176",
+      "oldChildIds": [
+        "16:1177",
+        "16:1178",
+        "16:1179",
+        "16:1180"
+      ],
+      "activeContentNodeId": "25:7153",
+      "preservedHiddenChildIds": [
+        "20:2711"
+      ],
+      "previousActiveContentNodeId": "20:2711",
+      "layerCount": 2
+    },
+    {
+      "screen": "15-delete-message",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "15 / 删除消息确认",
+        "Bot avatar"
+      ],
+      "x": 310,
+      "y": 220,
+      "width": 24,
+      "height": 24,
+      "source": "avatar-layers/blue-square-working-24.00-24.00.json",
+      "nodeId": "16:1192",
+      "oldChildIds": [
+        "16:1193",
+        "16:1194",
+        "16:1195",
+        "16:1196"
+      ],
+      "activeContentNodeId": "25:7172",
+      "preservedHiddenChildIds": [
+        "20:2727"
+      ],
+      "previousActiveContentNodeId": "20:2727",
+      "layerCount": 2
+    },
+    {
+      "screen": "m05-bot-menu",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "M05 / Bot 长按菜单",
+        "Bot/研究助手",
+        "Bot avatar"
+      ],
+      "x": 12,
+      "y": 16.02,
+      "width": 36.08,
+      "height": 36.08,
+      "source": "avatar-layers/blue-square-working-36.08-36.08.json",
+      "nodeId": "16:1364",
+      "oldChildIds": [
+        "16:1365",
+        "16:1366",
+        "16:1367",
+        "16:1368"
+      ],
+      "activeContentNodeId": "25:7191",
+      "preservedHiddenChildIds": [
+        "20:2743"
+      ],
+      "previousActiveContentNodeId": "20:2743",
+      "layerCount": 2
+    },
+    {
+      "screen": "m05-bot-menu",
+      "key": "写作搭档",
+      "status": "waiting",
+      "appearance": {
+        "color": "red",
+        "shape": "capsule",
+        "style": "volume",
+        "eyes": "curious",
+        "followState": true
+      },
+      "path": [
+        "M05 / Bot 长按菜单",
+        "Bot/写作搭档",
+        "Bot avatar"
+      ],
+      "x": 12,
+      "y": 16.02,
+      "width": 36.08,
+      "height": 36.08,
+      "source": "avatar-layers/red-capsule-waiting-36.08-36.08.json",
+      "nodeId": "16:1373",
+      "oldChildIds": [
+        "16:1374",
+        "16:1375",
+        "16:1376",
+        "16:1377"
+      ],
+      "activeContentNodeId": "25:7210",
+      "preservedHiddenChildIds": [
+        "20:2759"
+      ],
+      "previousActiveContentNodeId": "20:2759",
+      "layerCount": 2
+    },
+    {
+      "screen": "m05-bot-menu",
+      "key": "通用助手",
+      "status": "idle",
+      "appearance": {
+        "color": "purple",
+        "shape": "round",
+        "style": "volume",
+        "eyes": "round",
+        "followState": true
+      },
+      "path": [
+        "M05 / Bot 长按菜单",
+        "Bot/通用助手",
+        "Bot avatar"
+      ],
+      "x": 12,
+      "y": 16.02,
+      "width": 36.08,
+      "height": 36.08,
+      "source": "avatar-layers/purple-round-idle-36.08-36.08.json",
+      "nodeId": "16:1392",
+      "oldChildIds": [
+        "16:1393",
+        "16:1394",
+        "16:1395",
+        "16:1396"
+      ],
+      "activeContentNodeId": "25:7231",
+      "preservedHiddenChildIds": [
+        "20:2775"
+      ],
+      "previousActiveContentNodeId": "20:2775",
+      "layerCount": 2
+    },
+    {
+      "screen": "m06-message-menu",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "M06 / 消息长按菜单",
+        "Bot avatar"
+      ],
+      "x": 53,
+      "y": 56.019999999999996,
+      "width": 29.52,
+      "height": 29.52,
+      "source": "avatar-layers/blue-square-working-29.52-29.52.json",
+      "nodeId": "16:1473",
+      "oldChildIds": [
+        "16:1474",
+        "16:1475",
+        "16:1476",
+        "16:1477"
+      ],
+      "activeContentNodeId": "25:7251",
+      "preservedHiddenChildIds": [
+        "20:2791"
+      ],
+      "previousActiveContentNodeId": "20:2791",
+      "layerCount": 2
+    },
+    {
+      "screen": "m06-message-menu",
+      "key": "研究助手",
+      "status": "working",
+      "appearance": {
+        "color": "blue",
+        "shape": "square",
+        "style": "volume",
+        "eyes": "natural",
+        "followState": true
+      },
+      "path": [
+        "M06 / 消息长按菜单",
+        "Bot avatar"
+      ],
+      "x": 20,
+      "y": 238.47,
+      "width": 22.959999999999997,
+      "height": 22.959999999999997,
+      "source": "avatar-layers/blue-square-working-22.96-22.96.json",
+      "nodeId": "16:1486",
+      "oldChildIds": [
+        "16:1487",
+        "16:1488",
+        "16:1489",
+        "16:1490"
+      ],
+      "activeContentNodeId": "25:7270",
+      "preservedHiddenChildIds": [
+        "20:2807"
+      ],
+      "previousActiveContentNodeId": "20:2807",
+      "layerCount": 2
+    },
+    {
+      "screen": "m05-bot-menu",
+      "key": "代码助手",
+      "status": "idle",
+      "appearance": {
+        "color": "mint",
+        "shape": "hexagon",
+        "style": "volume",
+        "eyes": "focused",
+        "followState": true
+      },
+      "path": [
+        "M05 / Bot 长按菜单",
+        "Bot/代码助手",
+        "Bot avatar"
+      ],
+      "x": 12,
+      "y": 16.02,
+      "width": 36.08,
+      "height": 36.08,
+      "source": "avatar-layers/mint-hexagon-idle-36.08-36.08.json",
+      "nodeId": "16:1383",
+      "oldChildIds": [
+        "16:1384",
+        "16:1385",
+        "16:1386",
+        "16:1387"
+      ],
+      "activeContentNodeId": "25:7289",
+      "preservedHiddenChildIds": [
+        "22:3652"
+      ],
+      "previousActiveContentNodeId": "22:3652",
+      "layerCount": 2
+    },
+    {
+      "screen": "m05-bot-menu",
+      "key": "代码助手",
+      "status": "idle",
+      "appearance": {
+        "color": "mint",
+        "shape": "hexagon",
+        "style": "volume",
+        "eyes": "focused",
+        "followState": true
+      },
+      "path": [
+        "M05 / Bot 长按菜单",
+        "Bot/代码助手",
+        "Bot avatar"
+      ],
+      "x": 12,
+      "y": 16.02,
+      "width": 36.08,
+      "height": 36.08,
+      "source": "avatar-layers/mint-hexagon-idle-36.08-36.08.json",
+      "nodeId": "16:1421",
+      "oldChildIds": [
+        "16:1422",
+        "16:1423",
+        "16:1424",
+        "16:1425"
+      ],
+      "activeContentNodeId": "25:7308",
+      "preservedHiddenChildIds": [
+        "22:3668"
+      ],
+      "previousActiveContentNodeId": "22:3668",
+      "layerCount": 2
+    }
+  ]
+}

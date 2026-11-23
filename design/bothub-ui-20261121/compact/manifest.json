@@ -1,0 +1,256 @@
+{
+  "page": "BotHub · 精致紧凑版",
+  "variant": "compact-v2-expression-system",
+  "screens": [
+    {
+      "id": "01-conversation",
+      "name": "01 / 对话",
+      "x": 0,
+      "y": 840,
+      "width": 1440,
+      "height": 900,
+      "layers": 168,
+      "source": "layers/01-conversation.json"
+    },
+    {
+      "id": "02-takeover",
+      "name": "02 / 全屏浏览器",
+      "x": 1520,
+      "y": 840,
+      "width": 1440,
+      "height": 900,
+      "layers": 58,
+      "source": "layers/02-takeover.json"
+    },
+    {
+      "id": "03-files",
+      "name": "03 / 文件",
+      "x": 3040,
+      "y": 840,
+      "width": 1440,
+      "height": 900,
+      "layers": 128,
+      "source": "layers/03-files.json"
+    },
+    {
+      "id": "05-routines",
+      "name": "05 / 定时例程",
+      "x": 0,
+      "y": 1860,
+      "width": 1440,
+      "height": 900,
+      "layers": 107,
+      "source": "layers/05-routines.json"
+    },
+    {
+      "id": "06-bot-settings",
+      "name": "06 / Bot 设置",
+      "x": 1520,
+      "y": 1860,
+      "width": 1440,
+      "height": 900,
+      "layers": 106,
+      "source": "layers/06-bot-settings.json"
+    },
+    {
+      "id": "07-app-settings",
+      "name": "07 / 应用设置",
+      "x": 3040,
+      "y": 1860,
+      "width": 1440,
+      "height": 900,
+      "layers": 111,
+      "source": "layers/07-app-settings.json"
+    },
+    {
+      "id": "08-new-bot",
+      "name": "08 / 新建 Bot",
+      "x": 0,
+      "y": 2880,
+      "width": 1440,
+      "height": 900,
+      "layers": 142,
+      "source": "layers/08-new-bot.json"
+    },
+    {
+      "id": "09-sign-in",
+      "name": "09 / 登录",
+      "x": 1520,
+      "y": 2880,
+      "width": 1440,
+      "height": 900,
+      "layers": 19,
+      "source": "layers/09-sign-in.json"
+    },
+    {
+      "id": "m01-bots",
+      "name": "M01 / Bot 列表",
+      "x": 0,
+      "y": 3900,
+      "width": 390,
+      "height": 844,
+      "layers": 51,
+      "source": "layers/m01-bots.json"
+    },
+    {
+      "id": "m02-chat",
+      "name": "M02 / 对话",
+      "x": 470,
+      "y": 3900,
+      "width": 390,
+      "height": 844,
+      "layers": 40,
+      "source": "layers/m02-chat.json"
+    },
+    {
+      "id": "m03-workspace",
+      "name": "M03 / 文件",
+      "x": 940,
+      "y": 3900,
+      "width": 390,
+      "height": 844,
+      "layers": 44,
+      "source": "layers/m03-workspace.json"
+    },
+    {
+      "id": "m04-takeover",
+      "name": "M04 / 全屏浏览器",
+      "x": 1410,
+      "y": 3900,
+      "width": 390,
+      "height": 844,
+      "layers": 50,
+      "source": "layers/m04-takeover.json"
+    },
+    {
+      "id": "10-design-system",
+      "name": "10 / 界面规范",
+      "x": 2040,
+      "y": 3900,
+      "width": 1440,
+      "height": 1020,
+      "layers": 92,
+      "source": "layers/10-design-system.json"
+    },
+    {
+      "id": "00-overview",
+      "name": "00 / 设计总览",
+      "x": 0,
+      "y": 0,
+      "width": 1440,
+      "height": 720,
+      "layers": 23,
+      "source": "layers/00-overview.json"
+    },
+    {
+      "id": "11-bot-menu",
+      "name": "11 / Bot 右键菜单",
+      "x": 0,
+      "y": 5040,
+      "width": 1440,
+      "height": 900,
+      "layers": 190,
+      "source": "layers/11-bot-menu.json"
+    },
+    {
+      "id": "12-message-menu",
+      "name": "12 / Bot 消息右键菜单",
+      "x": 1520,
+      "y": 5040,
+      "width": 1440,
+      "height": 900,
+      "layers": 187,
+      "source": "layers/12-message-menu.json"
+    },
+    {
+      "id": "13-user-message-menu",
+      "name": "13 / 用户消息右键菜单",
+      "x": 3040,
+      "y": 5040,
+      "width": 1440,
+      "height": 900,
+      "layers": 183,
+      "source": "layers/13-user-message-menu.json"
+    },
+    {
+      "id": "14-delete-bot",
+      "name": "14 / 删除 Bot 确认",
+      "x": 0,
+      "y": 6060,
+      "width": 1440,
+      "height": 900,
+      "layers": 176,
+      "source": "layers/14-delete-bot.json"
+    },
+    {
+      "id": "15-delete-message",
+      "name": "15 / 删除消息确认",
+      "x": 1520,
+      "y": 6060,
+      "width": 1440,
+      "height": 900,
+      "layers": 176,
+      "source": "layers/15-delete-message.json"
+    },
+    {
+      "id": "m05-bot-menu",
+      "name": "M05 / Bot 长按菜单",
+      "x": 0,
+      "y": 7080,
+      "width": 390,
+      "height": 844,
+      "layers": 81,
+      "source": "layers/m05-bot-menu.json"
+    },
+    {
+      "id": "m06-message-menu",
+      "name": "M06 / 消息长按菜单",
+      "x": 470,
+      "y": 7080,
+      "width": 390,
+      "height": 844,
+      "layers": 63,
+      "source": "layers/m06-message-menu.json"
+    },
+    {
+      "id": "16-avatar-motion",
+      "name": "16 / Bot 外观与动作",
+      "x": 3040,
+      "y": 6060,
+      "width": 1440,
+      "height": 900,
+      "layers": 54,
+      "source": "layers/16-avatar-motion.json"
+    },
+    {
+      "id": "m07-new-bot",
+      "name": "M07 / 新建 Bot · 外观",
+      "x": 940,
+      "y": 7080,
+      "width": 390,
+      "height": 844,
+      "layers": 130,
+      "source": "layers/m07-new-bot.json"
+    },
+    {
+      "id": "17-flat-eyes",
+      "name": "17 / 平面效果与眼神选择",
+      "x": 0,
+      "y": 8040,
+      "width": 1440,
+      "height": 900,
+      "layers": 161,
+      "source": "layers/17-flat-eyes.json"
+    },
+    {
+      "id": "18-eye-system",
+      "name": "18 / 效果与眼神规范",
+      "x": 1520,
+      "y": 8040,
+      "width": 1440,
+      "height": 900,
+      "layers": 111,
+      "source": "layers/18-eye-system.json"
+    }
+  ]
+}

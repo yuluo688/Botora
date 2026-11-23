@@ -1,0 +1,63 @@
+package tasks
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strings"
+
+	"bothub/internal/store"
+)
+
+var noticeCredential = regexp.MustCompile(`(?i)(?:密码|口令|password|passwd|验证码|动态码|短信码|邮箱码)\s*(?:是|为|is)?\s*[:：=]?\s*["']?([a-z0-9!@#$%^&*_+./=?-]{3,})`)
+var noticePhone = regexp.MustCompile(`\b1[3-9][0-9]{9}\b`)
+
+func (a *assistantRun) rememberNoticeSecrets(inputs ...string) {
+	if a.noticeSecrets == nil {
+		a.noticeSecrets = make(map[string]struct{})
+	}
+	for _, input := range inputs {
+		for _, match := range noticeCredential.FindAllStringSubmatch(input, -1) {
+			a.noticeSecrets[match[1]] = struct{}{}
+		}
+		for _, phone := range noticePhone.FindAllString(input, -1) {
+			a.noticeSecrets[phone] = struct{}{}
+		}
+	}
+}
+
+func (a *assistantRun) validateNotice(message string) error {
+	if !store.ValidAssistantNotice(message) {
+		return errors.New("请用你自己的话提供非空提示，最多 600 字")
+	}
+	a.rememberNoticeSecrets(a.goal, a.r.t.Goal)
+	for secret := range a.noticeSecrets {
+		if strings.Contains(message, secret) {
+			return errors.New("提示包含已提供的登录信息或验证码，请重新组织文字，不要复述这些内容")
+		}
+	}
+	return nil
+}
+
+func (a *assistantRun) publishNotice(ctx context.Context, message string, waiting bool) error {
+	if err := a.validateNotice(message); err != nil {
+		return err
+	}
+	a.s.mu.Lock()
+	defer a.s.mu.Unlock()
+	if ctx.Err() != nil || a.r.ctx.Err() != nil || a.r.t.State != "running" {
+		return errFenced
+	}
+	t, err := a.s.db.RecordAssistantNotice(a.r.t.ID, a.r.t.Version, message, waiting)
+	if err != nil {
+		return err
+	}
+	a.r.t = t
+	if waiting {
+		select {
+		case a.r.wake <- struct{}{}:
+		default:
+		}
+	}
+	return nil
+}

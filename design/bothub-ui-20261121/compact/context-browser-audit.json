@@ -1,0 +1,35 @@
+{
+  "passed": true,
+  "checks": [
+    "Bot menu preserves current conversation",
+    "Keyboard navigation and rename",
+    "Pin and reorder",
+    "Escape dismisses menu",
+    "Shift F10 opens menu",
+    "Running Bot delete disabled",
+    "Bot deletion confirmation and cancel",
+    "Copy selected message through clipboard adapter",
+    "Assistant menu, quote and send",
+    "Edit and resend preserves original message",
+    "New messages also have context menus",
+    "Delete one message with confirmation",
+    "Menu clamps to viewport",
+    "Mobile Bot long press",
+    "Swipe cancels long press",
+    "Mobile message long press",
+    "Gallery iframe and menu Escape isolation"
+  ],
+  "consoleErrors": [],
+  "backendWrites": [],
+  "viewports": [
+    [
+      1440,
+      1000
+    ],
+    [
+      390,
+      940
+    ]
+  ],
+  "screenshots": "D:\\FallingPoject\\BotHub\\design\\bothub-ui-20261121\\compact\\previews\\interactive-qa"
+}

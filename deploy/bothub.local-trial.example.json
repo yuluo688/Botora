@@ -1,0 +1,6 @@
+{
+  "listen": "127.0.0.1:8794",
+  "public_origin": "http://127.0.0.1:8794",
+  "data_dir": "./data/local-trial",
+  "production_model": null
+}

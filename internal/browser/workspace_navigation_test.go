@@ -1,0 +1,141 @@
+package browser
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	cdpbrowser "github.com/chromedp/cdproto/browser"
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/chromedp"
+)
+
+func TestWorkspaceBrowserCompatibilityAndNavigationErrors(t *testing.T) {
+	if os.Getenv("BOTHUB_E2E") != "1" {
+		t.Skip("requires Chromium")
+	}
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/denied" || strings.Contains(r.UserAgent(), "HeadlessChrome/") {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, "/denied?private=not-for-errors", http.StatusFound)
+			return
+		}
+		if r.URL.Path == "/limited" {
+			w.WriteHeader(http.StatusTooManyRequests)
+			fmt.Fprint(w, `<title>Rate limit</title><main>try later</main>`)
+			return
+		}
+		if r.URL.Path == "/frame-denied" {
+			fmt.Fprint(w, `<title>Parent</title><iframe src="/denied"></iframe><main>parent works</main>`)
+			return
+		}
+		fmt.Fprint(w, `<title>compatible browser</title><main>page loaded</main>`)
+	}))
+	defer site.Close()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "bots", "b1"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := New(t.Context(), os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Second)
+	defer m.Close()
+	profiles, err := NewDirectWorkspaceProfiles(t.Context(), dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer profiles.Close()
+	session, err := profiles.OpenWorkspace(t.Context(), "b1", site.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Finish()
+	view, err := session.ObserveWorkspace(t.Context())
+	if err != nil || view.HTTPStatus != http.StatusOK || view.Title != "compatible browser" || !strings.Contains(view.Text, "page loaded") {
+		t.Fatalf("browser rejected or missing page: %+v %v", view, err)
+	}
+	var defaultUA string
+	if err := session.run(t.Context(), time.Second, chromedp.ActionFunc(func(c context.Context) error {
+		_, _, _, ua, _, err := cdpbrowser.GetVersion().Do(cdp.WithExecutor(c, chromedp.FromContext(c).Browser))
+		defaultUA = ua
+		return err
+	})); err != nil {
+		t.Fatal(err)
+	}
+	ua, err := session.EvaluateWorkspace(t.Context(), `navigator.userAgent`)
+	if err != nil || ua != strings.ReplaceAll(defaultUA, "HeadlessChrome/", "Chrome/") {
+		t.Fatalf("actual browser version/platform not retained: %v %v", ua, err)
+	}
+	webdriver, err := session.EvaluateWorkspace(t.Context(), `navigator.webdriver`)
+	// Check the browser's own value for the selected launch mode. No navigator
+	// property is injected: headed Chromium with a nonzero CDP port differs
+	// from the legacy headless launch.
+	if err != nil || webdriver != !session.native {
+		t.Fatalf("browser automation indicator changed: %v %v", webdriver, err)
+	}
+	for _, path := range []string{"/denied?private=not-for-errors", "/redirect"} {
+		err := session.WorkspaceNavigate(t.Context(), site.URL+path)
+		var failure *WorkspaceNavigationError
+		if !errors.As(err, &failure) || failure.Code != "net::ERR_HTTP_RESPONSE_CODE_FAILURE" || failure.HTTPStatus != 403 {
+			t.Fatalf("missing actual browser failure for %s: %v", path, err)
+		}
+		if strings.Contains(err.Error(), "private") || strings.Contains(err.Error(), site.URL) {
+			t.Fatalf("private URL leaked: %v", err)
+		}
+	}
+	if err := session.WorkspaceNavigate(t.Context(), site.URL+"/limited"); err != nil {
+		t.Fatal(err)
+	}
+	view, err = session.ObserveWorkspace(t.Context())
+	if err != nil || view.HTTPStatus != http.StatusTooManyRequests || !strings.Contains(view.Text, "try later") {
+		t.Fatal("rendered error response lost its actual status", view, err)
+	}
+	if err := session.WorkspaceNavigate(t.Context(), site.URL+"/frame-denied"); err != nil {
+		t.Fatal(err)
+	}
+	view, err = session.ObserveWorkspace(t.Context())
+	if err != nil || view.HTTPStatus != http.StatusOK || !strings.Contains(view.Text, "parent works") {
+		t.Fatal("subframe response replaced main document status", view, err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := "http://" + listener.Addr().String() + "/?private=not-for-errors"
+	listener.Close()
+	err = session.WorkspaceNavigate(t.Context(), refused)
+	var failure *WorkspaceNavigationError
+	if !errors.As(err, &failure) || failure.Code != "net::ERR_CONNECTION_REFUSED" || failure.HTTPStatus != 0 {
+		t.Fatalf("connection failure not preserved: %v", err)
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := session.WorkspaceNavigate(canceled, site.URL); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancellation lost: %v", err)
+	}
+	if err := session.WorkspaceNavigate(t.Context(), site.URL); err != nil {
+		t.Fatalf("navigation did not recover after error: %v", err)
+	}
+}
+
+func TestWorkspaceNetworkErrorDoesNotExposeArbitraryText(t *testing.T) {
+	for _, input := range []string{"net::ERR_NAME_NOT_RESOLVED", "net::ERR_CONNECTION_REFUSED", "net::ERR_HTTP_RESPONSE_CODE_FAILURE"} {
+		if got := workspaceNetworkCode(input); got != input {
+			t.Fatalf("lost network error code: %q", got)
+		}
+	}
+	for _, input := range []string{"net::ERR_BAD https://example.org/?password=private", "net::ERR_", "net::ERR_BAD\nsecret", "https://example.org/private"} {
+		if got := workspaceNetworkCode(input); got != "unknown_network_error" {
+			t.Fatalf("untrusted error exposed: %q", got)
+		}
+	}
+}

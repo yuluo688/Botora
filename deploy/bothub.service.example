@@ -1,0 +1,20 @@
+[Unit]
+Description=BotHub control plane
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=bothub
+Group=bothub
+StateDirectory=bothub
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/bothub
+UMask=0077
+ExecStart=/opt/bothub/bothub serve -config /etc/bothub/config.json
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=25s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,423 @@
+{
+  "checks": [
+    {
+      "name": "16 distinct idle expressions",
+      "passed": true
+    },
+    {
+      "name": "Random changes eyes while retaining color shape and effect",
+      "passed": true
+    },
+    {
+      "name": "Six activity expressions",
+      "passed": true
+    },
+    {
+      "name": "Working animation changes transform",
+      "passed": true
+    },
+    {
+      "name": "Reduced motion stops body eyes and pupils",
+      "passed": true
+    },
+    {
+      "name": "Paused stops all avatar parts",
+      "passed": true
+    },
+    {
+      "name": "Flat has no gradients or shadows",
+      "passed": true
+    },
+    {
+      "name": "Volume preserves gradients and shadows",
+      "passed": true
+    },
+    {
+      "name": "Desktop remains 448 by 576 with 8 columns and no overflow",
+      "passed": true
+    },
+    {
+      "name": "Mobile uses 4 columns without horizontal overflow",
+      "passed": true
+    },
+    {
+      "name": "Create and reload retain all appearance settings",
+      "passed": true
+    },
+    {
+      "name": "Fixed eyes survive activity changes",
+      "passed": true
+    },
+    {
+      "name": "Keyboard switches appearance tabs",
+      "passed": true
+    },
+    {
+      "name": "Live guide has 16 eyes and 6 states",
+      "passed": true
+    },
+    {
+      "name": "Thumbnails remain still",
+      "passed": true
+    }
+  ],
+  "variants": [
+    {
+      "drawing": "<g data-part=\"eyes\"><ellipse cx=\"37\" cy=\"43\" rx=\"5.3\" ry=\"9\" fill=\"#FFF3D9\"></ellipse><ellipse cx=\"63\" cy=\"43\" rx=\"5.3\" ry=\"9\" fill=\"#FFF3D9\"></ellipse></g>",
+      "expression": "natural",
+      "selected": "自然"
+    },
+    {
+      "drawing": "<g data-part=\"eyes\"><ellipse cx=\"37\" cy=\"43\" rx=\"8.8\" ry=\"9\" fill=\"#FFF4DF\"></ellipse><ellipse cx=\"63\" cy=\"43\" rx=\"8.8\" ry=\"9\" fill=\"#FFF4DF\"></ellipse><g data-part=\"pupils\"><ellipse cx=\"37\" cy=\"44\" rx=\"3.5\" ry=\"3.5\" fill=\"#192C37\"></ellipse><ellipse cx=\"63\" cy=\"44\" rx=\"3.5\" ry=\"3.5\" fill=\"#192C37\"></ellipse></g></g>",
+      "expression": "round",
+      "selected": "圆眼"
+    },
+    {
+      "drawing": "<g data-part=\"eyes\"><path d=\"M30 38 C28 31 39 28 43 36 C48 46 40 56 33 51 C29 48 31 43 30 38Z M58 38 C56 31 67 28 71 36 C76 46 68 56 61 51 C57 48 59 43 58 38Z\" fill=\"#FFF3D9\"></path></g>",
+      "expression": "bean",
+      "selected": "豆豆"
+    },
+    {
+      "drawing": "<g data-part=\"eyes\"><ellipse cx=\"39\" cy=\"43\" rx=\"2.8\" ry=\"11\" fill=\"#FFF3D9\"></ellipse><ellipse cx=\"61\" cy=\"43\" rx=\"2.8\" ry=\"11\" fill=\"#FFF3D9\"></ellipse></g>",
+      "expression": "slim",
+      "selected": "细长"
+    },
+    {
+      "drawing": "<g data-part=\"eyes\"><ellipse cx=\"36\" cy=\"45\" rx=\"4\" ry=\"4\" fill=\"#FFF3D9\"></ellipse><ellipse cx=\"64\" cy=\"45\" rx=\"4\" ry=\"4\" fill=\"#FFF3D9\"></ellipse></g>",
+      "expression": "dot",
+      "selected": "点点"
+    },
+    {
+      "drawing": "<g data-part=\"eyes\"><path d=\"M29 40 H45 V44 C45 56 29 56 29 44Z M55 40 H71 V44 C71 56 55 56 55 44Z\" fill=\"#FFF4DF\"></path><g data-part=\"pupils\"><ellipse cx=\"38\" cy=\"46\" rx=\"3.1\" ry=\"3.1\" fill=\"#192C37\"></ellipse><ellipse cx=\"64\" cy=\"46\" rx=\"3.1\" ry=\"3.1\" fill=\"#192C37\"></ellipse></g></g>",
+      "expression": "focused",
+      "selected": "专注"
+    },
+    {
+      "drawing": "<path d=\"M58 25 Q65 21 72 26\" stroke=\"#FFF3D9\" stroke-width=\"2.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path><g data-part=\"eyes\"><ellipse cx=\"36\" cy=\"45\" rx=\"6.2\" ry=\"7\" fill=\"#FFF4DF\"></ellipse><ellipse cx=\"64\" cy=\"41\" rx=\"8.1\" ry=\"10.5\" fill=\"#FFF4DF\"></ellipse><g data-part=\"pupils\"><ellipse cx=\"37\" cy=\"44\" rx=\"2.8\" ry=\"2.8\" fill=\"#192C37\"></ellipse><ellipse cx=\"65\" cy=\"40\" rx=\"2.8\" ry=\"2.8\" fill=\"#192C37\"></ellipse></g></g>",
+      "expression": "curious",
+      "selected": "好奇"
+    },
+    {
+      "drawing": "<g data-part=\"eyes\"><path d=\"M28 46 Q36 31 44 46 M56 46 Q64 31 72 46\" stroke=\"#FFF3D9\" stroke-width=\"4.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path></g>",
+      "expression": "happy",
+      "selected": "开心"
+    },
+    {
+      "drawing": "<g data-part=\"eyes\"><path d=\"M28 44 H44 Q43 53 36 53 Q29 53 28 44Z M56 44 H72 Q71 53 64 53 Q57 53 56 44Z\" fill=\"#FFF4DF\"></path><g data-part=\"pupils\"><ellipse cx=\"36\" cy=\"48\" rx=\"2.4\" ry=\"2.4\" fill=\"#192C37\"></ellipse><ellipse cx=\"64\" cy=\"48\" rx=\"2.4\" ry=\"2.4\" fill=\"#192C37\"></ellipse></g></g>",
+      "expression": "sleepy",
+      "selected": "困倦"
+    },
+    {
+      "drawing": "<g data-part=\"eyes\"><ellipse cx=\"37\" cy=\"43\" rx=\"9.6\" ry=\"12\" fill=\"#FFF4DF\"></ellipse><ellipse cx=\"63\" cy=\"43\" rx=\"9.6\" ry=\"12\" fill=\"#FFF4DF\"></ellipse><g data-part=\"pupils\"><ellipse cx=\"37\" cy=\"43\" rx=\"2.7\" ry=\"2.7\" fill=\"#192C37\"></ellipse><ellipse cx=\"63\" cy=\"43\" rx=\"2.7\" ry=\"2.7\" fill=\"#192C37\"></ellipse></g></g>",
+      "expression": "surprised",
+      "selected": "惊讶"
+    },
+    {
+      "drawing": "<g data-part=\"eyes\"><path d=\"M28 44 Q36 50 44 42\" stroke=\"#FFF3D9\" stroke-width=\"4.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path><ellipse cx=\"64\" cy=\"43\" rx=\"7\" ry=\"9\" fill=\"#FFF4DF\"></ellipse><g data-part=\"pupils\"><ellipse cx=\"65\" cy=\"43\" rx=\"3\" ry=\"3\" fill=\"#192C37\"></ellipse></g></g>",
+      "expression": "wink",
+      "selected": "眨眼"
+    },
+    {
+      "drawing": "<g data-part=\"eyes\"><ellipse cx=\"37\" cy=\"43\" rx=\"8.2\" ry=\"8\" fill=\"#FFF4DF\"></ellipse><ellipse cx=\"63\" cy=\"43\" rx=\"8.2\" ry=\"8\" fill=\"#FFF4DF\"></ellipse><g data-part=\"pupils\"><ellipse cx=\"41\" cy=\"43\" rx=\"3.3\" ry=\"3.3\" fill=\"#192C37\"></ellipse><ellipse cx=\"67\" cy=\"43\" rx=\"3.3\" ry=\"3.3\" fill=\"#192C37\"></ellipse></g></g>",
+      "expression": "sideeye",
+      "selected": "侧目"
+    },
+    {
+      "drawing": "<g data-part=\"eyes\"><path d=\"M36 31 L39 40 L47 43 L39 46 L36 55 L33 46 L25 43 L33 40Z M64 31 L67 40 L75 43 L67 46 L64 55 L61 46 L53 43 L61 40Z\" fill=\"#FFF3D9\"></path></g>",
+      "expression": "sparkle",
+      "selected": "星星"
+    },
+    {
+      "drawing": "<g data-part=\"eyes\"><ellipse cx=\"35\" cy=\"41\" rx=\"6.5\" ry=\"9.5\" fill=\"#FFF4DF\"></ellipse><g data-part=\"pupils\"><ellipse cx=\"34\" cy=\"40\" rx=\"2.8\" ry=\"2.8\" fill=\"#192C37\"></ellipse></g><path d=\"M56 47 Q64 36 72 45\" stroke=\"#FFF3D9\" stroke-width=\"4.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path></g>",
+      "expression": "playful",
+      "selected": "俏皮"
+    },
+    {
+      "drawing": "<g data-part=\"eyes\"><path d=\"M29 44 H43 M57 44 H71\" stroke=\"#FFF3D9\" stroke-width=\"4.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path></g>",
+      "expression": "calm",
+      "selected": "平静"
+    },
+    {
+      "drawing": "<path d=\"M28 30 L43 25 M57 25 L72 30\" stroke=\"#FFF3D9\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path><g data-part=\"eyes\"><ellipse cx=\"37\" cy=\"43\" rx=\"6.5\" ry=\"8\" fill=\"#FFF4DF\"></ellipse><ellipse cx=\"63\" cy=\"43\" rx=\"6.5\" ry=\"8\" fill=\"#FFF4DF\"></ellipse><g data-part=\"pupils\"><ellipse cx=\"37\" cy=\"42\" rx=\"2.8\" ry=\"2.8\" fill=\"#192C37\"></ellipse><ellipse cx=\"63\" cy=\"42\" rx=\"2.8\" ry=\"2.8\" fill=\"#192C37\"></ellipse></g></g>",
+      "expression": "concerned",
+      "selected": "担心"
+    }
+  ],
+  "states": [
+    {
+      "bodyAnimation": "bot-idle",
+      "expression": "natural",
+      "state": "idle"
+    },
+    {
+      "bodyAnimation": "bot-working",
+      "expression": "focused",
+      "state": "working"
+    },
+    {
+      "bodyAnimation": "bot-attention",
+      "expression": "curious",
+      "state": "waiting"
+    },
+    {
+      "bodyAnimation": "bot-done",
+      "expression": "happy",
+      "state": "success"
+    },
+    {
+      "bodyAnimation": "none",
+      "expression": "concerned",
+      "state": "error"
+    },
+    {
+      "bodyAnimation": "none",
+      "expression": "sleepy",
+      "state": "paused"
+    }
+  ],
+  "independent": {
+    "avatar": {
+      "color": "pink",
+      "effect": "flat",
+      "expression": "sideeye",
+      "eyes": "sideeye",
+      "followState": "true",
+      "shape": "triangle",
+      "state": "working"
+    },
+    "selectedEye": "sideeye",
+    "state": "working"
+  },
+  "workTransformA": "matrix(0.999879, -0.015575, 0.015575, 0.999879, 0, -0.313525)",
+  "workTransformB": "matrix(0.99999, -0.00448514, 0.00448514, 0.99999, 0, -0.802323)",
+  "reducedMotion": {
+    "body": "none",
+    "expression": "sideeye",
+    "eyes": "none",
+    "pupils": "none",
+    "reduce": true
+  },
+  "desktop": {
+    "dialog": [
+      448,
+      576
+    ],
+    "grid": "44.55px 44.55px 44.55px 44.55px 44.55px 44.55px 44.55px 44.55px",
+    "overflow": 0,
+    "tiles": 16,
+    "viewport": [
+      1280,
+      800
+    ]
+  },
+  "created": [
+    {
+      "botKey": "new-1c158d9a-9f68-4508-9b01-227374b3b27b",
+      "color": "pink",
+      "effect": "flat",
+      "expression": "sideeye",
+      "eyes": "sideeye",
+      "followState": "false",
+      "layer": "Bot avatar",
+      "offscreen": "false",
+      "shape": "triangle",
+      "state": "idle"
+    },
+    {
+      "botKey": "new-1c158d9a-9f68-4508-9b01-227374b3b27b",
+      "color": "pink",
+      "effect": "flat",
+      "expression": "sideeye",
+      "eyes": "sideeye",
+      "followState": "false",
+      "layer": "Bot avatar",
+      "offscreen": "false",
+      "shape": "triangle",
+      "state": "idle"
+    },
+    {
+      "botKey": "new-1c158d9a-9f68-4508-9b01-227374b3b27b",
+      "color": "pink",
+      "effect": "flat",
+      "expression": "sideeye",
+      "eyes": "sideeye",
+      "followState": "false",
+      "layer": "Bot avatar",
+      "offscreen": "false",
+      "shape": "triangle",
+      "state": "idle"
+    },
+    {
+      "color": "pink",
+      "effect": "flat",
+      "expression": "sideeye",
+      "eyes": "sideeye",
+      "followState": "false",
+      "offscreen": "true",
+      "shape": "triangle",
+      "state": "working"
+    },
+    {
+      "color": "pink",
+      "effect": "flat",
+      "expression": "sideeye",
+      "eyes": "sideeye",
+      "followState": "false",
+      "kind": "shape",
+      "offscreen": "true",
+      "option": "triangle",
+      "shape": "triangle",
+      "state": "idle",
+      "static": "true"
+    }
+  ],
+  "restored": [
+    {
+      "botKey": "new-1c158d9a-9f68-4508-9b01-227374b3b27b",
+      "color": "pink",
+      "effect": "flat",
+      "expression": "sideeye",
+      "eyes": "sideeye",
+      "followState": "false",
+      "layer": "Bot avatar",
+      "offscreen": "false",
+      "shape": "triangle",
+      "state": "idle"
+    },
+    {
+      "botKey": "new-1c158d9a-9f68-4508-9b01-227374b3b27b",
+      "color": "pink",
+      "effect": "flat",
+      "expression": "sideeye",
+      "eyes": "sideeye",
+      "followState": "false",
+      "layer": "Bot avatar",
+      "offscreen": "false",
+      "shape": "triangle",
+      "state": "idle"
+    },
+    {
+      "botKey": "new-1c158d9a-9f68-4508-9b01-227374b3b27b",
+      "color": "pink",
+      "effect": "flat",
+      "expression": "sideeye",
+      "eyes": "sideeye",
+      "followState": "false",
+      "layer": "Bot avatar",
+      "offscreen": "false",
+      "shape": "triangle",
+      "state": "idle"
+    }
+  ],
+  "fixedAfterReload": [
+    {
+      "expression": "sideeye",
+      "state": "error"
+    },
+    {
+      "expression": "sideeye",
+      "state": "error"
+    },
+    {
+      "expression": "sideeye",
+      "state": "error"
+    }
+  ],
+  "mobile": {
+    "matchingAvatars": [
+      {
+        "botKey": "new-1c158d9a-9f68-4508-9b01-227374b3b27b",
+        "color": "pink",
+        "effect": "flat",
+        "expression": "sideeye",
+        "eyes": "sideeye",
+        "followState": "false",
+        "layer": "Bot avatar",
+        "offscreen": "false",
+        "shape": "triangle",
+        "state": "error"
+      }
+    ],
+    "scene": "true",
+    "viewport": [
+      471,
+      626
+    ]
+  },
+  "liveGuide": {
+    "expressions": [
+      "natural",
+      "round",
+      "bean",
+      "slim",
+      "dot",
+      "focused",
+      "curious",
+      "happy",
+      "sleepy",
+      "surprised",
+      "wink",
+      "sideeye",
+      "sparkle",
+      "playful",
+      "calm",
+      "concerned"
+    ],
+    "eyes": 16,
+    "states": 6
+  },
+  "random": {
+    "color": "blue",
+    "effect": "flat",
+    "expression": "sparkle",
+    "eyes": "sparkle",
+    "followState": "true",
+    "shape": "square",
+    "state": "working"
+  },
+  "keyboard": {
+    "options": 16,
+    "selected": "true",
+    "tab": "appearance-tab-eyes"
+  },
+  "volume": {
+    "gradients": 1,
+    "shadows": 1,
+    "state": "working"
+  },
+  "flat": {
+    "gradients": 0,
+    "shadows": 0,
+    "state": "working"
+  },
+  "pause": [
+    "none",
+    "none",
+    "none",
+    "none",
+    "none",
+    "none"
+  ],
+  "finalLayout": {
+    "avatar": {
+      "color": "blue",
+      "effect": "flat",
+      "expression": "curious",
+      "eyes": "curious",
+      "followState": "true",
+      "shape": "square",
+      "state": "working"
+    },
+    "clientWidth": 349,
+    "columns": 4,
+    "dialogWidth": 366,
+    "reducedMotion": false,
+    "scrollWidth": 349,
+    "staticThumbnails": true,
+    "viewport": [
+      471,
+      626
+    ]
+  },
+  "consoleErrors": []
+}

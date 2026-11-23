@@ -1,0 +1,61 @@
+{
+  "revision": "compact-v2-fullscreen-no-task-history",
+  "activeArtboards": 14,
+  "galleryCards": 13,
+  "updatedNativeExports": 8,
+  "checkedImageDimensions": 14,
+  "unwantedTaskNavigation": [],
+  "hiddenVerification": [
+    {
+      "nodeId": "8:2600",
+      "hidden": true
+    },
+    {
+      "nodeId": "8:1973",
+      "hidden": true
+    },
+    {
+      "nodeId": "8:2421",
+      "hidden": true
+    },
+    {
+      "nodeId": "8:2521",
+      "hidden": true
+    },
+    {
+      "nodeId": "8:2803",
+      "hidden": true
+    },
+    {
+      "nodeId": "8:2961",
+      "hidden": true
+    },
+    {
+      "nodeId": "8:3059",
+      "hidden": true
+    },
+    {
+      "nodeId": "8:3123",
+      "hidden": true
+    },
+    {
+      "nodeId": "8:3286",
+      "hidden": true
+    },
+    {
+      "nodeId": "8:2145",
+      "hidden": true
+    },
+    {
+      "nodeId": "8:2148",
+      "hidden": true
+    },
+    {
+      "nodeId": "8:3631",
+      "hidden": true
+    }
+  ],
+  "layoutIssues": [],
+  "galleryScriptSyntax": "passed",
+  "previewHttpStatus": 200
+}

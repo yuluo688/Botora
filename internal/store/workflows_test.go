@@ -1,0 +1,305 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"testing"
+	"time"
+)
+
+func finishedChat(t *testing.T, db *Store, bot, key string) Task {
+	t.Helper()
+	if _, err := db.SubmitChat(bot, key, "original "+key, ""); err != nil {
+		t.Fatal(err)
+	}
+	r, err := db.Claim(t.Context(), bot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := db.CompleteChat(r.ID, r.Version, "artifact "+key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return done
+}
+
+func addSampleBots(t *testing.T, db *Store) {
+	t.Helper()
+	for _, name := range []string{"Second", "Third"} {
+		if _, err := db.CreateBot(name, name, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPersistentWorkflowLimitsAndRecovery(t *testing.T) {
+	dir := t.TempDir()
+	db, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	addSampleBots(t, db)
+	if _, err = db.SaveMemory("b1", "偏好"); err != nil {
+		t.Fatal(err)
+	}
+	parent := finishedChat(t, db, "b1", "parent")
+	child, err := db.Handoff(parent.ID, "b2", "核对结果")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := db.Handoff(parent.ID, "b2", "核对结果")
+	if err != nil || child.ID != again.ID {
+		t.Fatal("duplicated handoff", err)
+	}
+	if _, err = db.Handoff(parent.ID, "b3", "also hand off"); !errors.Is(err, ErrConflict) {
+		t.Fatal(err)
+	}
+	artifact, err := db.HandoffSource(child.ID)
+	if err != nil || artifact != "artifact parent" {
+		t.Fatal("wrong artifact", err)
+	}
+	parentID, _, err := db.HandoffLinks(child.ID)
+	if err != nil || parentID != parent.ID {
+		t.Fatal("missing parent", err)
+	}
+	child, err = db.Claim(t.Context(), "b2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.CompleteChat(child.ID, child.Version, "reviewed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Handoff(child.ID, "b1", "cycle"); !errors.Is(err, ErrConflict) {
+		t.Fatal("nested handoff allowed", err)
+	}
+	if _, err = db.SubmitChat("b1", "internal:handoff:"+parent.ID, "collision", ""); !errors.Is(err, ErrConflict) {
+		t.Fatal("reserved keys accepted", err)
+	}
+	at := time.Date(2026, 1, 1, 0, 58, 0, 0, time.UTC)
+	r, err := db.AddRoutine(Routine{BotID: "b3", Name: "每日总结", Goal: "总结重点", Zone: "Asia/Shanghai", At: "09:00"}, at)
+	if err != nil || r.Next != at.Add(2*time.Minute).Unix() {
+		t.Fatal(r, err)
+	}
+	if err = db.FireRoutines(at.Add(2*time.Minute), false); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.FireRoutines(at.Add(2*time.Minute+time.Second), false); err != nil {
+		t.Fatal(err)
+	}
+	turn, err := db.Conversation("b3", 0)
+	if err != nil || len(turn.Turns) != 1 {
+		t.Fatal("scheduler duplicated a task", turn, err)
+	}
+	if err = db.FireRoutines(at.Add(24*time.Hour+2*time.Minute), false); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	if memory, err := db.Memory("b1"); err != nil || memory != "偏好" {
+		t.Fatal("lost memory", err)
+	}
+	items, err := db.Routines("b3")
+	if err != nil || len(items) != 1 || items[0].Last != turn.Turns[0].TaskID || items[0].Next != at.Add(48*time.Hour+2*time.Minute).Unix() {
+		t.Fatal("did not skip unfinished run", items, err)
+	}
+	if err = db.FireRoutines(at.Add(48*time.Hour+5*time.Minute), false); err != nil {
+		t.Fatal(err)
+	}
+	turn, err = db.Conversation("b3", 0)
+	if err != nil || len(turn.Turns) != 1 {
+		t.Fatal("scheduler replayed a missed tick", turn, err)
+	}
+}
+
+func TestRoutineDST(t *testing.T) {
+	r := Routine{Zone: "America/New_York", At: "01:30"}
+	between := time.Date(2026, 11, 1, 6, 0, 0, 0, time.UTC)
+	if next, err := r.nextAfter(between); err != nil || next != time.Date(2026, 11, 2, 6, 30, 0, 0, time.UTC).Unix() {
+		t.Fatal("fall back repeated a day", next, err)
+	}
+	r.At = "02:30"
+	before := time.Date(2026, 3, 8, 0, 0, 0, 0, time.UTC)
+	if next, err := r.nextAfter(before); err != nil || next != time.Date(2026, 3, 9, 6, 30, 0, 0, time.UTC).Unix() {
+		t.Fatal("spring gap handling", next, err)
+	}
+}
+
+func TestSavePublicBrowseAsCheckedRoutine(t *testing.T) {
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const start = "https://github.com/topics"
+	job, err := db.SubmitChat("b1", "original", "read public topics", start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err = db.Claim(t.Context(), "b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const observed = "https://github.com/topics/go"
+	if _, err = db.CompleteBrowse(job.ID, job.Version, "结果", observed, nil); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 1, 1, 0, 59, 0, 0, time.UTC)
+	if _, err = db.AddRoutine(Routine{BotID: "b2", Name: "wrong bot", Zone: "UTC", At: "01:00", Source: job.ID}, at); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("wrong Bot permitted", err)
+	}
+	r, err := db.AddRoutine(Routine{BotID: "b1", Name: "topics", Zone: "UTC", At: "01:00", Source: job.ID}, at)
+	if err != nil || r.Site != start || r.Expected != observed || r.Goal != job.Goal {
+		t.Fatal(r, err)
+	}
+	if err = db.FireRoutines(at.Add(time.Minute), true); err != nil {
+		t.Fatal(err)
+	}
+	run, err := db.Claim(t.Context(), "b1")
+	if err != nil || run.ID == job.ID || run.Kind != KindChatBrowse {
+		t.Fatal(run, err)
+	}
+	if got, err := db.RoutineExpectation(run.ID); err != nil || got != observed {
+		t.Fatal(got, err)
+	}
+}
+
+func TestLegacySiteRoutinesPreserveRecordsAndUseVerifiedLessonOrigin(t *testing.T) {
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const start = "https://www.example.org/articles"
+	job, err := db.StartLesson("b1", "source", start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := `[{"from":"` + start + `","to":"` + start + `","action":"down"}]`
+	if _, err := db.db.Exec(`INSERT INTO lessons VALUES(?,?)`, job.ID, steps); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.db.Exec(`UPDATE tasks SET site='old-site' WHERE id=?`, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC)
+	if _, err := db.db.Exec(`INSERT INTO routines(id,name,bot_id,goal,site,zone,wall_time,enabled,next_at,lesson_task) VALUES
+		('old','old preview','b1','old goal','old-site','UTC','01:00',1,?,NULL),
+		('replay','old lesson','b1','replay goal','old-site','UTC','01:00',1,?,?)`, at.Unix(), at.Unix(), job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.FireRoutines(at, true); err != nil {
+		t.Fatal(err)
+	}
+	routines, err := db.Routines("b1")
+	if err != nil || len(routines) != 2 {
+		t.Fatal(routines, err)
+	}
+	for _, r := range routines {
+		if r.Site != "old-site" || (r.Last != "") != (r.ID == "replay") {
+			t.Fatal(r)
+		}
+		if r.Last != "" {
+			run, err := db.Task(r.Last)
+			if err != nil || run.Site != start || run.Kind != KindChatBrowse {
+				t.Fatal(run, err)
+			}
+		}
+	}
+	if replay, err := db.TestLesson(job.ID, "manual"); err != nil || replay.Site != start {
+		t.Fatal(replay, err)
+	}
+}
+
+func TestPublicationFencing(t *testing.T) {
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	addSampleBots(t, db)
+	first := finishedChat(t, db, "b1", "first")
+	second := finishedChat(t, db, "b2", "second")
+	p, err := db.DraftPublication(first.ID, "118", "text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unchanged, err := db.DraftPublication(first.ID, "118", "text")
+	if err != nil || unchanged.ID != p.ID {
+		t.Fatal("draft retry duplicated", err)
+	}
+	q, err := db.DraftPublication(second.ID, "118", "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now()
+	if _, err = db.ClaimPublication("118", at); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("no approval needed", err)
+	}
+	if _, err = db.ApprovePublication(p.ID, p.Version, "119", at); !errors.Is(err, ErrConflict) {
+		t.Fatal("wrong account approved", err)
+	}
+	p, err = db.ApprovePublication(p.ID, p.Version, p.Account, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited, err := db.EditPublication(p.ID, p.Version, "changed")
+	if err != nil || edited.State != "draft" {
+		t.Fatal("edit did not invalidate approval", err)
+	}
+	if _, err = db.ApprovePublication(p.ID, p.Version, p.Account, at); !errors.Is(err, ErrConflict) {
+		t.Fatal("stale version accepted", err)
+	}
+	if _, err = db.ApprovePublication(edited.ID, edited.Version, edited.Account, at); err != nil {
+		t.Fatal(err)
+	}
+	sending, err := db.ClaimPublication("118", at)
+	if err != nil || sending.ID != p.ID {
+		t.Fatal("incorrect claim", err)
+	}
+	if _, err = db.ApprovePublication(q.ID, q.Version, q.Account, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ClaimPublication("118", at); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("parallel X claim allowed", err)
+	}
+	if err = db.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	p, err = db.Publication(p.ID)
+	if err != nil || p.State != "unknown" {
+		t.Fatal(p, err)
+	}
+	q, err = db.Publication(q.ID)
+	if err != nil || q.State != "draft" {
+		t.Fatal(q, err)
+	}
+	if _, err = db.ApprovePublication(q.ID, q.Version, q.Account, at); !errors.Is(err, ErrConflict) {
+		t.Fatal("ambiguous post did not fence account", err)
+	}
+	if _, err = db.RecordPublication(p, "published", "verified", "210", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ApprovePublication(q.ID, q.Version, q.Account, at); err != nil {
+		t.Fatal(err)
+	}
+	q, err = db.ClaimPublication("118", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err = db.RecordPublication(q, "rejected", "limit", "", at.Add(time.Minute).Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ApprovePublication(q.ID, q.Version, q.Account, at); !errors.Is(err, ErrConflict) {
+		t.Fatal("ignored X cooling window", err)
+	}
+}

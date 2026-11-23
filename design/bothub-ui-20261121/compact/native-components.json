@@ -1,0 +1,42 @@
+[
+  {
+    "id": "8:3793",
+    "name": "Button / Primary"
+  },
+  {
+    "id": "8:3797",
+    "name": "Button / Secondary"
+  },
+  {
+    "id": "8:3801",
+    "name": "Button / Ghost"
+  },
+  {
+    "id": "8:3807",
+    "name": "Status / 运行中"
+  },
+  {
+    "id": "8:3810",
+    "name": "Status / 等待人工"
+  },
+  {
+    "id": "8:3813",
+    "name": "Status / 已完成"
+  },
+  {
+    "id": "8:3816",
+    "name": "Status / 失败"
+  },
+  {
+    "id": "8:3819",
+    "name": "Status / 排队中"
+  },
+  {
+    "id": "8:3822",
+    "name": "Status / 已暂停"
+  },
+  {
+    "id": "8:3873",
+    "name": "Input / Message"
+  }
+]

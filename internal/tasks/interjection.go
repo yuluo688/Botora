@@ -1,0 +1,131 @@
+package tasks
+
+import (
+	"context"
+	"strings"
+
+	"bothub/internal/agent"
+	"bothub/internal/provider"
+	"bothub/internal/store"
+	"github.com/cloudwego/eino/components/model"
+)
+
+// SubmitMessage routes interactive chat messages to the currently running task.
+func (s *Service) SubmitMessage(bot, key, text string, modelEnabled bool, directURL string) (store.Task, error) {
+	s.mu.Lock()
+	if !s.closing && modelEnabled {
+		for _, r := range s.active {
+			if r.t.BotID != bot || r.t.Kind != store.KindChat || (r.t.State != "running" && r.t.State != "manual" && r.t.State != "waiting_user") {
+				continue
+			}
+			interactive, err := s.db.IsInteractiveChat(r.t.ID)
+			if err != nil {
+				s.mu.Unlock()
+				return store.Task{}, err
+			}
+			if !interactive || (r.t.State != "running" && !r.workspaceWeb) {
+				continue
+			}
+			// waiting_user is a request for help, not proof that the user has
+			// taken control. Fence against a claim still entering the gate too.
+			resume := r.t.State == "waiting_user" && r.workspaceWeb && (s.lease == nil || s.lease.r != r)
+			var t, parent store.Task
+			var created bool
+			if resume {
+				t, parent, created, err = s.db.SubmitResumingInterjection(bot, key, text, r.t)
+			} else {
+				t, created, err = s.db.SubmitInterjection(bot, key, text, r.t.ID)
+			}
+			if err != nil {
+				s.mu.Unlock()
+				return t, err
+			}
+			if created {
+				if resume {
+					r.t = parent
+				}
+				if r.t.State == "running" {
+					// Fence the old generation before cancelling it. A tool already
+					// dispatched may have taken effect, so the next run reobserves.
+					r.gen++
+					if r.stepCancel != nil {
+						r.stepCancel()
+					}
+					select {
+					case r.wake <- struct{}{}:
+					default:
+					}
+				}
+				parentID, parentGoal, m := r.t.ID, r.t.Goal, r.opt.ProductionModel
+				s.wg.Add(1)
+				go func() { defer s.wg.Done(); s.replyInterjection(t, parentID, parentGoal, m) }()
+			}
+			s.mu.Unlock()
+			return t, nil
+		}
+		if r := s.idleControl; r != nil && r.workspaceWeb && r.t.BotID == bot && r.opt.ProductionModel != nil {
+			t, created, err := s.db.SubmitIdleInterjection(bot, key, text)
+			if err != nil {
+				s.mu.Unlock()
+				return t, err
+			}
+			if created {
+				m := r.opt.ProductionModel
+				s.wg.Add(1)
+				go func() { defer s.wg.Done(); s.replyInterjection(t, "", "", m) }()
+			}
+			s.mu.Unlock()
+			return t, nil
+		}
+	}
+	s.mu.Unlock()
+	return s.db.SubmitMessage(bot, key, text, modelEnabled, directURL)
+}
+
+func (s *Service) replyInterjection(t store.Task, parentID, parentGoal string, m model.ToolCallingChatModel) {
+	ctx, cancel := context.WithTimeout(s.ctx, assistantTimeout)
+	defer cancel()
+	conversation, _, err := s.chatContextForParent(t, parentID, min(32<<10, modelWindow(m)/2))
+	if err == nil {
+		conversation.Runtime = s.interjectionRuntime(t.BotID, parentID, parentGoal)
+		conversation.RuntimeAfterGoal = true
+		var reply string
+		reply, err = agent.RunChat(provider.WithContextBudget(ctx), m, conversation, t.Goal)
+		if err == nil && strings.TrimSpace(reply) != "" {
+			if _, finishErr := s.db.CompleteChat(t.ID, t.Version, reply); finishErr == nil {
+				return
+			}
+		}
+	}
+	_, _ = s.db.Transition(t.ID, t.Version, "failed", modelFailure(err, "插话未能获得回复；原任务和人工接管不受影响"))
+}
+
+// Read current ownership immediately before generating the reply, rather than
+// preserving a possibly stale flag from the moment the message was submitted.
+func (s *Service) interjectionRuntime(bot, parentID, parentGoal string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	runtime := "当前插话回复没有工具，不能声称完成任何操作。回答用户的问题，不复述密码或验证码。浏览器控制权以本条系统状态为准，不要根据历史回复、登录页面或等待人工标记推断用户正在操作。"
+	if parentID == "" {
+		runtime += " 当前没有正在执行的原任务，你没有浏览器工具，不要声称已安排网页操作。"
+		if s.idleControl != nil && s.idleControl.t.BotID == bot {
+			runtime += " 空闲浏览器仍处于人工控制状态；如需 Bot 操作，须交还后重新提出操作要求。"
+		}
+		return runtime
+	}
+	runtime += " 用户的新消息已交给原任务处理。原任务：" + parentGoal
+	r := s.active[parentID]
+	if r == nil || r.ctx.Err() != nil {
+		return runtime + " 原任务当前已停止执行，不能声称它仍在继续，也不能声称用户正在控制浏览器。"
+	}
+	if r.t.State == "manual" || r.t.State == "pausing" || (s.lease != nil && s.lease.r == r) {
+		return runtime + " 浏览器已进入人工控制或正在移交，Bot 的网页操作须等待交还。这只表示控制权归属，不证明用户此刻正在操作。"
+	}
+	if r.t.State == "waiting_user" {
+		return runtime + " 原任务在等待用户补充信息或接管；用户尚未接管浏览器，无须交还。不要说用户正在操作浏览器。"
+	}
+	if r.t.State == "running" {
+		return runtime + " 浏览器控制权属于 Bot，原任务正在处理新消息。不要要求用户交还浏览器；实际进展以原任务后续的工具结果为准。"
+	}
+	return runtime + " 原任务当前已停止执行，不能声称它仍在继续，也不能声称用户正在控制浏览器。"
+}

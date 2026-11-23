@@ -1,0 +1,14 @@
+{
+  "schema": 18,
+  "bots": 5,
+  "tasks": 31,
+  "chatMessages": 54,
+  "originalColumnsPreserved": {
+    "bots": true,
+    "tasks": true,
+    "chat_messages": true
+  },
+  "integrity": "ok",
+  "configUnchanged": true,
+  "applicationKeyUnchanged": true
+}

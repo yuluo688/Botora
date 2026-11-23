@@ -1,0 +1,10 @@
+/bin/
+/data/
+/bothub.local.json
+/preview.json
+/v1-dev.json
+/web/node_modules/
+/web/dist/
+/internal/httpapi/ui/dist/
+*.exe
+*.test

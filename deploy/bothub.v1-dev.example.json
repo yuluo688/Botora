@@ -1,0 +1,19 @@
+{
+  "listen": "127.0.0.1:8792",
+  "public_origin": "http://127.0.0.1:8792",
+  "data_dir": "./data/v1-dev",
+  "browser_executable": "",
+  "fixture_model": null,
+  "production_model": null,
+  "github_login": false,
+  "browser_login_url": "",
+  "browser_login_read_url": "",
+  "browser_login_read_selector": "",
+  "browser_login_read_path_prefix": "",
+  "browser_login_read_json_prefix": "",
+  "workspace_patches": false,
+  "desktop_image": "",
+  "github_event_repository": "",
+  "github_event_bot": "",
+  "x_account_id": ""
+}

@@ -1,0 +1,33 @@
+{
+  "variants": 1920,
+  "eyes": 16,
+  "backwardsCompatible": true,
+  "flatHasNoGradientsOrShadow": true,
+  "states": [
+    {
+      "id": "idle",
+      "name": "空闲"
+    },
+    {
+      "id": "working",
+      "name": "工作中"
+    },
+    {
+      "id": "waiting",
+      "name": "等待确认"
+    },
+    {
+      "id": "success",
+      "name": "完成"
+    },
+    {
+      "id": "error",
+      "name": "出错"
+    },
+    {
+      "id": "paused",
+      "name": "暂停"
+    }
+  ],
+  "sourceBounds": []
+}

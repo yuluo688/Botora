@@ -1,0 +1,5 @@
+# 仅用于受控验收。通过受限 VPN/认证入口访问，不要将开发构建开放到公网。
+# 与 bothub 配置的 public_origin 保持一致，先设置管理员密码。
+bothub.example.com {
+    reverse_proxy 127.0.0.1:8792
+}

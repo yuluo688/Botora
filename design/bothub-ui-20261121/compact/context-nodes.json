@@ -1,0 +1,86 @@
+[
+  {
+    "id": "11-bot-menu",
+    "nodeId": "16:2",
+    "nodeName": "11 · Bot 右键菜单",
+    "parentId": "8:1960",
+    "x": 0,
+    "y": 5040,
+    "width": 1440,
+    "height": 900,
+    "layerCount": 208,
+    "expectedLayerCount": 208
+  },
+  {
+    "id": "12-message-menu",
+    "nodeId": "16:283",
+    "nodeName": "12 · Bot 消息右键菜单",
+    "parentId": "8:1960",
+    "x": 1520,
+    "y": 5040,
+    "width": 1440,
+    "height": 900,
+    "layerCount": 205,
+    "expectedLayerCount": 205
+  },
+  {
+    "id": "13-user-message-menu",
+    "nodeId": "16:558",
+    "nodeName": "13 · 用户消息右键菜单",
+    "parentId": "8:1960",
+    "x": 3040,
+    "y": 5040,
+    "width": 1440,
+    "height": 900,
+    "layerCount": 201,
+    "expectedLayerCount": 201
+  },
+  {
+    "id": "14-delete-bot",
+    "nodeId": "16:827",
+    "nodeName": "14 · 删除 Bot 确认",
+    "parentId": "8:1960",
+    "x": 0,
+    "y": 6060,
+    "width": 1440,
+    "height": 900,
+    "layerCount": 194,
+    "expectedLayerCount": 194
+  },
+  {
+    "id": "15-delete-message",
+    "nodeId": "16:1083",
+    "nodeName": "15 · 删除消息确认",
+    "parentId": "8:1960",
+    "x": 1520,
+    "y": 6060,
+    "width": 1440,
+    "height": 900,
+    "layerCount": 194,
+    "expectedLayerCount": 194
+  },
+  {
+    "id": "m05-bot-menu",
+    "nodeId": "16:1339",
+    "nodeName": "M05 · Bot 长按菜单",
+    "parentId": "8:1960",
+    "x": 0,
+    "y": 7080,
+    "width": 390,
+    "height": 844,
+    "layerCount": 96,
+    "expectedLayerCount": 96
+  },
+  {
+    "id": "m06-message-menu",
+    "nodeId": "16:1463",
+    "nodeName": "M06 · 消息长按菜单",
+    "parentId": "8:1960",
+    "x": 470,
+    "y": 7080,
+    "width": 390,
+    "height": 844,
+    "layerCount": 69,
+    "expectedLayerCount": 69
+  }
+]

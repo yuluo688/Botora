@@ -1,0 +1,9 @@
+{
+  "listen": "127.0.0.1:8791",
+  "public_origin": "http://127.0.0.1:8791",
+  "data_dir": "./data/v0.1-preview",
+  "browser_executable": "",
+  "fixture_model": null,
+  "production_model": null,
+  "public_browsing": false
+}

@@ -1,0 +1,74 @@
+{
+  "schema": 12,
+  "counts": {
+    "bots": 5,
+    "tasks": 31,
+    "task_events": 142,
+    "settings": 2,
+    "auth_sessions": 6,
+    "conversations": 5,
+    "chat_messages": 54,
+    "work_patches": 0,
+    "browse_artifacts": 1,
+    "routine_expectations": 0,
+    "routines": 0,
+    "handoffs": 0,
+    "publications": 0,
+    "publication_limits": 0,
+    "webhook_deliveries": 0,
+    "lessons": 0,
+    "lesson_sessions": 0,
+    "lesson_runs": 0,
+    "desktop_notes": 0,
+    "bot_requests": 4,
+    "bot_browser_workspaces": 1,
+    "public_screenshots": 3,
+    "conversation_summaries": 0
+  },
+  "fingerprints": {
+    "bots": {
+      "columns": [
+        "id",
+        "name",
+        "workspace",
+        "role",
+        "memory"
+      ],
+      "sha256": "3ffb56a1908c89afd49e97c2d79deadf0d4d5c380f7ca8bb371fb0dc5bb0ec3b"
+    },
+    "tasks": {
+      "columns": [
+        "id",
+        "bot_id",
+        "client_request_id",
+        "goal",
+        "state",
+        "version",
+        "run_id",
+        "message",
+        "created_at",
+        "updated_at",
+        "site",
+        "tabs",
+        "automate",
+        "kind",
+        "manual_profile"
+      ],
+      "sha256": "cb6ddf5bffcdd027b967fc0b081328f7d41bebb862c3de75b5aff71afd38f6af"
+    },
+    "chat_messages": {
+      "columns": [
+        "id",
+        "conversation_id",
+        "task_id",
+        "role",
+        "body",
+        "created_at"
+      ],
+      "sha256": "8191bcffd830a329a7da782b03a4b018f0b473e7b8f7f192dc38105ffded118b"
+    }
+  },
+  "integrity": "ok",
+  "configSha256": "fbc42dfbf33e6d085f55c5f7ebdf2ec5007c6c3b3fc1385a2821a0f192ead594",
+  "applicationKeySha256": "1d90e0a5cb311a20ec8d6dc93e2c6136ac9e9430b01cefcc300e1945df3b296f"
+}

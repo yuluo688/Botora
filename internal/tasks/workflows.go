@@ -1,0 +1,95 @@
+package tasks
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"log/slog"
+	"time"
+
+	"bothub/internal/store"
+)
+
+func (s *Service) XAccount() string {
+	if s == nil {
+		return ""
+	}
+	x := s.opt.Load().X
+	if x == nil {
+		return ""
+	}
+	return x.Account()
+}
+
+func (s *Service) schedule() {
+	defer s.wg.Done()
+	tick := time.NewTicker(5 * time.Second)
+	defer tick.Stop()
+	for s.ctx.Err() == nil {
+		s.mu.Lock()
+		if s.ChatEnabled() {
+			if err := s.db.FireRoutines(time.Now(), s.ChatOpenEnabled()); err != nil {
+				slog.Warn("routine scheduler could not commit tick")
+			}
+		}
+		s.mu.Unlock()
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (s *Service) publish() {
+	defer s.wg.Done()
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for s.ctx.Err() == nil {
+		at := time.Now()
+		s.mu.Lock()
+		x := s.opt.Load().X
+		var p store.Publication
+		err := sql.ErrNoRows
+		if x != nil && !s.closing {
+			if err = s.db.ExpirePublications(at); err == nil {
+				p, err = s.db.ClaimPublication(x.Account(), at)
+			}
+		}
+		s.mu.Unlock()
+		if err == nil {
+			result := x.Publish(s.ctx, p.Body)
+			if _, err := s.db.RecordPublication(p, result.State, result.Message, result.ID, result.RetryAt); err != nil {
+				// Leave sending fenced, including after a receipt persistence error.
+				slog.Error("could not persist X result; account queue is fenced", "publication", p.ID)
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			slog.Warn("could not claim X publication")
+		}
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (s *Service) VerifyX(ctx context.Context, p store.Publication, id string) (store.Publication, error) {
+	x := s.opt.Load().X
+	if p.State != "unknown" || x == nil || p.Account != x.Account() || !x.Verify(ctx, id, p.Body, p.Started) {
+		return p, store.ErrConflict
+	}
+	return s.db.RecordPublication(p, "published", "已通过 X API 核对帖子账号、正文与时间", id, 0)
+}
+
+func (s *Service) ApproveX(owner, id string, version int, account string) (store.Publication, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if account == "" || account != s.XAccount() {
+		return store.Publication{}, store.ErrConflict
+	}
+	if _, err := s.db.Session(owner); err != nil {
+		return store.Publication{}, store.ErrConflict
+	}
+	return s.db.ApprovePublication(id, version, account, time.Now())
+}

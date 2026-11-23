@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BotHub · 外观与表情</title>
+<link rel="stylesheet" href="interaction.css?v=10">
+<link rel="stylesheet" href="bot-appearance.css?v=10">
+<body>
+  <header class="preview-bar">
+    <span>右键 / 长按</span>
+    <nav aria-label="预览场景">
+      <button data-scene="01-conversation">桌面</button>
+      <button data-scene="m01-bots">手机 Bot</button>
+      <button data-scene="m02-chat">手机消息</button>
+      <button data-scene="18-eye-system">表情</button>
+      <button id="create-bot-shortcut">新建 Bot</button>
+    </nav>
+    <select id="bot-status" class="bot-status-control" aria-label="Bot 状态"><option value="working">工作中</option><option value="idle">空闲</option><option value="waiting">等待确认</option><option value="success">完成</option><option value="error">出错</option><option value="paused">暂停</option></select>
+    <span class="example-label">示例数据</span>
+    <button id="reset">重置</button>
+  </header>
+  <main id="viewport" aria-label="BotHub 交互预览"><div id="stage-wrap"><div id="stage"></div></div></main>
+  <dialog id="action-dialog"></dialog>
+  <div id="toast" role="status" hidden></div>
+  <script type="module" src="interaction.mjs?v=10"></script>
+</body>
+</html>

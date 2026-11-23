@@ -1,0 +1,283 @@
+{
+  "checks": [
+    {
+      "name": "Appearance survives server restart and matches sidebar and header",
+      "passed": true
+    },
+    {
+      "name": "Pin persists after reload",
+      "passed": true
+    },
+    {
+      "name": "Message deletion persists and preserves user prompt",
+      "passed": true
+    },
+    {
+      "name": "Message quote opens composer strip",
+      "passed": true
+    },
+    {
+      "name": "Files load with preview and no page overflow",
+      "passed": true
+    },
+    {
+      "name": "Only three workspace tabs remain",
+      "passed": true
+    },
+    {
+      "name": "Desktop geometry matches design",
+      "passed": true
+    },
+    {
+      "name": "Desktop creation dialog matches design",
+      "passed": true
+    },
+    {
+      "name": "Mobile creation dialog matches design",
+      "passed": true
+    },
+    {
+      "name": "Working avatar animates",
+      "passed": true
+    },
+    {
+      "name": "Reduced motion removes all avatar animations",
+      "passed": true
+    },
+    {
+      "name": "Full screen takeover uses whole window and 100px toolbar",
+      "passed": true
+    },
+    {
+      "name": "Returning to chat retains human control",
+      "passed": true
+    },
+    {
+      "name": "Mobile takeover fills whole window",
+      "passed": true
+    },
+    {
+      "name": "Mobile context menu is a bottom sheet without changing active Bot",
+      "passed": true
+    },
+    {
+      "name": "Removed Bot restores with appearance and history",
+      "passed": true
+    },
+    {
+      "name": "No browser script errors",
+      "passed": true
+    }
+  ],
+  "restored": {
+    "avatar": {
+      "color": "pink",
+      "effect": "flat",
+      "expression": "sideeye",
+      "eyes": "sideeye",
+      "followState": "false",
+      "offscreen": "false",
+      "shape": "triangle",
+      "state": "idle",
+      "static": "false"
+    },
+    "sideAvatar": {
+      "color": "pink",
+      "effect": "flat",
+      "expression": "sideeye",
+      "eyes": "sideeye",
+      "followState": "false",
+      "offscreen": "false",
+      "shape": "triangle",
+      "state": "idle",
+      "static": "false"
+    },
+    "title": "表情验收"
+  },
+  "pin": {
+    "first": "表情验收本地外观验证",
+    "marked": true
+  },
+  "quote": true,
+  "deletedAfterReload": {
+    "first": "表情验收",
+    "pinned": true,
+    "prompts": 1,
+    "replies": 0
+  },
+  "files": {
+    "content": "AI 工作区对比\n\n对比结果\n\n对话记录与文件按 Bot 保存。\n接管浏览器后，Bot 暂停操作。\n\n01 文件管理\n支持上传、下载和新建目录；编辑后另存副本。",
+    "overflow": false,
+    "tabs": [
+      "画面",
+      "文件",
+      "管理"
+    ],
+    "title": "workspace-comparison.md"
+  },
+  "takeover": {
+    "bodyOverflow": false,
+    "canvas": {
+      "bottom": 719.9874877929688,
+      "height": 619.9874877929688,
+      "left": 88.88750457763672,
+      "right": 1191.1000289916992,
+      "top": 100,
+      "width": 1102.2125244140625,
+      "x": 88.88750457763672,
+      "y": 100
+    },
+    "inspector": {
+      "bottom": 720,
+      "height": 720,
+      "left": 0,
+      "right": 1280,
+      "top": 0,
+      "width": 1280,
+      "x": 0,
+      "y": 0
+    },
+    "railVisible": "none",
+    "tabs": {
+      "bottom": 66,
+      "height": 30,
+      "left": 0,
+      "right": 1280,
+      "top": 36,
+      "width": 1280,
+      "x": 0,
+      "y": 36
+    },
+    "viewport": [
+      1280,
+      720
+    ]
+  },
+  "returnKeepsControl": {
+    "chat": "flex",
+    "control": true,
+    "handback": true,
+    "wide": false
+  },
+  "mobileList": {
+    "height": 844,
+    "navBottom": 844,
+    "overflow": false,
+    "rows": 5,
+    "width": 390
+  },
+  "mobileDialog": {
+    "columns": 4,
+    "height": 670,
+    "tiles": 16,
+    "width": 366
+  },
+  "mobileMenu": {
+    "activeTitle": "研究助手",
+    "bottomSheet": true,
+    "bounds": {
+      "bottom": 844.0000305175781,
+      "height": 356.20001220703125,
+      "left": 0,
+      "right": 390.3999938964844,
+      "top": 487.8000183105469,
+      "width": 390.3999938964844,
+      "x": 0,
+      "y": 487.8000183105469
+    }
+  },
+  "restoredBot": {
+    "avatar": {
+      "color": "pink",
+      "effect": "flat",
+      "expression": "sideeye",
+      "eyes": "sideeye",
+      "followState": "false",
+      "offscreen": "false",
+      "shape": "triangle",
+      "state": "success",
+      "static": "false"
+    },
+    "bots": [
+      "研究助手",
+      "表情验收",
+      "写作搭档",
+      "代码助手",
+      "通用助手"
+    ],
+    "title": "表情验收"
+  },
+  "desktopDialog": {
+    "columns": 8,
+    "height": 576,
+    "tiles": 16,
+    "width": 448
+  },
+  "movingA": "matrix(0.999978, 0.00663656, -0.00663656, 0.999978, 0, -1.2925)",
+  "movingB": "matrix(0.999885, 0.0151724, -0.0151724, 0.999885, 0, -1.66873)",
+  "reduced": {
+    "animations": [
+      "none",
+      "none",
+      "none",
+      "none",
+      "none",
+      "none",
+      "none"
+    ],
+    "match": true
+  },
+  "finalLayout": {
+    "grid": "48px 216px 672px 344px",
+    "headerHeight": 60,
+    "overflow": false,
+    "railWidth": 48,
+    "sidebarWidth": 216,
+    "tabs": [
+      "画面",
+      "文件",
+      "管理"
+    ],
+    "viewport": [
+      1280,
+      720
+    ]
+  },
+  "mobileTakeover": {
+    "canvas": {
+      "bottom": 578.4000244140625,
+      "height": 219.6000061035156,
+      "left": 0,
+      "right": 390.3999938964844,
+      "top": 358.8000183105469,
+      "width": 390.3999938964844,
+      "x": 0,
+      "y": 358.8000183105469
+    },
+    "inspector": {
+      "bottom": 844,
+      "height": 844,
+      "left": 0,
+      "right": 390.3999938964844,
+      "top": 0,
+      "width": 390.3999938964844,
+      "x": 0,
+      "y": 0
+    },
+    "navDisplay": "none",
+    "overflow": false,
+    "viewport": [
+      390,
+      844
+    ]
+  },
+  "console": [],
+  "scope": {
+    "server": "127.0.0.1:8798",
+    "data": "isolated local fixture",
+    "provider": "loopback synthetic Responses model",
+    "physicalTouchTested": false,
+    "viewportRestored": true,
+    "mediaRestored": true
+  }
+}

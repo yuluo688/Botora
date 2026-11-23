@@ -1,0 +1,6 @@
+{
+  "endpoint": "https://raincpa.example.invalid/v1/responses",
+  "model": "replace-with-configured-model-id",
+  "protocol": "responses",
+  "include_encrypted_reasoning": false
+}

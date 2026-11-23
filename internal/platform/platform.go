@@ -1,0 +1,56 @@
+package platform
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+)
+
+func DataDir() (string, error) {
+	if runtime.GOOS == "windows" {
+		if dir := os.Getenv("LOCALAPPDATA"); dir != "" {
+			return filepath.Join(dir, "BotHub"), nil
+		}
+	}
+	if runtime.GOOS == "linux" {
+		if dir := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(dir) {
+			return filepath.Join(dir, "bothub"), nil
+		}
+		home, err := os.UserHomeDir()
+		return filepath.Join(home, ".local", "share", "bothub"), err
+	}
+	dir, err := os.UserConfigDir()
+	return filepath.Join(dir, "BotHub"), err
+}
+
+func BrowserPath(override string) (string, error) {
+	if override != "" {
+		path, err := exec.LookPath(override)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Abs(path)
+	}
+	if runtime.GOOS == "windows" {
+		for _, root := range []string{os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)"), os.Getenv("LOCALAPPDATA")} {
+			if root == "" {
+				continue
+			}
+			for _, relative := range []string{`Google\Chrome\Application\chrome.exe`, `Microsoft\Edge\Application\msedge.exe`} {
+				path := filepath.Join(root, relative)
+				if st, err := os.Stat(path); err == nil && !st.IsDir() {
+					return path, nil
+				}
+			}
+		}
+	} else {
+		for _, candidate := range []string{"chromium", "chromium-browser", "google-chrome", "chrome", "chrome-headless-shell", "microsoft-edge"} {
+			if path, err := exec.LookPath(candidate); err == nil {
+				return filepath.Abs(path)
+			}
+		}
+	}
+	return "", errors.New("找不到兼容的浏览器，请安装 Chrome、Edge 或 Chromium")
+}

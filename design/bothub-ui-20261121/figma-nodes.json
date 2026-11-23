@@ -1,0 +1,180 @@
+{
+  "fileUrl": "https://www.figma.com/design/LNQ9ZyZkvm5XhXeoayZ5O3/Untitled",
+  "fileKey": "unsaved-mwqb1m70-oug3at1s",
+  "pageId": "3:2",
+  "nodes": [
+    {
+      "id": "01-conversation",
+      "nodeId": "4:3",
+      "name": "01 · 对话工作台 / 1440"
+    },
+    {
+      "id": "00-overview",
+      "nodeId": "4:240",
+      "nodeName": "00 · 设计总览",
+      "parentId": "3:2",
+      "x": 0,
+      "y": 0,
+      "width": 1440,
+      "height": 900,
+      "layerCount": 23,
+      "expectedLayerCount": 23
+    },
+    {
+      "id": "02-takeover",
+      "nodeId": "4:264",
+      "nodeName": "02 · 人工接管浏览器",
+      "parentId": "3:2",
+      "x": 1520,
+      "y": 1040,
+      "width": 1440,
+      "height": 960,
+      "layerCount": 151,
+      "expectedLayerCount": 151
+    },
+    {
+      "id": "03-files",
+      "nodeId": "4:460",
+      "nodeName": "03 · 文件工作区",
+      "parentId": "3:2",
+      "x": 3040,
+      "y": 1040,
+      "width": 1440,
+      "height": 960,
+      "layerCount": 150,
+      "expectedLayerCount": 150
+    },
+    {
+      "id": "04-tasks",
+      "nodeId": "4:652",
+      "nodeName": "04 · 任务历史与过程",
+      "parentId": "3:2",
+      "x": 0,
+      "y": 2120,
+      "width": 1440,
+      "height": 960,
+      "layerCount": 162,
+      "expectedLayerCount": 162
+    },
+    {
+      "id": "05-routines",
+      "nodeId": "4:846",
+      "nodeName": "05 · 定时例程",
+      "parentId": "3:2",
+      "x": 1520,
+      "y": 2120,
+      "width": 1440,
+      "height": 960,
+      "layerCount": 133,
+      "expectedLayerCount": 133
+    },
+    {
+      "id": "06-bot-settings",
+      "nodeId": "4:1011",
+      "nodeName": "06 · Bot 资料与长期偏好",
+      "parentId": "3:2",
+      "x": 3040,
+      "y": 2120,
+      "width": 1440,
+      "height": 960,
+      "layerCount": 133,
+      "expectedLayerCount": 133
+    },
+    {
+      "id": "07-app-settings",
+      "nodeId": "4:1177",
+      "nodeName": "07 · 应用与对话模型设置",
+      "parentId": "3:2",
+      "x": 0,
+      "y": 3200,
+      "width": 1440,
+      "height": 960,
+      "layerCount": 133,
+      "expectedLayerCount": 133
+    },
+    {
+      "id": "08-new-bot",
+      "nodeId": "4:1346",
+      "nodeName": "08 · 新建 Bot 与空对话",
+      "parentId": "3:2",
+      "x": 1520,
+      "y": 3200,
+      "width": 1440,
+      "height": 960,
+      "layerCount": 131,
+      "expectedLayerCount": 131
+    },
+    {
+      "id": "09-sign-in",
+      "nodeId": "4:1505",
+      "nodeName": "09 · 登录与首次使用",
+      "parentId": "3:2",
+      "x": 3040,
+      "y": 3200,
+      "width": 1440,
+      "height": 960,
+      "layerCount": 33,
+      "expectedLayerCount": 33
+    },
+    {
+      "id": "m01-bots",
+      "nodeId": "5:1543",
+      "nodeName": "M01 · 手机 / Bot 列表",
+      "parentId": "3:2",
+      "x": 0,
+      "y": 4300,
+      "width": 390,
+      "height": 844,
+      "layerCount": 63,
+      "expectedLayerCount": 63
+    },
+    {
+      "id": "m02-chat",
+      "nodeId": "5:1623",
+      "nodeName": "M02 · 手机 / 任务对话",
+      "parentId": "3:2",
+      "x": 470,
+      "y": 4300,
+      "width": 390,
+      "height": 844,
+      "layerCount": 47,
+      "expectedLayerCount": 47
+    },
+    {
+      "id": "m03-workspace",
+      "nodeId": "5:1689",
+      "nodeName": "M03 · 手机 / 工作区与文件",
+      "parentId": "3:2",
+      "x": 940,
+      "y": 4300,
+      "width": 390,
+      "height": 844,
+      "layerCount": 49,
+      "expectedLayerCount": 49
+    },
+    {
+      "id": "m04-takeover",
+      "nodeId": "5:1762",
+      "nodeName": "M04 · 手机 / 浏览器接管",
+      "parentId": "3:2",
+      "x": 1410,
+      "y": 4300,
+      "width": 390,
+      "height": 844,
+      "layerCount": 50,
+      "expectedLayerCount": 50
+    },
+    {
+      "id": "10-design-system",
+      "nodeId": "5:1832",
+      "nodeName": "10 · 视觉规范与原生组件",
+      "parentId": "3:2",
+      "x": 2040,
+      "y": 4300,
+      "width": 1440,
+      "height": 1120,
+      "layerCount": 104,
+      "expectedLayerCount": 104
+    }
+  ]
+}

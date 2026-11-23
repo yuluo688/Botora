@@ -1,0 +1,29 @@
+{
+  "method": "CUA UI and DOM style inspection",
+  "passed": true,
+  "checks": [
+    "10 colors and 6 independent shapes",
+    "Live recoloring and shape preview",
+    "Desktop create propagates appearance to list, header and chat",
+    "Appearance survives page reload",
+    "Working animation transform changes over time",
+    "Pause stops body and eye animations",
+    "Reduced motion disables animation",
+    "390px mobile creation form",
+    "Mobile create keeps selected pink flower appearance",
+    "Sending a message automatically starts working animation"
+  ],
+  "heroA": {
+    "color": "blue",
+    "matrix": "matrix(0.982604, 0.0686984, -0.0707903, 1.01253, 0, -5.99948)",
+    "shape": "square",
+    "state": "working"
+  },
+  "heroB": {
+    "colors": 10,
+    "matrix": "matrix(0.984231, 0.0630715, -0.0648302, 1.01167, 0, -5.74996)",
+    "shapes": 6
+  },
+  "viewportOverrideRestored": true,
+  "mediaOverrideRestored": true
+}

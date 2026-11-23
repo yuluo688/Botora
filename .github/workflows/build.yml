@@ -1,0 +1,75 @@
+name: Linux and Windows
+on: [push, pull_request, workflow_dispatch]
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.5'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.6.0'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build Vue panel
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+      - name: Run unit tests
+        run: go test ./...
+      - name: Go vet
+        run: go vet ./...
+      - name: Browser regression on Windows
+        if: runner.os == 'Windows'
+        env:
+          BOTHUB_E2E: '1'
+          BOTHUB_LOGIN_E2E: '1'
+        run: go test ./internal/browser ./internal/httpapi -run '^Test(PersistentProfilesStaySeparate|BrowserLoginThroughWorkspace|AuthorizedLoginReadContinuesOriginalTask|ChatPanelOnMobileViewport|MobileWorkspaceBehindHTTPSProxy|WorkspaceDeliveryContinuesAcrossModelSwitchAndRestart|ThreeBotsTakeover)$' -v -count=1
+      - name: Linux native build and smoke
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p bin
+          go build -trimpath -o bin/bothub ./cmd/bothub
+          go build -trimpath -o bin/rainprobe ./cmd/rainprobe
+          bin/bothub -help
+          bin/bothub version
+          bin/rainprobe -help
+          (cd bin && sha256sum bothub rainprobe > SHA256SUMS)
+      - name: Windows native build and smoke
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force bin | Out-Null
+          go build -trimpath -o bin/bothub.exe ./cmd/bothub
+          go build -trimpath -o bin/rainprobe.exe ./cmd/rainprobe
+          ./bin/bothub.exe -help
+          ./bin/bothub.exe version
+          ./bin/rainprobe.exe -help
+          Get-ChildItem bin/*.exe | Sort-Object Name | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" } | Set-Content -Encoding ascii bin/SHA256SUMS
+          Copy-Item deploy/start-v1-dev.cmd bin/
+          New-Item -ItemType Directory -Force bin/deploy | Out-Null
+          Copy-Item deploy/bothub.v1-dev.example.json bin/deploy/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bothub-${{ matrix.os }}-x64-v1-dev
+          path: |
+            bin/bothub*
+            bin/rainprobe*
+            bin/SHA256SUMS
+            bin/start-v1-dev.cmd
+            bin/deploy/bothub.v1-dev.example.json
+            deploy/
+            BotHub-Development-Spec.md
+            CHANGELOG.md
+            README.md
+            docs/
