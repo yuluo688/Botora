@@ -29,12 +29,12 @@ func (s *ProfileSession) ReadAfterLogin(ctx context.Context, m *Manager, site si
 	}
 	var cookies []*network.CookieParam
 	var bytes int
-	err := s.run(ctx, 4*time.Second, chromedp.ActionFunc(func(c context.Context) error {
-		observed, err := network.GetCookies().WithURLs([]string{site.URL}).Do(c)
+	err := s.run(ctx, 4*time.Second, chromedp.Func(func(c context.Context, t *chromedp.Target) error {
+		got, err := cdp.Call(c, t, network.GetCookies, network.GetCookiesParams{URLs: []string{site.URL}})
 		if err != nil {
 			return err
 		}
-		for _, cookie := range observed {
+		for _, cookie := range got.Cookies {
 			if !cookie.Secure || !cookie.HTTPOnly || cookie.Domain != site.Name || cookie.PartitionKey != nil || cookie.PartitionKeyOpaque || cookie.Value == "" {
 				continue
 			}
@@ -45,8 +45,7 @@ func (s *ProfileSession) ReadAfterLogin(ctx context.Context, m *Manager, site si
 			param := &network.CookieParam{URL: site.URL, Name: cookie.Name, Value: cookie.Value,
 				Path: cookie.Path, Secure: true, HTTPOnly: true, SameSite: cookie.SameSite}
 			if !cookie.Session {
-				expires := cdp.TimeSinceEpoch(time.Unix(int64(cookie.Expires), 0))
-				param.Expires = &expires
+				param.Expires = cdp.TimeSinceEpoch(int64(cookie.Expires))
 			}
 			cookies = append(cookies, param)
 		}
@@ -65,7 +64,7 @@ func (s *ProfileSession) ReadAfterLogin(ctx context.Context, m *Manager, site si
 		return PublicView{}, err
 	}
 	defer p.Close()
-	if err = p.run(ctx, 4*time.Second, network.SetCookies(cookies)); err != nil {
+	if err = p.run(ctx, 4*time.Second, cdpDo(network.SetCookies, network.SetCookiesParams{Cookies: cookies})); err != nil {
 		return PublicView{}, err
 	}
 	view, err := tab.Open(ctx, site.URL)
@@ -109,13 +108,13 @@ func (s *ProfileSession) RenderAfterLogin(ctx context.Context, m *Manager, entry
 		return PublicView{}, errors.New("登录交还的页面不在授权范围内")
 	}
 	a := &authorizedRender{host: site.Name, entry: entry, jsonPrefix: jsonPrefix}
-	err := s.run(ctx, 4*time.Second, chromedp.ActionFunc(func(c context.Context) error {
-		observed, err := storage.GetCookies().Do(cdp.WithExecutor(c, chromedp.FromContext(c).Browser))
+	err := s.run(ctx, 4*time.Second, chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
+		got, err := cdp.Call(c, chromedp.FromContext(c).Browser, storage.GetCookies, storage.GetCookiesParams{})
 		if err != nil {
 			return err
 		}
 		var bytes int
-		for _, cookie := range observed {
+		for _, cookie := range got.Cookies {
 			domain := strings.TrimPrefix(cookie.Domain, ".")
 			matches := cookie.Domain == site.Name || strings.HasPrefix(cookie.Domain, ".") && (domain == site.Name || strings.HasSuffix(site.Name, "."+domain)) && firstParty(site.Name, domain)
 			if !matches || !cookie.Secure || !cookie.HTTPOnly || cookie.PartitionKey != nil || cookie.PartitionKeyOpaque || cookie.Value == "" || !strings.HasPrefix(cookie.Path, "/") {
@@ -169,8 +168,7 @@ func (v *PublicPage) inspectLoginRead(ctx context.Context) (PublicView, error) {
 	if v.authorized != nil {
 		staticOnly = "false"
 	}
-	var view PublicView
-	err := v.page.run(ctx, 3*time.Second, v.evaluate(`(() => {
+	view, err := evalPublic[PublicView](v, ctx, 3*time.Second, `(() => {
 	 const meta = {url:location.href,title:document.title.slice(0,140)};
 	 const matches = document.querySelectorAll(`+string(selector)+`);
 	 if (matches.length !== 1) return meta;
@@ -203,7 +201,7 @@ func (v *PublicPage) inspectLoginRead(ctx context.Context) (PublicView, error) {
 	 const text = parts.join('\n').slice(0,2200);
 	 const lines = body.filter(line=>text.includes(line));
 	 return {...meta,text,body_lines:lines};
-	})()`, &view))
+	})()`)
 	r := v.response.Load()
 	if err == nil && view.URL == v.site.URL && sites.IsAccessPage(view.Title, view.URL) {
 		return PublicView{}, ErrPublicAccessGate

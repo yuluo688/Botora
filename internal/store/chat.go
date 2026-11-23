@@ -98,7 +98,7 @@ func (s *Store) SubmitMessage(bot, key, prompt string, modelEnabled bool, direct
 	if err != nil {
 		return t, err
 	}
-	return t, tx.Commit()
+	return t, s.commitTaskAndEvents(tx)
 }
 
 func newChatTask(botID, prompt, site string) Task {
@@ -225,7 +225,7 @@ func (s *Store) FinishAssistant(id string, version int, reply string, receipt Br
 	if err != nil {
 		return t, err
 	}
-	return t, tx.Commit()
+	return t, s.commitTaskAndEvents(tx)
 }
 
 func (s *Store) ChatToolsRestricted(id string) (bool, error) {
@@ -296,7 +296,7 @@ func (s *Store) FinishAuthorizedRead(id string, version int, reply, blocked stri
 	if err != nil {
 		return t, err
 	}
-	return t, tx.Commit()
+	return t, s.commitTaskAndEvents(tx)
 }
 
 func (s *Store) completeChat(id string, version int, reply, hash, diff, url string, workspace *BrowserWorkspace) (Task, error) {
@@ -345,7 +345,7 @@ func (s *Store) completeChat(id string, version int, reply, hash, diff, url stri
 	if err != nil {
 		return t, err
 	}
-	return t, tx.Commit()
+	return t, s.commitTaskAndEvents(tx)
 }
 
 func appendChatReply(tx *sql.Tx, id, reply string) error {

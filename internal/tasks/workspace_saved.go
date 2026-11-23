@@ -83,7 +83,7 @@ func (s *Service) TakeoverSavedWorkspace(ctx context.Context, bot, revision, own
 			return "", ErrWorkspaceUnavailable
 		default:
 		}
-		delete(s.idleBrowsers, bot)
+		s.takeIdleWorkspaceLocked(bot)
 		controlCtx, cancel := context.WithCancel(s.ctx)
 		r := &run{t: store.Task{BotID: bot, State: "manual"}, opt: s.opt.Load(), ctx: controlCtx, cancel: cancel,
 			gen: 1, savedRevision: revision, closed: make(chan struct{}), workspaceWeb: true, assistantWeb: true, page: session.Page, focus: "live", workspaceSession: session}
@@ -115,15 +115,16 @@ func (s *Service) TakeoverSavedWorkspace(ctx context.Context, bot, revision, own
 			checkpointDone()
 			s.mu.Lock()
 			if !s.closing {
-				s.idleBrowsers[bot] = session
+				s.retainIdleWorkspaceLocked(bot, session)
 			}
 			closing := s.closing
 			s.idleControl = nil
 			close(r.closed)
 			s.mu.Unlock()
+			s.triggerDispatch()
 			if closing {
 				_ = session.Finish()
-				<-s.browserSlots
+				s.decBrowser()
 			}
 		}()
 		return token, nil
@@ -136,12 +137,7 @@ func (s *Service) TakeoverSavedWorkspace(ctx context.Context, bot, revision, own
 		s.mu.Unlock()
 		return "", err
 	}
-	select {
-	case s.browserSlots <- struct{}{}:
-	default:
-		s.mu.Unlock()
-		return "", ErrBrowserCapacity
-	}
+	s.incBrowser()
 	controlCtx, cancel := context.WithCancel(s.ctx)
 	r := &run{t: store.Task{BotID: bot, State: "opening"}, opt: s.opt.Load(), ctx: controlCtx, cancel: cancel,
 		gen: 1, savedRevision: revision, closed: make(chan struct{})}
@@ -221,11 +217,12 @@ func (s *Service) closeSavedWorkspace(l *lease, group *browser.Group, pages []co
 	if group != nil {
 		group.Close()
 	}
+	s.decBrowser()
 	s.mu.Lock()
-	<-s.browserSlots
 	s.idleControl = nil
 	close(r.closed)
 	s.mu.Unlock()
+	s.triggerDispatch()
 }
 
 func (s *Service) ReleaseSavedWorkspace(ctx context.Context, bot, revision, owner string) error {

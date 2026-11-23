@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"os/user"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -112,6 +113,7 @@ func run() error {
 		if os.Geteuid() == 0 {
 			return errors.New("请使用普通用户运行，BotHub 不会关闭 Chromium 沙箱")
 		}
+		configureRuntimeMemory()
 		// Claim the address before touching shared state (including schema migrations).
 		listener, err = net.Listen("tcp", cfg.Listen)
 		if err != nil {
@@ -185,7 +187,7 @@ func run() error {
 			return err
 		}
 	}
-	b := browser.New(ctx, exe, proxy, time.Minute)
+	b := browser.New(ctx, exe, proxy, envDuration("BOTHUB_BROWSER_IDLE", time.Minute))
 	defer b.Close()
 	loginProxy, stopLogin, err := fixture.StartGitHubLogin()
 	if err != nil {
@@ -234,6 +236,7 @@ func run() error {
 		}
 		defer options.LoginProfiles.Close()
 	}
+	options.WorkspaceIdleTTL = envDuration("BOTHUB_WORKSPACE_IDLE", 30*time.Minute)
 	svc := tasks.New(ctx, db, b, options)
 	defer svc.Close()
 	server := &http.Server{Addr: cfg.Listen, Handler: httpapi.NewApplication(db, svc, cfg.PublicOrigin, setupToken, settings), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, BaseContext: func(_ net.Listener) context.Context { return ctx }}
@@ -257,4 +260,32 @@ func run() error {
 	}
 	<-stopped
 	return nil
+}
+
+// configureRuntimeMemory caps Go's soft heap target on memory-constrained hosts
+// when GOMEMLIMIT is unset, leaving headroom for concurrent Chromium processes.
+func configureRuntimeMemory() {
+	if _, ok := os.LookupEnv("GOMEMLIMIT"); ok {
+		return
+	}
+	total := platform.SystemMemoryBytes()
+	if total == 0 {
+		return
+	}
+	const minLimit = 128 << 20
+	const maxLimit = 4 << 30
+	limit := int64(min(uint64(maxLimit), max(uint64(minLimit), total/4)))
+	debug.SetMemoryLimit(limit)
+}
+
+func envDuration(key string, fallback time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return fallback
+	}
+	return d
 }

@@ -76,7 +76,7 @@ func (a *assistantRun) openTaskLogin() error {
 	a.group = nil
 	session, err := r.opt.LoginProfiles.OpenTemporaryLogin(r.ctx, r.opt.LoginURL)
 	if err != nil {
-		<-s.browserSlots
+		s.decBrowser()
 		return err
 	}
 	login := &taskLogin{session: session, site: site, expires: time.Now().Add(12 * time.Minute), slot: true}
@@ -101,7 +101,7 @@ func (s *Service) finishTaskLogin(r *run, login *taskLogin) (store.Task, error) 
 	} else {
 		view, err = login.session.ReadAfterLogin(ctx, s.browser, login.site, r.opt.LoginReadSelector)
 	}
-	<-s.browserSlots
+	s.decBrowser()
 	login.slot = false
 	s.mu.Lock()
 	defer s.mu.Unlock()

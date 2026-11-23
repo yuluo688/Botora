@@ -11,7 +11,7 @@ import (
 	"bothub/internal/botid"
 )
 
-func TestCreateBotsKeepsIsolatedDirectoriesAndBoundedCount(t *testing.T) {
+func TestCreateBotsKeepsIsolatedDirectoriesAndAllowsUnlimitedCount(t *testing.T) {
 	dir := t.TempDir()
 	db, err := Open(dir)
 	if err != nil {
@@ -21,7 +21,7 @@ func TestCreateBotsKeepsIsolatedDirectoriesAndBoundedCount(t *testing.T) {
 	if bots, err := db.Bots(); err != nil || len(bots) != 1 || bots[0].ID != "b1" {
 		t.Fatalf("fresh install should have one Bot: %+v %v", bots, err)
 	}
-	for i := 2; i <= botid.Limit; i++ {
+	for i := 2; i <= 40; i++ {
 		id := botid.Of(i)
 		bot, err := db.CreateBot(id, fmt.Sprintf("Bot %02d", i), "")
 		if err != nil || bot.ID != id {
@@ -31,19 +31,16 @@ func TestCreateBotsKeepsIsolatedDirectoriesAndBoundedCount(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := db.CreateBot("new-key", "over limit", ""); !errors.Is(err, ErrBotLimit) {
-		t.Fatal("capacity not enforced", err)
+	if bot, err := db.CreateBot("b40", "Bot 40", ""); err != nil || bot.ID != "b40" {
+		t.Fatal("idempotent retry should still succeed", bot, err)
 	}
-	if bot, err := db.CreateBot("b32", "Bot 32", ""); err != nil || bot.ID != "b32" {
-		t.Fatal("a retry at capacity should still succeed", bot, err)
-	}
-	if _, err := db.Conversation("b32", 0); err != nil {
+	if _, err := db.Conversation("b40", 0); err != nil {
 		t.Fatal("larger ID has no conversation", err)
 	}
-	if _, err := db.Conversation("b33", 0); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatal("invalid ID was materialized", err)
+	if _, err := db.Conversation("b41", 0); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("uncreated ID should return ErrNoRows", err)
 	}
-	for _, id := range []string{"b2", "b32"} {
+	for _, id := range []string{"b2", "b33", "b40"} {
 		bytes, err := os.ReadFile(filepath.Join(dir, "bots", id, "workspace", "marker"))
 		if err != nil || string(bytes) != id {
 			t.Fatalf("%s workspace: %q %v", id, bytes, err)

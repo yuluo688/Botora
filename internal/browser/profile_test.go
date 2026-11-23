@@ -109,9 +109,9 @@ func TestPersistentProfilesStaySeparate(t *testing.T) {
 			}
 			var value string
 			if round == 0 {
-				err = page.run(t.Context(), time.Second, chromedp.Evaluate(`document.cookie='testMarker='+localStorage.getItem('account')+'; Max-Age=7200; SameSite=Strict'`, nil))
+				err = page.run(t.Context(), time.Second, chromedp.Evaluate[chromedp.Void](`document.cookie='testMarker='+localStorage.getItem('account')+'; Max-Age=7200; SameSite=Strict'`))
 			} else {
-				err = page.run(t.Context(), time.Second, chromedp.Evaluate(`localStorage.getItem('account') + ':' + (new URLSearchParams(document.cookie.replaceAll('; ', '&')).get('testMarker') || '')`, &value))
+				value, err = pageRun(t.Context(), page, time.Second, chromedp.Evaluate[string](`localStorage.getItem('account') + ':' + (new URLSearchParams(document.cookie.replaceAll('; ', '&')).get('testMarker') || '')`))
 				if value != bot+":"+bot {
 					t.Errorf("profile not retained or crossed: want %s, got %q", bot, value)
 				}

@@ -43,12 +43,7 @@ func (s *Service) RestoreWorkspace(ctx context.Context, bot, revision string) er
 		s.mu.Unlock()
 		return ErrWorkspaceUnavailable
 	}
-	select {
-	case s.browserSlots <- struct{}{}:
-	default:
-		s.mu.Unlock()
-		return ErrBrowserCapacity
-	}
+	s.incBrowser()
 	openCtx, cancel := context.WithCancel(s.ctx)
 	r := &run{t: store.Task{BotID: bot, State: "opening"}, ctx: openCtx, cancel: cancel, closed: make(chan struct{})}
 	s.idleControl = r
@@ -64,22 +59,26 @@ func (s *Service) RestoreWorkspace(ctx context.Context, bot, revision string) er
 	s.mu.Lock()
 	valid := err == nil && !s.closing && ctx.Err() == nil && openCtx.Err() == nil && s.idleControl == r
 	if valid {
-		s.idleBrowsers[bot] = session
+		s.retainIdleWorkspaceLocked(bot, session)
 		s.idleControl = nil
 		close(r.closed)
 	}
 	s.mu.Unlock()
+	if valid {
+		s.triggerDispatch()
+	}
 	if !valid {
 		if session != nil {
 			_ = session.Finish()
 		}
-		<-s.browserSlots
+		s.decBrowser()
 		s.mu.Lock()
 		if s.idleControl == r {
 			s.idleControl = nil
 		}
 		close(r.closed)
 		s.mu.Unlock()
+		s.triggerDispatch()
 		if err != nil {
 			return err
 		}

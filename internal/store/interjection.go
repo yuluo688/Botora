@@ -70,7 +70,7 @@ func (s *Store) submitInterjection(bot, key, text, parent string, resumeVersion 
 			return Task{}, Task{}, false, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitEvents(tx); err != nil {
 		return Task{}, Task{}, false, err
 	}
 	return t, parentTask, true, nil
@@ -122,5 +122,5 @@ func (s *Store) SubmitIdleInterjection(bot, key, text string) (Task, bool, error
 	if err != nil {
 		return Task{}, false, err
 	}
-	return t, true, tx.Commit()
+	return t, true, s.commitEvents(tx)
 }

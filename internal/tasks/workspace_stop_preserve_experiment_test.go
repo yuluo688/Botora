@@ -77,7 +77,6 @@ func TestExperimentalObservationOnlyToolsPreserveHumanTakeover(t *testing.T) {
 	}
 	defer profiles.Close()
 	a.s.ctx, a.s.browser = ctx, manager
-	a.s.browserSlots = make(chan struct{}, 3)
 	a.s.active = map[string]*run{a.r.t.ID: a.r}
 	a.r.ctx, a.r.cancel = context.WithCancel(ctx)
 	a.r.wake = make(chan struct{}, 1)
@@ -169,7 +168,6 @@ func TestExperimentalStopRetainsFencedWorkspace(t *testing.T) {
 	defer profiles.Close()
 	a.s.ctx = ctx
 	a.s.browser = manager
-	a.s.browserSlots = make(chan struct{}, 3)
 	a.s.active = map[string]*run{a.r.t.ID: a.r}
 	a.s.idleBrowsers = make(map[string]*browser.ProfileSession)
 	a.r.ctx, a.r.cancel = context.WithCancel(ctx)
@@ -323,7 +321,7 @@ func TestExperimentalStopRetainsFencedWorkspace(t *testing.T) {
 		t.Fatal("closed browser was retained")
 	}
 	a.workspaceSession = nil
-	<-a.s.browserSlots
+	a.s.decBrowser()
 	t.Log("test-only transfer: old control and model tool fenced; action gate blocks transfer; shutdown, occupied session, active lease, wrong owner, wrong state, duplicate and closed page rejected; same DOM retained and other Bot isolated")
 }
 

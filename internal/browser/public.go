@@ -16,7 +16,6 @@ import (
 	"github.com/chromedp/cdproto/fetch"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -111,7 +110,10 @@ func (g *Group) NewLoginAwarePublicPage(ctx context.Context, site sites.Site, en
 
 func (g *Group) newDocumentPage(ctx context.Context, site sites.Site, selector, entry string, authorized *authorizedRender) (*Page, *PublicPage, error) {
 	guard, done := context.WithTimeout(ctx, 4*time.Second)
-	err := cdpbrowser.SetDownloadBehavior(cdpbrowser.SetDownloadBehaviorBehaviorDeny).WithBrowserContextID(g.isolation).Do(cdp.WithExecutor(guard, chromedp.FromContext(g.root).Browser))
+	_, err := cdp.Call(guard, chromedp.FromContext(g.root).Browser, cdpbrowser.SetDownloadBehavior, cdpbrowser.SetDownloadBehaviorParams{
+		Behavior:         cdpbrowser.SetDownloadBehaviorBehaviorDeny,
+		BrowserContextID: g.isolation,
+	})
 	done()
 	if err != nil {
 		return nil, nil, err
@@ -128,12 +130,12 @@ func (g *Group) newDocumentPage(ctx context.Context, site sites.Site, selector, 
 	if selector == "" || authorized != nil {
 		v.assets = g.assets
 	}
-	if err := p.run(ctx, 5*time.Second, chromedp.ActionFunc(func(c context.Context) error {
-		root, err := page.GetFrameTree().Do(c)
+	if err := p.run(ctx, 5*time.Second, chromedp.Func(func(c context.Context, t *chromedp.Target) error {
+		root, err := cdp.Call(c, t, page.GetFrameTree, cdp.Empty{})
 		if err != nil {
 			return err
 		}
-		v.main = root.Frame.ID
+		v.main = root.FrameTree.Frame.ID
 		return nil
 	})); err != nil {
 		p.Close()
@@ -141,7 +143,7 @@ func (g *Group) newDocumentPage(ctx context.Context, site sites.Site, selector, 
 	}
 	paused := make(chan *fetch.EventRequestPaused, 256)
 	overloaded := make(chan struct{}, 1)
-	chromedp.ListenTarget(p.ctx, func(e any) {
+	_ = chromedp.Listen(p.ctx, func(e any) {
 		switch e := e.(type) {
 		case *fetch.EventRequestPaused:
 			select {
@@ -159,12 +161,14 @@ func (g *Group) newDocumentPage(ctx context.Context, site sites.Site, selector, 
 		}
 		if v.assets != nil {
 			if _, ok := e.(*page.EventJavascriptDialogOpening); ok {
-				go func() { _ = p.run(p.ctx, time.Second, page.HandleJavaScriptDialog(false)) }()
+				go func() {
+					_ = p.run(p.ctx, time.Second, cdpDo(page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{Accept: false}))
+				}()
 			}
 		}
 	})
 	go func() {
-		exec := cdp.WithExecutor(p.ctx, chromedp.FromContext(p.ctx).Target)
+		session := chromedp.FromContext(p.ctx).Target
 		for {
 			select {
 			case <-p.ctx.Done():
@@ -172,25 +176,36 @@ func (g *Group) newDocumentPage(ctx context.Context, site sites.Site, selector, 
 			case <-overloaded:
 				return // Leave excess requests paused; never bypass the rule.
 			case r := <-paused:
-				if r.ResourceType != network.ResourceTypeDocument && v.serveAsset(exec, r) {
+				if r.ResourceType != network.ResourceTypeDocument && v.serveAsset(p.ctx, session, r) {
 					continue
 				}
 				allowed := v.allowRequest(r)
 				if allowed && v.assets != nil {
-					v.serveDocument(exec, r)
+					v.serveDocument(p.ctx, session, r)
 					continue
 				}
-				c, done := context.WithTimeout(exec, 2*time.Second)
+				c, done := context.WithTimeout(p.ctx, 2*time.Second)
 				if allowed {
-					_ = fetch.ContinueRequest(r.RequestID).Do(c) // exact, authorized private GET only
+					_, _ = cdp.Call(c, session, fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: r.RequestID}) // exact, authorized private GET only
 				} else {
-					_ = fetch.FailRequest(r.RequestID, network.ErrorReasonBlockedByClient).Do(c)
+					_, _ = cdp.Call(c, session, fetch.FailRequest, fetch.FailRequestParams{RequestID: r.RequestID, ErrorReason: network.ErrorReasonBlockedByClient})
 				}
 				done()
 			}
 		}
 	}()
-	if err := p.run(ctx, 5*time.Second, emulation.SetScriptExecutionDisabled(v.assets == nil), network.SetBypassServiceWorker(true), network.SetCacheDisabled(true), network.SetBlockedURLs([]string{"ws://*", "wss://*"}), fetch.Enable()); err != nil {
+	if err := p.run(ctx, 5*time.Second,
+		cdpDo(emulation.SetScriptExecutionDisabled, emulation.SetScriptExecutionDisabledParams{Value: v.assets == nil}),
+		cdpDo(network.SetBypassServiceWorker, network.SetBypassServiceWorkerParams{Bypass: true}),
+		cdpDo(network.SetCacheDisabled, network.SetCacheDisabledParams{CacheDisabled: true}),
+		cdpDo(network.SetBlockedURLs, network.SetBlockedURLsParams{
+			URLPatterns: []*network.BlockPattern{
+				{URLPattern: "ws://*/*", Block: true},
+				{URLPattern: "wss://*/*", Block: true},
+			},
+		}),
+		cdpDo(fetch.Enable, fetch.EnableParams{}),
+	); err != nil {
 		p.Close()
 		return nil, nil, err
 	}
@@ -199,14 +214,8 @@ func (g *Group) newDocumentPage(ctx context.Context, site sites.Site, selector, 
 
 // Use a separate JS world so the page cannot replace the built-ins used by
 // BotHub's fixed observation expressions (which still read the shared DOM).
-func (v *PublicPage) evaluate(expression string, out any) chromedp.Action {
-	return chromedp.ActionFunc(func(ctx context.Context) error {
-		world, err := page.CreateIsolatedWorld(v.main).WithWorldName("bothub-observation").Do(ctx)
-		if err != nil {
-			return err
-		}
-		return chromedp.Evaluate(expression, out, func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithContextID(world) }).Do(ctx)
-	})
+func evalPublic[T any](v *PublicPage, ctx context.Context, timeout time.Duration, expression string) (T, error) {
+	return pageRun(ctx, v.page, timeout, evaluateIsolated[T]("bothub-observation", &v.main, expression))
 }
 
 func (v *PublicPage) readOnlyGET(r *fetch.EventRequestPaused) bool {
@@ -311,25 +320,23 @@ func (v *PublicPage) Open(ctx context.Context, raw string) (PublicView, error) {
 			if load != nil {
 				load.cancel()
 			}
-			_ = v.page.run(v.page.ctx, 2*time.Second, page.StopLoading())
+			_ = v.page.run(v.page.ctx, 2*time.Second, cdpDo(page.StopLoading, cdp.Empty{}))
 		}
 	}()
 	var navErr = errors.New("导航未完成")
-	var loader cdp.LoaderID
-	err := v.page.run(ctx, 12*time.Second, chromedp.ActionFunc(func(c context.Context) error {
-		_, id, message, download, err := page.Navigate(address).Do(c)
-		loader = id
+	loader, err := pageRun(ctx, v.page, 12*time.Second, func(c context.Context, t *chromedp.Target) (cdp.LoaderID, error) {
+		nav, err := cdp.Call(c, t, page.Navigate, page.NavigateParams{URL: address})
 		if err != nil {
-			return err
+			return nav.LoaderID, err
 		}
-		if download {
-			return errors.New("不允许下载文件")
+		if nav.IsDownload {
+			return nav.LoaderID, errors.New("不允许下载文件")
 		}
-		if message != "" {
-			return fmt.Errorf("导航失败：%s", message)
+		if nav.ErrorText != "" {
+			return nav.LoaderID, fmt.Errorf("导航失败：%s", nav.ErrorText)
 		}
-		return nil
-	}))
+		return nav.LoaderID, nil
+	})
 	if err != nil {
 		if target := v.redirect.Load(); target != nil {
 			return PublicView{}, *target
@@ -416,8 +423,7 @@ func (v *PublicPage) Inspect(ctx context.Context) (PublicView, error) {
 	if v.readSelector != "" {
 		return v.inspectLoginRead(ctx)
 	}
-	var raw PublicView
-	err := v.page.run(ctx, 3*time.Second, v.evaluate(`(() => {
+	raw, err := evalPublic[PublicView](v, ctx, 3*time.Second, `(() => {
 	 const y = Math.round(scrollY), end = innerHeight + 280;
 	 const onscreen = el => {const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&r.bottom>=0&&r.top<=end&&r.right>0&&r.left<innerWidth&&getComputedStyle(el).visibility==='visible'};
 	 const visibleText = el => (el.innerText || '').trim().replace(/\s+/g,' ');
@@ -434,7 +440,7 @@ func (v *PublicPage) Inspect(ctx context.Context) (PublicView, error) {
 	 const links = Array.from(document.querySelectorAll('a[href]:not([download])')).slice(0,1600).filter(onscreen).map(a=>({label:label(a),url:a.href})).filter(x=>x.label&&x.url).slice(0,96);
 	 return {url:location.href,title:document.title.trim().slice(0,140),
 	  text:parts.length?[...new Set(parts)].join('\n').slice(0,2400):(root.innerText||'').trim().slice(0,1100), headings, body_lines:[...new Set(body)], item_page:itemPage, links, scroll_y:y};
-	})()`, &raw))
+	})()`)
 	if err != nil {
 		return PublicView{}, err
 	}
@@ -477,7 +483,7 @@ func (v *PublicPage) Scroll(ctx context.Context, down bool) (PublicView, error) 
 	if down {
 		command = `scrollBy({top: Math.round(innerHeight * .82), behavior: 'instant'})`
 	}
-	if err := v.page.run(ctx, 3*time.Second, v.evaluate(command, nil)); err != nil {
+	if _, err := evalPublic[chromedp.Void](v, ctx, 3*time.Second, command); err != nil {
 		return PublicView{}, err
 	}
 	return v.Inspect(ctx)
@@ -526,8 +532,8 @@ func (v *PublicPage) WaitScrollLayout(ctx context.Context, down bool) error {
 		room = `(document.scrollingElement?.scrollHeight ?? 0) - innerHeight - scrollY > 1`
 	}
 	for {
-		var ready bool
-		if err := v.page.run(ctx, 3*time.Second, v.evaluate(room, &ready)); err != nil {
+		ready, err := evalPublic[bool](v, ctx, 3*time.Second, room)
+		if err != nil {
 			return err
 		}
 		if ready {
@@ -555,7 +561,7 @@ func (v *PublicPage) ResetLesson(ctx context.Context) (PublicView, error) {
 	if view.ScrollY == 0 {
 		return view, nil
 	}
-	if err = v.page.run(ctx, 3*time.Second, v.evaluate(`scrollTo({top: 0, behavior: 'instant'})`, nil)); err != nil {
+	if _, err = evalPublic[chromedp.Void](v, ctx, 3*time.Second, `scrollTo({top: 0, behavior: 'instant'})`); err != nil {
 		return PublicView{}, err
 	}
 	return v.Inspect(ctx)

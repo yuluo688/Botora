@@ -41,5 +41,5 @@ func (s *Store) RecordAssistantNotice(id string, version int, text string, waiti
 			return t, err
 		}
 	}
-	return t, tx.Commit()
+	return t, s.commitEvents(tx)
 }

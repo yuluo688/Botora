@@ -13,7 +13,6 @@ import (
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -42,7 +41,10 @@ func (m *Manager) NewManualBrowser(ctx context.Context) (*ManualBrowser, error) 
 		return nil, fmt.Errorf("manual browser context: %w", err)
 	}
 	setup, done := context.WithTimeout(ctx, 4*time.Second)
-	err = cdpbrowser.SetDownloadBehavior(cdpbrowser.SetDownloadBehaviorBehaviorDeny).WithBrowserContextID(g.isolation).Do(cdp.WithExecutor(setup, chromedp.FromContext(g.root).Browser))
+	_, err = cdp.Call(setup, chromedp.FromContext(g.root).Browser, cdpbrowser.SetDownloadBehavior, cdpbrowser.SetDownloadBehaviorParams{
+		Behavior:         cdpbrowser.SetDownloadBehaviorBehaviorDeny,
+		BrowserContextID: g.isolation,
+	})
 	done()
 	if err != nil {
 		stop()
@@ -77,22 +79,28 @@ func (b *ManualBrowser) Tab(ctx context.Context, id, address string) (*Page, err
 	// Do not let a site open a file picker on the BotHub host.
 	// External links that request a new window can instead open in this tab.
 	var main cdp.FrameID
-	if err = p.run(ctx, 3*time.Second, page.SetInterceptFileChooserDialog(true).WithCancel(true), chromedp.ActionFunc(func(c context.Context) error {
-		root, err := page.GetFrameTree().Do(c)
-		if err != nil {
-			return err
-		}
-		main = root.Frame.ID
-		_, err = page.AddScriptToEvaluateOnNewDocument(`addEventListener('click', e => {
+	if err = p.run(ctx, 3*time.Second,
+		cdpDo(page.SetInterceptFileChooserDialog, page.SetInterceptFileChooserDialogParams{Enabled: true, Cancel: new(true)}),
+		chromedp.Func(func(c context.Context, t *chromedp.Target) error {
+			root, err := cdp.Call(c, t, page.GetFrameTree, cdp.Empty{})
+			if err != nil {
+				return err
+			}
+			main = root.FrameTree.Frame.ID
+			_, err = cdp.Call(c, t, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{
+				Source: `addEventListener('click', e => {
 		 const a = e.target instanceof Element ? e.target.closest('a[target]') : null;
 		 if (a?.target?.toLowerCase() === '_blank' && /^https:\/\//i.test(a.href)) a.target = '_self';
-		}, true);`).WithWorldName("bothub-manual-navigation").Do(c)
-		return err
-	})); err != nil {
+		}, true);`,
+				WorldName: "bothub-manual-navigation",
+			})
+			return err
+		}),
+	); err != nil {
 		p.Close()
 		return nil, fmt.Errorf("manual page configuration: %w", err)
 	}
-	chromedp.ListenTarget(p.ctx, func(ev any) {
+	_ = chromedp.Listen(p.ctx, func(ev any) {
 		switch event := ev.(type) {
 		case *page.EventFrameNavigated:
 			if event.Frame.ParentID == "" {
@@ -147,9 +155,9 @@ func (p *Page) ManualNavigate(ctx context.Context, address string) error {
 	if !ok {
 		return errors.New("请输入公网 HTTPS 地址")
 	}
-	return p.run(ctx, 8*time.Second, chromedp.ActionFunc(func(c context.Context) error {
-		_, _, message, download, err := page.Navigate(address).Do(c)
-		if err != nil || message != "" || download {
+	return p.run(ctx, 8*time.Second, chromedp.Func(func(c context.Context, t *chromedp.Target) error {
+		nav, err := cdp.Call(c, t, page.Navigate, page.NavigateParams{URL: address})
+		if err != nil || nav.ErrorText != "" || nav.IsDownload {
 			return errors.New("网页无法打开；请检查网址或网络")
 		}
 		return nil
@@ -167,17 +175,7 @@ func (p *Page) ManualState() ManualState {
 // excludes input values, form contents and hidden nodes; the page itself and
 // its session are unchanged. The caller must fence this against human control.
 func (p *Page) ObserveManualPage(ctx context.Context) (PublicView, error) {
-	var view PublicView
-	err := p.run(ctx, 4*time.Second, chromedp.ActionFunc(func(c context.Context) error {
-		root, err := page.GetFrameTree().Do(c)
-		if err != nil {
-			return err
-		}
-		world, err := page.CreateIsolatedWorld(root.Frame.ID).WithWorldName("bothub-live-observation").Do(c)
-		if err != nil {
-			return err
-		}
-		return chromedp.Evaluate(`(() => {
+	view, err := pageRun(ctx, p, 4*time.Second, evaluateIsolated[PublicView]("bothub-live-observation", nil, `(() => {
 		 const blocked = 'form,input,textarea,select,button,[contenteditable],[hidden],[aria-hidden="true"],script,style,template,noscript,nav,footer,dialog,[role="dialog"]';
 		 const visible = el => {const r=el.getBoundingClientRect();return r.width>0 && r.height>0 && r.bottom>0 && r.top<innerHeight && el.checkVisibility({visibilityProperty:true,opacityProperty:true})};
 		 const root=document.querySelector('main,[role="main"]') || document.body;
@@ -194,8 +192,7 @@ func (p *Page) ObserveManualPage(ctx context.Context) (PublicView, error) {
 		  if(lines.join('\n').length>=2000 || budget<=0) break;
 		 }
 		 return {url:location.href,title:document.title.slice(0,140),text:lines.join('\n').slice(0,2200),body_lines:lines,scroll_y:Math.round(scrollY)};
-		})()`, &view, func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithContextID(world) }).Do(c)
-	}))
+		})()`))
 	if err != nil {
 		return PublicView{}, err
 	}
@@ -217,33 +214,34 @@ func (p *Page) ScrollLive(ctx context.Context, down bool) (PublicView, error) {
 	if down {
 		distance = `Math.round(innerHeight*.82)`
 	}
-	if err := p.run(ctx, 3*time.Second, chromedp.Evaluate(`scrollBy({top:`+distance+`,behavior:'instant'})`, nil)); err != nil {
+	if err := p.run(ctx, 3*time.Second, chromedp.Evaluate[chromedp.Void](`scrollBy({top:`+distance+`,behavior:'instant'})`)); err != nil {
 		return PublicView{}, err
 	}
 	return p.ObserveManualPage(ctx)
 }
 
 func (p *Page) ManualHistory(ctx context.Context, direction int64) error {
-	return p.run(ctx, 2*time.Second, chromedp.ActionFunc(func(c context.Context) error {
-		index, entries, err := page.GetNavigationHistory().Do(c)
+	return p.run(ctx, 5*time.Second, chromedp.Func(func(c context.Context, t *chromedp.Target) error {
+		hist, err := cdp.Call(c, t, page.GetNavigationHistory, cdp.Empty{})
 		if err != nil {
 			return err
 		}
-		index += direction
-		if index < 0 || index >= int64(len(entries)) {
+		index := hist.CurrentIndex + direction
+		if index < 0 || index >= int64(len(hist.Entries)) {
 			return nil
 		}
-		return page.NavigateToHistoryEntry(entries[index].ID).Do(c)
+		_, err = cdp.Call(c, t, page.NavigateToHistoryEntry, page.NavigateToHistoryEntryParams{EntryID: hist.Entries[index].ID})
+		return err
 	}))
 }
 
 func (p *Page) ManualReload(ctx context.Context) error {
-	return p.run(ctx, 2*time.Second, page.Reload())
+	return p.run(ctx, 5*time.Second, cdpDo(page.Reload, page.ReloadParams{}))
 }
 
 func (p *Page) ManualDialog(ctx context.Context, accept bool, text string) error {
 	if len(text) > 512 {
 		return errors.New("输入超出范围")
 	}
-	return p.run(ctx, 2*time.Second, page.HandleJavaScriptDialog(accept).WithPromptText(text))
+	return p.run(ctx, 2*time.Second, cdpDo(page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{Accept: accept, PromptText: text}))
 }

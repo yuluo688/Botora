@@ -41,19 +41,10 @@ func TestSavedWorkspaceFailedRestoreReleasesReservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for range cap(s.browserSlots) {
-		s.browserSlots <- struct{}{}
-	}
-	if token, err := s.TakeoverSavedWorkspace(t.Context(), "b1", saved.Revision, owner); token != "" || !errors.Is(err, ErrBrowserCapacity) || s.Usage().Manual {
-		t.Fatal("capacity should reject without claiming control", token, err, s.Usage())
-	}
-	for range cap(s.browserSlots) {
-		<-s.browserSlots
-	}
 	if token, err := s.TakeoverSavedWorkspace(t.Context(), "b1", saved.Revision, owner); token != "" || !errors.Is(err, ErrWorkspaceUnavailable) {
 		t.Fatal("failed review must not issue a control token", token, err)
 	}
-	if u := s.Usage(); u.BrowserSessions != 0 || u.ActiveTasks != 0 || u.Manual {
+	if u := s.Usage(); u.BrowserLimit != 0 || u.BrowserSessions != 0 || u.ActiveTasks != 0 || u.Manual {
 		t.Fatal("failed review leaked a reservation", u)
 	}
 	if w, err := s.Workspace("b1", owner); err != nil || w.Task != nil || w.SavedRevision != saved.Revision || w.SavedState != "saved" || w.Selected != page.ID || !w.Takeover {

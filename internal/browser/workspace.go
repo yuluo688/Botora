@@ -26,7 +26,7 @@ import (
 func (p *Page) trackWorkspaceNavigation() {
 	var main cdp.FrameID
 	pending := make(map[cdp.FrameID]int64)
-	chromedp.ListenTarget(p.ctx, func(ev any) {
+	_ = chromedp.Listen(p.ctx, func(ev any) {
 		p.trackWorkspaceResponseError(ev)
 		switch v := ev.(type) {
 		case *network.EventRequestWillBeSent:
@@ -84,28 +84,28 @@ func (p *Page) WorkspaceNavigate(ctx context.Context, address string) error {
 	if !ok {
 		return errors.New("请输入有效的 HTTP 或 HTTPS 地址")
 	}
-	err := p.run(ctx, 20*time.Second, chromedp.ActionFunc(func(c context.Context) error {
+	err := p.run(ctx, 20*time.Second, chromedp.Func(func(c context.Context, t *chromedp.Target) error {
 		var mu sync.Mutex
 		statuses := make(map[cdp.FrameID]int64)
-		chromedp.ListenTarget(c, func(ev any) {
+		_ = chromedp.Listen(c, func(ev any) {
 			if response, ok := ev.(*network.EventResponseReceived); ok && response.Type == network.ResourceTypeDocument {
 				mu.Lock()
 				statuses[response.FrameID] = response.Response.Status
 				mu.Unlock()
 			}
 		})
-		frame, loader, message, download, err := page.Navigate(address).Do(c)
+		nav, err := cdp.Call(c, t, page.Navigate, page.NavigateParams{URL: address})
 		if err != nil {
 			return err
 		}
-		if download {
+		if nav.IsDownload {
 			return nil
 		}
-		if message != "" {
+		if nav.ErrorText != "" {
 			mu.Lock()
-			status := statuses[frame]
+			status := statuses[nav.FrameID]
 			mu.Unlock()
-			return &WorkspaceNavigationError{Code: workspaceNetworkCode(message), HTTPStatus: status}
+			return &WorkspaceNavigationError{Code: workspaceNetworkCode(nav.ErrorText), HTTPStatus: status}
 		}
 		// Page.navigate can return before the new document's input handlers
 		// exist. Match its loader so an old ready document cannot satisfy this
@@ -113,23 +113,26 @@ func (p *Page) WorkspaceNavigate(ctx context.Context, address string) error {
 		ticker := time.NewTicker(20 * time.Millisecond)
 		defer ticker.Stop()
 		for {
-			tree, err := page.GetFrameTree().Do(c)
+			tree, err := cdp.Call(c, t, page.GetFrameTree, cdp.Empty{})
 			if err != nil {
 				return err
 			}
-			if loader == "" || tree.Frame.LoaderID == loader {
+			if nav.LoaderID == "" || tree.FrameTree.Frame.LoaderID == nav.LoaderID {
 				// Evaluate in the browser's current default context. chromedp's
 				// cached execution-context ID can briefly refer to the previous
 				// error document during cross-process navigation.
-				result, exception, err := runtime.Evaluate(`document.readyState`).WithReturnByValue(true).Do(c)
+				eval, err := cdp.Call(c, t, runtime.Evaluate, runtime.EvaluateParams{
+					Expression:    `document.readyState`,
+					ReturnByValue: new(true),
+				})
 				if err != nil {
 					return err
 				}
-				if exception != nil || result == nil {
+				if eval.ExceptionDetails != nil || eval.Result == nil {
 					return errors.New("browser_document_unavailable")
 				}
 				var ready string
-				if err := json.Unmarshal(result.Value, &ready); err != nil {
+				if err := json.Unmarshal(eval.Result.Value, &ready); err != nil {
 					return errors.New("browser_document_unavailable")
 				}
 				if ready == "interactive" || ready == "complete" {
@@ -180,8 +183,14 @@ func (p *Page) configureWorkspace(ctx context.Context) error {
 	if p.native {
 		return p.ActivateWorkspace(ctx)
 	}
-	return p.run(ctx, 5*time.Second, emulation.SetDeviceMetricsOverride(int64(p.width), int64(p.height), 1, false).
-		WithScreenWidth(int64(p.width)).WithScreenHeight(int64(p.height)))
+	return p.run(ctx, 5*time.Second, cdpDo(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{
+		Width:             int64(p.width),
+		Height:            int64(p.height),
+		DeviceScaleFactor: 1,
+		Mobile:            false,
+		ScreenWidth:       int64(p.width),
+		ScreenHeight:      int64(p.height),
+	}))
 }
 
 // ActivateWorkspace enables native page rendering and input without activating
@@ -197,7 +206,7 @@ func (p *Page) ActivateWorkspace(ctx context.Context) error {
 	// Chromium's background-input support keeps renderer focus/visibility
 	// independent of the user's foreground application. No DOM property or
 	// website script is replaced.
-	return p.run(ctx, 5*time.Second, emulation.SetFocusEmulationEnabled(true))
+	return p.run(ctx, 5*time.Second, cdpDo(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true}))
 }
 
 // WorkspaceView contains the visible viewport and bounded numeric API failure
@@ -223,26 +232,18 @@ type WorkspaceElement struct {
 // ObserveWorkspace observes the actual page including controls, without
 // copying credentials, hidden content, or form values into the model context.
 func (p *Page) ObserveWorkspace(ctx context.Context) (WorkspaceView, error) {
-	var view WorkspaceView
 	if state := p.ManualState(); state.Dialog != "" {
-		view.URL = workspaceDisplayURL(state.URL)
-		view.HTTPStatus = p.httpStatus.Load()
-		view.ResponseErrors = p.WorkspaceResponseErrors(ctx)
+		view := WorkspaceView{
+			URL:            workspaceDisplayURL(state.URL),
+			HTTPStatus:     p.httpStatus.Load(),
+			ResponseErrors: p.WorkspaceResponseErrors(ctx),
+		}
 		state.URL = view.URL
 		view.Dialog = &state
 		return view, nil
 	}
-	err := p.run(ctx, 5*time.Second, chromedp.ActionFunc(func(c context.Context) error {
-		root, err := page.GetFrameTree().Do(c)
-		if err != nil {
-			return err
-		}
-		world, err := page.CreateIsolatedWorld(root.Frame.ID).WithWorldName("bothub-workspace-observation").Do(c)
-		if err != nil {
-			return err
-		}
-		return chromedp.Evaluate(`(() => {
-		 const visible = e => {const r=e.getBoundingClientRect(); return r.width>0 && r.height>0 && r.bottom>0 && r.right>0 && r.top<innerHeight && r.left<innerWidth && e.checkVisibility({visibilityProperty:true,opacityProperty:true})};
+	view, err := pageRun(ctx, p, 5*time.Second, evaluateIsolated[WorkspaceView]("bothub-workspace-observation", nil, `(() => {
+		 const visible = e => {const r=e.getBoundingClientRect(); return r.width>0 && r.height>0 && r.bottom>0 && r.top<innerHeight && r.right>0 && r.left<innerWidth && e.checkVisibility({visibilityProperty:true,opacityProperty:true})};
 		 const state=globalThis.__bothubWorkspace ||= {nodes:new WeakMap(), next:0};
 		 const controls = Array.from(document.querySelectorAll('a,button,input,textarea,select,[role="button"],[contenteditable="true"]')).filter(visible).slice(0,100).map(e => {
 		  const r=e.getBoundingClientRect(), x=Math.floor((Math.max(0,r.left)+Math.min(innerWidth,r.right))/2), y=Math.floor((Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2);
@@ -255,10 +256,7 @@ func (p *Page) ObserveWorkspace(ctx context.Context) (WorkspaceView, error) {
 		 while ((n=walker.nextNode()) && count++<5000 && lines.join(' ').length<8000) {const e=n.parentElement; if(e && !e.closest('input,textarea,select,script,style,noscript,[hidden],[aria-hidden="true"]') && visible(e)) {const t=n.data.trim();if(t) lines.push(t)}}
 		 const u=new URL(location.href); u.search=''; u.hash=''; u.username=''; u.password='';
 		 return {url:u.href,title:document.title.slice(0,200),text:lines.join(' ').slice(0,8000),elements:controls};
-		})()`, &view, func(p *runtime.EvaluateParams) *runtime.EvaluateParams {
-			return p.WithContextID(world).WithReturnByValue(true)
-		}).Do(c)
-	}))
+		})()`))
 	view.HTTPStatus = p.httpStatus.Load()
 	view.ResponseErrors = p.WorkspaceResponseErrors(ctx)
 	return view, err
@@ -308,23 +306,30 @@ func (p *Page) ScreenshotFullWorkspace(ctx context.Context) ([]byte, string, int
 	}
 	var data []byte
 	var width, height int
-	err := p.run(ctx, 30*time.Second, chromedp.ActionFunc(func(c context.Context) error {
-		_, _, _, _, _, size, err := page.GetLayoutMetrics().Do(c)
+	res, err := pageRun(ctx, p, 30*time.Second, func(c context.Context, t *chromedp.Target) ([]byte, error) {
+		metrics, err := cdp.Call(c, t, page.GetLayoutMetrics, cdp.Empty{})
 		if err != nil {
-			return err
+			return nil, err
 		}
+		size := metrics.CSSContentSize
 		if size == nil {
-			return errors.New("无法获取页面大小")
+			return nil, errors.New("无法获取页面大小")
 		}
 		// Native scrollbars reduce the reported content width. Keep the whole
 		// viewport in the capture as well as any content extending beyond it.
 		width, height = max(p.width, int(math.Ceil(size.Width))), max(p.height, int(math.Ceil(size.Height)))
 		if width < 1 || height < 1 || width > 32767 || height > 32767 || int64(width)*int64(height) > 100_000_000 {
-			return errors.New("页面过大，无法截取整页")
+			return nil, errors.New("页面过大，无法截取整页")
 		}
-		data, err = page.CaptureScreenshot().WithFormat(page.CaptureScreenshotFormatJpeg).WithQuality(80).WithCaptureBeyondViewport(true).WithClip(&page.Viewport{X: 0, Y: 0, Width: float64(width), Height: float64(height), Scale: 1}).Do(c)
-		return err
-	}))
+		shot, err := cdp.Call(c, t, page.CaptureScreenshot, page.CaptureScreenshotParams{
+			Format:                page.CaptureScreenshotFormatJpeg,
+			Quality:               new(int64(80)),
+			CaptureBeyondViewport: new(true),
+			Clip:                  &page.Viewport{X: 0, Y: 0, Width: float64(width), Height: float64(height), Scale: 1},
+		})
+		return shot.Data, err
+	})
+	data = res
 	if err != nil {
 		return nil, "", 0, 0, err
 	}
@@ -352,7 +357,7 @@ func (p *Page) ClickWorkspace(ctx context.Context, x, y float64) error {
 	defer stop()
 	dialog := make(chan struct{})
 	var once sync.Once
-	chromedp.ListenTarget(clickCtx, func(ev any) {
+	_ = chromedp.Listen(clickCtx, func(ev any) {
 		if _, ok := ev.(*page.EventJavascriptDialogOpening); ok {
 			once.Do(func() { close(dialog) })
 		}
@@ -360,10 +365,10 @@ func (p *Page) ClickWorkspace(ctx context.Context, x, y float64) error {
 	result := make(chan error, 1)
 	go func() {
 		result <- p.run(clickCtx, 5*time.Second,
-			input.DispatchMouseEvent(input.MouseMoved, x, y),
-			chromedp.ActionFunc(p.waitWorkspacePaint),
-			input.DispatchMouseEvent(input.MousePressed, x, y).WithButton(input.Left).WithButtons(1).WithClickCount(1),
-			input.DispatchMouseEvent(input.MouseReleased, x, y).WithButton(input.Left).WithClickCount(1))
+			cdpDo(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: chromedp.MouseMoved, X: x, Y: y}),
+			chromedp.Func(p.waitWorkspacePaint),
+			cdpDo(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: chromedp.MousePressed, X: x, Y: y, Button: input.MouseButtonLeft, Buttons: 1, ClickCount: 1}),
+			cdpDo(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: chromedp.MouseReleased, X: x, Y: y, Button: input.MouseButtonLeft, ClickCount: 1}))
 	}()
 	select {
 	case err := <-result:
@@ -381,15 +386,19 @@ func (p *Page) ClickWorkspace(ctx context.Context, x, y float64) error {
 // Native Chromium can expose a new DOM before the compositor's hit-test data
 // catches up. Cross two animation frames before pressing, so a first click on
 // a cold page is delivered to its visible control rather than an old surface.
-func (p *Page) waitWorkspacePaint(ctx context.Context) error {
+func (p *Page) waitWorkspacePaint(ctx context.Context, t *chromedp.Target) error {
 	if !p.native {
 		return nil
 	}
-	_, exception, err := runtime.Evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`).WithAwaitPromise(true).WithReturnByValue(true).Do(ctx)
+	eval, err := cdp.Call(ctx, t, runtime.Evaluate, runtime.EvaluateParams{
+		Expression:    `new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`,
+		AwaitPromise:  new(true),
+		ReturnByValue: new(true),
+	})
 	if err != nil {
 		return err
 	}
-	if exception != nil {
+	if eval.ExceptionDetails != nil {
 		return errors.New("browser_frame_unavailable")
 	}
 	return nil
@@ -404,7 +413,7 @@ func (p *Page) PointerWorkspace(ctx context.Context, action string, x, y, endX, 
 	if !valid(x, y) || (action == "drag" && !valid(endX, endY)) {
 		return errors.New("坐标不在浏览器视口内")
 	}
-	move := input.DispatchMouseEvent(input.MouseMoved, x, y)
+	move := cdpDo(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: chromedp.MouseMoved, X: x, Y: y})
 	switch action {
 	case "move":
 		return p.run(ctx, 5*time.Second, move)
@@ -412,20 +421,20 @@ func (p *Page) PointerWorkspace(ctx context.Context, action string, x, y, endX, 
 		return p.ClickWorkspace(ctx, x, y)
 	case "double_click":
 		return p.run(ctx, 5*time.Second, move,
-			input.DispatchMouseEvent(input.MousePressed, x, y).WithButton(input.Left).WithButtons(1).WithClickCount(1),
-			input.DispatchMouseEvent(input.MouseReleased, x, y).WithButton(input.Left).WithClickCount(1),
-			input.DispatchMouseEvent(input.MousePressed, x, y).WithButton(input.Left).WithButtons(1).WithClickCount(2),
-			input.DispatchMouseEvent(input.MouseReleased, x, y).WithButton(input.Left).WithClickCount(2))
+			cdpDo(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: chromedp.MousePressed, X: x, Y: y, Button: input.MouseButtonLeft, Buttons: 1, ClickCount: 1}),
+			cdpDo(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: chromedp.MouseReleased, X: x, Y: y, Button: input.MouseButtonLeft, ClickCount: 1}),
+			cdpDo(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: chromedp.MousePressed, X: x, Y: y, Button: input.MouseButtonLeft, Buttons: 1, ClickCount: 2}),
+			cdpDo(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: chromedp.MouseReleased, X: x, Y: y, Button: input.MouseButtonLeft, ClickCount: 2}))
 	case "right_click":
 		return p.run(ctx, 5*time.Second, move,
-			input.DispatchMouseEvent(input.MousePressed, x, y).WithButton(input.Right).WithButtons(2).WithClickCount(1),
-			input.DispatchMouseEvent(input.MouseReleased, x, y).WithButton(input.Right).WithClickCount(1))
+			cdpDo(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: chromedp.MousePressed, X: x, Y: y, Button: input.MouseButtonRight, Buttons: 2, ClickCount: 1}),
+			cdpDo(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: chromedp.MouseReleased, X: x, Y: y, Button: input.MouseButtonRight, ClickCount: 1}))
 	case "drag":
-		return p.run(ctx, 5*time.Second, chromedp.ActionFunc(func(c context.Context) (actionErr error) {
-			if err := move.Do(c); err != nil {
+		return p.run(ctx, 5*time.Second, chromedp.Func(func(c context.Context, t *chromedp.Target) (actionErr error) {
+			if _, err := cdp.Call(c, t, input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: chromedp.MouseMoved, X: x, Y: y}); err != nil {
 				return err
 			}
-			if err := input.DispatchMouseEvent(input.MousePressed, x, y).WithButton(input.Left).WithButtons(1).WithClickCount(1).Do(c); err != nil {
+			if _, err := cdp.Call(c, t, input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: chromedp.MousePressed, X: x, Y: y, Button: input.MouseButtonLeft, Buttons: 1, ClickCount: 1}); err != nil {
 				return err
 			}
 			currentX, currentY := x, y
@@ -434,11 +443,11 @@ func (p *Page) PointerWorkspace(ctx context.Context, action string, x, y, endX, 
 			defer func() {
 				cleanup, stop := context.WithTimeout(p.ctx, time.Second)
 				defer stop()
-				cleanup = cdp.WithExecutor(cleanup, chromedp.FromContext(p.ctx).Target)
+				target := chromedp.FromContext(p.ctx).Target
 				if c.Err() != nil {
-					_ = input.CancelDragging().Do(cleanup)
+					_, _ = cdp.Call(cleanup, target, input.CancelDragging, cdp.Empty{})
 				}
-				releaseErr := input.DispatchMouseEvent(input.MouseReleased, currentX, currentY).WithButton(input.Left).WithClickCount(1).Do(cleanup)
+				_, releaseErr := cdp.Call(cleanup, target, input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: chromedp.MouseReleased, X: currentX, Y: currentY, Button: input.MouseButtonLeft, ClickCount: 1})
 				actionErr = errors.Join(actionErr, releaseErr)
 			}()
 			// UI controls commonly sample pointer movement on animation frames.
@@ -454,7 +463,7 @@ func (p *Page) PointerWorkspace(ctx context.Context, action string, x, y, endX, 
 				}
 				fraction := float64(i) / steps
 				currentX, currentY = x+(endX-x)*fraction, y+(endY-y)*fraction
-				if err := input.DispatchMouseEvent(input.MouseMoved, currentX, currentY).WithButton(input.Left).WithButtons(1).Do(c); err != nil {
+				if _, err := cdp.Call(c, t, input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: chromedp.MouseMoved, X: currentX, Y: currentY, Button: input.MouseButtonLeft, Buttons: 1}); err != nil {
 					return err
 				}
 			}
@@ -467,11 +476,7 @@ func (p *Page) PointerWorkspace(ctx context.Context, action string, x, y, endX, 
 
 // EvaluateWorkspace executes a JavaScript expression in the current page.
 func (p *Page) EvaluateWorkspace(ctx context.Context, expression string) (any, error) {
-	var result any
-	err := p.run(ctx, 10*time.Second, chromedp.Evaluate(expression, &result, func(params *runtime.EvaluateParams) *runtime.EvaluateParams {
-		return params.WithAwaitPromise(true).WithReturnByValue(true)
-	}))
-	return result, err
+	return pageRun(ctx, p, 10*time.Second, chromedp.Evaluate[any](expression, chromedp.EvalAwaitPromise, chromedp.EvalAsValue))
 }
 
 // UploadWorkspace selects files accessible to the Chromium host for a file input.
@@ -493,30 +498,30 @@ func (p *Page) UploadWorkspace(ctx context.Context, selector string, files []str
 		}
 		files[i] = path
 	}
-	return p.run(ctx, 10*time.Second, chromedp.SetUploadFiles(selector, files, chromedp.ByQuery))
+	return p.run(ctx, 10*time.Second, chromedp.SetUploadFiles(chromedp.CSS(selector), files))
 }
 
 func (p *Page) TypeWorkspace(ctx context.Context, text string) error {
 	if len(text) > 16<<10 {
 		return errors.New("输入内容过长")
 	}
-	return p.run(ctx, 5*time.Second, input.InsertText(text))
+	return p.run(ctx, 5*time.Second, cdpDo(input.InsertText, input.InsertTextParams{Text: text}))
 }
 
 func (p *Page) KeyWorkspace(ctx context.Context, key string) error {
 	parts := strings.Split(key, "+")
 	key = parts[len(parts)-1]
-	var modifiers input.Modifier
+	var modifiers chromedp.Modifier
 	for _, part := range parts[:len(parts)-1] {
 		switch strings.ToLower(part) {
 		case "ctrl", "control":
-			modifiers |= input.ModifierCtrl
+			modifiers |= chromedp.ModifierCtrl
 		case "shift":
-			modifiers |= input.ModifierShift
+			modifiers |= chromedp.ModifierShift
 		case "alt":
-			modifiers |= input.ModifierAlt
+			modifiers |= chromedp.ModifierAlt
 		case "meta", "cmd", "command":
-			modifiers |= input.ModifierMeta
+			modifiers |= chromedp.ModifierMeta
 		default:
 			return errors.New("不支持该组合键")
 		}
@@ -536,7 +541,7 @@ func (p *Page) KeyWorkspace(ctx context.Context, key string) error {
 		if r >= 'A' && r <= 'Z' {
 			code, ok, keyCode = int64(r), true, "Key"+string(r)
 			key = string(unicode.ToLower(r))
-			if modifiers&input.ModifierShift != 0 {
+			if modifiers&chromedp.ModifierShift != 0 {
 				key = string(r)
 			}
 		}
@@ -547,8 +552,9 @@ func (p *Page) KeyWorkspace(ctx context.Context, key string) error {
 	if !ok {
 		return errors.New("不支持该按键")
 	}
-	d := input.DispatchKeyEvent(input.KeyRawDown).WithKey(key).WithCode(keyCode).WithModifiers(modifiers).WithWindowsVirtualKeyCode(code)
-	return p.run(ctx, 5*time.Second, d, input.DispatchKeyEvent(input.KeyUp).WithKey(key).WithCode(keyCode).WithModifiers(modifiers).WithWindowsVirtualKeyCode(code))
+	return p.run(ctx, 5*time.Second,
+		cdpDo(input.DispatchKeyEvent, input.DispatchKeyEventParams{Type: input.DispatchKeyEventTypeRawKeyDown, Key: key, Code: keyCode, Modifiers: int64(modifiers), WindowsVirtualKeyCode: code}),
+		cdpDo(input.DispatchKeyEvent, input.DispatchKeyEventParams{Type: input.DispatchKeyEventTypeKeyUp, Key: key, Code: keyCode, Modifiers: int64(modifiers), WindowsVirtualKeyCode: code}))
 }
 
 func (p *Page) ScrollWorkspace(ctx context.Context, down bool) error {
@@ -556,5 +562,5 @@ func (p *Page) ScrollWorkspace(ctx context.Context, down bool) error {
 	if down {
 		distance = `Math.round(innerHeight*.8)`
 	}
-	return p.run(ctx, 5*time.Second, chromedp.Evaluate(`scrollBy(0,`+distance+`)`, nil))
+	return p.run(ctx, 5*time.Second, chromedp.Evaluate[chromedp.Void](`scrollBy(0,`+distance+`)`))
 }

@@ -80,7 +80,7 @@ func TestWorkspaceVerificationChecksServerAcceptance(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer profiles.Close()
-			a.s.browser, a.s.browserSlots = manager, make(chan struct{}, 3)
+			a.s.browser = manager
 			a.r.opt = &Options{WorkspaceProfiles: profiles, ProductionModel: model, Grace: time.Minute}
 			defer a.close()
 			for attempt := 0; attempt < 2; attempt++ {

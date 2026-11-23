@@ -85,7 +85,7 @@ func TestLiveSessionRetainsHumanPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.run(ctx, 8*time.Second, chromedp.SendKeys(`input[name=password]`, secret, chromedp.ByQuery), chromedp.Click(`button`, chromedp.ByQuery), chromedp.WaitVisible(`main p`, chromedp.ByQuery)); err != nil {
+	if err := p.run(ctx, 8*time.Second, chromedp.SendKeys(chromedp.CSS(`input[name=password]`), secret), chromedp.Click(chromedp.CSS(`button`)), chromedp.WaitVisible(chromedp.CSS(`main p`))); err != nil {
 		t.Fatal(err)
 	}
 	view, err := p.ObserveManualPage(ctx)

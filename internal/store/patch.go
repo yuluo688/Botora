@@ -29,7 +29,7 @@ func (s *Store) SubmitPatch(bot, key, goal, path string) (Task, error) {
 	if saved != path {
 		return t, ErrConflict
 	}
-	return t, tx.Commit()
+	return t, s.commitTaskAndEvents(tx)
 }
 
 func (s *Store) WorkPatch(id string) (WorkPatch, error) {

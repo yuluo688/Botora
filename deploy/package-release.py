@@ -26,8 +26,8 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     args.output.mkdir(parents=True, exist_ok=True)
-    common = [root / path for path in ("README.md", "CHANGELOG.md", "BotHub-Development-Spec.md", ".github/workflows/build.yml")]
-    common.extend(sorted((root / "docs").glob("*.md")))
+    common = [root / path for path in ("README.md", "CHANGELOG.md", ".github/workflows/build.yml")]
+    common.extend(sorted((root / "docs").rglob("*.md")))
     common.extend(sorted((root / "deploy").glob("*.example*")))
     common.append(root / "deploy" / "measure-live-capacity-linux.py")
     checksums = []

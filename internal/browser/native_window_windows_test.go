@@ -3,8 +3,10 @@
 package browser
 
 import (
+	"bytes"
 	"encoding/base64"
 	"fmt"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -67,6 +69,16 @@ func TestNativeWorkspaceKeepsRenderingWithoutDesktopInput(t *testing.T) {
 		data, err := base64.StdEncoding.DecodeString(frame.JPEG)
 		if err != nil || len(data) < 1000 || frame.CSSWidth != PublicWidth || frame.CSSHeight != PublicHeight {
 			t.Fatal("native screencast unavailable", err)
+		}
+		img, err := jpeg.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := img.At(80, 40)
+		r, g, b, _ := c.RGBA()
+		t.Logf("native frame pixel(80,40) rgba8=(%d,%d,%d) len=%d", r>>8, g>>8, b>>8, len(data))
+		if (r>>8) < 20 && (g>>8) < 20 && (b>>8) < 20 {
+			t.Fatalf("native screencast rendered solid black frame: (%d,%d,%d)", r>>8, g>>8, b>>8)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("native screencast did not produce a frame")

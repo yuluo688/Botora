@@ -151,7 +151,7 @@ func (s *Store) AddRoutine(r Routine, at time.Time) (Routine, error) {
 		}
 	}
 	res, err := s.db.Exec(`INSERT INTO routines(id,bot_id,name,goal,site,zone,wall_time,enabled,next_at,source_task,expected_url,lesson_task)
-SELECT ?,id,?,?,?,?,?,1,?,NULLIF(?,''),?,NULLIF(?,'') FROM bots WHERE id=? AND (SELECT COUNT(*) FROM routines WHERE bot_id=?)<8`, r.ID, r.Name, r.Goal, r.Site, r.Zone, r.At, r.Next, r.Source, r.Expected, r.Lesson, r.BotID, r.BotID)
+SELECT ?,id,?,?,?,?,?,1,?,NULLIF(?,''),?,NULLIF(?,'') FROM bots WHERE id=?`, r.ID, r.Name, r.Goal, r.Site, r.Zone, r.At, r.Next, r.Source, r.Expected, r.Lesson, r.BotID)
 	if err != nil {
 		return r, err
 	}
@@ -159,7 +159,7 @@ SELECT ?,id,?,?,?,?,?,1,?,NULLIF(?,''),?,NULLIF(?,'') FROM bots WHERE id=? AND (
 		if err != nil {
 			return r, err
 		}
-		return r, ErrRoutineLimit
+		return r, sql.ErrNoRows
 	}
 	return scanRoutine(s.db.QueryRow(`SELECT `+routineColumns+` FROM routines WHERE id=?`, r.ID))
 }
@@ -226,7 +226,7 @@ func (s *Store) FireRoutines(at time.Time, browse bool) error {
 		return err
 	}
 	defer tx.Rollback()
-	rows, err := tx.Query(`SELECT `+routineColumns+` FROM routines WHERE enabled=1 AND next_at<=? ORDER BY next_at,id LIMIT 16`, at.Unix())
+	rows, err := tx.Query(`SELECT `+routineColumns+` FROM routines WHERE enabled=1 AND next_at<=? ORDER BY next_at,id`, at.Unix())
 	if err != nil {
 		return err
 	}
@@ -244,6 +244,7 @@ func (s *Store) FireRoutines(at time.Time, browse bool) error {
 		return err
 	}
 	rows.Close()
+	fired := false
 	for _, r := range due {
 		next, err := r.nextAfter(at)
 		if err != nil {
@@ -273,6 +274,7 @@ func (s *Store) FireRoutines(at time.Time, browse bool) error {
 				return err
 			}
 			if err == nil && t.ID != "" {
+				fired = true
 				r.Last = t.ID
 				if r.Lesson != "" {
 					if _, err = tx.Exec(`INSERT INTO lesson_runs VALUES(?,?) ON CONFLICT DO NOTHING`, t.ID, r.Lesson); err != nil {
@@ -289,6 +291,9 @@ func (s *Store) FireRoutines(at time.Time, browse bool) error {
 		if _, err := tx.Exec(`UPDATE routines SET next_at=?,last_task=NULLIF(?,'') WHERE id=?`, next, r.Last, r.ID); err != nil {
 			return err
 		}
+	}
+	if fired {
+		return s.commitTaskAndEvents(tx)
 	}
 	return tx.Commit()
 }
@@ -343,7 +348,7 @@ func (s *Store) Handoff(parent, bot, goal string) (Task, error) {
 	if _, err = tx.Exec(`INSERT INTO handoffs(parent,child) VALUES(?,?) ON CONFLICT(parent) DO NOTHING`, parent, t.ID); err != nil {
 		return t, err
 	}
-	return t, tx.Commit()
+	return t, s.commitTaskAndEvents(tx)
 }
 
 func (s *Store) HandoffSource(taskID string) (string, error) {
@@ -384,5 +389,5 @@ func (s *Store) SubmitEvent(delivery, fingerprint, bot, goal string) (Task, erro
 	if _, err = tx.Exec(`INSERT INTO webhook_deliveries VALUES(?,?,?)`, delivery, fingerprint, t.ID); err != nil {
 		return t, err
 	}
-	return t, tx.Commit()
+	return t, s.commitTaskAndEvents(tx)
 }

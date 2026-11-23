@@ -34,7 +34,7 @@ func (s *Store) StartLesson(bot, key, site string) (Task, error) {
 	if _, err = tx.Exec(`INSERT INTO lesson_sessions VALUES(?) ON CONFLICT DO NOTHING`, t.ID); err != nil {
 		return t, err
 	}
-	return t, tx.Commit()
+	return t, s.commitTaskAndEvents(tx)
 }
 
 type SavedLesson struct {
@@ -134,7 +134,7 @@ func (s *Store) SaveLesson(id string, version int, steps []LessonStep) error {
 	if err = event(tx, id, "lesson_saved", "已保存经核对的公开浏览示教，可单独试跑"); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return s.commitEvents(tx)
 }
 
 func loadLesson(row interface{ Scan(...any) error }) ([]LessonStep, error) {
@@ -177,7 +177,7 @@ func (s *Store) TestLesson(source, key string) (Task, error) {
 	if _, err = tx.Exec(`INSERT INTO lesson_runs VALUES(?,?) ON CONFLICT DO NOTHING`, t.ID, source); err != nil {
 		return t, err
 	}
-	return t, tx.Commit()
+	return t, s.commitTaskAndEvents(tx)
 }
 
 // Read the already observed origin from the saved lesson, rather than relying

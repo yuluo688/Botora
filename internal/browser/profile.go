@@ -15,7 +15,6 @@ import (
 	"bothub/internal/sites"
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
-	"github.com/chromedp/cdproto/network"
 	cdppage "github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
@@ -187,9 +186,18 @@ func (p *Profiles) OpenWorkspace(ctx context.Context, bot, address string) (*Pro
 		return nil, fmt.Errorf("浏览器下载目录必须是实际目录")
 	}
 	tracker := &downloadTracker{items: make(map[string]*downloadRecord)}
-	chromedp.ListenBrowser(root, tracker.event)
+	if err := chromedp.ListenBrowser(root, tracker.event); err != nil {
+		m.Close()
+		m.drop()
+		p.release(bot)
+		return nil, err
+	}
 	guard, cancel := context.WithTimeout(ctx, 5*time.Second)
-	err = cdpbrowser.SetDownloadBehavior(cdpbrowser.SetDownloadBehaviorBehaviorAllow).WithDownloadPath(downloads).WithEventsEnabled(true).Do(cdp.WithExecutor(guard, chromedp.FromContext(root).Browser))
+	_, err = cdp.Call(guard, chromedp.FromContext(root).Browser, cdpbrowser.SetDownloadBehavior, cdpbrowser.SetDownloadBehaviorParams{
+		Behavior:      cdpbrowser.SetDownloadBehaviorBehaviorAllow,
+		DownloadPath:  downloads,
+		EventsEnabled: new(true),
+	})
 	cancel()
 	if err != nil {
 		m.Close()
@@ -263,7 +271,7 @@ func (s *ProfileSession) CloseWorkspaceTab(ctx context.Context, id string) error
 	}
 	guard, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if err := target.CloseTarget(target.ID(id)).Do(cdp.WithExecutor(guard, chromedp.FromContext(s.workspaceGroup.root).Browser)); err != nil {
+	if _, err := cdp.Call(guard, chromedp.FromContext(s.workspaceGroup.root).Browser, target.CloseTarget, target.CloseTargetParams{TargetID: target.ID(id)}); err != nil {
 		return err
 	}
 	delete(s.workspacePages, target.ID(id))
@@ -316,7 +324,8 @@ type WorkspaceTab struct {
 func workspaceTargets(ctx context.Context, root context.Context) ([]*target.Info, error) {
 	guard, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	return target.GetTargets().Do(cdp.WithExecutor(guard, chromedp.FromContext(root).Browser))
+	res, err := cdp.Call(guard, chromedp.FromContext(root).Browser, target.GetTargets, target.GetTargetsParams{})
+	return res.TargetInfos, err
 }
 
 // WorkspaceTabs discovers pages in this Bot's dedicated Chromium process.
@@ -427,7 +436,7 @@ func openProfile(ctx context.Context, m *Manager, entry *url.URL, scoped bool, r
 	}()
 	guard, done := context.WithTimeout(ctx, 5*time.Second)
 	defer done()
-	if err := cdpbrowser.SetDownloadBehavior(cdpbrowser.SetDownloadBehaviorBehaviorDeny).Do(cdp.WithExecutor(guard, chromedp.FromContext(root).Browser)); err != nil {
+	if _, err := cdp.Call(guard, chromedp.FromContext(root).Browser, cdpbrowser.SetDownloadBehavior, cdpbrowser.SetDownloadBehaviorParams{Behavior: cdpbrowser.SetDownloadBehaviorBehaviorDeny}); err != nil {
 		return nil, err
 	}
 	g := Group{root: root, stream: m.stream}
@@ -438,28 +447,23 @@ func openProfile(ctx context.Context, m *Manager, entry *url.URL, scoped bool, r
 	// The proxy fences network egress. A main-frame navigation outside the
 	// approved origin also ends control, including non-network destinations.
 	if scoped {
-		if err := page.run(ctx, 3*time.Second, cdppage.SetInterceptFileChooserDialog(true).WithCancel(true)); err != nil {
+		if err := page.run(ctx, 3*time.Second, cdpDo(cdppage.SetInterceptFileChooserDialog, cdppage.SetInterceptFileChooserDialogParams{Enabled: true, Cancel: new(true)})); err != nil {
 			page.Close()
 			return nil, fmt.Errorf("无法限制登录浏览器的文件访问")
 		}
 		closeTab := page.close
-		chromedp.ListenTarget(page.ctx, func(event any) {
+		_ = chromedp.Listen(page.ctx, func(event any) {
 			if nav, ok := event.(*cdppage.EventFrameNavigated); ok && nav.Frame.ParentID == "" && !sameOrigin(entry, nav.Frame.URL) {
 				go closeTab()
 			}
 		})
 	}
-	var response *network.Response
-	if err = page.run(ctx, 18*time.Second, chromedp.ActionFunc(func(c context.Context) error {
-		var err error
-		response, err = chromedp.RunResponse(c, chromedp.Navigate(entry.String()))
-		return err
-	})); err != nil || response == nil || response.Status < 200 || response.Status >= 300 {
+	response, err := pageRun(ctx, page, 18*time.Second, chromedp.NavigateResponse(entry.String()))
+	if err != nil || response == nil || response.Status < 200 || response.Status >= 300 {
 		page.Close()
 		return nil, fmt.Errorf("获准的登录入口没有返回可用页面")
 	}
-	var observed string
-	if err = page.run(ctx, 4*time.Second, chromedp.Location(&observed)); err != nil || !sameOrigin(entry, observed) {
+	if observed, err := pageRun(ctx, page, 4*time.Second, chromedp.Location()); err != nil || !sameOrigin(entry, observed) {
 		page.Close()
 		return nil, fmt.Errorf("未打开获准站点")
 	}

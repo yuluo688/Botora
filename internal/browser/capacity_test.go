@@ -194,8 +194,7 @@ func runMockPost(ctx context.Context, m model.ToolCallingChatModel, p *browser.P
 	}
 	tools := []tool.BaseTool{
 		makeTool("read_mock_brief", "Read the fictional local posting brief. No arguments.", 0, nil, func(c context.Context, _ map[string]string) (string, error) {
-			var brief struct{ Job, Brief string }
-			err := p.RunCapacityActions(c, chromedp.Evaluate(`({job:localStorage.getItem('job'),brief:document.querySelector('#brief').textContent})`, &brief))
+			brief, err := browser.RunCapacity(c, p, chromedp.Evaluate[struct{ Job, Brief string }](`({job:localStorage.getItem('job'),brief:document.querySelector('#brief').textContent})`))
 			if err != nil {
 				return "", err
 			}
@@ -209,8 +208,15 @@ func runMockPost(ctx context.Context, m model.ToolCallingChatModel, p *browser.P
 			if !validDraft(draft) || !strings.Contains(draft, id) {
 				return "", errors.New("invalid mock draft")
 			}
-			var preview string
-			err := p.RunCapacityActions(c, chromedp.SendKeys("#draft", draft, chromedp.ByQuery), chromedp.Click("#check", chromedp.ByQuery), chromedp.Text("#preview", &preview, chromedp.ByQuery))
+			preview, err := browser.RunCapacity(c, p, func(ctx context.Context, t *chromedp.Target) (string, error) {
+				if _, err := chromedp.SendKeys(chromedp.CSS("#draft"), draft)(ctx, t); err != nil {
+					return "", err
+				}
+				if _, err := chromedp.Click(chromedp.CSS("#check"))(ctx, t); err != nil {
+					return "", err
+				}
+				return chromedp.Text(chromedp.CSS("#preview"))(ctx, t)
+			})
 			if err != nil {
 				return "", err
 			}
@@ -220,8 +226,12 @@ func runMockPost(ctx context.Context, m model.ToolCallingChatModel, p *browser.P
 			return preview, nil
 		}),
 		makeTool("send_mock_post", "Click publish once on the isolated test page; this is not a real post. No arguments.", 2, nil, func(c context.Context, _ map[string]string) (string, error) {
-			var receipt string
-			err := p.RunCapacityActions(c, chromedp.Click("#publish", chromedp.ByQuery), chromedp.Poll(`document.querySelector('#result').textContent || false`, &receipt, chromedp.WithPollingTimeout(5*time.Second)))
+			receipt, err := browser.RunCapacity(c, p, func(ctx context.Context, t *chromedp.Target) (string, error) {
+				if _, err := chromedp.Click(chromedp.CSS("#publish"))(ctx, t); err != nil {
+					return "", err
+				}
+				return chromedp.Poll[string](`document.querySelector('#result').textContent || false`, chromedp.WithPollingTimeout(5*time.Second))(ctx, t)
+			})
 			if err != nil {
 				return "", err
 			}
@@ -340,7 +350,7 @@ func TestLiveAutomationCapacity(t *testing.T) {
 					return
 				}
 				defer p.Close()
-				rows[i].err = p.RunCapacityActions(ctx, chromedp.Navigate("http://"+testPostHost+"/?job="+id), chromedp.WaitReady("#draft", chromedp.ByQuery))
+				rows[i].err = p.RunCapacityActions(ctx, chromedp.Navigate("http://"+testPostHost+"/?job="+id), chromedp.WaitReady(chromedp.CSS("#draft")))
 				execute = func() (string, error) { return runMockPost(ctx, live, p, f, id) }
 			} else {
 				p, tab, e := g.NewPublicPage(ctx, site)

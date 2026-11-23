@@ -57,6 +57,14 @@ func (s *Service) publish() {
 			}
 		}
 		s.mu.Unlock()
+		if x == nil {
+			select {
+			case <-s.ctx.Done():
+				return
+			case <-s.wakePublish:
+				continue
+			}
+		}
 		if err == nil {
 			result := x.Publish(s.ctx, p.Body)
 			if _, err := s.db.RecordPublication(p, result.State, result.Message, result.ID, result.RetryAt); err != nil {
@@ -69,6 +77,7 @@ func (s *Service) publish() {
 		select {
 		case <-s.ctx.Done():
 			return
+		case <-s.wakePublish:
 		case <-tick.C:
 		}
 	}
@@ -91,5 +100,9 @@ func (s *Service) ApproveX(owner, id string, version int, account string) (store
 	if _, err := s.db.Session(owner); err != nil {
 		return store.Publication{}, store.ErrConflict
 	}
-	return s.db.ApprovePublication(id, version, account, time.Now())
+	p, err := s.db.ApprovePublication(id, version, account, time.Now())
+	if err == nil {
+		s.triggerPublish()
+	}
+	return p, err
 }

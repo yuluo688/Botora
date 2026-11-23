@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/base64"
 	"io"
 	"mime"
 	"net"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"bothub/internal/sites"
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/fetch"
 	"github.com/chromedp/cdproto/network"
 	"golang.org/x/net/publicsuffix"
@@ -146,8 +146,7 @@ func (v *PublicPage) waitPresentation(ctx context.Context, maxWait time.Duration
 	defer tick.Stop()
 	for {
 		if load.pending.Load() == 0 && time.Since(start) >= quiet && time.Now().UnixNano()-load.changed.Load() >= int64(quiet) {
-			var ready bool
-			if v.page.run(ctx, 250*time.Millisecond, v.evaluate(`document.readyState !== 'loading' && (!document.fonts || document.fonts.status === 'loaded')`, &ready)) == nil && ready && load.pending.Load() == 0 {
+			if ready, err := evalPublic[bool](v, ctx, 250*time.Millisecond, `document.readyState !== 'loading' && (!document.fonts || document.fonts.status === 'loaded')`); err == nil && ready && load.pending.Load() == 0 {
 				return
 			}
 		}
@@ -169,7 +168,7 @@ func firstParty(a, b string) bool {
 	return err == nil && err2 == nil && left == right
 }
 
-func (v *PublicPage) serveAsset(exec context.Context, r *fetch.EventRequestPaused) bool {
+func (v *PublicPage) serveAsset(ctx context.Context, session cdp.Session, r *fetch.EventRequestPaused) bool {
 	if v.assets == nil || !v.readOnlyGET(r) || r.RedirectedRequestID != "" {
 		return false
 	}
@@ -202,16 +201,21 @@ func (v *PublicPage) serveAsset(exec context.Context, r *fetch.EventRequestPause
 	load.changed.Store(time.Now().UnixNano())
 	go func() {
 		defer func() { load.changed.Store(time.Now().UnixNano()); load.pending.Add(-1) }()
-		ctx, done := context.WithTimeout(load.ctx, 4*time.Second)
-		body, headers := v.assets.get(ctx, load, asset, spec, v.site.Name, authorized)
+		assetCtx, done := context.WithTimeout(load.ctx, 4*time.Second)
+		body, headers := v.assets.get(assetCtx, load, asset, spec, v.site.Name, authorized)
 		done()
-		c, stop := context.WithTimeout(exec, time.Second)
+		c, stop := context.WithTimeout(ctx, time.Second)
 		defer stop()
 		if body == nil || load.ctx.Err() != nil {
-			_ = fetch.FailRequest(r.RequestID, network.ErrorReasonBlockedByClient).Do(c)
+			_, _ = cdp.Call(c, session, fetch.FailRequest, fetch.FailRequestParams{RequestID: r.RequestID, ErrorReason: network.ErrorReasonBlockedByClient})
 			return
 		}
-		_ = fetch.FulfillRequest(r.RequestID, http.StatusOK).WithResponseHeaders(headers).WithBody(base64.StdEncoding.EncodeToString(body)).Do(c)
+		_, _ = cdp.Call(c, session, fetch.FulfillRequest, fetch.FulfillRequestParams{
+			RequestID:       r.RequestID,
+			ResponseCode:    http.StatusOK,
+			ResponseHeaders: headers,
+			Body:            body,
+		})
 	}()
 	return true
 }

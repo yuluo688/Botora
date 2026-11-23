@@ -18,5 +18,15 @@ func (s *Service) Usage() Usage {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return Usage{WorkerLimit: workerLimit, ActiveTasks: len(s.active), BrowserLimit: cap(s.browserSlots), BrowserSessions: len(s.browserSlots), ModelLimit: cap(s.modelSlots), ModelRequests: len(s.modelSlots), DesktopLimit: cap(s.desktopSlots), DesktopSessions: len(s.desktopSlots), Manual: s.lease != nil}
+	return Usage{
+		WorkerLimit:     0,
+		ActiveTasks:     len(s.active),
+		BrowserLimit:    0,
+		BrowserSessions: int(s.browserActive.Load()),
+		ModelLimit:      0,
+		ModelRequests:   int(s.modelActive.Load()),
+		DesktopLimit:    0,
+		DesktopSessions: int(s.desktopActive.Load()),
+		Manual:          s.lease != nil,
+	}
 }

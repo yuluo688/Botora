@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25.5'
+          go-version: '1.27.4'
       - uses: actions/setup-node@v4
         with:
           node-version: '24.6.0'
@@ -24,7 +24,7 @@ jobs:
         working-directory: web
         run: |
           npm ci
-          npm run build
+          npm run check
       - name: Run unit tests
         run: go test ./...
       - name: Go vet
@@ -34,13 +34,13 @@ jobs:
         env:
           BOTHUB_E2E: '1'
           BOTHUB_LOGIN_E2E: '1'
-        run: go test ./internal/browser ./internal/httpapi -run '^Test(PersistentProfilesStaySeparate|BrowserLoginThroughWorkspace|AuthorizedLoginReadContinuesOriginalTask|ChatPanelOnMobileViewport|MobileWorkspaceBehindHTTPSProxy|WorkspaceDeliveryContinuesAcrossModelSwitchAndRestart|ThreeBotsTakeover)$' -v -count=1
+        run: go test ./internal/browser ./tests/e2e -run '^Test(PersistentProfilesStaySeparate|BrowserLoginThroughWorkspace|AuthorizedLoginReadContinuesOriginalTask|ChatPanelOnMobileViewport|MobileWorkspaceBehindHTTPSProxy|WorkspaceDeliveryContinuesAcrossModelSwitchAndRestart|ThreeBotsTakeover)$' -v -count=1
       - name: Linux native build and smoke
         if: runner.os == 'Linux'
         run: |
           mkdir -p bin
-          go build -trimpath -o bin/bothub ./cmd/bothub
-          go build -trimpath -o bin/rainprobe ./cmd/rainprobe
+          go build -trimpath -ldflags="-s -w" -o bin/bothub ./cmd/bothub
+          go build -trimpath -ldflags="-s -w" -o bin/rainprobe ./cmd/rainprobe
           bin/bothub -help
           bin/bothub version
           bin/rainprobe -help
@@ -50,8 +50,8 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force bin | Out-Null
-          go build -trimpath -o bin/bothub.exe ./cmd/bothub
-          go build -trimpath -o bin/rainprobe.exe ./cmd/rainprobe
+          go build -trimpath -ldflags="-s -w" -o bin/bothub.exe ./cmd/bothub
+          go build -trimpath -ldflags="-s -w" -o bin/rainprobe.exe ./cmd/rainprobe
           ./bin/bothub.exe -help
           ./bin/bothub.exe version
           ./bin/rainprobe.exe -help
@@ -69,7 +69,6 @@ jobs:
             bin/start-v1-dev.cmd
             bin/deploy/bothub.v1-dev.example.json
             deploy/
-            BotHub-Development-Spec.md
             CHANGELOG.md
             README.md
             docs/

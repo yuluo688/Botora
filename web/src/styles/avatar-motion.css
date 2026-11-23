@@ -1,0 +1,209 @@
+.bot-creature {
+  display: block;
+  position: relative;
+  pointer-events: none;
+  overflow: visible !important;
+  background: none !important;
+  box-shadow: none !important;
+}
+
+.bot-creature > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.bot-creature [data-part="body"] {
+  transform-origin: 50px 78px;
+}
+
+.bot-creature [data-part="eyes"] {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: bot-blink 7.1s ease-in-out infinite;
+  animation-delay: var(--blink-delay, 0s);
+}
+
+.bot-creature [data-part="pupils"] {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.bot-creature[data-state="idle"] [data-part="body"] {
+  animation: bot-idle 6.8s ease-in-out infinite;
+}
+
+.bot-creature[data-state="idle"] [data-part="pupils"] {
+  animation: bot-idle-look 12s ease-in-out infinite;
+  animation-delay: var(--blink-delay, 0s);
+}
+
+.bot-creature[data-state="working"] [data-part="body"] {
+  animation: bot-working 1.8s ease-in-out infinite;
+}
+
+.bot-creature[data-state="working"] [data-part="pupils"] {
+  animation: bot-scan 4.8s ease-in-out infinite;
+}
+
+.bot-creature[data-state="working"] [data-part="gaze"] {
+  animation: bot-gaze 4.8s ease-in-out infinite;
+}
+
+.bot-creature[data-state="working"] [data-part="shadow"] {
+  transform-origin: 50px 93px;
+  animation: bot-shadow 1.8s ease-in-out infinite;
+}
+
+.bot-creature[data-state="waiting"] [data-part="body"] {
+  animation: bot-attention 6.5s ease-in-out infinite;
+}
+
+.bot-creature[data-state="waiting"] [data-part="pupils"] {
+  transform: translateY(-1.4px);
+}
+
+.bot-creature[data-state="success"] [data-part="body"] {
+  animation: bot-done 0.65s ease-out 1;
+}
+
+.bot-creature[data-state="error"] [data-part="body"] {
+  animation: none;
+}
+
+.bot-creature[data-state="paused"] * {
+  animation: none !important;
+}
+
+.bot-creature[data-static="true"] * {
+  animation: none !important;
+  transition: none !important;
+}
+
+.bot-creature[data-offscreen="true"] *,
+.window-hidden .bot-creature * {
+  animation-play-state: paused !important;
+}
+
+@keyframes bot-idle {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-0.7px) scale(1.006, 0.994);
+  }
+}
+
+@keyframes bot-working {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-1.3deg);
+  }
+  50% {
+    transform: translateY(-2px) rotate(1.3deg);
+  }
+}
+
+@keyframes bot-gaze {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20%,
+  42% {
+    transform: translateX(-0.6px);
+  }
+  65%,
+  85% {
+    transform: translateX(0.8px);
+  }
+}
+
+@keyframes bot-scan {
+  0%,
+  8%,
+  100% {
+    transform: translateX(0);
+  }
+  20%,
+  42% {
+    transform: translateX(-1.4px);
+  }
+  65%,
+  85% {
+    transform: translateX(1.4px);
+  }
+}
+
+@keyframes bot-idle-look {
+  0%,
+  35%,
+  65%,
+  100% {
+    transform: translate(0);
+  }
+  42%,
+  52% {
+    transform: translate(1px, -0.4px);
+  }
+}
+
+@keyframes bot-shadow {
+  0%,
+  100% {
+    transform: scaleX(1);
+    opacity: 0.2;
+  }
+  50% {
+    transform: scaleX(0.94);
+    opacity: 0.17;
+  }
+}
+
+@keyframes bot-blink {
+  0%,
+  42%,
+  46%,
+  74%,
+  78%,
+  100% {
+    transform: scaleY(1);
+  }
+  44%,
+  76% {
+    transform: scaleY(0.1);
+  }
+}
+
+@keyframes bot-attention {
+  0%,
+  18%,
+  100% {
+    transform: rotate(0);
+  }
+  7% {
+    transform: rotate(-2.5deg);
+  }
+  12% {
+    transform: rotate(1deg);
+  }
+}
+
+@keyframes bot-done {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  45% {
+    transform: translateY(-4px) scale(1.02, 0.98);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bot-creature * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

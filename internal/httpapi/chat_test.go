@@ -101,7 +101,7 @@ func TestChatThroughHTTPQueueAndResponses(t *testing.T) {
 			t.Error("provider input must end with the submitted user turn")
 		}
 		switch last.Content {
-		case "第一路", "第二路", "第三路":
+		case "第一路", "第二路", "第三路", "第四路":
 			arrivals <- last.Content
 			select {
 			case <-batch:
@@ -200,8 +200,6 @@ func TestChatThroughHTTPQueueAndResponses(t *testing.T) {
 	call(handler, "POST", "/api/bots/b2/messages", first, true, csrf, 409, nil)
 	call(handler, "POST", "/api/bots/b2/messages", `{"text":"第二路","client_request_id":"second"}`, true, csrf, 202, nil)
 	call(handler, "POST", "/api/bots/b3/messages", `{"text":"第三路","client_request_id":"third"}`, true, csrf, 202, nil)
-	call(handler, "POST", route, `{"text":"续问","client_request_id":"next"}`, true, csrf, 202, nil)
-	call(handler, "POST", route, `{"text":"稍后排队","client_request_id":"later"}`, true, csrf, 202, nil)
 	seen := map[string]bool{}
 	for range 3 {
 		select {
@@ -214,6 +212,14 @@ func TestChatThroughHTTPQueueAndResponses(t *testing.T) {
 	if len(seen) != 3 {
 		t.Fatal("not all three independent Bots reached the model", seen)
 	}
+	// Enqueue follow-up turns behind b1's active task via store so same-Bot FIFO
+	// queuing is tested deterministically without triggering live interjection.
+	if _, err := db.SubmitMessage("b1", "next", "续问", true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SubmitMessage("b1", "later", "稍后排队", true, ""); err != nil {
+		t.Fatal(err)
+	}
 	const create = `{"name":"第四个 Bot","role":"独立工作","client_request_id":"fourth-bot"}`
 	var fourth, same store.Bot
 	call(handler, "POST", "/api/bots", create, false, "", 401, nil)
@@ -224,18 +230,35 @@ func TestChatThroughHTTPQueueAndResponses(t *testing.T) {
 	if fourth.ID != "b4" || same.ID != fourth.ID || same.Role != "独立工作" {
 		t.Fatalf("Bot creation is not persistent and idempotent: %+v / %+v", fourth, same)
 	}
-	var waiting store.Task
-	call(handler, "POST", "/api/bots/b4/messages", `{"text":"第四路","client_request_id":"fourth-task"}`, true, csrf, 202, &waiting)
-	call(handler, "GET", "/api/tasks/"+waiting.ID, "", true, csrf, 200, &waiting)
-	if waiting.State != "queued" {
-		t.Fatalf("fourth Bot exceeded worker capacity: %+v", waiting)
+	var fourthTask store.Task
+	call(handler, "POST", "/api/bots/b4/messages", `{"text":"第四路","client_request_id":"fourth-task"}`, true, csrf, 202, &fourthTask)
+	select {
+	case msg := <-arrivals:
+		if msg != "第四路" {
+			t.Fatalf("unexpected fourth arrival %q", msg)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("fourth Bot did not run concurrently without a worker cap")
+	}
+	var nextQueued store.Task
+	for _, item := range func() []store.Task {
+		var p store.TaskPage
+		call(handler, "GET", "/api/bots/b1/tasks", "", true, csrf, 200, &p)
+		return p.Tasks
+	}() {
+		if item.Goal == "续问" {
+			nextQueued = item
+		}
+	}
+	if nextQueued.State != "queued" {
+		t.Fatalf("same-Bot follow-up did not stay queued while b1 ran: %+v", nextQueued)
 	}
 	var usage struct {
 		Usage tasks.Usage `json:"limits_and_usage"`
 	}
 	call(handler, "GET", "/api/runtime", "", false, "", 401, nil)
 	call(handler, "GET", "/api/runtime", "", true, csrf, 200, &usage)
-	if usage.Usage.WorkerLimit != 3 || usage.Usage.ActiveTasks != 3 || usage.Usage.ModelRequests != 3 || usage.Usage.BrowserSessions != 0 {
+	if usage.Usage.WorkerLimit != 0 || usage.Usage.BrowserLimit != 0 || usage.Usage.ModelLimit != 0 || usage.Usage.ActiveTasks != 4 || usage.Usage.ModelRequests != 4 || usage.Usage.BrowserSessions != 0 {
 		t.Fatalf("unexpected runtime counters: %+v", usage.Usage)
 	}
 	var detail struct {

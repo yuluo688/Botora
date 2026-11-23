@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 )
@@ -105,17 +106,16 @@ func (p *Page) WorkspaceResponseErrors(ctx context.Context) []WorkspaceResponseE
 			continue
 		}
 		reads++
-		var code int64
-		err := p.run(ctx, time.Second, chromedp.ActionFunc(func(c context.Context) error {
-			body, err := network.GetResponseBody(r.request).Do(c)
+		code, err := pageRun(ctx, p, time.Second, func(c context.Context, t *chromedp.Target) (int64, error) {
+			res, err := cdp.Call(c, t, network.GetResponseBody, network.GetResponseBodyParams{RequestID: r.request})
 			if err != nil {
-				return err
+				return 0, err
 			}
-			if len(body) <= 64<<10 {
-				code = workspaceResponseErrorCode(body)
+			if len(res.Body) <= 64<<10 {
+				return workspaceResponseErrorCode(res.Body), nil
 			}
-			return nil
-		}))
+			return 0, nil
+		})
 		p.responseMu.Lock()
 		for j := range p.responseErrors {
 			if p.responseErrors[j].Revision == r.Revision {

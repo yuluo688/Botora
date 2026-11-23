@@ -40,7 +40,7 @@ func TestWorkspaceNavigationFailureReachesBotAsFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer profiles.Close()
-	a.s.browser, a.s.browserSlots = manager, make(chan struct{}, 3)
+	a.s.browser = manager
 	a.r.opt.WorkspaceProfiles, a.interactive = profiles, true
 	for _, base := range a.tools(a.r.gen) {
 		info, err := base.Info(t.Context())
@@ -60,7 +60,7 @@ func TestWorkspaceNavigationFailureReachesBotAsFacts(t *testing.T) {
 		if err != nil || json.Unmarshal([]byte(out), &facts) != nil || facts.Error == "" || facts.Code != "net::ERR_HTTP_RESPONSE_CODE_FAILURE" || facts.HTTPStatus != 403 {
 			t.Fatalf("missing actual network facts: %s %v", out, err)
 		}
-		if strings.Contains(out, "private") || strings.Contains(out, site.URL) || a.r.t.Notice != "" || a.r.t.State != "running" || len(a.s.browserSlots) != 0 {
+		if strings.Contains(out, "private") || strings.Contains(out, site.URL) || a.r.t.Notice != "" || a.r.t.State != "running" || a.s.browserActive.Load() != 0 {
 			t.Fatalf("error leaked a URL, published a preset notice, paused, or retained a slot: %s", out)
 		}
 		return
@@ -142,7 +142,7 @@ func testSharedWorkspaceTakeoverAndReturn(t *testing.T, direct bool) {
 		t.Fatal(err)
 	}
 	defer profiles.Close()
-	a.s.browser, a.s.browserSlots = manager, make(chan struct{}, 3)
+	a.s.browser = manager
 	a.s.active = map[string]*run{a.r.t.ID: a.r}
 	a.r.ctx, a.r.cancel, a.r.wake = ctx, cancel, make(chan struct{}, 1)
 	a.r.opt = &Options{WorkspaceProfiles: profiles, Grace: time.Minute}
@@ -488,6 +488,6 @@ func testSharedWorkspaceTakeoverAndReturn(t *testing.T, direct bool) {
 		t.Fatalf("page unusable after handback: %v", err)
 	}
 	_ = a.s.idleBrowsers["b1"].Finish()
-	<-a.s.browserSlots
-	delete(a.s.idleBrowsers, "b1")
+	a.s.decBrowser()
+	a.s.takeIdleWorkspaceLocked("b1")
 }

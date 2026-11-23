@@ -1,0 +1,21 @@
+/* Figma: BotHub compact dark palette and layout measurements. */
+:root {
+  font: 13px/1.6 Inter, "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: #f0f1ee;
+  background: #151618;
+  color-scheme: dark;
+  --text: #f0f1ee;
+  --main: #151618;
+  --sidebar: #111214;
+  --surface: #1b1c1f;
+  --line: #2b2d31;
+  --muted: #a2a6ad;
+  --faint: #71767e;
+  --tile: #202226;
+  --accent: #bedf9c;
+  --accent-hover: #cce9b0;
+  --accent-soft: #252f21;
+  --side-width: 216px;
+  --thread-width: 760px;
+  --head-height: 60px;
+}

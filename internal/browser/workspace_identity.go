@@ -19,9 +19,9 @@ import (
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/remote"
 )
 
 // Keep the installed browser's own metadata. Inventing versions, operating
@@ -54,25 +54,27 @@ func readWorkspaceIdentity(ctx context.Context, exe, proxy string, config Manage
 	defer probe.drop()
 	guard, cancel := context.WithTimeout(root, 5*time.Second)
 	defer cancel()
-	_, _, _, ua, _, err := cdpbrowser.GetVersion().Do(cdp.WithExecutor(guard, chromedp.FromContext(root).Browser))
+	version, err := cdp.Call(guard, chromedp.FromContext(root).Browser, cdpbrowser.GetVersion, cdp.Empty{})
 	if err != nil {
 		return nil, err
 	}
-	var identity workspaceIdentity
 	// chrome://version is local and trustworthy; about:blank cannot expose
 	// User-Agent Client Hints. No user profile or website contents are read.
-	err = chromedp.Run(guard, chromedp.Navigate("chrome://version/"), chromedp.Evaluate(`(async () => ({
+	identity, err := chromedp.Run(guard, func(ctx context.Context, t *chromedp.Target) (workspaceIdentity, error) {
+		if _, err := chromedp.Navigate("chrome://version/")(ctx, t); err != nil {
+			return workspaceIdentity{}, err
+		}
+		return chromedp.Evaluate[workspaceIdentity](`(async () => ({
 	 platform: navigator.platform,
 	 metadata: navigator.userAgentData ? await navigator.userAgentData.getHighEntropyValues([
 	  'architecture','bitness','model','platformVersion','fullVersionList','wow64','formFactors'
 	 ]) : null
-	}))()`, &identity, func(p *runtime.EvaluateParams) *runtime.EvaluateParams {
-		return p.WithAwaitPromise(true).WithReturnByValue(true)
-	}))
+	}))()`, chromedp.EvalAwaitPromise, chromedp.EvalAsValue)(ctx, t)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("browser_identity_unavailable: %w", err)
 	}
-	identity.UserAgent = strings.ReplaceAll(ua, "HeadlessChrome/", "Chrome/")
+	identity.UserAgent = strings.ReplaceAll(version.UserAgent, "HeadlessChrome/", "Chrome/")
 	return &identity, nil
 }
 
@@ -82,7 +84,7 @@ func readWorkspaceIdentity(ctx context.Context, exe, proxy string, config Manage
 type workspaceIdentitySession struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
-	conn     *chromedp.Conn
+	conn     *remote.Conn
 	identity *workspaceIdentity
 	write    sync.Mutex
 	mu       sync.Mutex
@@ -108,7 +110,7 @@ func startWorkspaceIdentity(ctx context.Context, profile string, identity *works
 	}
 	guard, stop := context.WithTimeout(ctx, 5*time.Second)
 	defer stop()
-	conn, err := chromedp.DialContext(guard, "ws://127.0.0.1:"+parts[0]+parts[1])
+	conn, err := remote.DialContext(guard, "ws://127.0.0.1:"+parts[0]+parts[1])
 	if err != nil {
 		return nil, errors.New("browser_identity_connection_failed")
 	}
@@ -123,10 +125,15 @@ func startWorkspaceIdentity(ctx context.Context, profile string, identity *works
 	return s, nil
 }
 
-func identityAutoAttach() *target.SetAutoAttachParams {
-	return target.SetAutoAttach(true, true).WithFlatten(true).WithFilter(target.Filter{
-		{Type: "page"}, {Type: "iframe"}, {Type: "worker"}, {Type: "shared_worker"}, {Type: "service_worker"}, {Exclude: true},
-	})
+func identityAutoAttach() target.SetAutoAttachParams {
+	return target.SetAutoAttachParams{
+		AutoAttach:             true,
+		WaitForDebuggerOnStart: true,
+		Flatten:                new(true),
+		Filter: target.Filter{
+			{Type: "page"}, {Type: "iframe"}, {Type: "worker"}, {Type: "shared_worker"}, {Type: "service_worker"}, {Exclude: true},
+		},
+	}
 }
 
 func (s *workspaceIdentitySession) read() {
@@ -199,10 +206,14 @@ func (s *workspaceIdentitySession) configure(event target.EventAttachedToTarget)
 			// Detaching our session also releases its startup pause.
 			detach, stopDetach := context.WithTimeout(s.ctx, time.Second)
 			defer stopDetach()
-			_ = s.call(detach, "", "Target.detachFromTarget", target.DetachFromTarget().WithSessionID(event.SessionID))
+			_ = s.call(detach, "", "Target.detachFromTarget", target.DetachFromTargetParams{SessionID: event.SessionID})
 		}
 	}()
-	params := emulation.SetUserAgentOverride(s.identity.UserAgent).WithPlatform(s.identity.Platform).WithUserAgentMetadata(s.identity.Metadata)
+	params := emulation.SetUserAgentOverrideParams{
+		UserAgent:         s.identity.UserAgent,
+		Platform:          s.identity.Platform,
+		UserAgentMetadata: s.identity.Metadata,
+	}
 	if err := s.call(ctx, event.SessionID, "Network.setUserAgentOverride", params); err != nil {
 		identitySetupError(ctx, "user_agent", event.TargetInfo.Type, err)
 	}

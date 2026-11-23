@@ -1,15 +1,10 @@
 package provider
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
-	"net/url"
-	"strings"
-	"time"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -39,54 +34,17 @@ func NormalizeEndpoint(endpoint, protocol string) (string, error) {
 	if protocol != "chat_completions" {
 		return "", errors.New("不支持的模型协议")
 	}
-	endpoint = strings.TrimSpace(endpoint)
-	u, err := parseResponsesURL(endpoint)
-	if err != nil {
-		return "", err
-	}
-	if strings.HasSuffix(u.Path, "/chat/completions") {
-		return endpoint, nil
-	}
-	path := strings.TrimSuffix(u.EscapedPath(), "/")
-	if !strings.HasSuffix(path, "/v1") {
-		return "", errors.New("请填写以 /v1 或 /chat/completions 结尾的 API 地址")
-	}
-	path += "/chat/completions"
-	u.Path, err = url.PathUnescape(path)
-	if err != nil {
-		return "", errors.New("API 地址路径格式无效")
-	}
-	u.RawPath = path
-	return u.String(), nil
+	return normalizeEndpointWithSuffix(endpoint, "/chat/completions", "请填写以 /v1 或 /chat/completions 结尾的 API 地址")
 }
 
 func NewChatCompletions(c Config) (*ChatCompletions, error) {
-	if c.Protocol != "chat_completions" {
-		return nil, errors.New("模型协议须为 chat_completions")
-	}
-	u, err := parseResponsesURL(c.Endpoint)
-	if err != nil {
+	if err := validateBaseConfig(&c, "chat_completions", "/chat/completions", "Chat Completions 地址须以 /chat/completions 结尾"); err != nil {
 		return nil, err
-	}
-	if !strings.HasSuffix(u.Path, "/chat/completions") {
-		return nil, errors.New("Chat Completions 地址须以 /chat/completions 结尾")
-	}
-	if strings.TrimSpace(c.Model) == "" || strings.TrimSpace(c.APIKey) == "" {
-		return nil, errors.New("缺少模型 ID 或 API Key")
-	}
-	if c.ContextTokens != 0 && (c.ContextTokens < 16384 || c.ContextTokens > 1048576) {
-		return nil, errors.New("模型上下文窗口留空，或填写 16384 至 1048576")
-	}
-	if !validEffort(c.ReasoningEffort) {
-		return nil, errors.New("不支持的思考程度")
 	}
 	if c.IncludeEncryptedReasoning {
 		return nil, errors.New("加密推理只支持 Responses 协议")
 	}
-	if c.Timeout <= 0 {
-		c.Timeout = 90 * time.Second
-	}
-	return &ChatCompletions{config: c, client: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &ChatCompletions{config: c, client: newNoRedirectClient()}, nil
 }
 
 func (c *ChatCompletions) ContextWindow() int {
@@ -157,15 +115,9 @@ func (c *ChatCompletions) Generate(ctx context.Context, msgs []*schema.Message, 
 	allowed := map[string]bool{}
 	tools := make([]any, 0, len(options.Tools))
 	for _, t := range options.Tools {
-		var params any = map[string]any{"type": "object", "properties": map[string]any{}}
-		if t.ParamsOneOf != nil {
-			s, err := t.ParamsOneOf.ToJSONSchema()
-			if err != nil {
-				return nil, err
-			}
-			if s != nil {
-				params = s
-			}
+		params, err := toolSchemaParameters(t)
+		if err != nil {
+			return nil, err
 		}
 		tools = append(tools, map[string]any{"type": "function", "function": map[string]any{"name": t.Name, "description": t.Desc, "parameters": params}})
 		allowed[t.Name] = true
@@ -187,31 +139,9 @@ func (c *ChatCompletions) Generate(ctx context.Context, msgs []*schema.Message, 
 		}
 		return nil, ErrContextBudget
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.config.Timeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.config.Endpoint, bytes.NewReader(payload))
+	data, err := doJSONPost(ctx, c.client, c.config.Endpoint, c.config.APIKey, "Chat Completions", c.config.Timeout, payload)
 	if err != nil {
 		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.config.APIKey)
-	res, err := c.client.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, ErrConnection
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, HTTPError{Status: res.StatusCode, Protocol: "Chat Completions"}
-	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, (4<<20)+1))
-	if err != nil {
-		return nil, errors.New("无法读取模型输出")
-	}
-	if len(data) > 4<<20 {
-		return nil, errors.New("模型输出过大")
 	}
 	var result struct {
 		Choices []struct {

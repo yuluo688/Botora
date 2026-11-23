@@ -1,0 +1,612 @@
+/* Auth & Sign-in */
+.signin {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  background: var(--main);
+  padding: 28px;
+}
+
+.signin-brand {
+  position: absolute;
+  top: 58px;
+  left: 60px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  font-size: 20px;
+}
+
+.signin-brand .brand-mark {
+  width: 36px;
+  height: 36px;
+  background: #26351e;
+  color: var(--accent);
+  border-radius: 10px;
+}
+
+.login.panel {
+  width: 386px;
+  max-width: 100%;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  margin: 0;
+}
+
+.login h1 {
+  font-size: 24px;
+  font-weight: 600;
+  margin: 0 0 26px;
+}
+
+.login form > label {
+  font-size: 12px;
+  margin: 20px 0 9px;
+}
+
+.login input {
+  height: 44px;
+  background: var(--surface);
+  border-radius: 7px;
+}
+
+.login form > .accent {
+  height: 33px;
+  margin-top: 24px;
+  font-size: 12px;
+}
+
+/* Modal dialogs */
+.bot-dialog {
+  width: 448px;
+  max-width: calc(100vw - 24px);
+  padding: 20px 24px 24px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  margin: auto;
+  box-shadow: 0 18px 60px #0004;
+}
+
+.bot-dialog::backdrop,
+dialog::backdrop {
+  background: #0009;
+}
+
+.bot-dialog > .section-header {
+  margin-bottom: 20px;
+}
+
+.bot-dialog:not(.app-settings) > .section-header {
+  margin-bottom: 10px;
+}
+
+.bot-dialog > .section-header h2 {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.bot-dialog .bot-settings > label {
+  font-size: 11px;
+  margin: 14px 0 7px;
+}
+
+.bot-dialog .bot-settings > input {
+  height: 34px;
+}
+
+.bot-dialog .bot-settings > textarea {
+  height: 60px;
+  min-height: 60px;
+  resize: none;
+}
+
+.bot-dialog .role-note {
+  font-size: 10px;
+  line-height: 18px;
+  margin: 10px 0 0;
+  color: var(--faint);
+}
+
+.bot-dialog .create-actions {
+  justify-content: flex-end;
+  margin-top: 20px;
+  gap: 10px;
+}
+
+.create-actions button {
+  min-width: 74px;
+  height: 32px;
+}
+
+.create-actions .accent {
+  min-width: 124px;
+}
+
+/* Appearance editor */
+.appearance-editor {
+  height: 236px;
+}
+
+.appearance-hero {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  position: relative;
+  height: 64px;
+}
+
+.appearance-hero > .bot-avatar {
+  width: 64px;
+  height: 64px;
+}
+
+.appearance-editor fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.appearance-editor legend {
+  font-size: 11px;
+  color: var(--muted);
+  padding: 0;
+  line-height: 18px;
+  margin-bottom: 8px;
+}
+
+.appearance-editor .effect-fieldset {
+  position: absolute;
+  left: 0;
+  top: 7px;
+  width: 112px;
+}
+
+.effect-options {
+  height: 26px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--main);
+}
+
+.effect-options label {
+  position: relative;
+  cursor: pointer;
+  line-height: 20px;
+  font-size: 10px;
+  margin: 0;
+  text-align: center;
+  border-radius: 3px;
+  color: var(--faint);
+}
+
+.effect-options label:has(input:checked) {
+  background: var(--tile);
+  color: var(--text);
+}
+
+.preview-state-label {
+  position: absolute;
+  right: 0;
+  top: 7px;
+  margin: 0;
+  width: 96px;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 18px;
+}
+
+.preview-state-label select {
+  display: block;
+  margin-top: 8px;
+  height: 26px;
+  min-height: 26px;
+  font-size: 10px;
+  padding: 0 6px;
+  background: var(--tile);
+  border-radius: 5px;
+}
+
+.color-fieldset {
+  margin-top: 0 !important;
+}
+
+.color-options {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+}
+
+.color-choice {
+  height: 28px;
+  display: grid;
+  place-items: center;
+  position: relative;
+  cursor: pointer;
+  margin: 0;
+}
+
+.color-swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--swatch);
+}
+
+.color-choice input:checked + .color-swatch {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.color-choice input,
+.shape-choice input,
+.effect-options input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  opacity: 0;
+  cursor: pointer;
+  margin: 0;
+  z-index: 1;
+}
+
+.color-choice:has(input:focus-visible),
+.effect-options label:has(input:focus-visible),
+.shape-choice:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 5px;
+}
+
+.visual-fieldset {
+  margin-top: 20px !important;
+}
+
+.visual-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 18px;
+  margin-bottom: 10px;
+}
+
+.visual-tabs {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.visual-tabs button {
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: none;
+  min-height: 18px;
+  line-height: 18px;
+  color: var(--faint);
+  font-size: 11px;
+  border-radius: 0;
+}
+
+.visual-tabs button[aria-selected="true"] {
+  color: var(--text);
+}
+
+.visual-tabs button[aria-selected="true"]:after {
+  position: absolute;
+  content: "";
+  left: 0;
+  right: 0;
+  bottom: -5px;
+  height: 1px;
+  background: var(--accent);
+}
+
+.eye-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.selected-eye {
+  min-width: 24px;
+  text-align: right;
+}
+
+.random-eyes {
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 17px;
+  color: var(--muted);
+}
+
+.follow-state {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 10px;
+  margin: 0;
+}
+
+.follow-state input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.switch-track {
+  width: 22px;
+  height: 12px;
+  background: var(--line);
+  border-radius: 8px;
+  position: relative;
+}
+
+.switch-track:before {
+  position: absolute;
+  content: "";
+  width: 8px;
+  height: 8px;
+  top: 2px;
+  left: 2px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.follow-state input:checked + .switch-track {
+  background: var(--accent);
+}
+
+.follow-state input:checked + .switch-track:before {
+  background: #172016;
+  transform: translateX(10px);
+}
+
+.shape-options {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 8px;
+}
+
+.shape-choice {
+  height: 46px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--main);
+  cursor: pointer;
+  padding: 3px 2px 2px;
+  font-size: 9px;
+  line-height: 15px;
+  color: var(--muted);
+  margin: 0;
+}
+
+.shape-choice .bot-avatar {
+  width: 25px;
+  height: 25px;
+}
+
+.shape-choice:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.eye-options {
+  grid-template-columns: repeat(8, 1fr);
+  gap: 6px;
+}
+
+.eye-choice {
+  height: 34px;
+  justify-content: center;
+  padding: 0;
+}
+
+.eye-choice .bot-avatar {
+  width: 32px;
+  height: 32px;
+}
+
+/* Application settings */
+.bot-dialog.app-settings {
+  width: min(860px, calc(100vw - 32px));
+  padding: 24px 32px;
+}
+
+.app-settings .settings-model > h3 {
+  font-size: 15px;
+  margin: 8px 0;
+  padding: 0 0 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.app-settings .settings-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 4px 0;
+}
+
+.app-settings .settings-toggle input {
+  width: 17px;
+  min-height: 17px;
+  accent-color: var(--accent);
+}
+
+.settings-fields {
+  margin-top: 12px;
+  max-width: 680px;
+}
+
+.settings-fields > .small {
+  font-size: 10px;
+  color: var(--faint);
+  margin: 4px 0 8px;
+}
+
+.password-settings {
+  max-width: 680px;
+}
+
+.app-settings #save-app-settings {
+  min-width: 150px;
+}
+
+.settings-section {
+  border-top: 1px solid var(--line);
+  padding-block: 7px;
+  margin-top: 12px;
+}
+
+.settings-section > :not(summary) {
+  margin-top: 7px;
+}
+
+/* Confirm & removed dialogs */
+.confirm-dialog {
+  width: 400px;
+  max-width: calc(100vw - 24px);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 24px;
+}
+
+.confirm-dialog h2 {
+  margin: 0 0 14px;
+  font-size: 17px;
+}
+
+.confirm-dialog p {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 22px;
+  margin: 0 0 24px;
+}
+
+.confirm-dialog footer {
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.danger-button {
+  background: #f1a5a5;
+  color: #321b1e;
+  border-color: #f1a5a5;
+  min-width: 90px;
+}
+
+.removed-bot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.removed-bot > span:nth-child(2) {
+  flex: 1;
+}
+
+/* Context menu & toast */
+.context-menu {
+  position: fixed;
+  z-index: 200;
+  width: 196px;
+  padding: 6px 5px;
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px #0006;
+}
+
+.context-menu > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  min-height: 30px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  text-align: left;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.context-menu > button:hover,
+.context-menu > button:focus {
+  background: #2b2d31;
+  outline: 0;
+}
+
+.context-menu small {
+  margin-left: auto;
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.context-menu .danger {
+  color: #f1a5a5;
+}
+
+.menu-separator {
+  height: 1px;
+  background: var(--line);
+  margin: 4px 3px;
+}
+
+.menu-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 190;
+  background: #0007;
+}
+
+.toast {
+  position: fixed;
+  z-index: 250;
+  left: 50%;
+  bottom: 30px;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  background: #292c2f;
+  border: 1px solid #41454a;
+  border-radius: 6px;
+  font-size: 12px;
+  box-shadow: 0 3px 16px #0005;
+  max-width: calc(100vw - 24px);
+}

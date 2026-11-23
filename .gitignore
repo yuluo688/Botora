@@ -8,3 +8,4 @@
 /internal/httpapi/ui/dist/
 *.exe
 *.test
+/.idea/

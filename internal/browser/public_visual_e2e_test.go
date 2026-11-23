@@ -47,12 +47,12 @@ func TestPublicDesktopCaptureLive(t *testing.T) {
 	if err != nil || cfg.Width != PublicWidth || cfg.Height != PublicHeight {
 		t.Fatal("unexpected public viewport JPEG", cfg, err)
 	}
-	var layout struct{ Styles, Images, SiblingImages int }
-	if err := p.run(ctx, 2*time.Second, chromedp.Evaluate(`(() => ({
+	layout, err := pageRun(ctx, p, 2*time.Second, chromedp.Evaluate[struct{ Styles, Images, SiblingImages int }](`(() => ({
 		styles: Array.from(document.styleSheets).filter(s=>s.href?.startsWith('https://')).length,
 		images: Array.from(document.images).filter(i=>i.complete && i.naturalWidth > 0 && i.currentSrc.startsWith('https://')).length,
 		siblingImages: Array.from(document.images).filter(i=>i.complete && i.naturalWidth > 0 && i.currentSrc.startsWith('https://') && new URL(i.currentSrc).host !== location.host).length
-	}))()`, &layout)); err != nil {
+	}))()`))
+	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("%s: %d×%d JPEG (%d bytes), %d remote stylesheets, %d loaded images (%d from first-party sibling hosts)", view.URL, cfg.Width, cfg.Height, len(shot), layout.Styles, layout.Images, layout.SiblingImages)

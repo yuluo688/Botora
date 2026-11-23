@@ -99,8 +99,7 @@ func (s *Service) chat(r *run, task store.Task) {
 	if interactive && !restricted && r.opt.WorkspaceProfiles != nil {
 		s.mu.Lock()
 		var closed *browser.ProfileSession
-		if session := s.idleBrowsers[task.BotID]; session != nil {
-			delete(s.idleBrowsers, task.BotID)
+		if session := s.takeIdleWorkspaceLocked(task.BotID); session != nil {
 			select {
 			case <-session.Done():
 				closed = session
@@ -116,7 +115,7 @@ func (s *Service) chat(r *run, task store.Task) {
 		s.mu.Unlock()
 		if closed != nil {
 			_ = closed.Finish()
-			<-s.browserSlots
+			s.decBrowser()
 		}
 	}
 	for _, site := range sites.ExplicitLinks(task.Goal) {

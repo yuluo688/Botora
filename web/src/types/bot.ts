@@ -1,0 +1,64 @@
+import type { BotAppearance } from './appearance'
+import type { Task } from './task'
+
+export interface Bot {
+  id: string
+  name: string
+  role: string
+  task?: Task
+  queued: number
+  preview?: string
+  last_message_at?: string
+  appearance: BotAppearance
+  pinned: boolean
+  archived?: boolean
+}
+
+export interface CreateBotPayload {
+  name: string
+  role: string
+  appearance: BotAppearance
+  client_request_id: string
+}
+
+export interface UpdateBotPayload {
+  name: string
+  role: string
+  appearance: BotAppearance
+}
+
+export interface UpdateBotUIPayload {
+  appearance?: BotAppearance
+  pinned?: boolean
+}
+
+export interface Routine {
+  id: string
+  bot_id: string
+  name: string
+  goal: string
+  site: string
+  zone: string
+  at: string
+  enabled: boolean
+  next_at: number
+  last_task?: string
+  source_task?: string
+  expected_url?: string
+  lesson_task?: string
+}
+
+export interface CreateRoutinePayload {
+  name: string
+  goal?: string
+  at: string
+  zone: string
+  source_task?: string
+  lesson_task?: string
+}
+
+export interface SavedLesson {
+  task_id: string
+  site: string
+  created_at: string
+}

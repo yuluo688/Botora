@@ -44,9 +44,6 @@ func (s *Store) CreateBot(key, name, role string, appearances ...BotAppearance) 
 	if err = tx.QueryRow(`SELECT COALESCE(MAX(CAST(substr(id,2) AS INTEGER)),0) FROM bots`).Scan(&last); err != nil {
 		return Bot{}, err
 	}
-	if last >= botid.Limit {
-		return Bot{}, ErrBotLimit
-	}
 	bot = Bot{ID: botid.Of(last + 1), Name: name, Role: role, Appearance: appearance}
 	root, err := openBotRoot(s.dir, bot.ID)
 	if err != nil {

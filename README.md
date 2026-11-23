@@ -4,9 +4,9 @@
 
 每 Bot 各有持久对话、队列和工作区；新实例从一个通用助手开始，最多可建 32 个 Bot，最多同时执行 3 项任务。删除 Bot 会移至「已删除的 Bot」，保留文件与历史并暂停例程；可以从侧栏底部恢复。删除消息会同时从后续模型上下文和摘要中排除，历史执行记录仍保留。工作中的 Bot 需先结束任务并交还浏览器。完整 Linux 桌面执行器与正式验收尚未完成。
 
-本次实现、构建与实际浏览器验收见 [UI 重做记录](docs/ui-redesign-20261122.md)。
+本次实现、构建与实际浏览器验收见 [UI 重做记录](docs/reports/ui-redesign-20261122.md)。
 
-正式版目标见 [项目方案](docs/bothub-product-plan.md)。开发构建的部署、限制和验收见 [v1 开发手册](docs/v1-dev.md)，工作区参考见 [OpenBot 源码对照](docs/github-agent-review.md)，历史变化见 [变更记录](CHANGELOG.md)。
+正式版目标见 [项目方案](docs/specs/bothub-product-plan.md)。开发构建的部署、限制和验收见 [v1 开发手册](docs/guides/v1-dev.md)，工作区参考见 [OpenBot 源码对照](docs/specs/github-agent-review.md)，历史变化见 [变更记录](CHANGELOG.md)。
 
 ## 开始使用
 
@@ -62,7 +62,7 @@ Bot 请求接管时，对话中显示接管卡片。登录时接管后可展开�
 
 **人工登录（实验，默认关闭）：** 部署者可在独立试用配置的 `browser_login_url` 中指定一个获准的 HTTPS 站点。从 Bot 工作区打开人工登录会话，按站点正常流程登录，再点「结束并保存资料」。同一 Bot 可重新打开仍有效的会话；其他 Bot 和模型不使用这份资料。
 
-**登录后继续原任务（实验，默认关闭）：** 部署者可允许指定站点的一个只读页面目录和正文区域。Bot 先找候选，如果选中的原网页要求登录，聊天里可出现「接管并登录」。动态范围内的原网页返回 `403` 时，也可提供正常登录选项，但这并不证明登录能解决限制。你只需正常登录、核对目标并点「授权读取并继续任务」；Bot 会尝试读取渲染后的正文，核对后把摘录和原网页链接交回同一对话。凭据不会提供给模型，登录态不留给下一任务；验证码和限流不会触发续跑。详见[隔离试用手册](docs/v1-dev.md#隔离验证人工登录)；真实站点账号仍待验收。
+**登录后继续原任务（实验，默认关闭）：** 部署者可允许指定站点的一个只读页面目录和正文区域。Bot 先找候选，如果选中的原网页要求登录，聊天里可出现「接管并登录」。动态范围内的原网页返回 `403` 时，也可提供正常登录选项，但这并不证明登录能解决限制。你只需正常登录、核对目标并点「授权读取并继续任务」；Bot 会尝试读取渲染后的正文，核对后把摘录和原网页链接交回同一对话。凭据不会提供给模型，登录态不留给下一任务；验证码和限流不会触发续跑。详见[隔离试用手册](docs/guides/v1-dev.md#隔离验证人工登录)；真实站点账号仍待验收。
 
 模型直接作答时不会启动浏览器。同一 Bot 的近期对话尽量以完整原文带入；超过模型预算时，较早记录由当前模型整理成简短摘要，随下一次请求续上。原文始终保留，可回查；摘要失败时沿用上次有效版本。其他 Bot 的历史、授权私页结果和截图像素不会带入。公开搜索接口不自动附带聊天历史或模型密钥。请勿在对话输入密码、密钥或隐私。
 
@@ -72,7 +72,7 @@ Bot 请求接管时，对话中显示接管卡片。登录时接管后可展开�
 
 ## 本地开发（无需打包）
 
-需要 Go **1.25.5**、Node.js **24.6.0** 与支持沙箱的 Chrome、Edge 或 Chromium。请以普通用户运行；Ubuntu 24.04 如启动失败，检查所用 Chromium 发行包与系统的 user namespace / AppArmor 支持，不要用 `--no-sandbox` 绕过。
+需要 Go **1.27.4**、Node.js **24.6.0+** 与支持沙箱的 Chrome、Edge 或 Chromium。请以普通用户运行；Ubuntu 24.04 如启动失败，检查所用 Chromium 发行包与系统的 user namespace / AppArmor 支持，不要用 `--no-sandbox` 绕过。
 
 在项目根目录打开两个终端：
 
@@ -97,20 +97,20 @@ go build -trimpath -o bin/chat-dev/bothub ./cmd/bothub
 
 ### 浏览器开发诊断
 
-开发诊断使用下文的自动化回归及独立容量探针，不接触面板任务或会话。预设站点多标签探针已退役，数据留在[历史试跑](docs/site-preview-benchmark.md)。
+开发诊断使用下文的自动化回归及独立容量探针，不接触面板任务或会话。预设站点多标签探针已退役，数据留在[历史试跑](docs/reports/site-preview-benchmark.md)。
 
-真实模型与浏览器一起加压可用 [自动化容量探针](docs/vps-benchmark.md#自动化任务容量真实浏览与模拟发帖)：分别测公开网站浏览，以及在本机模拟页面完成「生成草稿 → 预览 → 提交」。这不会改变产品的三路 worker 上限，也不会向 X 发帖。
+真实模型与浏览器一起加压可用 [自动化容量探针](docs/reports/vps-benchmark.md#自动化任务容量真实浏览与模拟发帖)：分别测公开网站浏览，以及在本机模拟页面完成「生成草稿 → 预览 → 提交」。这不会改变产品的三路 worker 上限，也不会向 X 发帖。
 
 ### 从手机访问开发原型
 
-不要把 Go 端口改为监听局域网或公网。手机验收时，按[跨网手机接管清单](docs/v1-dev.md#隔离验证跨网手机接管)用新端口和新数据目录启动隔离实例，经受限 VPN 或带访问认证的反代转发 HTTPS/WSS。保持工作台自身登录认证，仅使用试用数据。外网移动网络访问和生产交付尚未验收。
+不要把 Go 端口改为监听局域网或公网。手机验收时，按[跨网手机接管清单](docs/guides/v1-dev.md#隔离验证跨网手机接管)用新端口和新数据目录启动隔离实例，经受限 VPN 或带访问认证的反代转发 HTTPS/WSS。保持工作台自身登录认证，仅使用试用数据。外网移动网络访问和生产交付尚未验收。
 
 ## 自动化验收
 
 ```sh
 go test ./...
 go vet ./...
-BOTHUB_E2E=1 go test ./internal/httpapi -run '^Test(ChatPanelOnMobileViewport|ThreeBotsTakeover)$' -v -count=1
+BOTHUB_E2E=1 go test ./tests/e2e -run '^Test(ChatPanelOnMobileViewport|ThreeBotsTakeover)$' -v -count=1
 ```
 
 PowerShell 对应命令：
@@ -118,13 +118,13 @@ PowerShell 对应命令：
 ```powershell
 go test ./...
 $env:BOTHUB_E2E = '1'
-go test ./internal/httpapi -run '^Test(ChatPanelOnMobileViewport|ThreeBotsTakeover)$' -v -count=1
+go test ./tests/e2e -run '^Test(ChatPanelOnMobileViewport|ThreeBotsTakeover)$' -v -count=1
 Remove-Item Env:BOTHUB_E2E
 ```
 
-默认 E2E 会启动真实本地浏览器及独立测试数据库，通过任务 API 和控制 WebSocket 复现三 Bot 并发，不需要真实账号或模型密钥。要测真模型，用 `BOTHUB_LIVE_E2E_CONFIG` 指向包含 `fixture_model` 的服务配置（建议绝对路径），另注入 `RAINCPA_API_KEY`，运行 `go test ./internal/httpapi -run '^TestThreeBotsLiveModelTakeover$' -v -count=1`。此测试会产生真实 API 调用。可用 `BOTHUB_BROWSER_EXECUTABLE` 指定 Edge 或 Headless Shell。桌面测试客户端不能替代手机端帧率或长期运行测试。
+默认 E2E 会启动真实本地浏览器及独立测试数据库，通过任务 API 和控制 WebSocket 复现三 Bot 并发，不需要真实账号或模型密钥。要测真模型，用 `BOTHUB_LIVE_E2E_CONFIG` 指向包含 `fixture_model` 的服务配置（建议绝对路径），另注入 `RAINCPA_API_KEY`，运行 `go test ./tests/e2e -run '^TestThreeBotsLiveModelTakeover$' -v -count=1`。此测试会产生真实 API 调用。可用 `BOTHUB_BROWSER_EXECUTABLE` 指定 Edge 或 Headless Shell。桌面测试客户端不能替代手机端帧率或长期运行测试。
 
-聊天的真模型 + 真 Chromium 联测：用 `BOTHUB_CHAT_E2E_CONFIG` 指向已设 `production_model` 的配置，注入 `BOTHUB_MODEL_API_KEY`，并用 `BOTHUB_CHAT_E2E_URLS` 提供三个逗号分隔的获准公开 HTTPS 网址，再运行 `go test ./internal/httpapi -run '^TestThreeBotsLiveChatBrowsing$' -v -count=1`。请求只传聊天文本。至少两个真实网站有核对通过的动作及对应回复才计入验收；单站点重复三次仅用于诊断。测试使用独立数据，不读取面板里的对话或账号。
+聊天的真模型 + 真 Chromium 联测：用 `BOTHUB_CHAT_E2E_CONFIG` 指向已设 `production_model` 的配置，注入 `BOTHUB_MODEL_API_KEY`，并用 `BOTHUB_CHAT_E2E_URLS` 提供三个逗号分隔的获准公开 HTTPS 网址，再运行 `go test ./tests/e2e -run '^TestThreeBotsLiveChatBrowsing$' -v -count=1`。请求只传聊天文本。至少两个真实网站有核对通过的动作及对应回复才计入验收；单站点重复三次仅用于诊断。测试使用独立数据，不读取面板里的对话或账号。
 
 工作流 [Linux and Windows](.github/workflows/build.yml) 定义了双平台原生构建、单测和可执行文件冒烟；本地交叉编译与云端 CI、原生 Linux 运行分别记录。
 
@@ -136,10 +136,10 @@ Remove-Item Env:BOTHUB_E2E
 go run ./cmd/rainprobe -config rainprobe.json -key-file /path/to/restricted-key
 ```
 
-探针只发送合成数据。两轮连续工具调用中，第二轮必须使用第一轮返回的随机值才算通过。适配器用 `store:false`，在下一轮重发原始输出项和按 `call_id` 匹配的结果，不依赖远端历史、不自动切协议或模型；`include_encrypted_reasoning` 可按实际端点支持情况开启。仅支持探针所需的文本/函数调用子集。429、超时、取消和非法参数已由本地 HTTP 测试覆盖；一个真实 RainCPA 模型的实测见 [VPS 实测](docs/vps-benchmark.md#模型接口不打开浏览器)，不代表所有模型都兼容。
+探针只发送合成数据。两轮连续工具调用中，第二轮必须使用第一轮返回的随机值才算通过。适配器用 `store:false`，在下一轮重发原始输出项和按 `call_id` 匹配的结果，不依赖远端历史、不自动切协议或模型；`include_encrypted_reasoning` 可按实际端点支持情况开启。仅支持探针所需的文本/函数调用子集。429、超时、取消和非法参数已由本地 HTTP 测试覆盖；一个真实 RainCPA 模型的实测见 [VPS 实测](docs/reports/vps-benchmark.md#模型接口不打开浏览器)，不代表所有模型都兼容。
 
 ## 当前边界
 
 - 已实现：网页初始化与应用设置、独立对话与队列、SQLite 任务与脱敏事件、SSE、CDP 人工画面与输入、取消、掉线后保留暂停、重启不重放，以及每个 Bot 的持久文件目录。
 - 公开站点自动浏览使用一次性只读上下文；可选的跨任务 GitHub 登录资料只用于人工操作。不支持跨站 OAuth、弹窗控制、通用有登录态自动化或登录凭据共享。
-- 正式版尚未发布。Linux 隔离编辑器仅为默认关闭的实验功能；本机有单文件 WebAssembly 检查，但没有通用仓库脚本沙箱。不支持任意网页写入、登录会话示教或 X 定时发布。真实模型、站点和 VPS 的旧版实测见 [M0 验收记录](docs/m0-verification.md) 和 [VPS 实测](docs/vps-benchmark.md)，不是本版复测结果。
+- 正式版尚未发布。Linux 隔离编辑器仅为默认关闭的实验功能；本机有单文件 WebAssembly 检查，但没有通用仓库脚本沙箱。不支持任意网页写入、登录会话示教或 X 定时发布。真实模型、站点和 VPS 的旧版实测见 [M0 验收记录](docs/reports/m0-verification.md) 和 [VPS 实测](docs/reports/vps-benchmark.md)，不是本版复测结果。

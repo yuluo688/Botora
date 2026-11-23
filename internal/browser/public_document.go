@@ -2,13 +2,13 @@ package browser
 
 import (
 	"context"
-	"encoding/base64"
 	"io"
 	"mime"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/fetch"
 	"github.com/chromedp/cdproto/network"
 )
@@ -16,20 +16,30 @@ import (
 // Request interception happens before Chromium sees any response. A separate
 // cookie-less client prevents Chromium from storing Set-Cookie before CDP can
 // sanitize the response. Location is re-intercepted and checked by allowRequest.
-func (v *PublicPage) serveDocument(exec context.Context, r *fetch.EventRequestPaused) {
-	c, done := context.WithTimeout(exec, 3*time.Second)
+func (v *PublicPage) serveDocument(ctx context.Context, session cdp.Session, r *fetch.EventRequestPaused) {
+	c, done := context.WithTimeout(ctx, 3*time.Second)
 	defer done()
 	if load := v.assetLoad.Load(); load != nil {
 		stop := context.AfterFunc(load.ctx, done)
 		defer stop()
 	}
 	status, headers, body := v.getDocument(c, r.Request.URL)
-	if status != 0 && fetch.FulfillRequest(r.RequestID, status).WithResponseHeaders(headers).WithBody(base64.StdEncoding.EncodeToString(body)).Do(c) == nil {
-		return
+	if status != 0 {
+		if _, err := cdp.Call(c, session, fetch.FulfillRequest, fetch.FulfillRequestParams{
+			RequestID:       r.RequestID,
+			ResponseCode:    status,
+			ResponseHeaders: headers,
+			Body:            body,
+		}); err == nil {
+			return
+		}
 	}
-	cleanup, cancel := context.WithTimeout(exec, time.Second)
+	cleanup, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	_ = fetch.FailRequest(r.RequestID, network.ErrorReasonBlockedByClient).Do(cleanup)
+	_, _ = cdp.Call(cleanup, session, fetch.FailRequest, fetch.FailRequestParams{
+		RequestID:   r.RequestID,
+		ErrorReason: network.ErrorReasonBlockedByClient,
+	})
 }
 
 func (v *PublicPage) getDocument(ctx context.Context, address string) (int64, []*fetch.HeaderEntry, []byte) {

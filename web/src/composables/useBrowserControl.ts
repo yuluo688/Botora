@@ -1,0 +1,721 @@
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
+import { cancelTask, runWorkspaceAction } from '@/api'
+import { formatErrorMessage } from '@/utils/format'
+import { extractHostname } from '@/utils/url'
+import type {
+  ControlAckPacket,
+  ControlFrame,
+  ControlGesture,
+  ControlPacket,
+  Task,
+  TaskActionResult,
+  TaskDetail,
+  WebDialogState,
+  Workspace,
+  WorkspacePage,
+} from '@/types'
+
+export type ControlActionKind = 'takeover' | 'release' | 'authorize-login-read' | 'cancel' | 'clear'
+
+export interface UseBrowserControlOptions {
+  activeBot: Ref<string>
+  selectedTaskId: Ref<string>
+  task: Ref<TaskDetail | null>
+  workspace: Ref<Workspace | null>
+  view: Ref<'dashboard' | 'detail' | 'control'>
+  inspectorTab: Ref<'screen' | 'files' | 'manage'>
+  mobilePane: Ref<'list' | 'chat' | 'inspector'>
+  sidebarOpen: Ref<boolean>
+  isNarrow: Ref<boolean>
+  selection: Ref<number>
+  bumpSelection: () => number
+  sync: () => Promise<void>
+  scheduleSync: () => void
+  notifyMessage: (msg: string) => void
+  onWorkspaceError: (msg: string) => void
+}
+
+const PASSIVE_KINDS = new Set(['move', 'scroll', 'hover'])
+const SPECIAL_KEYS = new Set([
+  'Tab',
+  'Escape',
+  'PageUp',
+  'PageDown',
+  'End',
+  'Home',
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Delete',
+])
+
+function isAckPacket(packet: ControlPacket): packet is ControlAckPacket {
+  return 'ack' in packet && packet.ack !== undefined
+}
+
+function isFramePacket(packet: ControlPacket): packet is ControlFrame {
+  return 'jpeg' in packet && typeof packet.jpeg === 'string'
+}
+
+export function useBrowserControl(options: UseBrowserControlOptions) {
+  const locking = ref(false)
+  const savedReview = ref('')
+  const openingReview = ref(false)
+  const pageID = ref('')
+  const switchingPage = ref('')
+  const interactiveWeb = ref(false)
+  const webState = ref<WebDialogState | null>(null)
+  const address = ref('')
+  const dialogText = ref('')
+  const controlState = ref('连接中')
+  const controlHint = ref('')
+  const canvas = ref<HTMLCanvasElement | null>(null)
+  const typed = ref('')
+  const scrolling = ref(false)
+  const textControls = ref(false)
+  const moreControls = ref(false)
+  const credentialCard = ref(false)
+  const credentialUser = ref('')
+  const credentialPassword = ref('')
+  const controllable = ref(false)
+  const hasFrame = ref(false)
+  const socketActive = ref(false)
+  const publicFrame = ref(false)
+  const wideViewer = ref(false)
+  const teaching = ref(false)
+  const controlToken = ref<string | null>(null)
+
+  let ws: WebSocket | null = null
+  let seq = 0
+  let frame: ControlFrame | null = null
+  let latest: ControlFrame | null = null
+  let painting = false
+  let paintEpoch = 0
+  let gesture: ControlGesture | null = null
+  let lastHover = 0
+  let disposed = false
+
+  const pages = computed<WorkspacePage[]>(() => options.workspace.value?.pages ?? [])
+  const currentPage = computed<WorkspacePage | undefined>(() =>
+    pages.value.find((p) => p.id === pageID.value),
+  )
+  const loginRead = computed<string>(() =>
+    options.workspace.value?.task?.id === options.selectedTaskId.value
+      ? (options.workspace.value?.login_read_url ?? '')
+      : '',
+  )
+  const browserHost = computed<string>(() => extractHostname(webState.value?.url))
+
+  function isReadOnly(entry?: Pick<Task, 'kind'> | null): boolean {
+    return (
+      !interactiveWeb.value &&
+      (Boolean(savedReview.value) ||
+        (currentPage.value?.read_only ??
+          ['chat', 'chat_browse', 'lesson'].includes(entry?.kind ?? '')))
+    )
+  }
+
+  function send(kind: string, data: Record<string, unknown> = {}): void {
+    if (!frame || switchingPage.value || !ws || ws.readyState !== WebSocket.OPEN) return
+    if (ws.bufferedAmount > 24_000 && PASSIVE_KINDS.has(kind)) return
+    const { frame_id, navigation, viewport, target_id } = frame
+    ws.send(
+      JSON.stringify({
+        kind,
+        seq: ++seq,
+        frame_id,
+        navigation,
+        viewport,
+        target_id,
+        ...data,
+      }),
+    )
+  }
+
+  function cancelGesture(): void {
+    if (gesture) {
+      gesture = null
+      send('cancel')
+    }
+  }
+
+  async function paint(): Promise<void> {
+    if (painting) return
+    painting = true
+    try {
+      while (!disposed && latest && canvas.value) {
+        const packet = latest
+        const epoch = paintEpoch
+        latest = null
+        const image = new Image()
+        image.src = `data:image/jpeg;base64,${packet.jpeg}`
+        try {
+          await image.decode()
+        } catch {
+          continue
+        }
+        await new Promise<number>((resolve) => requestAnimationFrame(resolve))
+        if (disposed || epoch !== paintEpoch || !canvas.value) continue
+        if (
+          frame &&
+          (frame.navigation !== packet.navigation ||
+            frame.viewport !== packet.viewport ||
+            frame.target_id !== packet.target_id)
+        ) {
+          cancelGesture()
+          controlHint.value = ''
+        }
+        const target = canvas.value
+        if (target.width !== packet.width || target.height !== packet.height) {
+          target.width = packet.width
+          target.height = packet.height
+          const displayWidth = packet.css_width >= 1440 ? Math.min(packet.width, 960) : packet.width
+          target.style.setProperty('--frame-width', `${displayWidth}px`)
+          target.style.setProperty('--frame-ratio', String(packet.width / packet.height))
+        }
+        const context = target.getContext('2d', { alpha: false })
+        context?.drawImage(image, 0, 0)
+        frame = packet
+        hasFrame.value = true
+        controllable.value = true
+        controlState.value = '由你控制'
+      }
+    } finally {
+      painting = false
+    }
+  }
+
+  function connect(): void {
+    if (!controlToken.value || ws || options.view.value !== 'control') return
+    seq = 0
+    frame = null
+    hasFrame.value = false
+    publicFrame.value = false
+    interactiveWeb.value = false
+    webState.value = null
+    latest = null
+    paintEpoch += 1
+    controlState.value = '正在取得控制权'
+    controlHint.value = ''
+
+    const taskID = options.selectedTaskId.value
+    const revision = savedReview.value
+    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const socket = new WebSocket(
+      `${protocol}//${location.host}/api/bots/${options.activeBot.value}/workspace/control`,
+    )
+    ws = socket
+    socketActive.value = true
+
+    socket.onopen = () => {
+      if (ws !== socket) return
+      const hello = revision
+        ? { token: controlToken.value, saved_revision: revision }
+        : { token: controlToken.value, task_id: taskID }
+      socket.send(JSON.stringify(hello))
+    }
+
+    socket.onmessage = (event: MessageEvent<string>) => {
+      if (ws !== socket) return
+      const packet = JSON.parse(event.data) as ControlPacket
+      if ('workspace_pages' in packet && packet.workspace_pages) {
+        if (options.workspace.value) {
+          options.workspace.value = {
+            ...options.workspace.value,
+            pages: packet.workspace_pages,
+          }
+        }
+        return
+      }
+      if (isAckPacket(packet)) {
+        if (packet.selected_page) {
+          const changed =
+            pageID.value !== packet.selected_page ||
+            interactiveWeb.value !== Boolean(packet.interactive_web)
+          pageID.value = packet.selected_page
+          publicFrame.value = packet.public_frame === true
+          interactiveWeb.value = packet.interactive_web === true
+          switchingPage.value = ''
+          if (changed) {
+            frame = null
+            latest = null
+            paintEpoch += 1
+            hasFrame.value = false
+            typed.value = ''
+          }
+          controllable.value = Boolean(frame)
+          if (changed || isReadOnly(options.task.value)) {
+            scrolling.value = isReadOnly(options.task.value)
+          }
+        }
+        if (packet.notice) controlHint.value = packet.notice
+        else if (packet.ack > 0) controlHint.value = ''
+        return
+      }
+      if ('web' in packet && packet.web) {
+        if (webState.value?.url !== packet.web.url) address.value = packet.web.url
+        if (webState.value?.dialog !== packet.web.dialog) dialogText.value = ''
+        webState.value = packet.web
+        return
+      }
+      if (switchingPage.value) return
+      if (isFramePacket(packet)) {
+        latest = packet
+        void paint()
+      }
+    }
+
+    socket.onclose = () => {
+      if (ws !== socket) return
+      ws = null
+      socketActive.value = false
+      frame = null
+      latest = null
+      gesture = null
+      paintEpoch += 1
+      controllable.value = false
+      switchingPage.value = ''
+      hasFrame.value = false
+      publicFrame.value = false
+      typed.value = ''
+      interactiveWeb.value = false
+      webState.value = null
+      address.value = ''
+      dialogText.value = ''
+      controlState.value = savedReview.value
+        ? '连接中断 · 原页面仍已保存'
+        : '连接中断 · 任务仍暂停'
+      controlHint.value = '短时间内可重连，超时请回到工作区重新接管。'
+      options.scheduleSync()
+    }
+  }
+
+  function stopControl(): void {
+    cancelGesture()
+    const socket = ws
+    ws = null
+    socket?.close()
+    controlToken.value = null
+    socketActive.value = false
+    frame = null
+    latest = null
+    paintEpoch += 1
+    controllable.value = false
+    hasFrame.value = false
+    publicFrame.value = false
+    typed.value = ''
+    teaching.value = false
+    wideViewer.value = false
+    textControls.value = false
+    moreControls.value = false
+    switchingPage.value = ''
+    pageID.value = ''
+    savedReview.value = ''
+    interactiveWeb.value = false
+    webState.value = null
+    address.value = ''
+    dialogText.value = ''
+    credentialCard.value = false
+    credentialUser.value = ''
+    credentialPassword.value = ''
+  }
+
+  function closeViewer(): void {
+    stopControl()
+    options.bumpSelection()
+    options.selectedTaskId.value = ''
+    options.task.value = null
+    options.view.value = 'dashboard'
+    options.inspectorTab.value = 'screen'
+    options.scheduleSync()
+  }
+
+  function switchPage(id: string): void {
+    if (
+      !id ||
+      id === pageID.value ||
+      !controllable.value ||
+      switchingPage.value ||
+      locking.value ||
+      teaching.value ||
+      ws?.readyState !== WebSocket.OPEN
+    ) {
+      return
+    }
+    cancelGesture()
+    switchingPage.value = id
+    latest = null
+    paintEpoch += 1
+    controllable.value = false
+    controlHint.value = ''
+    ws.send(JSON.stringify({ kind: 'select_page', seq: ++seq, page_id: id }))
+  }
+
+  function closePage(page: WorkspacePage): void {
+    if (
+      !page.shared_browser ||
+      pages.value.length <= 1 ||
+      !controllable.value ||
+      switchingPage.value ||
+      locking.value ||
+      teaching.value ||
+      ws?.readyState !== WebSocket.OPEN
+    ) {
+      return
+    }
+    if (
+      !window.confirm(
+        `关闭标签“${page.title || '浏览器页面'}”？未保存的页面内容可能丢失。`,
+      )
+    ) {
+      return
+    }
+    cancelGesture()
+    switchingPage.value = page.id
+    latest = null
+    paintEpoch += 1
+    controllable.value = false
+    controlHint.value = ''
+    ws.send(JSON.stringify({ kind: 'close_page', seq: ++seq, page_id: page.id }))
+  }
+
+  function saveFrame(): void {
+    if (
+      (!publicFrame.value && !interactiveWeb.value) ||
+      !frame?.jpeg ||
+      !controllable.value ||
+      switchingPage.value ||
+      ws?.readyState !== WebSocket.OPEN
+    ) {
+      return
+    }
+    if (
+      interactiveWeb.value &&
+      !window.confirm(
+        '截图可能包含登录状态、个人信息或验证码。确定保存当前画面到本机？截图不会自动发送到对话。',
+      )
+    ) {
+      return
+    }
+    const link = document.createElement('a')
+    link.href = `data:image/jpeg;base64,${frame.jpeg}`
+    link.download = interactiveWeb.value
+      ? 'bothub-browser-screen.jpg'
+      : 'bothub-public-page.jpg'
+    link.click()
+  }
+
+  function point(event: { clientX: number; clientY: number }): { x: number; y: number } {
+    if (!canvas.value || !frame) return { x: 0, y: 0 }
+    const bounds = canvas.value.getBoundingClientRect()
+    if (bounds.width <= 0 || bounds.height <= 0) return { x: 0, y: 0 }
+    return {
+      x: Math.max(
+        0,
+        Math.min(
+          frame.css_width - 1,
+          ((event.clientX - bounds.left) * frame.css_width) / bounds.width,
+        ),
+      ),
+      y: Math.max(
+        0,
+        Math.min(
+          frame.css_height - 1,
+          ((event.clientY - bounds.top) * frame.css_height) / bounds.height,
+        ),
+      ),
+    }
+  }
+
+  function down(e: PointerEvent): void {
+    if (
+      !frame ||
+      !canvas.value ||
+      switchingPage.value ||
+      teaching.value ||
+      webState.value?.dialog ||
+      gesture ||
+      e.button !== 0
+    ) {
+      return
+    }
+    if (interactiveWeb.value) canvas.value.focus({ preventScroll: true })
+    canvas.value.setPointerCapture(e.pointerId)
+    const p = point(e)
+    gesture = {
+      id: e.pointerId,
+      x: p.x,
+      y: p.y,
+      moved: false,
+      scroll: scrolling.value || (interactiveWeb.value && e.pointerType === 'touch'),
+    }
+    if (!gesture.scroll) send('down', p)
+  }
+
+  function move(e: PointerEvent): void {
+    if (!frame || switchingPage.value || webState.value?.dialog) return
+    if (!gesture) {
+      if (interactiveWeb.value && e.pointerType === 'mouse' && e.timeStamp - lastHover >= 50) {
+        lastHover = e.timeStamp
+        send('hover', point(e))
+      }
+      return
+    }
+    if (gesture.id !== e.pointerId) return
+    const p = point(e)
+    if (!gesture.scroll) {
+      send('move', p)
+      return
+    }
+    const delta = gesture.y - p.y
+    if (Math.abs(delta) >= 2) {
+      gesture.moved = true
+      gesture.y = p.y
+      send('scroll', { ...p, delta })
+    }
+  }
+
+  function up(e: PointerEvent): void {
+    if (!frame || !gesture || gesture.id !== e.pointerId) return
+    const current = gesture
+    gesture = null
+    if (!current.scroll) send('up', point(e))
+    else if (!current.moved && !isReadOnly(options.task.value)) send('tap', point(e))
+  }
+
+  function wheel(e: WheelEvent): void {
+    if (frame && !teaching.value) {
+      send('scroll', {
+        ...point(e),
+        delta: Math.max(-1200, Math.min(1200, e.deltaY)),
+      })
+    }
+  }
+
+  function sendText(): void {
+    if (controllable.value && typed.value) {
+      send('text', { text: typed.value })
+      typed.value = ''
+    }
+  }
+
+  function sendCredential(field: 'user' | 'password'): void {
+    if (
+      !controllable.value ||
+      !interactiveWeb.value ||
+      webState.value?.dialog ||
+      !frame ||
+      switchingPage.value ||
+      ws?.readyState !== WebSocket.OPEN
+    ) {
+      return
+    }
+    const value = field === 'user' ? credentialUser.value : credentialPassword.value
+    if (!value) return
+    send('text', { text: value })
+    if (field === 'user') credentialUser.value = ''
+    else credentialPassword.value = ''
+  }
+
+  function sendKey(e: KeyboardEvent): void {
+    if (
+      !interactiveWeb.value ||
+      !controllable.value ||
+      webState.value?.dialog ||
+      e.isComposing ||
+      e.ctrlKey ||
+      e.altKey ||
+      e.metaKey
+    ) {
+      return
+    }
+    const mapped = e.key === 'Enter' ? 'enter' : e.key === 'Backspace' ? 'backspace' : ''
+    if (mapped) {
+      e.preventDefault()
+      send(mapped)
+    } else if (SPECIAL_KEYS.has(e.key)) {
+      e.preventDefault()
+      send('key', { key: e.key })
+    } else if ([...e.key].length === 1) {
+      e.preventDefault()
+      send('text', { text: e.key })
+    }
+  }
+
+  function navigateWeb(): void {
+    if (address.value.trim()) {
+      send('navigate', { text: address.value.trim() })
+    }
+  }
+
+  async function runAction(
+    kind: ControlActionKind,
+    entry?: (Partial<Task> & { saved_revision?: string }) | null,
+  ): Promise<void> {
+    const targetEntry = entry === undefined ? options.task.value : entry
+    const entryRevision =
+      targetEntry && 'saved_revision' in targetEntry ? targetEntry.saved_revision : undefined
+    const revision =
+      entryRevision || (options.view.value === 'control' ? savedReview.value : '')
+    if ((!targetEntry && !revision) || locking.value) return
+    if (
+      kind === 'clear' &&
+      !window.confirm('清空已保存页面？对话和已交付的内容不会删除。')
+    ) {
+      return
+    }
+    if (
+      kind === 'cancel' &&
+      !window.confirm(
+        '确定取消这项任务？任务不会继续执行，已完成的操作不会撤销；接管页面可能关闭，未保存的网页内容可能丢失。',
+      )
+    ) {
+      return
+    }
+
+    locking.value = true
+    openingReview.value = Boolean(revision) && kind === 'takeover'
+    options.notifyMessage('')
+    controlHint.value = ''
+    options.onWorkspaceError('')
+
+    const marker = options.selection.value
+    const bot = options.activeBot.value
+    try {
+      let changed: TaskActionResult
+      if (kind === 'cancel') {
+        if (!targetEntry?.id) return
+        changed = await cancelTask(targetEntry.id, targetEntry.version ?? 0)
+      } else {
+        const body = revision
+          ? { saved_revision: revision }
+          : { task_id: targetEntry?.id, version: targetEntry?.version }
+        changed = await runWorkspaceAction(bot, kind, body)
+      }
+
+      if (marker !== options.selection.value) return
+      options.bumpSelection()
+
+      const { token: credential, ...snapshot } = changed
+      if (!revision && targetEntry?.id && options.selectedTaskId.value === targetEntry.id && options.task.value) {
+        options.task.value = { ...options.task.value, ...snapshot }
+      }
+
+      if (kind === 'takeover') {
+        credentialCard.value = Boolean(targetEntry?.message?.includes('需要人工登录'))
+        savedReview.value = revision
+        options.selectedTaskId.value = revision ? '' : (targetEntry?.id ?? '')
+        options.task.value = revision
+          ? null
+          : options.task.value?.id === targetEntry?.id && options.task.value
+            ? { ...options.task.value, ...snapshot }
+            : ({
+                recent_events: [],
+                allowed_actions: [],
+                ...snapshot,
+              } as TaskDetail)
+        pageID.value = options.workspace.value?.selected_page ?? ''
+        controlToken.value = credential ?? null
+        scrolling.value = isReadOnly(options.task.value)
+        wideViewer.value = !options.isNarrow.value
+        options.view.value = 'control'
+        options.mobilePane.value = 'inspector'
+        options.sidebarOpen.value = true
+        controlState.value = '正在取得控制权'
+        await nextTick()
+        connect()
+      } else if (
+        ['release', 'authorize-login-read', 'cancel'].includes(kind) &&
+        options.view.value === 'control'
+      ) {
+        closeViewer()
+        if (kind === 'authorize-login-read') {
+          if (['failed', 'interrupted'].includes(snapshot.state ?? '')) {
+            options.onWorkspaceError(snapshot.message ?? '')
+          }
+          options.mobilePane.value = 'chat'
+        }
+        if (targetEntry?.kind === 'profile') {
+          if (snapshot.state === 'succeeded') options.notifyMessage(snapshot.message ?? '')
+          else options.onWorkspaceError(snapshot.message ?? '')
+        }
+      }
+    } catch (err) {
+      if (marker === options.selection.value) {
+        const msg = formatErrorMessage(err)
+        if (options.view.value === 'dashboard') {
+          options.onWorkspaceError(msg)
+        } else {
+          options.notifyMessage(msg)
+          controlHint.value = msg
+        }
+      }
+    } finally {
+      openingReview.value = false
+      locking.value = false
+      void options.sync()
+    }
+  }
+
+  onMounted(() => {
+    window.addEventListener('resize', cancelGesture)
+  })
+
+  onBeforeUnmount(() => {
+    disposed = true
+    window.removeEventListener('resize', cancelGesture)
+    stopControl()
+  })
+
+  return {
+    locking,
+    savedReview,
+    openingReview,
+    pageID,
+    switchingPage,
+    interactiveWeb,
+    webState,
+    address,
+    dialogText,
+    controlState,
+    controlHint,
+    canvas,
+    typed,
+    scrolling,
+    textControls,
+    moreControls,
+    credentialCard,
+    credentialUser,
+    credentialPassword,
+    controllable,
+    hasFrame,
+    socketActive,
+    publicFrame,
+    wideViewer,
+    teaching,
+    controlToken,
+    pages,
+    currentPage,
+    loginRead,
+    browserHost,
+    isReadOnly,
+    connect,
+    stopControl,
+    closeViewer,
+    switchPage,
+    closePage,
+    send,
+    saveFrame,
+    down,
+    move,
+    up,
+    cancelGesture,
+    wheel,
+    sendText,
+    sendCredential,
+    sendKey,
+    navigateWeb,
+    runAction,
+  }
+}

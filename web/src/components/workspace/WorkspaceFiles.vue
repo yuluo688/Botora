@@ -1,0 +1,509 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import {
+  createWorkspaceDirectory,
+  listWorkspaceFiles,
+  readWorkspaceText,
+  saveWorkspaceTextCopy,
+  uploadWorkspaceFile,
+} from '@/api'
+import Icon from '@/components/common/Icon.vue'
+import MarkdownText from '@/components/common/MarkdownText.vue'
+import { formatErrorMessage } from '@/utils/format'
+import type {
+  Bot,
+  WorkspaceDraft,
+  WorkspaceFileEntry,
+  WorkspaceTextFile,
+} from '@/types'
+
+interface FilePreview extends WorkspaceTextFile {
+  path: string
+  name: string
+  folder: string
+}
+
+const props = withDefaults(
+  defineProps<{
+    bot: Bot
+    active?: boolean
+    drafts: Record<string, WorkspaceDraft>
+  }>(),
+  {
+    active: false,
+  },
+)
+
+const path = ref(props.drafts[props.bot.id]?.folder || '')
+const entries = ref<WorkspaceFileEntry[]>([])
+const error = ref('')
+const loading = ref(false)
+const uploading = ref(false)
+const creating = ref(false)
+const directoryName = ref('')
+const notice = ref('')
+const picker = ref<HTMLInputElement | null>(null)
+const editingBusy = ref(false)
+const preview = ref<FilePreview | null>(null)
+const directoryForm = ref(false)
+
+let generation = 0
+let downloadCleanupTimer: ReturnType<typeof setTimeout> | undefined
+
+const draft = computed<WorkspaceDraft | undefined>(() => props.drafts[props.bot.id])
+const editingPath = computed(() => draft.value?.path || '')
+const editText = computed({
+  get: () => draft.value?.text || '',
+  set: (value: string) => {
+    if (draft.value) draft.value.text = value
+  },
+})
+const copyName = computed({
+  get: () => draft.value?.name || '',
+  set: (value: string) => {
+    if (draft.value) draft.value.name = value
+  },
+})
+const dirty = computed(
+  () =>
+    Boolean(draft.value) &&
+    (draft.value!.text !== draft.value!.original || Boolean(draft.value!.name)),
+)
+
+const parentPath = (): string =>
+  path.value.includes('/') ? path.value.slice(0, path.value.lastIndexOf('/')) : ''
+
+const isBusy = computed(
+  () => loading.value || uploading.value || creating.value || editingBusy.value,
+)
+
+onBeforeUnmount(() => {
+  generation += 1
+  clearTimeout(downloadCleanupTimer)
+})
+
+async function load(next = path.value): Promise<void> {
+  const marker = ++generation
+  const botId = props.bot.id
+  loading.value = true
+  error.value = ''
+  try {
+    const result = await listWorkspaceFiles(botId, next)
+    if (marker === generation) {
+      path.value = next
+      entries.value = result
+    }
+  } catch (err) {
+    if (marker === generation) error.value = formatErrorMessage(err)
+  } finally {
+    if (marker === generation) loading.value = false
+  }
+}
+
+watch(
+  () => props.bot.id,
+  () => {
+    generation += 1
+    preview.value = null
+    path.value = draft.value?.folder || ''
+    entries.value = []
+    directoryName.value = ''
+    notice.value = ''
+    if (picker.value) picker.value.value = ''
+    if (props.active) void load()
+  },
+)
+
+watch(
+  () => props.active,
+  (active) => {
+    if (active) void load(draft.value?.folder ?? path.value)
+  },
+  { immediate: true },
+)
+
+async function previewText(entry: WorkspaceFileEntry): Promise<void> {
+  const marker = generation
+  const botId = props.bot.id
+  editingBusy.value = true
+  error.value = ''
+  try {
+    const result = await readWorkspaceText(botId, entry.path)
+    if (marker === generation && botId === props.bot.id) {
+      preview.value = {
+        ...result,
+        path: entry.path,
+        name: entry.name,
+        folder: path.value,
+      }
+    }
+  } catch (err) {
+    error.value = formatErrorMessage(err)
+  } finally {
+    editingBusy.value = false
+  }
+}
+
+function editPreview(): void {
+  const item = preview.value
+  if (!item) return
+  const text = item.content.replace(/\r\n?/g, '\n')
+  props.drafts[props.bot.id] = {
+    path: item.path,
+    folder: item.folder,
+    text,
+    original: text,
+    version: item.version,
+    name: '',
+  }
+}
+
+async function upload(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement | null
+  const file = input?.files?.[0]
+  if (!file || uploading.value) return
+
+  const botId = props.bot.id
+  const folder = path.value
+  const marker = generation
+  error.value = ''
+  notice.value = ''
+
+  if (file.size > 8 * 1024 * 1024) {
+    error.value = '文件超过 8 MiB'
+    if (input) input.value = ''
+    return
+  }
+
+  const target = folder ? `${folder}/${file.name}` : file.name
+  uploading.value = true
+  try {
+    await uploadWorkspaceFile(botId, target, file)
+    if (marker === generation && props.bot.id === botId) {
+      await load(folder)
+      if (props.bot.id === botId && path.value === folder) {
+        notice.value = '上传完成，不会覆盖已有文件。'
+      }
+    }
+  } catch (err) {
+    if (marker === generation && props.bot.id === botId) {
+      error.value = formatErrorMessage(err, '上传失败')
+    }
+  } finally {
+    uploading.value = false
+    if (input) input.value = ''
+  }
+}
+
+async function createDirectory(): Promise<void> {
+  if (creating.value || uploading.value || loading.value || !directoryName.value) return
+  const botId = props.bot.id
+  const folder = path.value
+  const name = directoryName.value
+  const marker = generation
+  error.value = ''
+  notice.value = ''
+  creating.value = true
+
+  try {
+    await createWorkspaceDirectory(botId, { parent: folder, name })
+    if (marker === generation && props.bot.id === botId) {
+      directoryName.value = ''
+      await load(folder)
+      if (props.bot.id === botId && path.value === folder) {
+        notice.value = `已创建目录 ${name}。`
+      }
+    }
+  } catch (err) {
+    if (marker === generation && props.bot.id === botId) {
+      error.value = formatErrorMessage(err, '创建失败')
+    }
+  } finally {
+    creating.value = false
+  }
+}
+
+async function saveCopy(): Promise<void> {
+  const currentDraft = draft.value
+  if (editingBusy.value || !editingPath.value || !copyName.value || !currentDraft) return
+
+  const marker = generation
+  const botId = props.bot.id
+  const folder = path.value
+  const payload = {
+    path: currentDraft.path,
+    version: currentDraft.version,
+    name: currentDraft.name,
+    content: currentDraft.text,
+  }
+  editingBusy.value = true
+  error.value = ''
+  notice.value = ''
+
+  try {
+    await saveWorkspaceTextCopy(botId, payload)
+    if (
+      props.drafts[botId] === currentDraft &&
+      currentDraft.text === payload.content &&
+      currentDraft.name === payload.name
+    ) {
+      delete props.drafts[botId]
+    }
+    if (marker === generation && props.bot.id === botId) {
+      await load(folder)
+      if (props.bot.id === botId && path.value === folder) {
+        notice.value = '编辑副本已保存，原文件未覆盖。'
+      }
+    }
+  } catch (err) {
+    if (marker === generation && props.bot.id === botId) {
+      error.value = formatErrorMessage(err, '保存失败')
+    }
+  } finally {
+    editingBusy.value = false
+  }
+}
+
+function closeEdit(): void {
+  if (dirty.value && !window.confirm('编辑内容尚未保存，确定丢弃草稿吗？')) return
+  delete props.drafts[props.bot.id]
+}
+
+function downloadDraft(): void {
+  if (!draft.value) return
+  let url = ''
+  try {
+    const source = draft.value.path.split('/').pop() || 'draft.txt'
+    const name = source.replace(/(\.txt|\.md)$/i, '-draft$1')
+    url = URL.createObjectURL(
+      new Blob([draft.value.text], { type: 'text/plain;charset=utf-8' }),
+    )
+    const link = document.createElement('a')
+    link.href = url
+    link.download = name
+    document.body.appendChild(link)
+    try {
+      link.click()
+    } finally {
+      link.remove()
+    }
+    notice.value = '已请求浏览器下载草稿；请检查下载结果。工作区未保存，草稿仍保留。'
+  } catch {
+    error.value = '无法启动下载；草稿仍保留，可手动复制文本。'
+  } finally {
+    if (url) {
+      const revoked = url
+      clearTimeout(downloadCleanupTimer)
+      downloadCleanupTimer = setTimeout(() => URL.revokeObjectURL(revoked), 60_000)
+    }
+  }
+}
+</script>
+
+<template>
+  <section class="panel workspace-files" aria-label="Bot 文件工作区">
+    <div class="files-toolbar">
+      <nav class="file-breadcrumb" aria-label="文件路径">
+        <button type="button" :disabled="!!editingPath" @click="load(''); preview = null">
+          workspace
+        </button>
+        <template v-if="path">
+          <span>›</span>
+          <button type="button" :disabled="!!editingPath" @click="load(parentPath()); preview = null">
+            {{ path }}
+          </button>
+        </template>
+      </nav>
+      <div class="workspace-actions">
+        <button
+          v-if="path"
+          type="button"
+          :disabled="isBusy || !!editingPath"
+          @click="load(parentPath()); preview = null"
+        >
+          上一级
+        </button>
+        <button
+          type="button"
+          class="icon-button"
+          aria-label="刷新文件"
+          :disabled="isBusy || !!editingPath"
+          @click="load()"
+        >
+          <Icon name="repeat" :size="14" />
+        </button>
+        <button
+          type="button"
+          :aria-expanded="directoryForm"
+          @click="directoryForm = !directoryForm"
+        >
+          <Icon name="folder" :size="14" />
+          新建目录
+        </button>
+        <label class="upload-button accent" for="workspace-upload">
+          <Icon name="send" :size="14" />
+          上传文件
+        </label>
+        <input
+          id="workspace-upload"
+          ref="picker"
+          class="sr-only"
+          type="file"
+          :disabled="isBusy || !!editingPath"
+          @change="upload"
+        >
+      </div>
+    </div>
+
+    <form
+      v-if="directoryForm"
+      class="workspace-actions directory-form"
+      @submit.prevent="createDirectory"
+    >
+      <label for="workspace-new-directory">新目录名称</label>
+      <input
+        id="workspace-new-directory"
+        v-model="directoryName"
+        type="text"
+        maxlength="80"
+        placeholder="例如 reports"
+        :disabled="isBusy || !!editingPath"
+        required
+      >
+      <button type="submit" :disabled="isBusy || !!editingPath || !directoryName">
+        新建目录
+      </button>
+    </form>
+
+    <p v-if="uploading" role="status">正在上传…</p>
+    <p v-if="notice" role="status">{{ notice }}</p>
+    <p v-if="error" role="alert" class="error">{{ error }}</p>
+    <p v-else-if="loading" role="status">正在加载…</p>
+
+    <div class="file-browser">
+      <div class="file-list-panel">
+        <header>
+          <span>名称</span>
+          <span>大小</span>
+        </header>
+        <p v-if="!loading && !entries.length" class="file-empty muted">此目录为空</p>
+        <ul>
+          <li
+            v-for="entry in entries"
+            :key="entry.path"
+            :class="{ selected: entry.path === preview?.path }"
+          >
+            <Icon :name="entry.directory ? 'folder' : 'file'" :size="17" />
+            <button
+              v-if="entry.directory"
+              type="button"
+              class="text-button"
+              :disabled="uploading || creating || editingBusy || !!editingPath"
+              @click="load(entry.path); preview = null"
+            >
+              {{ entry.name }}
+            </button>
+            <template v-else>
+              <button
+                v-if="/\.(txt|md)$/i.test(entry.name)"
+                class="text-button file-name"
+                type="button"
+                :disabled="editingBusy || !!editingPath"
+                @click="previewText(entry)"
+              >
+                {{ entry.name }}
+              </button>
+              <a
+                v-else
+                class="file-name"
+                :href="`/api/bots/${bot.id}/files/download?path=${encodeURIComponent(entry.path)}`"
+                download
+              >
+                {{ entry.name }}
+              </a>
+              <small>{{ Math.ceil((entry.size ?? 0) / 1024) }} KB</small>
+            </template>
+          </li>
+        </ul>
+        <div class="file-limit">
+          <strong>每个文件最大 8 MiB</strong>
+          <p>编辑后另存副本，不覆盖原件。</p>
+        </div>
+      </div>
+
+      <div v-if="!editingPath" class="file-preview">
+        <header>
+          <Icon name="file" :size="17" />
+          <strong>{{ preview?.name || '文件预览' }}</strong>
+        </header>
+        <template v-if="preview">
+          <MarkdownText
+            v-if="/\.md$/i.test(preview.name)"
+            class="document-content"
+            :text="preview.content"
+          />
+          <pre v-else class="document-content">{{ preview.content }}</pre>
+          <footer>
+            <button
+              type="button"
+              class="accent"
+              :disabled="editingBusy"
+              @click="editPreview"
+            >
+              <Icon name="edit" :size="14" />
+              编辑副本
+            </button>
+            <a
+              class="button-link"
+              :href="`/api/bots/${bot.id}/files/download?path=${encodeURIComponent(preview.path)}`"
+              download
+            >
+              <Icon name="down" :size="14" />
+              下载原文件
+            </a>
+          </footer>
+          <p class="muted small">编辑后另存为新文件。</p>
+        </template>
+        <div v-else class="file-preview-empty">
+          <Icon name="file" :size="30" />
+          <p>选择文件以预览</p>
+        </div>
+      </div>
+
+      <form
+        v-if="editingPath"
+        class="workspace-text-editor file-preview"
+        @submit.prevent="saveCopy"
+      >
+        <header>
+          <Icon name="edit" :size="16" />
+          <strong>{{ editingPath }}</strong>
+        </header>
+        <p class="muted small">32 KiB 以内 UTF-8 文本；另存新文件。草稿刷新后会丢失。</p>
+        <p v-if="dirty" role="status" class="small">有未保存的编辑</p>
+        <label for="workspace-edit-text">文本内容</label>
+        <textarea
+          id="workspace-edit-text"
+          v-model="editText"
+          rows="10"
+          :disabled="editingBusy"
+        />
+        <label for="workspace-copy-name">副本名称（.txt 或 .md）</label>
+        <input
+          id="workspace-copy-name"
+          v-model="copyName"
+          maxlength="80"
+          :disabled="editingBusy"
+          required
+        >
+        <footer>
+          <button class="accent" type="submit" :disabled="editingBusy || !copyName">
+            保存副本
+          </button>
+          <button type="button" @click="downloadDraft">下载草稿</button>
+          <button type="button" :disabled="editingBusy" @click="closeEdit">关闭编辑</button>
+        </footer>
+      </form>
+    </div>
+  </section>
+</template>

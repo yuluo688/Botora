@@ -2,12 +2,10 @@
 package provider
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -88,56 +86,14 @@ func parseResponsesURL(endpoint string) (*url.URL, error) {
 // NormalizeResponsesEndpoint accepts a service's /v1 base URL in Web settings.
 // Explicit endpoints may use any prefix, but must end in /responses.
 func NormalizeResponsesEndpoint(endpoint string) (string, error) {
-	endpoint = strings.TrimSpace(endpoint)
-	u, err := parseResponsesURL(endpoint)
-	if err != nil {
-		return "", err
-	}
-	// Preserve explicit endpoints byte for byte (including path escapes) so
-	// they continue to match the URL associated with the saved credential.
-	if strings.HasSuffix(u.Path, "/responses") {
-		return endpoint, nil
-	}
-	path := strings.TrimSuffix(u.EscapedPath(), "/")
-	if strings.HasSuffix(path, "/v1") {
-		path += "/responses"
-	} else if !strings.HasSuffix(path, "/responses") {
-		return "", errors.New("请填写以 /v1 或 /responses 结尾的 API 地址（不支持 /chat/completions）")
-	}
-	if path != u.EscapedPath() {
-		u.Path, err = url.PathUnescape(path)
-		if err != nil {
-			return "", errors.New("API 地址路径格式无效")
-		}
-		u.RawPath = path
-	}
-	return u.String(), nil
+	return normalizeEndpointWithSuffix(endpoint, "/responses", "请填写以 /v1 或 /responses 结尾的 API 地址（不支持 /chat/completions）")
 }
 
 func NewResponses(c Config) (*Responses, error) {
-	if c.Protocol != "responses" {
-		return nil, errors.New("模型仅支持显式配置协议 responses")
-	}
-	u, err := parseResponsesURL(c.Endpoint)
-	if err != nil {
+	if err := validateBaseConfig(&c, "responses", "/responses", "Responses API 地址须以 /responses 结尾，例如 https://服务商地址/v1/responses"); err != nil {
 		return nil, err
 	}
-	if !strings.HasSuffix(u.Path, "/responses") {
-		return nil, errors.New("Responses API 地址须以 /responses 结尾，例如 https://服务商地址/v1/responses")
-	}
-	if strings.TrimSpace(c.Model) == "" || strings.TrimSpace(c.APIKey) == "" {
-		return nil, errors.New("缺少模型 ID 或 API Key")
-	}
-	if c.ContextTokens != 0 && (c.ContextTokens < 16384 || c.ContextTokens > 1048576) {
-		return nil, errors.New("模型上下文窗口留空，或填写 16384 至 1048576")
-	}
-	if !validEffort(c.ReasoningEffort) {
-		return nil, errors.New("不支持的思考程度")
-	}
-	if c.Timeout <= 0 {
-		c.Timeout = 90 * time.Second
-	}
-	return &Responses{config: c, client: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &Responses{config: c, client: newNoRedirectClient()}, nil
 }
 
 func (r *Responses) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
@@ -223,15 +179,9 @@ func (r *Responses) Generate(ctx context.Context, msgs []*schema.Message, opts .
 	tools := make([]map[string]any, 0, len(options.Tools))
 	allowed := map[string]bool{}
 	for _, t := range options.Tools {
-		var params any = map[string]any{"type": "object", "properties": map[string]any{}}
-		if t.ParamsOneOf != nil {
-			s, err := t.ParamsOneOf.ToJSONSchema()
-			if err != nil {
-				return nil, err
-			}
-			if s != nil {
-				params = s
-			}
+		params, err := toolSchemaParameters(t)
+		if err != nil {
+			return nil, err
 		}
 		tools = append(tools, map[string]any{"type": "function", "name": t.Name, "description": t.Desc, "parameters": params, "strict": false})
 		allowed[t.Name] = true
@@ -255,35 +205,9 @@ func (r *Responses) Generate(ctx context.Context, msgs []*schema.Message, opts .
 		}
 		return nil, ErrContextBudget
 	}
-	ctx, cancel := context.WithTimeout(ctx, r.config.Timeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.config.Endpoint, bytes.NewReader(payload))
+	data, err := doJSONPost(ctx, r.client, r.config.Endpoint, r.config.APIKey, "", r.config.Timeout, payload)
 	if err != nil {
 		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+r.config.APIKey)
-	res, err := r.client.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, ErrConnection
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, HTTPError{Status: res.StatusCode}
-	}
-	const limit = 4 << 20
-	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, errors.New("无法读取 Responses 输出")
-	}
-	if len(data) > limit {
-		return nil, errors.New("Responses 输出过大")
 	}
 	var response struct {
 		Status string

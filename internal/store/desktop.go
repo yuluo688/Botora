@@ -38,7 +38,7 @@ func (s *Store) submitDesktop(bot, key, goal string, automate bool) (Task, error
 	if _, err = tx.Exec(`INSERT INTO desktop_notes(task_id) VALUES(?) ON CONFLICT DO NOTHING`, t.ID); err != nil {
 		return t, err
 	}
-	return t, tx.Commit()
+	return t, s.commitTaskAndEvents(tx)
 }
 
 func (s *Store) CompleteDesktop(id string, version int, content string) (Task, error) {
@@ -73,7 +73,7 @@ func (s *Store) CompleteDesktop(id string, version int, content string) (Task, e
 	if err != nil {
 		return t, err
 	}
-	return t, tx.Commit()
+	return t, s.commitTaskAndEvents(tx)
 }
 
 type DesktopNote struct {

@@ -118,7 +118,7 @@ login:
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	if err := first.run(t.Context(), 5*time.Second, chromedp.Evaluate(`localStorage.setItem('bothub-persistence-test', 'saved')`, nil)); err != nil {
+	if err := first.run(t.Context(), 5*time.Second, chromedp.Evaluate[chromedp.Void](`localStorage.setItem('bothub-persistence-test', 'saved')`)); err != nil {
 		t.Fatal(err)
 	}
 	if result, err := first.EvaluateWorkspace(t.Context(), `new Promise((resolve,reject)=>{
@@ -146,8 +146,7 @@ login:
 	if err != nil || !strings.Contains(view.Text, "signed in") {
 		t.Fatalf("persisted page: %+v %v", view, err)
 	}
-	var stored string
-	if err := second.run(t.Context(), 5*time.Second, chromedp.Evaluate(`localStorage.getItem('bothub-persistence-test')`, &stored)); err != nil || stored != "saved" {
+	if stored, err := pageRun(t.Context(), second.Page, 5*time.Second, chromedp.Evaluate[string](`localStorage.getItem('bothub-persistence-test')`)); err != nil || stored != "saved" {
 		t.Fatalf("local storage not persisted: %q %v", stored, err)
 	}
 	if result, err := second.EvaluateWorkspace(t.Context(), `new Promise((resolve,reject)=>{
@@ -166,7 +165,7 @@ login:
 	if err != nil || !strings.Contains(view.Text, "signed out") {
 		t.Fatalf("other bot: %+v %v", view, err)
 	}
-	if err := other.run(t.Context(), 5*time.Second, chromedp.Evaluate(`localStorage.getItem('bothub-persistence-test') || ''`, &stored)); err != nil || stored != "" {
+	if stored, err := pageRun(t.Context(), other.Page, 5*time.Second, chromedp.Evaluate[string](`localStorage.getItem('bothub-persistence-test') || ''`)); err != nil || stored != "" {
 		t.Fatalf("local storage leaked across bots: %q %v", stored, err)
 	}
 	if result, err := other.EvaluateWorkspace(t.Context(), `indexedDB.databases().then(dbs=>dbs.some(db=>db.name==='bothub-persistence'))`); err != nil || result != false {

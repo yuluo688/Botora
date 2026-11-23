@@ -1,0 +1,294 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+}
+
+h1,
+h2,
+h3,
+p {
+  overflow-wrap: anywhere;
+}
+
+h1 {
+  font-size: 22px;
+}
+
+h2 {
+  font-size: 17px;
+}
+
+h3 {
+  font-size: 14px;
+}
+
+p {
+  margin: 8px 0;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  min-height: 30px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--tile);
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: #2a2d30;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+button svg {
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+:is(button, input, textarea, select, a, summary, canvas, .chat-log):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+label {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+  margin: 16px 0 7px;
+}
+
+input,
+textarea,
+select {
+  width: 100%;
+  min-width: 0;
+  background: var(--main);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  min-height: 34px;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+input:focus,
+textarea:focus,
+select:focus {
+  border-color: #6f875c;
+  outline: none;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--faint);
+}
+
+textarea {
+  resize: vertical;
+}
+
+form > button {
+  margin-top: 10px;
+}
+
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.accent,
+.send-button {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #172016;
+  font-weight: 600;
+}
+
+button.accent:hover:not(:disabled),
+button.send-button:hover:not(:disabled) {
+  background: var(--accent-hover);
+  color: #172016;
+  border-color: var(--accent-hover);
+}
+
+.quiet,
+.icon-button,
+.text-button {
+  background: transparent;
+  border-color: transparent;
+}
+
+.icon-button {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  width: 28px;
+  min-height: 28px;
+  border-radius: 5px;
+  flex: none;
+  color: var(--muted);
+}
+
+.text-button {
+  color: var(--muted);
+  font-size: 11px;
+  min-height: 26px;
+  padding: 3px 6px;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small,
+.note {
+  font-size: 11px;
+}
+
+.error {
+  color: #f1a5a5;
+  overflow-wrap: anywhere;
+}
+
+.full {
+  width: 100%;
+}
+
+.preserve {
+  white-space: pre-wrap;
+}
+
+.digest,
+.patch-preview {
+  overflow-wrap: anywhere;
+}
+
+.patch-preview {
+  white-space: pre-wrap;
+  max-height: 26rem;
+  overflow: auto;
+  background: #141517;
+  padding: 10px;
+  border-radius: 9px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.mobile-only {
+  display: none;
+}
+
+.tag {
+  color: var(--muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  padding: 2px 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+
+.panel,
+.routine-form,
+.bot-dialog {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 16px;
+  background: var(--surface);
+  margin-bottom: 8px;
+}
+
+.badge {
+  display: inline-block;
+  font-size: 10px;
+  line-height: 18px;
+  padding: 0 8px;
+  background: #292c30;
+  color: var(--muted);
+  border-radius: 10px;
+  white-space: nowrap;
+}
+
+.badge[data-state="running"],
+.badge[data-state="queued"],
+.badge[data-state="pausing"] {
+  background: #263020;
+  color: #bedf9c;
+}
+
+.badge[data-state="succeeded"] {
+  background: #20322a;
+  color: #9ed8ba;
+}
+
+.badge[data-state="waiting_user"],
+.badge[data-state="manual"] {
+  background: #382f20;
+  color: #e3bf78;
+}
+
+.badge[data-state="failed"],
+.badge[data-state="interrupted"] {
+  background: #382426;
+  color: #f1a5a5;
+}
+
+.settings-notice {
+  color: var(--accent);
+  font-size: 11px;
+  margin-bottom: 0;
+}
+
+.button-link {
+  color: var(--text);
+  border: 1px solid var(--line);
+  background: var(--tile);
+  border-radius: 5px;
+  font-size: 11px;
+  padding: 5px 12px;
+  min-height: 30px;
+}

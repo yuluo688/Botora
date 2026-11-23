@@ -32,13 +32,8 @@ func (s *Service) runDesktop(r *run, t store.Task) {
 		fail("隔离桌面或正式模型未配置")
 		return
 	}
-	select {
-	case s.desktopSlots <- struct{}{}:
-		defer func() { <-s.desktopSlots }()
-	case <-r.ctx.Done():
-		fail("等待隔离桌面已取消")
-		return
-	}
+	s.incDesktop()
+	defer s.decDesktop()
 	if t.Automate {
 		s.runDesktopAgent(r, t, fail)
 		return

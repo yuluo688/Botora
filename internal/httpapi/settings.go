@@ -233,10 +233,6 @@ func (a *API) appSettings(w http.ResponseWriter, r *http.Request, info authInfo)
 			return
 		}
 		next.Model.Endpoint = endpoint
-		if len(next.Model.Models) > 32 {
-			a.problem(w, r, 400, "invalid_settings", "模型列表最多 32 项", nil)
-			return
-		}
 		seen := map[string]bool{}
 		for i, name := range next.Model.Models {
 			name = strings.TrimSpace(name)

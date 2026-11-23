@@ -63,14 +63,13 @@ func TestWorkspaceBrowserCompatibilityAndNavigationErrors(t *testing.T) {
 	if err != nil || view.HTTPStatus != http.StatusOK || view.Title != "compatible browser" || !strings.Contains(view.Text, "page loaded") {
 		t.Fatalf("browser rejected or missing page: %+v %v", view, err)
 	}
-	var defaultUA string
-	if err := session.run(t.Context(), time.Second, chromedp.ActionFunc(func(c context.Context) error {
-		_, _, _, ua, _, err := cdpbrowser.GetVersion().Do(cdp.WithExecutor(c, chromedp.FromContext(c).Browser))
-		defaultUA = ua
-		return err
-	})); err != nil {
+	version, err := pageRun(t.Context(), session.Page, time.Second, func(c context.Context, _ *chromedp.Target) (cdpbrowser.GetVersionResult, error) {
+		return cdp.Call(c, chromedp.FromContext(c).Browser, cdpbrowser.GetVersion, cdp.Empty{})
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
+	defaultUA := version.UserAgent
 	ua, err := session.EvaluateWorkspace(t.Context(), `navigator.userAgent`)
 	if err != nil || ua != strings.ReplaceAll(defaultUA, "HeadlessChrome/", "Chrome/") {
 		t.Fatalf("actual browser version/platform not retained: %v %v", ua, err)
