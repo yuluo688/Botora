@@ -1,0 +1,134 @@
+package provider
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type timeoutOnlyNetErr struct{ msg string }
+
+func (e timeoutOnlyNetErr) Error() string   { return e.msg }
+func (e timeoutOnlyNetErr) Timeout() bool   { return true }
+func (e timeoutOnlyNetErr) Temporary() bool { return true }
+
+func TestIsTransientConnectionError(t *testing.T) {
+	for _, err := range []error{
+		io.EOF,
+		io.ErrUnexpectedEOF,
+		errors.New("unexpected EOF"),
+		errors.New("net/http: TLS handshake timeout"),
+		errors.New("read tcp 127.0.0.1:1->127.0.0.1:7890: wsarecv: An existing connection was forcibly closed by the remote host."),
+		errors.New("http2: client connection lost"),
+		timeoutOnlyNetErr{msg: "dial i/o timeout"},
+	} {
+		if !isTransientConnectionError(err) {
+			t.Fatalf("expected transient error for %v", err)
+		}
+	}
+	for _, err := range []error{
+		nil,
+		context.Canceled,
+		context.DeadlineExceeded,
+		errors.New("dial tcp 127.0.0.1:7890: connectex: No connection could be made because the target machine actively refused it."),
+		errors.New("x509: certificate signed by unknown authority"),
+	} {
+		if isTransientConnectionError(err) {
+			t.Fatalf("expected non-transient error for %v", err)
+		}
+	}
+}
+
+func TestDoJSONPostRetriesTransientEOFAndPreservesPayload(t *testing.T) {
+	var hits atomic.Int32
+	var seenBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := hits.Add(1)
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read body on attempt %d: %v", n, err)
+		}
+		if n == 1 {
+			if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
+				_ = conn.Close()
+				return
+			}
+		}
+		seenBody = string(body)
+		fmt.Fprint(w, `{"ok":true}`)
+	}))
+	defer srv.Close()
+
+	payload := []byte(`{"model":"gpt-test","input":"hello"}`)
+	got, err := doJSONPost(t.Context(), srv.Client(), srv.URL, "secret-key", "", 5*time.Second, payload)
+	if err != nil {
+		t.Fatalf("expected retry recovery, got err=%v", err)
+	}
+	if string(got) != `{"ok":true}` {
+		t.Fatalf("unexpected body %q", got)
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("expected 2 attempts, got %d", hits.Load())
+	}
+	if seenBody != string(payload) {
+		t.Fatalf("payload corrupted on retry: got %q want %q", seenBody, payload)
+	}
+}
+
+func TestDoJSONPostExhaustsRetriesAndSkipsPermanentErrors(t *testing.T) {
+	t.Run("exhausted unexpected EOF returns ErrConnection", func(t *testing.T) {
+		var calls atomic.Int32
+		client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			return nil, io.ErrUnexpectedEOF
+		})}
+		_, err := doJSONPost(t.Context(), client, "https://api.example/v1/responses", "k", "", 5*time.Second, []byte(`{}`))
+		if !errors.Is(err, ErrConnection) || calls.Load() != 3 {
+			t.Fatalf("got err=%v calls=%d, want ErrConnection after 3 attempts", err, calls.Load())
+		}
+	})
+
+	t.Run("connection refused fails on first attempt", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := ln.Addr().String()
+		_ = ln.Close()
+		var calls atomic.Int32
+		base := http.DefaultTransport
+		client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			return base.RoundTrip(r)
+		})}
+		_, err = doJSONPost(t.Context(), client, "http://"+addr+"/v1/responses", "k", "", 5*time.Second, []byte(`{}`))
+		if !errors.Is(err, ErrConnection) || calls.Load() != 1 {
+			t.Fatalf("expected immediate failure without retry, got err=%v calls=%d", err, calls.Load())
+		}
+	})
+
+	t.Run("HTTP error fails on first attempt", func(t *testing.T) {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.WriteHeader(http.StatusBadGateway)
+		}))
+		defer srv.Close()
+		_, err := doJSONPost(t.Context(), srv.Client(), srv.URL, "k", "", 5*time.Second, []byte(`{}`))
+		var httpErr HTTPError
+		if !errors.As(err, &httpErr) || httpErr.Status != 502 || calls.Load() != 1 {
+			t.Fatalf("expected single-attempt HTTPError 502, got err=%v calls=%d", err, calls.Load())
+		}
+	})
+}

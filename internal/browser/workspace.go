@@ -79,12 +79,70 @@ func workspaceAddress(address string) (string, bool) {
 	return u.String(), true
 }
 
+func isTransientWorkspaceNavError(code string) bool {
+	switch code {
+	case "net::ERR_CONNECTION_CLOSED",
+		"net::ERR_CONNECTION_RESET",
+		"net::ERR_EMPTY_RESPONSE",
+		"net::ERR_HTTP2_PROTOCOL_ERROR",
+		"net::ERR_TIMED_OUT":
+		return true
+	default:
+		return false
+	}
+}
+
+func shouldRetryWorkspaceNav(ctx context.Context, err error, deadlineRetries int) (retry, usedDeadline bool) {
+	if err == nil || ctx.Err() != nil {
+		return false, false
+	}
+	var navErr *WorkspaceNavigationError
+	if errors.As(err, &navErr) {
+		return isTransientWorkspaceNavError(navErr.Code), false
+	}
+	if errors.Is(err, context.DeadlineExceeded) && deadlineRetries == 0 {
+		return true, true
+	}
+	return false, false
+}
+
 func (p *Page) WorkspaceNavigate(ctx context.Context, address string) error {
 	address, ok := workspaceAddress(address)
 	if !ok {
 		return errors.New("请输入有效的 HTTP 或 HTTPS 地址")
 	}
-	err := p.run(ctx, 20*time.Second, chromedp.Func(func(c context.Context, t *chromedp.Target) error {
+	var err error
+	deadlineRetries := 0
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(300 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+		err = p.workspaceNavigateOnce(ctx, address)
+		if err == nil {
+			break
+		}
+		retry, usedDeadline := shouldRetryWorkspaceNav(ctx, err, deadlineRetries)
+		if !retry {
+			return err
+		}
+		if usedDeadline {
+			deadlineRetries++
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return p.ActivateWorkspace(ctx)
+}
+
+func (p *Page) workspaceNavigateOnce(ctx context.Context, address string) error {
+	return p.run(ctx, 25*time.Second, chromedp.Func(func(c context.Context, t *chromedp.Target) error {
 		var mu sync.Mutex
 		statuses := make(map[cdp.FrameID]int64)
 		_ = chromedp.Listen(c, func(ev any) {
@@ -146,10 +204,6 @@ func (p *Page) WorkspaceNavigate(ctx context.Context, address string) error {
 			}
 		}
 	}))
-	if err != nil {
-		return err
-	}
-	return p.ActivateWorkspace(ctx)
 }
 
 // WorkspaceNavigationError contains facts for the Bot to explain in its own

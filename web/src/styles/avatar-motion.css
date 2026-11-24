@@ -81,8 +81,7 @@
   transition: none !important;
 }
 
-.bot-creature[data-offscreen="true"] *,
-.window-hidden .bot-creature * {
+.bot-creature[data-offscreen="true"] * {
   animation-play-state: paused !important;
 }
 

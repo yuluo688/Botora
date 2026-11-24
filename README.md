@@ -12,7 +12,7 @@
 
 把包完整解压。默认只在本机监听 `8792`，数据保存在解压目录下的 `./data/v1-dev`。不要让多个实例共享 SQLite。
 
-**Windows：双击项目根目录或解压包里的 `start-v1-dev.cmd`。** 启动器打开 **http://127.0.0.1:8792**；若未自动打开，可直接访问该地址。**Linux：**在解压目录运行 `./bothub serve -config deploy/bothub.v1-dev.example.json`，然后打开同一地址。保持服务运行，不需要复制或编辑配置文件。
+**Windows：双击解压包里的 `start-v1-dev.cmd`。** 启动器打开 **http://127.0.0.1:8792**；若未自动打开，可直接访问该地址。**Linux：**在解压目录运行 `./bothub serve -config deploy/bothub.v1-dev.example.json`，然后打开同一地址。保持服务运行，不需要复制或编辑配置文件。
 
 如果已有 `8792` 实例要保留，从**新包解压目录**运行 `./bothub serve -config deploy/bothub.local-trial.example.json`（Windows PowerShell 把 `./bothub` 换成 `./bothub.exe`），打开 **http://127.0.0.1:8794**。此配置使用 `./data/local-trial`，不读取旧库；先确认 `8794` 空闲，不要同时运行另一份 `8794` 手机试用配置。
 

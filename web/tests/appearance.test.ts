@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { BOT_COLORS, BOT_SHAPES } from '@/constants/appearance'
 import { creatureSVG, normalizeAppearance, resolveEyes } from '@/utils/avatarSvg'
 
 describe('bot appearance helpers', () => {
@@ -14,7 +15,7 @@ describe('bot appearance helpers', () => {
     expect(
       normalizeAppearance({
         color: 'neon' as never,
-        shape: 'star' as never,
+        shape: 'octagon' as never,
         style: 'flat',
         eyes: 'wink',
         followState: false,
@@ -25,6 +26,22 @@ describe('bot appearance helpers', () => {
       style: 'flat',
       eyes: 'wink',
       followState: false,
+    })
+
+    expect(
+      normalizeAppearance({
+        color: 'lavender',
+        shape: 'cat',
+        style: 'volume',
+        eyes: 'sparkle',
+        followState: true,
+      }),
+    ).toEqual({
+      color: 'lavender',
+      shape: 'cat',
+      style: 'volume',
+      eyes: 'sparkle',
+      followState: true,
     })
   })
 
@@ -38,12 +55,16 @@ describe('bot appearance helpers', () => {
     expect(resolveEyes('wink', 'success', false)).toBe('wink')
   })
 
-  it('generates SVG markup with unique gradient IDs and light/dark contrast ink', () => {
+  it('generates V2 3D clay and flat SVG markup across 18 colors and 12 shapes', () => {
+    expect(BOT_COLORS).toHaveLength(18)
+    expect(BOT_SHAPES).toHaveLength(12)
+
     const volumeSvg = creatureSVG(
-      { color: 'yellow', shape: 'round', style: 'volume', eyes: 'round' },
+      { color: 'purple', shape: 'cat', style: 'volume', eyes: 'round' },
       { state: 'working', uniqueId: 'avatar-42' },
     )
     expect(volumeSvg).toContain('<radialGradient id="avatar-42"')
+    expect(volumeSvg).toContain('<linearGradient id="avatar-42-sd"')
     expect(volumeSvg).toContain('clipPath id="avatar-42-clip"')
     expect(volumeSvg).toContain('data-effect="volume"')
 
@@ -52,6 +73,6 @@ describe('bot appearance helpers', () => {
       { state: 'idle', uniqueId: 'avatar-flat' },
     )
     expect(brightFlatSvg).not.toContain('<radialGradient')
-    expect(brightFlatSvg).toContain('#172B32')
+    expect(brightFlatSvg).toContain('#13222E')
   })
 })

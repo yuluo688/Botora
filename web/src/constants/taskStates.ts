@@ -14,7 +14,6 @@ export const TASK_STATE_LABELS: Record<string, string> = {
 }
 
 export const BUSY_BOT_STATES = new Set<TaskState>(['running', 'queued', 'pausing', 'waiting_user', 'manual'])
-export const ACTIVE_BOT_STATES = new Set<TaskState>(['running', 'pausing', 'waiting_user', 'manual'])
 export const ATTENTION_STATES = new Set<TaskState>(['waiting_user', 'manual'])
 
 export const TASK_MOTION_MAP: Record<string, BotMotionState> = {

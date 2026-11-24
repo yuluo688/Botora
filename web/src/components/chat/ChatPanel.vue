@@ -126,15 +126,15 @@ const turns = computed<ChatTurn[]>(() => {
 function buildActions(turn: ChatTurn, role: MessageRole): ContextMenuItem[] {
   return [
     { id: 'copy', label: '复制文本', icon: 'copy' },
-    { id: 'quote', label: '引用回复', icon: 'reply' },
+    { id: 'quote', label: '引用回复', icon: 'quote' },
     ...(role === 'user'
-      ? [{ id: 'edit', label: '编辑并重发', icon: 'edit' as const }]
+      ? [{ id: 'edit', label: '编辑并重发', icon: 'rename' as const }]
       : [
-          { id: 'markdown', label: '复制 Markdown', icon: 'file' as const },
+          { id: 'markdown', label: '复制 Markdown', icon: 'markdown' as const },
           {
             id: 'retry',
             label: '重新生成',
-            icon: 'repeat' as const,
+            icon: 'retry' as const,
             disabled: botBusy.value || !turn.prompt,
             hint: botBusy.value ? '工作中' : '',
           },
@@ -143,7 +143,7 @@ function buildActions(turn: ChatTurn, role: MessageRole): ContextMenuItem[] {
     {
       id: 'delete',
       label: '删除消息',
-      icon: 'trash',
+      icon: 'delete',
       danger: true,
       disabled: botBusy.value,
       hint: botBusy.value ? '工作中' : '',
@@ -555,12 +555,14 @@ async function loadOlder(): Promise<void> {
                 "
                 download
               >
-                <Icon name="file" :size="18" />
+                <span class="file-chip-badge">
+                  <Icon name="file" :size="14" />
+                </span>
                 <span>
                   <strong>{{ file.name }}</strong>
                   <small>对话附件 · {{ Math.ceil(file.size / 1024) }} KB</small>
                 </span>
-                <Icon name="down" :size="15" />
+                <Icon name="download" :size="16" />
               </a>
             </div>
           </template>
@@ -587,7 +589,7 @@ async function loadOlder(): Promise<void> {
             :disabled="!controlsActive"
             @click="emit('settings')"
           >
-            配置模型 →
+            配置模型 <Icon name="arrowRight" :size="12" />
           </button>
         </div>
         <div v-if="submission?.error" role="alert" class="error send-error">
@@ -613,7 +615,9 @@ async function loadOlder(): Promise<void> {
         <form class="chat-compose" @submit.prevent="send">
           <div v-if="quote" class="quote-strip">
             <span>引用 · {{ quote.text }}</span>
-            <button type="button" aria-label="取消引用" @click="quote = null">×</button>
+            <button type="button" aria-label="取消引用" @click="quote = null">
+              <Icon name="close" :size="12" />
+            </button>
           </div>
           <div class="composer-bar">
             <label class="sr-only" for="chat-message">发消息给 {{ bot.name }}</label>
@@ -643,7 +647,7 @@ async function loadOlder(): Promise<void> {
                 )
               "
             >
-              <Icon name="send" :size="17" />
+              <Icon name="send" :size="16" />
             </button>
           </div>
         </form>

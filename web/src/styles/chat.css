@@ -439,8 +439,16 @@
   background: var(--tile);
 }
 
-.chat-artifact a > svg:first-child {
-  color: #a9c9f4;
+.chat-artifact a > svg:first-child,
+.chat-artifact .file-chip-badge {
+  width: 30px;
+  height: 34px;
+  border-radius: 6px;
+  background: #202d42;
+  color: #9ebff5;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
 }
 
 .chat-artifact a > svg:last-child {

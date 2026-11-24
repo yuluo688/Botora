@@ -346,10 +346,6 @@
     margin-top: 4px;
   }
 
-  .capacity-block {
-    display: none;
-  }
-
   .sidebar-foot {
     font-size: 10px;
     padding-bottom: max(6px, env(safe-area-inset-bottom));
@@ -558,16 +554,19 @@
   }
 
   .appearance-editor {
-    height: 356px;
+    height: auto;
+    min-height: 0;
   }
 
   .color-options {
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(9, 20px);
+    justify-content: space-between;
     row-gap: 12px;
   }
 
   .shape-options {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(6, 1fr);
+    gap: 5px;
   }
 
   .eye-options {

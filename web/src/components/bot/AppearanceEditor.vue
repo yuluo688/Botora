@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   BOT_COLORS,
   BOT_EFFECTS,
@@ -10,6 +10,7 @@ import {
 import { normalizeAppearance } from '@/utils/avatarSvg'
 import type { BotAppearance, BotMotionState, NormalizedBotAppearance } from '@/types'
 import BotAvatar from './BotAvatar.vue'
+import Icon from '@/components/common/Icon.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -29,19 +30,40 @@ const emit = defineEmits<{
 const tab = ref<'shape' | 'eyes'>('shape')
 const preview = ref<BotMotionState>('working')
 
-const appearance = computed(() => normalizeAppearance(props.modelValue))
-const selectedName = computed(
-  () => BOT_EYES.find((e) => e.id === appearance.value.eyes)?.name ?? '',
+const baseAppearance = computed(() => normalizeAppearance(props.modelValue))
+const pendingAppearance = ref<NormalizedBotAppearance | null>(null)
+const appearance = computed(() => pendingAppearance.value ?? baseAppearance.value)
+
+watch(
+  () => props.modelValue,
+  () => {
+    pendingAppearance.value = null
+  },
+  { flush: 'sync' },
+)
+
+const selectedName = computed(() =>
+  tab.value === 'shape'
+    ? BOT_SHAPES.find((s) => s.id === appearance.value.shape)?.name ?? ''
+    : BOT_EYES.find((e) => e.id === appearance.value.eyes)?.name ?? '',
 )
 
 function update<K extends keyof NormalizedBotAppearance>(
   key: K,
   value: NormalizedBotAppearance[K],
 ): void {
-  emit('update:modelValue', { ...appearance.value, [key]: value })
+  const next = { ...appearance.value, [key]: value }
+  pendingAppearance.value = next
+  emit('update:modelValue', next)
 }
 
-function randomizeEyes(): void {
+function randomizeSelection(): void {
+  if (tab.value === 'shape') {
+    const options = BOT_SHAPES.filter((s) => s.id !== appearance.value.shape)
+    if (!options.length) return
+    update('shape', options[Math.floor(Math.random() * options.length)].id)
+    return
+  }
   const options = BOT_EYES.filter((e) => e.id !== appearance.value.eyes)
   if (!options.length) return
   update('eyes', options[Math.floor(Math.random() * options.length)].id)
@@ -142,17 +164,17 @@ function switchTab(event: KeyboardEvent): void {
             {{ item.name }}
           </button>
         </div>
-        <div v-if="tab === 'eyes'" class="eye-controls">
+        <div class="eye-controls">
           <span class="selected-eye" aria-live="polite">{{ selectedName }}</span>
           <button
             type="button"
             class="random-eyes"
-            aria-label="随机眼神"
-            title="随机眼神"
+            :aria-label="tab === 'shape' ? '随机形状' : '随机眼神'"
+            :title="tab === 'shape' ? '随机形状' : '随机眼神'"
             :disabled="disabled"
-            @click="randomizeEyes"
+            @click="randomizeSelection"
           >
-            ↻
+            <Icon name="rotate" :size="14" />
           </button>
           <label class="follow-state">
             <input
@@ -191,7 +213,6 @@ function switchTab(event: KeyboardEvent): void {
             @change="update('shape', item.id)"
           >
           <BotAvatar :appearance="{ ...appearance, shape: item.id }" state="idle" static />
-          <span>{{ item.name }}</span>
         </label>
       </div>
 

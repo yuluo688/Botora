@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import BotAvatar from '@/components/bot/BotAvatar.vue'
 import ChatPanel from '@/components/chat/ChatPanel.vue'
+import BotSidebar from '@/components/layout/BotSidebar.vue'
 import WorkspaceFiles from '@/components/workspace/WorkspaceFiles.vue'
 import { setCsrfProvider } from '@/api/client'
 import { formatTaskState } from '@/utils/format'
@@ -106,5 +107,35 @@ describe('Vue components', () => {
     await flushPromises()
     expect(wrapper.find('.document-content').text()).toContain('Heading')
     expect(wrapper.find('.document-content').text()).toContain('Body text')
+  })
+
+  it('renders BotSidebar without any legacy 3-task capacity limit block', () => {
+    const noop = (): void => {}
+    const wrapper = mount(BotSidebar, {
+      props: {
+        bots: [sampleBot],
+        filteredBots: [sampleBot],
+        activeBot: 'b1',
+        search: '',
+        isNarrow: false,
+        view: 'dashboard',
+        locking: false,
+        status: '已连接',
+        syncError: '',
+        updated: '08:40',
+        getMenuItems: () => [],
+        onMenuOpen: noop,
+        onMenuKeyboard: noop,
+        onMenuPressStart: noop,
+        onMenuMove: noop,
+        onMenuCancel: noop,
+        onMenuClick: () => true,
+      },
+    })
+
+    expect(wrapper.find('.capacity-block').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('后台任务')
+    expect(wrapper.text()).not.toContain('/ 3')
+    expect(wrapper.find('.sidebar-foot').text()).toContain('本机工作区')
   })
 })

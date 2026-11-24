@@ -330,7 +330,7 @@ function downloadDraft(): void {
           :disabled="isBusy || !!editingPath"
           @click="load()"
         >
-          <Icon name="repeat" :size="14" />
+          <Icon name="refresh" :size="12" />
         </button>
         <button
           type="button"
@@ -341,7 +341,7 @@ function downloadDraft(): void {
           新建目录
         </button>
         <label class="upload-button accent" for="workspace-upload">
-          <Icon name="send" :size="14" />
+          <Icon name="upload" :size="13" />
           上传文件
         </label>
         <input
@@ -426,7 +426,7 @@ function downloadDraft(): void {
           </li>
         </ul>
         <div class="file-limit">
-          <strong>每个文件最大 8 MiB</strong>
+          <strong><Icon name="info" :size="13" /> 每个文件最大 8 MiB</strong>
           <p>编辑后另存副本，不覆盖原件。</p>
         </div>
       </div>
@@ -458,7 +458,7 @@ function downloadDraft(): void {
               :href="`/api/bots/${bot.id}/files/download?path=${encodeURIComponent(preview.path)}`"
               download
             >
-              <Icon name="down" :size="14" />
+              <Icon name="download" :size="14" />
               下载原文件
             </a>
           </footer>

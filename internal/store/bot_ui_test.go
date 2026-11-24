@@ -131,3 +131,28 @@ func TestMessageDeletionIsScopedAndInvalidatesContext(t *testing.T) {
 		t.Fatal("deleted messages entered model context", history, err)
 	}
 }
+
+func TestBotAppearanceV2ColorsAndShapesValid(t *testing.T) {
+	colors := []string{
+		"blue", "sky", "teal", "mint", "lime", "yellow", "orange", "red", "pink",
+		"navy", "indigo", "purple", "lavender", "blush", "crimson", "caramel", "sand", "silver",
+	}
+	shapes := []string{
+		"square", "round", "capsule", "triangle", "hexagon", "flower",
+		"droplet", "cloud", "diamond", "shield", "cat", "star",
+	}
+	for _, c := range colors {
+		for _, s := range shapes {
+			a := BotAppearance{Color: c, Shape: s, Style: "volume", Eyes: "natural"}
+			if !a.Valid() {
+				t.Fatalf("expected valid V2 appearance for color=%s shape=%s", c, s)
+			}
+		}
+	}
+	if (BotAppearance{Color: "neon", Shape: "square", Style: "volume", Eyes: "natural"}).Valid() {
+		t.Fatal("expected invalid color to fail")
+	}
+	if (BotAppearance{Color: "blue", Shape: "octagon", Style: "volume", Eyes: "natural"}).Valid() {
+		t.Fatal("expected invalid shape to fail")
+	}
+}

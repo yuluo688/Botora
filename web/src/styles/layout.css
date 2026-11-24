@@ -16,6 +16,7 @@
 }
 
 .global-rail {
+  --icon-bg: #0e0f11;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -200,14 +201,6 @@
   scrollbar-color: #34373b transparent;
 }
 
-.list-label {
-  display: flex;
-  justify-content: space-between;
-  font-size: 0.82rem;
-  color: var(--muted);
-  margin: 13px 8px 7px;
-}
-
 .bot-row {
   position: relative;
   display: flex;
@@ -338,53 +331,10 @@
   margin-bottom: 4px;
 }
 
-.capacity-block {
-  margin: 10px 15px 12px;
-  border-top: 1px solid var(--line);
-  padding-top: 15px;
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-  font-size: 10px;
-  color: var(--muted);
-}
-
-.capacity-block > span {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.capacity-block svg {
-  color: var(--accent);
-}
-
-.capacity-block small {
-  margin-left: auto;
-  color: var(--accent);
-  font-size: 10px;
-}
-
-.capacity-block progress {
-  width: 100%;
-  height: 2px;
-  border: 0;
-  accent-color: var(--accent);
-  background: var(--line);
-}
-
-progress::-webkit-progress-bar {
-  background: var(--line);
-}
-
-progress::-webkit-progress-value {
-  background: var(--accent);
-}
-
 .sidebar-foot {
-  padding: 5px 15px 12px;
-  border: 0;
+  margin: 0 15px;
+  padding: 10px 0 12px;
+  border-top: 1px solid var(--line);
   min-height: 32px;
   color: var(--faint);
   font-size: 9px;

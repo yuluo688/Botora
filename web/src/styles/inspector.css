@@ -151,6 +151,11 @@
 }
 
 .workspace-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
   font-size: 11px;
 }
 
@@ -231,6 +236,9 @@
 }
 
 .workspace-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -626,6 +634,9 @@
 
 .browser-buttons button,
 .browser-address button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   white-space: nowrap;
 }
 
@@ -795,14 +806,18 @@
 
 .file-limit {
   background: var(--main);
+  border: 1px solid #26282c;
   margin: auto 15px 20px;
   padding: 12px;
-  border-radius: 6px;
+  border-radius: 7px;
   font-size: 10px;
   color: var(--faint);
 }
 
 .file-limit strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-weight: 400;
   color: var(--text);
 }

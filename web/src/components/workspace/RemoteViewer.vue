@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Icon from '@/components/common/Icon.vue'
 import type { ComponentPublicInstance, UnwrapNestedRefs } from 'vue'
 import type { useBrowserControl } from '@/composables/useBrowserControl'
 import type { SessionInfo, TaskDetail } from '@/types'
@@ -45,6 +46,7 @@ function handleRecording(value: boolean): void {
         :aria-pressed="control.wideViewer"
         @click="control.cancelGesture(); control.wideViewer = !control.wideViewer"
       >
+        <Icon :name="control.wideViewer ? 'chat' : 'external'" :size="14" />
         {{ control.wideViewer ? '返回对话' : '全屏浏览器' }}
       </button>
       <strong role="status">
@@ -62,6 +64,7 @@ function handleRecording(value: boolean): void {
         :aria-expanded="control.textControls"
         @click="control.textControls = !control.textControls"
       >
+        <Icon name="keyboard" :size="14" />
         输入文字
       </button>
       <button
@@ -70,6 +73,7 @@ function handleRecording(value: boolean): void {
         :aria-expanded="control.moreControls"
         @click="control.moreControls = !control.moreControls"
       >
+        <Icon name="more" :size="14" />
         更多
       </button>
       <template v-if="!control.socketActive">
@@ -96,6 +100,7 @@ function handleRecording(value: boolean): void {
           :disabled="!control.controllable || control.teaching || control.locking"
           @click="control.switchPage(p.id)"
         >
+          <Icon name="globe" :size="12" />
           {{ p.title || p.url }}
         </button>
         <button
@@ -110,7 +115,7 @@ function handleRecording(value: boolean): void {
           "
           @click="control.closePage(p)"
         >
-          ×
+          <Icon name="close" :size="11" />
         </button>
       </span>
     </nav>
@@ -128,7 +133,7 @@ function handleRecording(value: boolean): void {
           :disabled="!control.controllable || !!control.webState?.dialog"
           @click="control.send('back')"
         >
-          ←
+          <Icon name="left" :size="12" />
         </button>
         <button
           type="button"
@@ -137,7 +142,7 @@ function handleRecording(value: boolean): void {
           :disabled="!control.controllable || !!control.webState?.dialog"
           @click="control.send('forward')"
         >
-          →
+          <Icon name="chevron" :size="12" />
         </button>
         <button
           type="button"
@@ -146,7 +151,7 @@ function handleRecording(value: boolean): void {
           :disabled="!control.controllable || !!control.webState?.dialog"
           @click="control.send('reload')"
         >
-          ↻
+          <Icon name="refresh" :size="12" />
         </button>
       </div>
       <div class="browser-address">

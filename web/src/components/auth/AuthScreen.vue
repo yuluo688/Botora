@@ -52,7 +52,7 @@ defineExpose({ clearInputs })
   <div class="signin">
     <div class="signin-brand">
       <span class="brand-mark">
-        <Icon name="bot" :size="22" />
+        <Icon name="brand-face" :size="36" />
       </span>
       <strong>BotHub</strong>
     </div>
@@ -107,6 +107,7 @@ defineExpose({ clearInputs })
           class="accent full"
           :disabled="locking || (setup?.required && setup.setup_link_required && !setupToken)"
         >
+          <Icon name="arrowRight" :size="13" />
           {{
             setup?.required
               ? '设置密码并进入'

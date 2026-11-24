@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -136,5 +137,82 @@ func TestWorkspaceNetworkErrorDoesNotExposeArbitraryText(t *testing.T) {
 		if got := workspaceNetworkCode(input); got != "unknown_network_error" {
 			t.Fatalf("untrusted error exposed: %q", got)
 		}
+	}
+}
+
+func TestTransientWorkspaceNavErrorClassification(t *testing.T) {
+	for _, code := range []string{
+		"net::ERR_CONNECTION_CLOSED",
+		"net::ERR_CONNECTION_RESET",
+		"net::ERR_EMPTY_RESPONSE",
+		"net::ERR_HTTP2_PROTOCOL_ERROR",
+		"net::ERR_TIMED_OUT",
+	} {
+		if !isTransientWorkspaceNavError(code) {
+			t.Fatalf("expected transient error %q to be retried", code)
+		}
+		retry, usedDeadline := shouldRetryWorkspaceNav(t.Context(), &WorkspaceNavigationError{Code: code}, 0)
+		if !retry || usedDeadline {
+			t.Fatalf("expected %q to retry without deadline flag, got retry=%v usedDeadline=%v", code, retry, usedDeadline)
+		}
+	}
+	for _, code := range []string{"net::ERR_CONNECTION_REFUSED", "net::ERR_HTTP_RESPONSE_CODE_FAILURE", "net::ERR_NAME_NOT_RESOLVED", "net::ERR_ABORTED"} {
+		if isTransientWorkspaceNavError(code) {
+			t.Fatalf("expected permanent error %q not to be retried", code)
+		}
+		if retry, _ := shouldRetryWorkspaceNav(t.Context(), &WorkspaceNavigationError{Code: code}, 0); retry {
+			t.Fatalf("expected %q not to retry", code)
+		}
+	}
+	if retry, usedDeadline := shouldRetryWorkspaceNav(t.Context(), context.DeadlineExceeded, 0); !retry || !usedDeadline {
+		t.Fatalf("expected first inner deadline exceeded to retry once, got retry=%v usedDeadline=%v", retry, usedDeadline)
+	}
+	if retry, _ := shouldRetryWorkspaceNav(t.Context(), context.DeadlineExceeded, 1); retry {
+		t.Fatal("expected second deadline exceeded not to retry again")
+	}
+	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	if retry, _ := shouldRetryWorkspaceNav(expired, context.DeadlineExceeded, 0); retry {
+		t.Fatal("expected expired caller context not to retry")
+	}
+}
+
+func TestWorkspaceNavigateRetriesTransientConnectionDrop(t *testing.T) {
+	if os.Getenv("BOTHUB_E2E") != "1" {
+		t.Skip("requires Chromium")
+	}
+	var hits atomic.Int32
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
+				_ = conn.Close()
+				return
+			}
+		}
+		fmt.Fprint(w, `<title>Recovered</title><main>retry succeeded</main>`)
+	}))
+	defer site.Close()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "bots", "b1"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := New(t.Context(), os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Second)
+	defer m.Close()
+	profiles, err := NewDirectWorkspaceProfiles(t.Context(), dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer profiles.Close()
+	session, err := profiles.OpenWorkspace(t.Context(), "b1", site.URL)
+	if err != nil {
+		t.Fatalf("expected OpenWorkspace to recover from transient connection drop: %v (hits=%d)", err, hits.Load())
+	}
+	defer session.Finish()
+	view, err := session.ObserveWorkspace(t.Context())
+	if err != nil || view.Title != "Recovered" || !strings.Contains(view.Text, "retry succeeded") {
+		t.Fatalf("unexpected page after retry: %+v %v (hits=%d)", view, err, hits.Load())
+	}
+	if hits.Load() < 2 {
+		t.Fatalf("expected at least 2 hits (drop + retry), got %d", hits.Load())
 	}
 }

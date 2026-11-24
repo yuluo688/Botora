@@ -191,6 +191,7 @@ onBeforeUnmount(() => {
         type="button"
         @click="emit('takeover', entry)"
       >
+        <Icon name="hand" :size="14" />
         {{
           opening
             ? '正在连接…'
@@ -222,7 +223,7 @@ onBeforeUnmount(() => {
         type="button"
         @click="emit('task', task)"
       >
-        当前任务 →
+        当前任务 <Icon name="arrowRight" :size="12" />
       </button>
     </div>
 

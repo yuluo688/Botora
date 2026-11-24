@@ -18,8 +18,15 @@ func DefaultBotAppearance() BotAppearance {
 	return BotAppearance{Color: "blue", Shape: "square", Style: "volume", Eyes: "natural"}
 }
 func (a BotAppearance) Valid() bool {
-	return slices.Contains([]string{"blue", "red", "orange", "yellow", "lime", "mint", "teal", "indigo", "purple", "pink"}, a.Color) &&
-		slices.Contains([]string{"square", "round", "capsule", "triangle", "hexagon", "flower"}, a.Shape) && slices.Contains([]string{"flat", "volume"}, a.Style) &&
+	return slices.Contains([]string{
+		"blue", "sky", "teal", "mint", "lime", "yellow", "orange", "red", "pink",
+		"navy", "indigo", "purple", "lavender", "blush", "crimson", "caramel", "sand", "silver",
+	}, a.Color) &&
+		slices.Contains([]string{
+			"square", "round", "capsule", "triangle", "hexagon", "flower",
+			"droplet", "cloud", "diamond", "shield", "cat", "star",
+		}, a.Shape) &&
+		slices.Contains([]string{"flat", "volume"}, a.Style) &&
 		slices.Contains([]string{"natural", "round", "bean", "slim", "dot", "focused", "curious", "happy", "sleepy", "surprised", "wink", "sideeye", "sparkle", "playful", "calm", "concerned"}, a.Eyes)
 }
 func (a BotAppearance) Normalized() BotAppearance {

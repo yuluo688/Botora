@@ -35,6 +35,7 @@ function handleCancel(event: Event): void {
 
 function showModal(): void {
   dialog.value?.showModal?.()
+  dialog.value?.focus?.()
 }
 
 function close(): void {
@@ -48,6 +49,7 @@ defineExpose({ showModal, close })
   <dialog
     ref="dialog"
     class="bot-dialog"
+    tabindex="-1"
     aria-labelledby="bot-dialog-title"
     @cancel="handleCancel"
   >

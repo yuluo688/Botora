@@ -20,10 +20,6 @@ type ChatAttachment struct {
 const MaxChatAttachments = 4
 const MaxChatAttachmentBytes = 8 << 20
 
-func saveChatAttachment(tx *sql.Tx, task string, file ChatAttachment) error {
-	return saveChatAttachmentAt(tx, task, 0, file)
-}
-
 func saveChatAttachmentAt(tx *sql.Tx, task string, index int, file ChatAttachment) error {
 	if file.Name == "" || len(file.Name) > 240 || !utf8.ValidString(file.Name) || filepath.Base(file.Name) != file.Name || strings.ContainsAny(file.Name, `/\`) || strings.ContainsFunc(file.Name, unicode.IsControl) || len(file.Data) > 8<<20 {
 		return ErrConflict

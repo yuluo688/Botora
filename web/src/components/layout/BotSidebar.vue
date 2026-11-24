@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import BotAvatar from '@/components/bot/BotAvatar.vue'
 import Icon from '@/components/common/Icon.vue'
-import { ACTIVE_BOT_STATES, BUSY_BOT_STATES } from '@/constants/taskStates'
+import { BUSY_BOT_STATES } from '@/constants/taskStates'
 import { formatSidebarTime, formatTaskState } from '@/utils/format'
 import type { Bot, ContextMenuItem } from '@/types'
 
@@ -33,10 +32,6 @@ const emit = defineEmits<{
   select: [id: string]
   'show-removed': []
 }>()
-
-const activeCount = computed(
-  () => props.bots.filter((b) => ACTIVE_BOT_STATES.has(b.task?.state ?? '')).length,
-)
 
 const isBusyBot = (bot: Bot): boolean =>
   (bot.queued ?? 0) > 0 || BUSY_BOT_STATES.has(bot.task?.state ?? '')
@@ -139,12 +134,6 @@ function handleSearchInput(event: Event): void {
         </button>
       </div>
     </nav>
-
-    <div class="capacity-block">
-      <span><Icon name="sparkle" :size="14" />后台任务</span>
-      <small>{{ activeCount }} / 3</small>
-      <progress :value="activeCount" max="3" aria-label="活动任务数量" />
-    </div>
 
     <footer class="sidebar-foot" :title="updated ? `上次同步 ${updated}` : ''">
       <span class="dot" :class="{ online: status === '已连接' && !syncError }" />

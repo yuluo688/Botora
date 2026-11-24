@@ -6,9 +6,11 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/cloudwego/eino/schema"
@@ -99,41 +101,104 @@ func toolSchemaParameters(t *schema.ToolInfo) (any, error) {
 	return params, nil
 }
 
-func doJSONPost(ctx context.Context, client *http.Client, endpoint, apiKey, protocol string, timeout time.Duration, payload []byte) ([]byte, error) {
+func unwrapURLError(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.Err != nil {
+		return ue.Err
+	}
+	return err
+}
+
+func isTransientConnectionError(err error) bool {
+	if err == nil {
+		return false
+	}
+	cause := unwrapURLError(err)
+	if errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, context.Canceled) {
+		return false
+	}
+	if errors.Is(cause, io.EOF) || errors.Is(cause, io.ErrUnexpectedEOF) ||
+		errors.Is(cause, syscall.ECONNRESET) || errors.Is(cause, syscall.ECONNABORTED) || errors.Is(cause, syscall.EPIPE) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(cause, &netErr) && netErr.Timeout() {
+		return true
+	}
+	msg := cause.Error()
+	return msg == "EOF" ||
+		strings.Contains(msg, "unexpected EOF") ||
+		strings.Contains(msg, "TLS handshake timeout") ||
+		strings.Contains(msg, "connection reset") ||
+		strings.Contains(msg, "forcibly closed by the remote host") ||
+		strings.Contains(msg, "http2: client connection lost") ||
+		strings.Contains(msg, "http2: server sent GOAWAY")
+}
+
+func doJSONPostOnce(ctx context.Context, client *http.Client, endpoint, apiKey, protocol string, timeout time.Duration, payload []byte) ([]byte, bool, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	res, err := client.Do(req)
 	if err != nil {
 		if reqCtx.Err() != nil {
-			return nil, reqCtx.Err()
+			return nil, false, reqCtx.Err()
 		}
-		var ue *url.Error
-		cause := err
-		if errors.As(err, &ue) && ue.Err != nil {
-			cause = ue.Err
+		cause := unwrapURLError(err)
+		if isTransientConnectionError(cause) {
+			return nil, true, cause
 		}
 		slog.Warn("model request connection failed", "protocol", protocol, "host", req.URL.Hostname(), "error", cause)
-		return nil, ErrConnection
+		return nil, false, ErrConnection
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, HTTPError{Status: res.StatusCode, Protocol: protocol}
+		return nil, false, HTTPError{Status: res.StatusCode, Protocol: protocol}
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
 	if err != nil {
 		if reqCtx.Err() != nil {
-			return nil, reqCtx.Err()
+			return nil, false, reqCtx.Err()
 		}
-		return nil, errors.New("无法读取模型输出")
+		return nil, false, errors.New("无法读取模型输出")
 	}
 	if len(data) > maxResponseBytes {
-		return nil, errors.New("模型输出过大")
+		return nil, false, errors.New("模型输出过大")
 	}
-	return data, nil
+	return data, false, nil
+}
+
+func doJSONPost(ctx context.Context, client *http.Client, endpoint, apiKey, protocol string, timeout time.Duration, payload []byte) ([]byte, error) {
+	u, _ := url.Parse(endpoint)
+	host := ""
+	if u != nil {
+		host = u.Hostname()
+	}
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(200 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
+		}
+		data, retry, err := doJSONPostOnce(ctx, client, endpoint, apiKey, protocol, timeout, payload)
+		if err == nil {
+			return data, nil
+		}
+		if !retry {
+			return nil, err
+		}
+		lastErr = err
+	}
+	slog.Warn("model request connection failed", "protocol", protocol, "host", host, "error", lastErr)
+	return nil, ErrConnection
 }

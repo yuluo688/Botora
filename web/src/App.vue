@@ -256,16 +256,16 @@ function fileDraftBeforeUnload(event: BeforeUnloadEvent): void {
 function botActions(bot: Bot): ContextMenuItem[] {
   return [
     { id: 'pin', label: bot.pinned ? '取消置顶' : '置顶', icon: 'pin' },
-    { id: 'rename', label: '重命名', icon: 'edit' },
+    { id: 'rename', label: '重命名', icon: 'rename' },
     { separator: true },
-    { id: 'workspace', label: '打开工作区', icon: 'folder' },
+    { id: 'workspace', label: '打开工作区', icon: 'workspace' },
     { id: 'settings', label: 'Bot 设置', icon: 'settings' },
-    { id: 'routines', label: '定时例程', icon: 'repeat' },
+    { id: 'routines', label: '定时例程', icon: 'routines' },
     { separator: true },
     {
       id: 'delete',
       label: '删除 Bot',
-      icon: 'trash',
+      icon: 'delete',
       danger: true,
       disabled: isBusyBot(bot) || view.value === 'control',
       hint: isBusyBot(bot) ? '工作中' : '',
@@ -1159,6 +1159,7 @@ onBeforeUnmount(() => {
             :disabled="control.locking"
             @click="action('release')"
           >
+            <Icon name="play" :size="14" />
             {{
               control.locking
                 ? '处理中…'
