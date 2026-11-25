@@ -82,6 +82,29 @@ func (t Task) IsChat() bool {
 
 func (t Task) IsChatOpen() bool { return t.Kind == KindChatBrowse && !t.Automate }
 
+const (
+	HostControlStandard = "standard"
+	HostControlFull     = "full"
+	HostControlOff      = "off"
+)
+
+func ValidHostControl(mode string) bool {
+	switch strings.TrimSpace(mode) {
+	case HostControlStandard, HostControlFull, HostControlOff:
+		return true
+	default:
+		return false
+	}
+}
+
+func NormalizeHostControl(mode string) string {
+	mode = strings.TrimSpace(mode)
+	if ValidHostControl(mode) {
+		return mode
+	}
+	return HostControlStandard
+}
+
 type Bot struct {
 	ID              string        `json:"id"`
 	Name            string        `json:"name"`
@@ -93,6 +116,9 @@ type Bot struct {
 	Appearance      BotAppearance `json:"appearance"`
 	ModelProviderID string        `json:"model_provider_id,omitempty"`
 	ModelID         string        `json:"model_id,omitempty"`
+	MCPServers      []string      `json:"mcp_servers,omitempty"`
+	Skills          []string      `json:"skills,omitempty"`
+	HostControl     string        `json:"host_control,omitempty"`
 	Pinned          bool          `json:"pinned"`
 	Archived        bool          `json:"archived,omitempty"`
 }
@@ -146,6 +172,26 @@ func Open(dir string) (*Store, error) {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+// DataDir returns the store's root data directory.
+func (s *Store) DataDir() string {
+	if s == nil {
+		return ""
+	}
+	return s.dir
+}
+
+// EnsureBotWorkspace returns the Bot's persistent workspace directory, creating it if needed.
+func (s *Store) EnsureBotWorkspace(bot string) (string, error) {
+	if err := s.BotExists(bot); err != nil {
+		return "", err
+	}
+	dir := filepath.Join(s.dir, "bots", bot, "workspace")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
 
 // EventSignal returns a channel closed the next time task_events is updated.
 // Callers must obtain the signal before querying Events to avoid lost wakeups.

@@ -18,17 +18,22 @@ const path = computed(
 const width = computed(() => props.screenshot.width || 520)
 const height = computed(() => props.screenshot.height || 760)
 const landscape = computed(() => width.value > height.value)
-const host = computed(
-  () => extractHostname(props.screenshot.url) || props.screenshot.url,
+const isHostShot = computed(() => Boolean(props.screenshot.host))
+const host = computed(() => {
+  if (isHostShot.value) return '宿主机电脑桌面'
+  return extractHostname(props.screenshot.url) || props.screenshot.url
+})
+const downloadName = computed(() =>
+  isHostShot.value ? 'bothub-host-screen.jpg' : 'bothub-public-page.jpg',
 )
 
 const lightboxItems = computed<LightboxImageItem[]>(() => [
   {
     src: path.value,
-    name: 'bothub-public-page.jpg',
+    name: downloadName.value,
     caption: `${host.value} · ${width.value} × ${height.value}`,
     downloadUrl: `${path.value}?download=1`,
-    sourceUrl: isHttpUrl(props.screenshot.url) ? props.screenshot.url : undefined,
+    sourceUrl: !isHostShot.value && isHttpUrl(props.screenshot.url) ? props.screenshot.url : undefined,
   },
 ])
 </script>
@@ -45,7 +50,7 @@ const lightboxItems = computed<LightboxImageItem[]>(() => [
     >
       <img
         :src="path"
-        :alt="screenshot.workspace ? '持久浏览器视口截图' : '已核对公开网页的视口截图'"
+        :alt="isHostShot ? '宿主机桌面截图' : screenshot.workspace ? '持久浏览器视口截图' : '已核对公开网页的视口截图'"
         :width="width"
         :height="height"
         loading="lazy"
@@ -54,21 +59,25 @@ const lightboxItems = computed<LightboxImageItem[]>(() => [
     <figcaption>
       <p class="muted small">
         {{
-          screenshot.reopened
-            ? '重新打开后截取，不是之前的画面'
-            : screenshot.workspace && height > 810
-              ? '本次任务截取 · 整页'
-              : '本次任务截取 · 当前视口'
+          isHostShot
+            ? '本次任务截取 · 电脑屏幕'
+            : screenshot.reopened
+              ? '重新打开后截取，不是之前的画面'
+              : screenshot.workspace && height > 810
+                ? '本次任务截取 · 整页'
+                : '本次任务截取 · 当前视口'
         }}
       </p>
       <p class="muted small">
         {{ host }} · {{ width }} × {{ height }} ·
         {{
-          screenshot.workspace
-            ? '持久浏览器，画面可能包含登录信息'
-            : landscape
-              ? '匿名浏览'
-              : '旧版竖屏截图'
+          isHostShot
+            ? '宿主机桌面截图'
+            : screenshot.workspace
+              ? '持久浏览器，画面可能包含登录信息'
+              : landscape
+                ? '匿名浏览'
+                : '旧版竖屏截图'
         }}
       </p>
       <div class="screenshot-actions">
@@ -77,14 +86,14 @@ const lightboxItems = computed<LightboxImageItem[]>(() => [
         </button>
         <a :href="path" target="_blank" rel="noopener">打开原图 ↗</a>
         <a
-          v-if="isHttpUrl(screenshot.url)"
+          v-if="!isHostShot && isHttpUrl(screenshot.url)"
           :href="screenshot.url"
           target="_blank"
           rel="noreferrer"
         >
           截图来源 ↗
         </a>
-        <a :href="`${path}?download=1`" download="bothub-public-page.jpg">下载截图 ↓</a>
+        <a :href="`${path}?download=1`" :download="downloadName">下载截图 ↓</a>
       </div>
     </figcaption>
     <ImageLightbox

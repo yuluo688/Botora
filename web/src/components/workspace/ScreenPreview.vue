@@ -41,6 +41,12 @@ const visible = ref(typeof document !== 'undefined' ? !document.hidden : true)
 
 const task = computed(() => props.workspace?.task)
 const pages = computed(() => props.workspace?.pages ?? [])
+const hasHostDesktop = computed(() => pages.value.some((p) => p.host_desktop))
+const hasWebPages = computed(() => pages.value.some((p) => !p.host_desktop))
+const hostDesktopOnly = computed(() => hasHostDesktop.value && !hasWebPages.value)
+const selectedHostDesktop = computed(() =>
+  pages.value.some((p) => p.id === props.workspace?.selected_page && p.host_desktop),
+)
 const saved = computed<{ saved_revision: string } | null>(() =>
   props.workspace?.saved_revision
     ? { saved_revision: props.workspace.saved_revision }
@@ -153,7 +159,7 @@ onBeforeUnmount(() => {
 <template>
   <section class="bot-screen" :aria-label="`${bot.name}的工作区`">
     <header class="section-header">
-      <h2>浏览器画面</h2>
+      <h2>{{ hasHostDesktop ? (hasWebPages ? '工作区画面' : '电脑桌面') : '浏览器画面' }}</h2>
       <span v-if="workspace" class="badge" :data-state="task?.state || 'idle'">
         {{ status }}
       </span>
@@ -204,9 +210,13 @@ onBeforeUnmount(() => {
                   ? '接管已保存页面'
                   : workspace?.login_read_url
                     ? '接管并登录'
-                    : task?.state === 'manual'
-                      ? '重新接管 Bot'
-                      : '接管 Bot'
+                    : hostDesktopOnly
+                      ? task?.state === 'manual'
+                        ? '重新接管桌面'
+                        : '接管桌面'
+                      : task?.state === 'manual'
+                        ? '重新接管 Bot'
+                        : '接管 Bot'
         }}
       </button>
       <button
@@ -269,7 +279,7 @@ onBeforeUnmount(() => {
     <footer
       v-if="
         workspace?.can_clear ||
-        (image && pages.some((p) => p.id === workspace?.selected_page && p.public_frame))
+        (image && pages.some((p) => p.id === workspace?.selected_page && (p.public_frame || p.host_desktop)))
       "
       class="workspace-actions"
     >
@@ -283,10 +293,10 @@ onBeforeUnmount(() => {
         清空已保存页面
       </button>
       <a
-        v-if="image && pages.some((p) => p.id === workspace?.selected_page && p.public_frame)"
+        v-if="image && pages.some((p) => p.id === workspace?.selected_page && (p.public_frame || p.host_desktop))"
         class="save-preview text-button"
         :href="image"
-        download="bothub-public-page.jpg"
+        :download="selectedHostDesktop ? 'bothub-host-screen.jpg' : 'bothub-public-page.jpg'"
       >
         保存预览截图
       </a>

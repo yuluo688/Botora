@@ -166,6 +166,17 @@ function findBot(botId?: string): Bot | undefined {
   return props.bots.find((b) => b.id === botId) ?? members.value.find((b) => b.id === botId)
 }
 
+function isSameSenderAsPrev(index: number): boolean {
+  if (index <= 0) return false
+  const prev = messages.value[index - 1]
+  const curr = messages.value[index]
+  if (!prev || !curr) return false
+  if (shouldShowMessageTime(prev.created_at, curr.created_at)) return false
+  if (prev.sender_type !== curr.sender_type) return false
+  if (curr.sender_type === 'user') return true
+  return Boolean(curr.sender_bot_id) && prev.sender_bot_id === curr.sender_bot_id
+}
+
 function buildActions(msg: GroupMessage): ContextMenuItem[] {
   return [
     { id: 'copy', label: '复制文本', icon: 'copy' },
@@ -547,7 +558,12 @@ watch(
         </button>
         <p v-if="historyError" role="alert" class="error history-error">{{ historyError }}</p>
 
-        <article v-for="(msg, idx) in messages" :key="msg.id" class="chat-turn">
+        <article
+          v-for="(msg, idx) in messages"
+          :key="msg.id"
+          class="chat-turn"
+          :class="{ 'same-sender': isSameSenderAsPrev(idx) }"
+        >
           <time
             v-if="shouldShowMessageTime(messages[idx - 1]?.created_at, msg.created_at)"
             class="message-time"
@@ -679,6 +695,9 @@ watch(
                 :bots="bots"
                 :can-takeover="Boolean(msg.sender_bot_id && ['waiting_user', 'manual'].includes(msg.state) && !msg.pending_input)"
                 :controls-active="controlsActive"
+                :bot-id="msg.sender_bot_id"
+                :task-id="msg.task_id"
+                :attachments="msg.attachments ?? (msg.attachment ? [msg.attachment] : [])"
                 @takeover="msg.sender_bot_id && msg.task_id && emit('takeover-bot', msg.sender_bot_id, msg.task_id)"
               />
             </div>
@@ -747,13 +766,6 @@ watch(
         >
           <Icon name="down" :size="16" /> 回到最新
         </button>
-
-        <div v-if="isDiscussing" class="working-banner">
-          <div class="working-banner-main">
-            <span class="step-pulse" />
-            <span>群聊讨论进行中，输入可插话，清空可点击停止</span>
-          </div>
-        </div>
 
         <div v-if="!session.chat" class="model-offline">
           <span>群聊协作需要先配置对话模型</span>

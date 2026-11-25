@@ -82,7 +82,6 @@ const emit = defineEmits<{
   'abandon-send': []
   settings: []
   takeover: [task: Task]
-  'open-screen': []
   'forward-image-group': [image: ChatImageInfo, groupId: string]
   'update:draft': [value: string]
   refresh: []
@@ -103,7 +102,6 @@ const deleteTarget = ref<MessageContextData | null>(null)
 const deleteBusy = ref(false)
 const deleteError = ref('')
 const stoppingTask = ref(false)
-const bannerCollapsed = ref(false)
 
 const composer = ref<HTMLTextAreaElement | null>(null)
 const content = ref<HTMLDivElement | null>(null)
@@ -665,7 +663,11 @@ async function loadOlder(): Promise<void> {
               :bots="bots"
               :can-takeover="canTurnTakeover(turn) && !turn.pending_input"
               :login-mode="canLogin(turn)"
+              :host-desktop="Boolean(workspace?.pages?.some((p) => p.host_desktop) && !workspace?.pages?.some((p) => !p.host_desktop))"
               :controls-active="controlsActive"
+              :bot-id="bot.id"
+              :task-id="turn.task_id"
+              :attachments="normalizeAttachments(turn)"
               @takeover="workspace?.task && emit('takeover', workspace.task)"
             />
             <div
@@ -817,28 +819,6 @@ async function loadOlder(): Promise<void> {
         >
           <Icon name="down" :size="16" /> 回到最新
         </button>
-
-        <div v-if="botBusy && session.chat" class="working-banner">
-          <button
-            type="button"
-            class="working-banner-main"
-            @click="bannerCollapsed = !bannerCollapsed"
-          >
-            <span class="step-pulse" />
-            <span>
-              <strong>{{ bot.name }}</strong> 正在工作，输入可插话，清空可点击停止
-            </span>
-          </button>
-          <div v-if="!bannerCollapsed && workspace?.pages?.length" class="working-banner-actions">
-            <button
-              type="button"
-              class="text-button"
-              @click="emit('open-screen')"
-            >
-              <Icon name="screen" :size="12" /> 查看画面
-            </button>
-          </div>
-        </div>
 
         <div v-if="!session.chat" class="model-offline">
           <span>{{ urlOnly ? '仅支持发送单个公开网址（HTTPS）' : '尚未配置对话模型' }}</span>

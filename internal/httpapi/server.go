@@ -106,6 +106,11 @@ func newAPI(a *API, hook *GitHubHook) http.Handler {
 		m.HandleFunc("GET /api/settings", a.auth(a.appSettings))
 		m.HandleFunc("PUT /api/settings", a.auth(a.appSettings))
 		m.HandleFunc("POST /api/settings/provider/test", a.auth(a.testProvider))
+		m.HandleFunc("POST /api/settings/mcp/test", a.auth(a.testMCPServer))
+		m.HandleFunc("GET /api/skills", a.auth(a.listSkills))
+		m.HandleFunc("POST /api/skills", a.auth(a.saveSkill))
+		m.HandleFunc("PUT /api/skills/{id}", a.auth(a.saveSkill))
+		m.HandleFunc("DELETE /api/skills/{id}", a.auth(a.deleteSkill))
 		m.HandleFunc("POST /api/hooks/github", func(w http.ResponseWriter, r *http.Request) {
 			hook := a.settings.hook.Load()
 			if hook == nil {

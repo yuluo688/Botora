@@ -1,12 +1,39 @@
 import type {
   AppSettings,
+  HostControlLevel,
   ModelConfig,
   ModelProvider,
   ProviderModel,
   ReasoningEffort,
 } from '@/types'
 
-export type ModelProtocol = 'responses' | 'chat_completions'
+export type ModelProtocol = 'responses' | 'chat_completions' | 'anthropic' | 'gemini'
+
+export function formatProtocolLabel(protocol?: string): string {
+  switch (normalizeProtocol(protocol)) {
+    case 'chat_completions':
+      return 'Chat Completions'
+    case 'anthropic':
+      return 'Anthropic'
+    case 'gemini':
+      return 'Gemini'
+    default:
+      return 'Responses'
+  }
+}
+
+export function endpointPlaceholderForProtocol(protocol?: string): string {
+  switch (normalizeProtocol(protocol)) {
+    case 'chat_completions':
+      return 'https://api.openai.com/v1/chat/completions'
+    case 'anthropic':
+      return 'https://api.anthropic.com/v1/messages'
+    case 'gemini':
+      return 'https://generativelanguage.googleapis.com/v1beta'
+    default:
+      return 'https://api.openai.com/v1/responses'
+  }
+}
 
 export const REASONING_EFFORT_OPTIONS: ReadonlyArray<{
   value: ReasoningEffort
@@ -20,6 +47,15 @@ export const REASONING_EFFORT_OPTIONS: ReadonlyArray<{
   { value: 'high', label: '高 (high)' },
   { value: 'xhigh', label: '超高 (xhigh)' },
   { value: 'max', label: '最大 (max)' },
+] as const
+
+export const HOST_CONTROL_OPTIONS: ReadonlyArray<{
+  value: HostControlLevel
+  label: string
+}> = [
+  { value: 'standard', label: '标准控制（桌面键鼠与敏感操作需确认）' },
+  { value: 'full', label: '完整自由控制（常规桌面/文件/应用免确认）' },
+  { value: 'off', label: '关闭（禁止宿主机控制）' },
 ] as const
 
 export function formatReasoningEffortLabel(effort?: string): string {
@@ -114,14 +150,19 @@ function isLoopbackIpHost(hostname: string): boolean {
 }
 
 export function normalizeProtocol(protocol?: string): ModelProtocol {
-  return protocol === 'chat_completions' ? 'chat_completions' : 'responses'
+  switch (protocol) {
+    case 'chat_completions':
+    case 'anthropic':
+    case 'gemini':
+      return protocol
+    default:
+      return 'responses'
+  }
 }
 
 export function analyzeEndpoint(raw: string, protocolInput?: string): EndpointAnalysis {
   const trimmed = raw.trim()
   const protocol = normalizeProtocol(protocolInput)
-  const expectedSuffix = protocol === 'chat_completions' ? '/chat/completions' : '/responses'
-  const oppositeSuffix = protocol === 'chat_completions' ? '/responses' : '/chat/completions'
 
   if (!trimmed) {
     return { status: 'empty', normalized: '', suggestedEndpoint: '', message: '' }
@@ -168,6 +209,95 @@ export function analyzeEndpoint(raw: string, protocolInput?: string): EndpointAn
   }
 
   const pathname = parsed.pathname
+  const stripped = pathname.replace(/\/+$/, '')
+
+  if (protocol === 'anthropic') {
+    if (
+      stripped.endsWith('/responses') ||
+      stripped.endsWith('/chat/completions') ||
+      stripped.endsWith(':generateContent') ||
+      stripped.endsWith(':streamGenerateContent')
+    ) {
+      const fixUrl = new URL(trimmed)
+      fixUrl.pathname = '/v1/messages'
+      return {
+        status: 'protocol_mismatch',
+        normalized: '',
+        suggestedEndpoint: fixUrl.toString(),
+        message: '当前地址看起来是其他协议格式，Anthropic 需使用 /v1/messages',
+      }
+    }
+    if (pathname.endsWith('/messages')) {
+      return {
+        status: 'exact',
+        normalized: trimmed,
+        suggestedEndpoint: '',
+        message: '',
+      }
+    }
+    const nextUrl = new URL(trimmed)
+    nextUrl.pathname = stripped.endsWith('/v1') ? `${stripped}/messages` : `${stripped}/v1/messages`
+    const normalized = nextUrl.toString()
+    return {
+      status: 'will_normalize',
+      normalized,
+      suggestedEndpoint: normalized,
+      message: `保存后将补全为：${normalized}`,
+    }
+  }
+
+  if (protocol === 'gemini') {
+    if (
+      stripped.endsWith('/responses') ||
+      stripped.endsWith('/chat/completions') ||
+      stripped.endsWith('/messages')
+    ) {
+      const fixUrl = new URL(trimmed)
+      fixUrl.pathname = '/v1beta'
+      return {
+        status: 'protocol_mismatch',
+        normalized: '',
+        suggestedEndpoint: fixUrl.toString(),
+        message: '当前地址看起来是其他协议格式，Gemini 需使用 /v1beta',
+      }
+    }
+    let cleanPath = stripped
+    if (cleanPath.endsWith(':generateContent') || cleanPath.endsWith(':streamGenerateContent')) {
+      const modelsIdx = cleanPath.lastIndexOf('/models/')
+      if (modelsIdx < 0) {
+        return {
+          status: 'unsupported_path',
+          normalized: '',
+          suggestedEndpoint: '',
+          message: '请填写 Gemini API 地址，例如 https://generativelanguage.googleapis.com/v1beta',
+        }
+      }
+      cleanPath = cleanPath.slice(0, modelsIdx)
+    } else if (cleanPath.endsWith('/models')) {
+      cleanPath = cleanPath.slice(0, -'/models'.length)
+    }
+    if (/\/(v1beta|v1alpha|v1)$/.test(cleanPath) && cleanPath === pathname) {
+      return {
+        status: 'exact',
+        normalized: trimmed,
+        suggestedEndpoint: '',
+        message: '',
+      }
+    }
+    const nextUrl = new URL(trimmed)
+    nextUrl.pathname = /\/(v1beta|v1alpha|v1)$/.test(cleanPath) ? cleanPath : `${cleanPath}/v1beta`
+    const normalized = nextUrl.toString()
+    return {
+      status: 'will_normalize',
+      normalized,
+      suggestedEndpoint: normalized,
+      message: `保存后将规范化为：${normalized}`,
+    }
+  }
+
+  const expectedSuffix = protocol === 'chat_completions' ? '/chat/completions' : '/responses'
+  const oppositeSuffix = protocol === 'chat_completions' ? '/responses' : '/chat/completions'
+
   if (pathname.endsWith(expectedSuffix)) {
     return {
       status: 'exact',
@@ -189,7 +319,6 @@ export function analyzeEndpoint(raw: string, protocolInput?: string): EndpointAn
     }
   }
 
-  const stripped = pathname.replace(/\/+$/, '')
   if (stripped.endsWith('/v1')) {
     const nextUrl = new URL(trimmed)
     nextUrl.pathname = `${stripped}${expectedSuffix}`

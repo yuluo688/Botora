@@ -198,8 +198,8 @@ func (r *Responses) Generate(ctx context.Context, msgs []*schema.Message, opts .
 		return nil, err
 	}
 	// The compatible endpoint may not expose a tokenizer. Count serialized
-	// UTF-8 bytes conservatively, including tool definitions and results.
-	if budgeted && multimodalTextBudget(len(payload), msgs) > r.ContextWindow()-OutputReserve(r.ContextWindow()) {
+	// UTF-8 bytes conservatively for messages while weighting dense JSON tool schemas.
+	if budgeted && max(0, multimodalTextBudget(len(payload), msgs)-toolBudgetDiscount(tools)) > r.ContextWindow()-OutputReserve(r.ContextWindow()) {
 		if compacted, ok := compactToolHistory(msgs); ok {
 			return r.Generate(ctx, compacted, opts...)
 		}

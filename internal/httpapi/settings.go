@@ -9,14 +9,15 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"bothub/internal/appsettings"
 	"bothub/internal/browser"
 	"bothub/internal/desktop"
 	"bothub/internal/fixture"
+	"bothub/internal/mcp"
 	"bothub/internal/provider"
 	"bothub/internal/sites"
+	"bothub/internal/skill"
 	"bothub/internal/store"
 	"bothub/internal/tasks"
 	"bothub/internal/xpost"
@@ -27,6 +28,7 @@ type ApplicationSettings struct {
 	mu                sync.Mutex
 	vault             appsettings.Vault
 	db                *store.Store
+	skills            *skill.Store
 	origin, dir       string
 	current           appsettings.Settings
 	hook              atomic.Pointer[GitHubHook]
@@ -86,7 +88,11 @@ func (a *ApplicationSettings) EnableBrowserLogin(ctx context.Context, exe, entry
 const desktopUnavailable = "已配置的隔离编辑器当前不可用。"
 
 func NewApplicationSettings(db *store.Store, dir, origin string, initial appsettings.Settings, profiles *browser.Profiles) (*ApplicationSettings, tasks.Options, error) {
-	a := &ApplicationSettings{db: db, vault: appsettings.NewVault(db, dir), origin: origin, dir: dir, profiles: profiles}
+	skills, err := skill.NewStore(dir)
+	if err != nil {
+		return nil, tasks.Options{}, fmt.Errorf("初始化 Skill 存储目录失败：%w", err)
+	}
+	a := &ApplicationSettings{db: db, vault: appsettings.NewVault(db, dir), skills: skills, origin: origin, dir: dir, profiles: profiles}
 	saved, exists, err := a.vault.Load()
 	if err != nil {
 		return nil, tasks.Options{}, fmt.Errorf("读取本机应用设置失败：%w", err)
@@ -127,11 +133,17 @@ func configuredModel(m *appsettings.Model) (model.ToolCallingChatModel, error) {
 	if protocol == "" {
 		protocol = "responses"
 	}
-	cfg := provider.Config{Endpoint: m.Endpoint, Model: m.Name, Protocol: protocol, APIKey: m.Key, Timeout: 45 * time.Second, IncludeEncryptedReasoning: m.Reason, ContextTokens: m.ContextTokens, ReasoningEffort: m.Effort}
-	if protocol == "chat_completions" {
+	cfg := provider.Config{Endpoint: m.Endpoint, Model: m.Name, Protocol: protocol, APIKey: m.Key, IncludeEncryptedReasoning: m.Reason, ContextTokens: m.ContextTokens, ReasoningEffort: m.Effort}
+	switch protocol {
+	case "chat_completions":
 		return provider.NewChatCompletions(cfg)
+	case "anthropic":
+		return provider.NewAnthropic(cfg)
+	case "gemini":
+		return provider.NewGemini(cfg)
+	default:
+		return provider.NewResponses(cfg)
 	}
-	return provider.NewResponses(cfg)
 }
 
 func (a *ApplicationSettings) options(s appsettings.Settings) (tasks.Options, *GitHubHook, error) {
@@ -181,6 +193,13 @@ func (a *ApplicationSettings) options(s appsettings.Settings) (tasks.Options, *G
 	opt.LoginReadPath, opt.LoginReadJSON = a.loginPath, a.loginJSON
 	if s.Patches {
 		opt.Workspace = a.dir
+	}
+	opt.Skills = a.skills
+	for _, srv := range s.MCPServers {
+		if !srv.Enabled {
+			continue
+		}
+		opt.MCPServers = append(opt.MCPServers, toMCPServerConfig(srv))
 	}
 	if s.XAccount != "" {
 		if len(s.XToken) > 2048 {
@@ -263,8 +282,8 @@ func (a *API) normalizeProviders(next *appsettings.Settings, old appsettings.Set
 			if p.Protocol == "" {
 				p.Protocol = "responses"
 			}
-			if p.Protocol != "responses" && p.Protocol != "chat_completions" {
-				return errors.New("协议类型仅支持 responses 或 chat_completions")
+			if !validModelProtocol(p.Protocol) {
+				return errors.New("协议类型仅支持 responses、chat_completions、anthropic 或 gemini")
 			}
 			endpoint, err := provider.NormalizeEndpoint(p.Endpoint, p.Protocol)
 			if err != nil {
@@ -346,8 +365,8 @@ func (a *API) testProvider(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	if in.Protocol == "" {
 		in.Protocol = "responses"
 	}
-	if in.Protocol != "responses" && in.Protocol != "chat_completions" {
-		a.problem(w, r, 400, "invalid_settings", "协议类型仅支持 responses 或 chat_completions", nil)
+	if !validModelProtocol(in.Protocol) {
+		a.problem(w, r, 400, "invalid_settings", "协议类型仅支持 responses、chat_completions、anthropic 或 gemini", nil)
 		return
 	}
 	normalized, err := provider.NormalizeEndpoint(in.Endpoint, in.Protocol)
@@ -376,6 +395,122 @@ func (a *API) testProvider(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	}{OK: true, ProbeModelsResult: res})
 }
 
+func validModelProtocol(protocol string) bool {
+	switch protocol {
+	case "responses", "chat_completions", "anthropic", "gemini":
+		return true
+	default:
+		return false
+	}
+}
+
+func toMCPServerConfig(srv appsettings.MCPServer) mcp.ServerConfig {
+	return mcp.ServerConfig{
+		ID:               srv.ID,
+		Name:             srv.Name,
+		Enabled:          srv.Enabled,
+		Transport:        srv.Transport,
+		Command:          srv.Command,
+		Args:             srv.Args,
+		Env:              srv.Env,
+		URL:              srv.URL,
+		Headers:          srv.Headers,
+		SkipConfirmation: srv.SkipConfirmation,
+	}
+}
+
+func mergeRedactedSecrets(next, old map[string]string) map[string]string {
+	if len(next) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(next))
+	for k, v := range next {
+		if v == "" && old != nil {
+			if prev, ok := old[k]; ok {
+				v = prev
+			}
+		}
+		out[k] = v
+	}
+	return out
+}
+
+func (a *API) normalizeMCPServers(next *appsettings.Settings, old appsettings.Settings) error {
+	if len(next.MCPServers) > 64 {
+		return errors.New("MCP 服务数量过多（最多 64 个）")
+	}
+	oldByID := make(map[string]appsettings.MCPServer, len(old.MCPServers))
+	for _, srv := range old.MCPServers {
+		oldByID[srv.ID] = srv
+	}
+	seenIDs := make(map[string]bool, len(next.MCPServers))
+	for i := range next.MCPServers {
+		srv := &next.MCPServers[i]
+		srv.HasEnv = false
+		srv.HasHeaders = false
+		if strings.TrimSpace(srv.ID) == "" {
+			srv.ID = store.ID()
+		}
+		if prev, ok := oldByID[srv.ID]; ok {
+			srv.Env = mergeRedactedSecrets(srv.Env, prev.Env)
+			srv.Headers = mergeRedactedSecrets(srv.Headers, prev.Headers)
+		}
+		cfg := toMCPServerConfig(*srv)
+		if err := mcp.NormalizeAndValidate(&cfg); err != nil {
+			return err
+		}
+		if seenIDs[cfg.ID] {
+			return errors.New("MCP 服务 ID 重复")
+		}
+		seenIDs[cfg.ID] = true
+		srv.ID = cfg.ID
+		srv.Name = cfg.Name
+		srv.Transport = cfg.Transport
+		srv.Command = cfg.Command
+		srv.Args = cfg.Args
+		srv.Env = cfg.Env
+		srv.URL = cfg.URL
+		srv.Headers = cfg.Headers
+	}
+	return nil
+}
+
+func (a *API) testMCPServer(w http.ResponseWriter, r *http.Request, _ authInfo) {
+	var in appsettings.MCPServer
+	if decodeLimit(w, r, &in, 64<<10) != nil {
+		a.problem(w, r, 400, "invalid_request", "MCP 测试参数格式无效", nil)
+		return
+	}
+	if strings.TrimSpace(in.ID) == "" {
+		in.ID = "test"
+	} else {
+		a.settings.mu.Lock()
+		for _, prev := range a.settings.current.MCPServers {
+			if prev.ID == in.ID {
+				in.Env = mergeRedactedSecrets(in.Env, prev.Env)
+				in.Headers = mergeRedactedSecrets(in.Headers, prev.Headers)
+				break
+			}
+		}
+		a.settings.mu.Unlock()
+	}
+	cfg := toMCPServerConfig(in)
+	if err := mcp.NormalizeAndValidate(&cfg); err != nil {
+		a.problem(w, r, 400, "invalid_settings", err.Error(), nil)
+		return
+	}
+	tools, latency, err := mcp.TestServer(r.Context(), cfg)
+	if err != nil {
+		a.problem(w, r, 400, "mcp_test_failed", err.Error(), nil)
+		return
+	}
+	jsonOut(w, 200, map[string]any{
+		"ok":         true,
+		"tools":      tools,
+		"latency_ms": latency,
+	})
+}
+
 func (a *API) appSettings(w http.ResponseWriter, r *http.Request, info authInfo) {
 	s := a.settings
 	s.mu.Lock()
@@ -394,7 +529,7 @@ func (a *API) appSettings(w http.ResponseWriter, r *http.Request, info authInfo)
 		return
 	}
 	var next appsettings.Settings
-	if decodeLimit(w, r, &next, 64<<10) != nil {
+	if decodeLimit(w, r, &next, 256<<10) != nil {
 		a.problem(w, r, 400, "invalid_request", "应用设置格式无效", nil)
 		return
 	}
@@ -404,6 +539,10 @@ func (a *API) appSettings(w http.ResponseWriter, r *http.Request, info authInfo)
 		return
 	}
 	if err := a.normalizeProviders(&next, old); err != nil {
+		a.problem(w, r, 400, "invalid_settings", err.Error(), nil)
+		return
+	}
+	if err := a.normalizeMCPServers(&next, old); err != nil {
 		a.problem(w, r, 400, "invalid_settings", err.Error(), nil)
 		return
 	}

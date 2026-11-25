@@ -15,8 +15,10 @@ import {
   blankProvider,
   cloneProvider,
   CONTEXT_TOKEN_PRESETS,
+  endpointPlaceholderForProtocol,
   extractProvidersFromSettings,
   formatContextWindowHint,
+  formatProtocolLabel,
   formatReasoningEffortLabel,
   isProvidersStateEqual,
   makeProviderId,
@@ -26,13 +28,16 @@ import {
 import {
   ApiError,
   type AppSettings,
+  type MCPServer,
   type ModelProvider,
   type ProbeProviderResponse,
   type ReasoningEffort,
   type SessionInfo,
 } from '@/types'
+import MCPSettingsTab from './MCPSettingsTab.vue'
+import SkillSettingsTab from './SkillSettingsTab.vue'
 
-type SettingsTab = 'model' | 'password'
+type SettingsTab = 'model' | 'mcp' | 'skills' | 'password'
 type ModelPage = 'list' | 'edit-provider'
 
 const props = defineProps<{
@@ -53,6 +58,8 @@ const customModelInput = ref<HTMLInputElement | null>(null)
 const PROTOCOL_OPTIONS = [
   { value: 'responses', label: 'OpenAI Responses' },
   { value: 'chat_completions', label: 'OpenAI Chat Completions' },
+  { value: 'anthropic', label: 'Anthropic Messages (/v1/messages)' },
+  { value: 'gemini', label: 'Google Gemini (generateContent)' },
 ] as const
 
 const activeTab = ref<SettingsTab>('model')
@@ -60,6 +67,14 @@ const modelPage = ref<ModelPage>('list')
 
 const savedSettings = ref<AppSettings | null>(null)
 const providers = ref<ModelProvider[]>([])
+const mcpServers = ref<MCPServer[]>([])
+const skillCount = ref<number | null>(null)
+const skillsTabVisited = ref(false)
+const mcpDirty = ref(false)
+const skillDirty = ref(false)
+const mcpBusy = ref(false)
+const mcpError = ref('')
+const mcpNotice = ref('')
 const defaultProviderId = ref('')
 const defaultModelId = ref('')
 const useDefaultForUnspecified = ref(true)
@@ -140,7 +155,7 @@ function isDraftModified(): boolean {
 }
 
 const anyBusy = computed(
-  () => loading.value || modelBusy.value || passwordBusy.value || probeBusy.value,
+  () => loading.value || modelBusy.value || mcpBusy.value || passwordBusy.value || probeBusy.value,
 )
 
 const isModelDirty = computed(() => {
@@ -162,7 +177,9 @@ const isPasswordDirty = computed(() =>
   Boolean(current.value || next.value || confirmPassword.value),
 )
 
-const hasUnsavedChanges = computed(() => isModelDirty.value || isPasswordDirty.value)
+const hasUnsavedChanges = computed(
+  () => isModelDirty.value || isPasswordDirty.value || mcpDirty.value || skillDirty.value,
+)
 
 watch(hasUnsavedChanges, (dirty) => {
   if (!dirty) confirmDiscard.value = false
@@ -279,6 +296,12 @@ function receive(data: { settings: AppSettings; session: SessionInfo }): void {
   savedSettings.value = data.settings
   const extracted = extractProvidersFromSettings(data.settings)
   providers.value = extracted
+  mcpServers.value = (data.settings.mcp_servers ?? []).map((srv) => ({
+    ...srv,
+    args: [...(srv.args ?? [])],
+    env: srv.env ? { ...srv.env } : undefined,
+    headers: srv.headers ? { ...srv.headers } : undefined,
+  }))
   defaultProviderId.value =
     data.settings.default_provider_id || (extracted[0]?.id ?? '')
   defaultModelId.value =
@@ -286,6 +309,27 @@ function receive(data: { settings: AppSettings; session: SessionInfo }): void {
     data.settings.production_model?.model ||
     (extracted[0]?.models[0]?.id ?? '')
   useDefaultForUnspecified.value = data.settings.use_default_for_unspecified ?? true
+}
+
+async function persistMCPServers(nextServers: MCPServer[], noticeText: string): Promise<void> {
+  if (!savedSettings.value || mcpBusy.value) return
+  mcpBusy.value = true
+  mcpError.value = ''
+  mcpNotice.value = ''
+  try {
+    const res = await saveAppSettings({
+      ...savedSettings.value,
+      mcp_servers: nextServers,
+    })
+    receive(res)
+    emit('session', res.session)
+    mcpNotice.value = noticeText
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) emit('expired')
+    else mcpError.value = formatErrorMessage(err)
+  } finally {
+    mcpBusy.value = false
+  }
 }
 
 async function load(): Promise<void> {
@@ -639,6 +683,9 @@ async function updatePassword(): Promise<void> {
 
 function switchTab(tab: SettingsTab): void {
   activeTab.value = tab
+  if (tab === 'skills') {
+    skillsTabVisited.value = true
+  }
   if (tab === 'model') {
     draftBaseline.value = null
     modelPage.value = 'list'
@@ -704,6 +751,28 @@ onMounted(() => {
         </button>
         <button
           type="button"
+          :aria-pressed="activeTab === 'mcp'"
+          @click="switchTab('mcp')"
+        >
+          <Icon name="sliders" :size="14" />
+          <span>MCP 服务</span>
+          <span class="settings-nav-meta" :class="{ active: mcpServers.length > 0 }">
+            {{ mcpServers.length ? `${mcpServers.length} 个` : '未配置' }}
+          </span>
+        </button>
+        <button
+          type="button"
+          :aria-pressed="activeTab === 'skills'"
+          @click="switchTab('skills')"
+        >
+          <Icon name="file" :size="14" />
+          <span>Skill 技能</span>
+          <span class="settings-nav-meta" :class="{ active: (skillCount ?? 0) > 0 }">
+            {{ skillCount === null ? '本机目录' : skillCount ? `${skillCount} 个` : '未配置' }}
+          </span>
+        </button>
+        <button
+          type="button"
           :aria-pressed="activeTab === 'password'"
           @click="switchTab('password')"
         >
@@ -763,7 +832,7 @@ onMounted(() => {
                   <div class="provider-card-title">
                     <strong>{{ p.name || p.id }}</strong>
                     <span class="provider-proto-tag">
-                      {{ normalizeProtocol(p.protocol) === 'chat_completions' ? 'Chat Completions' : 'Responses' }}
+                      {{ formatProtocolLabel(p.protocol) }}
                     </span>
                   </div>
                   <div class="provider-card-actions">
@@ -918,7 +987,7 @@ onMounted(() => {
                 v-model="draftProvider.endpoint"
                 inputmode="url"
                 maxlength="2048"
-                placeholder="https://api.example.com/v1"
+                :placeholder="endpointPlaceholderForProtocol(draftProvider.protocol)"
                 :disabled="anyBusy"
                 required
                 @input="clearModelFeedback"
@@ -1088,6 +1157,35 @@ onMounted(() => {
               </div>
             </div>
           </form>
+        </section>
+
+        <!-- MCP 服务 -->
+        <section v-show="activeTab === 'mcp'" class="app-settings-panel" aria-label="MCP 服务">
+          <div v-if="loading && !savedSettings" class="settings-state-card">
+            <p class="muted">正在读取 MCP 配置…</p>
+          </div>
+          <template v-else-if="savedSettings">
+            <p v-if="mcpError" class="error small" role="alert">{{ mcpError }}</p>
+            <p v-else-if="mcpNotice" class="settings-notice small" role="status">
+              <Icon name="check" :size="13" /> {{ mcpNotice }}
+            </p>
+            <MCPSettingsTab
+              :servers="mcpServers"
+              :saved-servers="savedSettings.mcp_servers ?? []"
+              :busy="mcpBusy"
+              @persist="persistMCPServers"
+              @dirty-change="mcpDirty = $event"
+            />
+          </template>
+        </section>
+
+        <!-- Skill 技能 -->
+        <section v-show="activeTab === 'skills'" class="app-settings-panel" aria-label="Skill 技能">
+          <SkillSettingsTab
+            v-if="skillsTabVisited"
+            @loaded="skillCount = $event"
+            @dirty-change="skillDirty = $event"
+          />
         </section>
 
         <!-- 管理员密码 -->

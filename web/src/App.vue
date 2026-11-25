@@ -17,6 +17,7 @@ import {
   getAppSettings,
   getSession,
   getSetupStatus,
+  listSkills,
   loginSession,
   logoutSession,
   restoreWorkspacePages,
@@ -80,11 +81,14 @@ import {
   type CreateBotPayload,
   type CreateGroupPayload,
   type GroupMessageSubmissionRequest,
+  type HostControlLevel,
   type MessageSubmissionState,
+  type MCPServer,
   type ModelProvider,
   type NormalizedBotAppearance,
   type SessionInfo,
   type SetupStatus,
+  type SkillItem,
   type Task,
   type WorkspaceDraft,
   type WorkspaceRestore,
@@ -153,11 +157,16 @@ const botName = ref('')
 const botRole = ref('')
 const botModelProviderId = ref('')
 const botModelId = ref('')
+const botHostControl = ref<HostControlLevel>('standard')
+const botMcpIds = ref<string[]>([])
+const botSkillIds = ref<string[]>([])
 const appearance = ref<NormalizedBotAppearance>(normalizeAppearance())
 const botError = ref('')
 const botSaving = ref(false)
 const returnGroupId = ref('')
 const modelProviders = ref<ModelProvider[]>([])
+const availableMCPServers = ref<MCPServer[]>([])
+const availableSkills = ref<SkillItem[]>([])
 const defaultProviderId = ref('')
 const defaultModelId = ref('')
 
@@ -179,9 +188,14 @@ const headerModelOptions = computed(() =>
 async function loadModelProviders(): Promise<void> {
   if (!auth.value?.settings) return
   try {
-    const res = await getAppSettings()
+    const [res, skillRes] = await Promise.all([
+      getAppSettings(),
+      listSkills().catch(() => ({ skills: [] as SkillItem[] })),
+    ])
     const extracted = extractProvidersFromSettings(res.settings)
     modelProviders.value = extracted
+    availableMCPServers.value = res.settings.mcp_servers ?? []
+    availableSkills.value = skillRes.skills ?? []
     defaultProviderId.value = res.settings.default_provider_id || (extracted[0]?.id ?? '')
     defaultModelId.value =
       res.settings.default_model_id ||
@@ -294,7 +308,7 @@ const inspectorVisible = computed(() =>
 const chatVisible = computed(() =>
   isNarrow.value
     ? mobilePane.value === 'chat'
-    : !(view.value === 'control' && (control.publicFrame || control.interactiveWeb) && control.wideViewer),
+    : !(view.value === 'control' && (control.publicFrame || control.interactiveWeb || control.hostDesktop) && control.wideViewer),
 )
 
 const filteredBots = computed(() => {
@@ -329,17 +343,18 @@ const activeTask = computed(() => workspace.value?.task ?? currentBot.value?.tas
 const needsAttention = computed(() =>
   ATTENTION_STATES.has(activeTask.value?.state ?? ''),
 )
-const attentionAction = computed(() =>
-  workspace.value?.can_takeover && workspace.value?.task?.id === activeTask.value?.id
-    ? workspace.value.login_read_url
-      ? '接管并登录'
-      : activeTask.value?.state === 'manual'
-        ? '重新接管 Bot'
-        : '接管 Bot'
-    : activeTask.value?.state === 'manual'
-      ? '查看接管状态'
-      : '查看画面',
-)
+const attentionAction = computed(() => {
+  if (workspace.value?.can_takeover && workspace.value?.task?.id === activeTask.value?.id) {
+    if (workspace.value.login_read_url) return '接管并登录'
+    const hasHostDesktop = workspace.value.pages?.some((p) => p.host_desktop)
+    const hasWebPage = workspace.value.pages?.some((p) => !p.host_desktop)
+    if (hasHostDesktop && !hasWebPage) {
+      return activeTask.value?.state === 'manual' ? '重新接管桌面' : '接管桌面'
+    }
+    return activeTask.value?.state === 'manual' ? '重新接管 Bot' : '接管 Bot'
+  }
+  return activeTask.value?.state === 'manual' ? '查看接管状态' : '查看画面'
+})
 const botStatus = computed(() =>
   [
     ['running', 'pausing', 'waiting_user', 'manual'].includes(activeTask.value?.state ?? '')
@@ -658,6 +673,8 @@ function signedOut(): void {
   activeGroup.value = ''
   returnGroupId.value = ''
   modelProviders.value = []
+  availableMCPServers.value = []
+  availableSkills.value = []
   defaultProviderId.value = ''
   defaultModelId.value = ''
   groupInspectorView.value = 'overview'
@@ -1150,6 +1167,9 @@ function showBotDialog(edit = false): void {
   botRole.value = edit && currentBot.value ? currentBot.value.role : ''
   botModelProviderId.value = edit && currentBot.value ? currentBot.value.model_provider_id || '' : ''
   botModelId.value = edit && currentBot.value ? currentBot.value.model_id || '' : ''
+  botHostControl.value = edit && currentBot.value ? currentBot.value.host_control || 'standard' : 'standard'
+  botMcpIds.value = edit && currentBot.value ? [...(currentBot.value.mcp_servers ?? [])] : []
+  botSkillIds.value = edit && currentBot.value ? [...(currentBot.value.skills ?? [])] : []
   botError.value = ''
   appearance.value = normalizeAppearance(
     edit && currentBot.value ? currentBot.value.appearance : {},
@@ -1163,8 +1183,11 @@ async function saveBot(): Promise<void> {
     name: botName.value.trim(),
     role: botRole.value.trim(),
     appearance: normalizeAppearance(appearance.value),
+    host_control: botHostControl.value,
     model_provider_id: botModelProviderId.value,
     model_id: botModelId.value,
+    mcp_servers: [...botMcpIds.value],
+    skills: [...botSkillIds.value],
   }
   const session = auth.value
   const edit = editing.value
@@ -1177,8 +1200,11 @@ async function saveBot(): Promise<void> {
       (!botRequest ||
         botRequest.name !== payload.name ||
         botRequest.role !== payload.role ||
+        (botRequest.host_control ?? 'standard') !== payload.host_control ||
         botRequest.model_provider_id !== payload.model_provider_id ||
         botRequest.model_id !== payload.model_id ||
+        JSON.stringify(botRequest.mcp_servers ?? []) !== JSON.stringify(payload.mcp_servers) ||
+        JSON.stringify(botRequest.skills ?? []) !== JSON.stringify(payload.skills) ||
         JSON.stringify(botRequest.appearance) !== JSON.stringify(payload.appearance))
     ) {
       botRequest = { ...payload, client_request_id: crypto.randomUUID() }
@@ -1651,7 +1677,6 @@ onBeforeUnmount(() => {
         @abandon-send="abandonSend(currentBot.id)"
         @task="openChatTask"
         @takeover="action('takeover', $event)"
-        @open-screen="showScreen"
         @forward-image-group="forwardImageToGroup"
         @settings="appSettings = true"
       />
@@ -1841,6 +1866,8 @@ onBeforeUnmount(() => {
           :session="auth"
           :task-state="activeTask?.state"
           :providers="modelProviders"
+          :mcp-servers="availableMCPServers"
+          :skills="availableSkills"
           :default-model-label="defaultModelLabel"
           @appearance="showBotDialog(true)"
           @updated="handleProfileUpdated"
@@ -1928,12 +1955,17 @@ onBeforeUnmount(() => {
       v-model:name="botName"
       v-model:role="botRole"
       v-model:appearance="appearance"
+      v-model:host-control="botHostControl"
       v-model:model-provider-id="botModelProviderId"
       v-model:model-id="botModelId"
+      v-model:mcp-ids="botMcpIds"
+      v-model:skill-ids="botSkillIds"
       :editing="editing"
       :saving="botSaving"
       :error="botError"
       :providers="modelProviders"
+      :mcp-servers="availableMCPServers"
+      :skills="availableSkills"
       :default-model-label="defaultModelLabel"
       @save="saveBot"
     />

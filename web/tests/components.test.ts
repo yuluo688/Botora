@@ -420,4 +420,24 @@ describe('Vue components', () => {
     syncChatLogScrollbarVar(el)
     expect(el.style.getPropertyValue('--chat-scrollbar-width')).toBe('0px')
   })
+
+  it('renders sandbox download markdown links inside BotTurnBody as clickable attachment downloads', () => {
+    const wrapper = mount(BotTurnBody, {
+      props: {
+        state: 'succeeded',
+        botId: 'b3',
+        taskId: 'task-1080p',
+        attachments: [{ name: 'image_1080p.png' }],
+        reply:
+          '已转换为 1920×1080 PNG。\n\n[下载 1080p 图片](sandbox:/D:/FallingPoject/BotHub/data/ui-dev-preview/bots/b3/workspace/image_1080p.png)',
+      },
+    })
+
+    const link = wrapper.find('.chat-bubble.reply a.markdown-download-link')
+    expect(link.exists()).toBe(true)
+    expect(link.text()).toBe('下载 1080p 图片')
+    expect(link.attributes('href')).toBe('/api/bots/b3/tasks/task-1080p/attachment')
+    expect(link.attributes('download')).toBe('image_1080p.png')
+    expect(link.attributes('target')).toBeUndefined()
+  })
 })

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"time"
+	"unicode"
 
 	"bothub/internal/store"
 )
@@ -53,6 +55,7 @@ func (a *assistantRun) publishNotice(ctx context.Context, message string, waitin
 		return err
 	}
 	a.r.t = t
+	a.lastEventUnix.Store(time.Now().Unix())
 	if waiting {
 		select {
 		case a.r.wake <- struct{}{}:
@@ -60,4 +63,31 @@ func (a *assistantRun) publishNotice(ctx context.Context, message string, waitin
 		}
 	}
 	return nil
+}
+
+func normalizeStepNotice(raw string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t' {
+			return -1
+		}
+		return r
+	}, raw)
+	cleaned = strings.TrimSpace(cleaned)
+	if cleaned == "" {
+		return ""
+	}
+	if runes := []rune(cleaned); len(runes) > 600 {
+		return string(runes[:599]) + "…"
+	}
+	return cleaned
+}
+
+func (a *assistantRun) publishStepText(ctx context.Context, raw string) {
+	msg := normalizeStepNotice(raw)
+	if msg == "" || msg == a.lastStepNotice {
+		return
+	}
+	if err := a.publishNotice(ctx, msg, false); err == nil {
+		a.lastStepNotice = msg
+	}
 }

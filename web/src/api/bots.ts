@@ -2,6 +2,7 @@ import type {
   Bot,
   CreateBotPayload,
   CreateRoutinePayload,
+  HostControlLevel,
   Routine,
   SavedLesson,
   UpdateBotPayload,
@@ -26,8 +27,11 @@ export function updateBotProfile(
   payload: {
     name: string
     role: string
+    host_control?: HostControlLevel
     model_provider_id?: string
     model_id?: string
+    mcp_servers?: string[]
+    skills?: string[]
   },
 ): Promise<Bot> {
   return apiRequest<Bot>(`/bots/${botId}`, 'PATCH', payload)

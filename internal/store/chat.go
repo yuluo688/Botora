@@ -13,33 +13,33 @@ import (
 )
 
 type ChatTurn struct {
-	ID               int64            `json:"id"`
-	TaskID           string           `json:"task_id"`
-	Kind             string           `json:"kind"`
-	Site             string           `json:"site,omitempty"`
-	Prompt           string           `json:"prompt"`
-	Reply            string           `json:"reply,omitempty"`
-	Browse           string           `json:"browse_artifact_url,omitempty"`
-	Evidence         string           `json:"browse_evidence,omitempty"`
-	AuthorizedSource string           `json:"authorized_source_url,omitempty"`
-	Screenshot       *ScreenshotInfo  `json:"screenshot,omitempty"`
+	ID               int64               `json:"id"`
+	TaskID           string              `json:"task_id"`
+	Kind             string              `json:"kind"`
+	Site             string              `json:"site,omitempty"`
+	Prompt           string              `json:"prompt"`
+	Reply            string              `json:"reply,omitempty"`
+	Browse           string              `json:"browse_artifact_url,omitempty"`
+	Evidence         string              `json:"browse_evidence,omitempty"`
+	AuthorizedSource string              `json:"authorized_source_url,omitempty"`
+	Screenshot       *ScreenshotInfo     `json:"screenshot,omitempty"`
 	Attachment       *AttachmentInfo     `json:"attachment,omitempty"`
 	Attachments      []AttachmentInfo    `json:"attachments,omitempty"`
 	InputImages      []ChatImageInfo     `json:"input_images,omitempty"`
 	InputFiles       []ChatInputFileInfo `json:"input_files,omitempty"`
-	Exchanges        []BotExchange     `json:"exchanges,omitempty"`
-	Steps            []Event           `json:"steps,omitempty"`
-	WorkspaceOpened  bool              `json:"workspace_opened,omitempty"`
-	Progress         string            `json:"progress,omitempty"`
-	State            string            `json:"state"`
-	Message          string            `json:"message"`
-	Notice           string            `json:"notice,omitempty"`
-	Notices          []string          `json:"notices,omitempty"`
-	PendingInput     *UserInputPrompt  `json:"pending_input,omitempty"`
-	InputReceipt     *UserInputReceipt `json:"input_receipt,omitempty"`
-	Created          string            `json:"created_at"`
-	PromptDeleted    bool              `json:"prompt_deleted,omitempty"`
-	ReplyDeleted     bool              `json:"reply_deleted,omitempty"`
+	Exchanges        []BotExchange       `json:"exchanges,omitempty"`
+	Steps            []Event             `json:"steps,omitempty"`
+	WorkspaceOpened  bool                `json:"workspace_opened,omitempty"`
+	Progress         string              `json:"progress,omitempty"`
+	State            string              `json:"state"`
+	Message          string              `json:"message"`
+	Notice           string              `json:"notice,omitempty"`
+	Notices          []string            `json:"notices,omitempty"`
+	PendingInput     *UserInputPrompt    `json:"pending_input,omitempty"`
+	InputReceipt     *UserInputReceipt   `json:"input_receipt,omitempty"`
+	Created          string              `json:"created_at"`
+	PromptDeleted    bool                `json:"prompt_deleted,omitempty"`
+	ReplyDeleted     bool                `json:"reply_deleted,omitempty"`
 }
 
 type Conversation struct {
@@ -58,8 +58,9 @@ func (s *Store) UpdateBot(botID, name, role string, appearances ...BotAppearance
 		args = append(args, appearanceJSON(appearances[0]))
 	}
 	args = append(args, botID)
-	err := s.db.QueryRow(query+` WHERE id=? AND archived=0 RETURNING id,name,role,appearance,model_provider_id,model_id,pinned`, args...).Scan(&b.ID, &b.Name, &b.Role, &raw, &b.ModelProviderID, &b.ModelID, &b.Pinned)
+	err := s.db.QueryRow(query+` WHERE id=? AND archived=0 RETURNING id,name,role,appearance,model_provider_id,model_id,host_control,pinned`, args...).Scan(&b.ID, &b.Name, &b.Role, &raw, &b.ModelProviderID, &b.ModelID, &b.HostControl, &b.Pinned)
 	b.Appearance = parseAppearance(raw)
+	b.HostControl = NormalizeHostControl(b.HostControl)
 	return b, err
 }
 
@@ -530,7 +531,8 @@ func (s *Store) chatTurns(thread string, before int64, limit, contextBudget int,
 	 CASE WHEN t.state='running' THEN COALESCE((SELECT message FROM task_events WHERE task_id=t.id ORDER BY id DESC LIMIT 1),'') ELSE '' END,
 	 EXISTS(SELECT 1 FROM task_events WHERE task_id=t.id AND type=?),
 	 EXISTS(SELECT 1 FROM task_events WHERE task_id=t.id AND type='browser_workspace'),
-	 EXISTS(SELECT 1 FROM task_events WHERE task_id=t.id AND type='workspace_screenshot'),COALESCE(f.name,''),COALESCE(length(f.data),0),
+	 EXISTS(SELECT 1 FROM task_events WHERE task_id=t.id AND type='workspace_screenshot'),
+	 EXISTS(SELECT 1 FROM task_events WHERE task_id=t.id AND type='host_screenshot'),COALESCE(f.name,''),COALESCE(length(f.data),0),
 	 COALESCE((SELECT json_group_array(json_object('name',name,'size',size)) FROM (SELECT name,length(data) AS size FROM chat_attachment_extras WHERE task_id=t.id ORDER BY position)),'[]'),u.deleted,COALESCE(a.deleted,0),COALESCE((SELECT message FROM task_events WHERE task_id=t.id AND type='assistant_notice' ORDER BY id DESC LIMIT 1),'')
  FROM chat_messages u JOIN tasks t ON u.task_id=t.id LEFT JOIN chat_messages a ON a.task_id=t.id AND a.role='assistant'
  LEFT JOIN browse_artifacts b ON b.task_id=t.id
@@ -576,7 +578,7 @@ WHERE u.conversation_id=? AND u.role='user' AND (u.deleted=0 OR (a.id IS NOT NUL
 		var attachment AttachmentInfo
 		var extraJSON string
 		var authorized bool
-		if err := rows.Scan(&t.ID, &t.TaskID, &t.Kind, &t.Site, &t.Prompt, &t.Reply, &t.Browse, &t.Evidence, &t.State, &t.Message, &t.Created, &shot.URL, &shot.Reopened, &shot.Width, &shot.Height, &t.Progress, &authorized, &t.WorkspaceOpened, &shot.Workspace, &attachment.Name, &attachment.Size, &extraJSON, &t.PromptDeleted, &t.ReplyDeleted, &t.Notice); err != nil {
+		if err := rows.Scan(&t.ID, &t.TaskID, &t.Kind, &t.Site, &t.Prompt, &t.Reply, &t.Browse, &t.Evidence, &t.State, &t.Message, &t.Created, &shot.URL, &shot.Reopened, &shot.Width, &shot.Height, &t.Progress, &authorized, &t.WorkspaceOpened, &shot.Workspace, &shot.Host, &attachment.Name, &attachment.Size, &extraJSON, &t.PromptDeleted, &t.ReplyDeleted, &t.Notice); err != nil {
 			return nil, 0, err
 		}
 		if authorized && t.State == "succeeded" {

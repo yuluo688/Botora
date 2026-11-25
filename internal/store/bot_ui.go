@@ -48,10 +48,26 @@ func sameAppearance(a, b BotAppearance) bool { return appearanceJSON(a) == appea
 
 func (s *Store) Bot(id string) (Bot, error) {
 	var b Bot
-	var raw string
-	err := s.db.QueryRow(`SELECT id,name,role,appearance,model_provider_id,model_id,pinned,archived FROM bots WHERE id=?`, id).Scan(&b.ID, &b.Name, &b.Role, &raw, &b.ModelProviderID, &b.ModelID, &b.Pinned, &b.Archived)
+	var raw, rawMCP, rawSkills string
+	err := s.db.QueryRow(`SELECT id,name,role,appearance,model_provider_id,model_id,mcp_servers,skills,host_control,pinned,archived FROM bots WHERE id=?`, id).Scan(&b.ID, &b.Name, &b.Role, &raw, &b.ModelProviderID, &b.ModelID, &rawMCP, &rawSkills, &b.HostControl, &b.Pinned, &b.Archived)
 	b.Appearance = parseAppearance(raw)
+	b.MCPServers = parseStringList(rawMCP)
+	b.Skills = parseStringList(rawSkills)
+	b.HostControl = NormalizeHostControl(b.HostControl)
 	return b, err
+}
+func (s *Store) UpdateBotHostControl(id, mode string) (Bot, error) {
+	if !ValidHostControl(mode) {
+		return Bot{}, ErrConflict
+	}
+	res, err := s.db.Exec(`UPDATE bots SET host_control=? WHERE id=? AND archived=0`, mode, id)
+	if err != nil {
+		return Bot{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Bot{}, sql.ErrNoRows
+	}
+	return s.Bot(id)
 }
 func (s *Store) UpdateBotModel(id, providerID, modelID string) (Bot, error) {
 	res, err := s.db.Exec(`UPDATE bots SET model_provider_id=?,model_id=? WHERE id=? AND archived=0`, providerID, modelID, id)
@@ -60,6 +76,27 @@ func (s *Store) UpdateBotModel(id, providerID, modelID string) (Bot, error) {
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return Bot{}, sql.ErrNoRows
+	}
+	return s.Bot(id)
+}
+func (s *Store) UpdateBotExtensions(id string, mcpServers, skills *[]string) (Bot, error) {
+	if mcpServers != nil {
+		res, err := s.db.Exec(`UPDATE bots SET mcp_servers=? WHERE id=? AND archived=0`, encodeStringList(*mcpServers), id)
+		if err != nil {
+			return Bot{}, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return Bot{}, sql.ErrNoRows
+		}
+	}
+	if skills != nil {
+		res, err := s.db.Exec(`UPDATE bots SET skills=? WHERE id=? AND archived=0`, encodeStringList(*skills), id)
+		if err != nil {
+			return Bot{}, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return Bot{}, sql.ErrNoRows
+		}
 	}
 	return s.Bot(id)
 }
@@ -113,7 +150,7 @@ func (s *Store) ArchiveBot(id string, archived bool) (Bot, error) {
 	return s.Bot(id)
 }
 func (s *Store) ArchivedBots() ([]Bot, error) {
-	rows, err := s.db.Query(`SELECT id,name,role,appearance,model_provider_id,model_id FROM bots WHERE archived=1 ORDER BY length(id),id`)
+	rows, err := s.db.Query(`SELECT id,name,role,appearance,model_provider_id,model_id,mcp_servers,skills,host_control FROM bots WHERE archived=1 ORDER BY length(id),id`)
 	if err != nil {
 		return nil, err
 	}
@@ -121,15 +158,52 @@ func (s *Store) ArchivedBots() ([]Bot, error) {
 	list := []Bot{}
 	for rows.Next() {
 		var b Bot
-		var raw string
-		if err = rows.Scan(&b.ID, &b.Name, &b.Role, &raw, &b.ModelProviderID, &b.ModelID); err != nil {
+		var raw, rawMCP, rawSkills string
+		if err = rows.Scan(&b.ID, &b.Name, &b.Role, &raw, &b.ModelProviderID, &b.ModelID, &rawMCP, &rawSkills, &b.HostControl); err != nil {
 			return nil, err
 		}
 		b.Appearance = parseAppearance(raw)
+		b.MCPServers = parseStringList(rawMCP)
+		b.Skills = parseStringList(rawSkills)
+		b.HostControl = NormalizeHostControl(b.HostControl)
 		b.Archived = true
 		list = append(list, b)
 	}
 	return list, rows.Err()
+}
+
+func parseStringList(raw string) []string {
+	var in []string
+	if raw == "" || json.Unmarshal([]byte(raw), &in) != nil {
+		return nil
+	}
+	out := make([]string, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, item := range in {
+		if item == "" || seen[item] {
+			continue
+		}
+		seen[item] = true
+		out = append(out, item)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func encodeStringList(in []string) string {
+	out := make([]string, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, item := range in {
+		if item == "" || seen[item] {
+			continue
+		}
+		seen[item] = true
+		out = append(out, item)
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
 }
 
 func (s *Store) DeleteChatMessage(bot, task, role string) error {

@@ -47,18 +47,21 @@ func (s *Store) TaskCounts() (map[string]int, error) {
 func (s *Store) Bots() ([]Bot, error) {
 	bots := make([]Bot, 0, 4)
 	indexByID := make(map[string]int, 8)
-	rows, err := s.db.Query(`SELECT id,name,role,appearance,model_provider_id,model_id,pinned FROM bots WHERE archived=0 ORDER BY pinned DESC,length(id),id`)
+	rows, err := s.db.Query(`SELECT id,name,role,appearance,model_provider_id,model_id,mcp_servers,skills,host_control,pinned FROM bots WHERE archived=0 ORDER BY pinned DESC,length(id),id`)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var b Bot
-		var appearance string
-		if err = rows.Scan(&b.ID, &b.Name, &b.Role, &appearance, &b.ModelProviderID, &b.ModelID, &b.Pinned); err != nil {
+		var appearance, rawMCP, rawSkills string
+		if err = rows.Scan(&b.ID, &b.Name, &b.Role, &appearance, &b.ModelProviderID, &b.ModelID, &rawMCP, &rawSkills, &b.HostControl, &b.Pinned); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		b.Appearance = parseAppearance(appearance)
+		b.MCPServers = parseStringList(rawMCP)
+		b.Skills = parseStringList(rawSkills)
+		b.HostControl = NormalizeHostControl(b.HostControl)
 		indexByID[b.ID] = len(bots)
 		bots = append(bots, b)
 	}

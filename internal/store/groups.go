@@ -42,33 +42,33 @@ type GroupRun struct {
 }
 
 type GroupMessage struct {
-	ID               int64            `json:"id"`
-	GroupID          string           `json:"group_id"`
-	SenderType       string           `json:"sender_type"`
-	SenderBotID      string           `json:"sender_bot_id,omitempty"`
-	TaskID           string           `json:"task_id,omitempty"`
-	GroupRunID       string           `json:"group_run_id,omitempty"`
-	Round            int              `json:"round,omitempty"`
-	Body             string           `json:"body"`
-	State            string           `json:"state"`
-	StatusText       string           `json:"status_text,omitempty"`
-	Progress         string           `json:"progress,omitempty"`
-	Notice           string           `json:"notice,omitempty"`
-	Notices          []string         `json:"notices,omitempty"`
-	Steps            []Event          `json:"steps,omitempty"`
+	ID               int64               `json:"id"`
+	GroupID          string              `json:"group_id"`
+	SenderType       string              `json:"sender_type"`
+	SenderBotID      string              `json:"sender_bot_id,omitempty"`
+	TaskID           string              `json:"task_id,omitempty"`
+	GroupRunID       string              `json:"group_run_id,omitempty"`
+	Round            int                 `json:"round,omitempty"`
+	Body             string              `json:"body"`
+	State            string              `json:"state"`
+	StatusText       string              `json:"status_text,omitempty"`
+	Progress         string              `json:"progress,omitempty"`
+	Notice           string              `json:"notice,omitempty"`
+	Notices          []string            `json:"notices,omitempty"`
+	Steps            []Event             `json:"steps,omitempty"`
 	InputImages      []ChatImageInfo     `json:"input_images,omitempty"`
 	InputFiles       []ChatInputFileInfo `json:"input_files,omitempty"`
-	Screenshot       *ScreenshotInfo  `json:"screenshot,omitempty"`
-	Attachment       *AttachmentInfo  `json:"attachment,omitempty"`
-	Attachments      []AttachmentInfo `json:"attachments,omitempty"`
-	Browse           string           `json:"browse_artifact_url,omitempty"`
-	Evidence         string           `json:"browse_evidence,omitempty"`
-	AuthorizedSource string           `json:"authorized_source_url,omitempty"`
-	Exchanges        []BotExchange     `json:"exchanges,omitempty"`
-	PendingInput     *UserInputPrompt  `json:"pending_input,omitempty"`
-	InputReceipt     *UserInputReceipt `json:"input_receipt,omitempty"`
-	CreatedAt        string            `json:"created_at"`
-	Deleted          bool              `json:"deleted,omitempty"`
+	Screenshot       *ScreenshotInfo     `json:"screenshot,omitempty"`
+	Attachment       *AttachmentInfo     `json:"attachment,omitempty"`
+	Attachments      []AttachmentInfo    `json:"attachments,omitempty"`
+	Browse           string              `json:"browse_artifact_url,omitempty"`
+	Evidence         string              `json:"browse_evidence,omitempty"`
+	AuthorizedSource string              `json:"authorized_source_url,omitempty"`
+	Exchanges        []BotExchange       `json:"exchanges,omitempty"`
+	PendingInput     *UserInputPrompt    `json:"pending_input,omitempty"`
+	InputReceipt     *UserInputReceipt   `json:"input_receipt,omitempty"`
+	CreatedAt        string              `json:"created_at"`
+	Deleted          bool                `json:"deleted,omitempty"`
 }
 
 type GroupConversation struct {
@@ -432,6 +432,7 @@ func (s *Store) queryGroupMessages(groupID string, before int64, limit int, asce
 		COALESCE(b.observed_url,''),COALESCE(b.evidence,''),
 		COALESCE(p.source_url,''),COALESCE(p.reopened,0),COALESCE(p.width,0),COALESCE(p.height,0),
 		EXISTS(SELECT 1 FROM task_events WHERE task_id=m.task_id AND type='workspace_screenshot'),
+		EXISTS(SELECT 1 FROM task_events WHERE task_id=m.task_id AND type='host_screenshot'),
 		COALESCE(f.name,''),COALESCE(length(f.data),0),
 		COALESCE((SELECT json_group_array(json_object('name',name,'size',size)) FROM (SELECT name,length(data) AS size FROM chat_attachment_extras WHERE task_id=m.task_id ORDER BY position)),'[]'),
 		CASE WHEN m.state IN ('running','waiting_user','manual','pausing') AND m.task_id IS NOT NULL THEN COALESCE((SELECT message FROM task_events WHERE task_id=m.task_id ORDER BY id DESC LIMIT 1),'') ELSE '' END,
@@ -468,7 +469,7 @@ func (s *Store) queryGroupMessages(groupID string, before int64, limit int, asce
 		var extraJSON string
 		if err := rows.Scan(&m.ID, &m.GroupID, &m.SenderType, &m.SenderBotID, &m.TaskID, &m.GroupRunID, &m.Round, &m.Body, &m.State, &m.StatusText, &m.CreatedAt,
 			&m.Browse, &m.Evidence,
-			&shot.URL, &shot.Reopened, &shot.Width, &shot.Height, &shot.Workspace,
+			&shot.URL, &shot.Reopened, &shot.Width, &shot.Height, &shot.Workspace, &shot.Host,
 			&attachment.Name, &attachment.Size, &extraJSON,
 			&m.Progress, &m.Notice); err != nil {
 			rows.Close()

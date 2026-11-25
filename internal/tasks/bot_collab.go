@@ -12,6 +12,7 @@ import (
 
 	"bothub/internal/agent"
 	"bothub/internal/botid"
+	"bothub/internal/host"
 	"bothub/internal/provider"
 	"bothub/internal/store"
 	"bothub/internal/workspace"
@@ -200,6 +201,36 @@ func (a *assistantRun) consultToolsForBot(botID string, nextChain []string) []to
 			return nil, errors.New("无法读取：仅支持不超过 32 KiB 的 UTF-8 .txt 或 .md 文件")
 		}
 		return map[string]any{"content": text}, nil
+	})
+	bind("get_host_status", "Inspect the local host computer's current OS, CPU, memory, and disk status (read-only).", nil, func(ctx context.Context, _ map[string]string) (any, error) {
+		ws, _ := a.s.db.EnsureBotWorkspace(botID)
+		return host.GetStatus(ctx, ws)
+	})
+	bind("host_list", "List a host directory (read-only). Empty path lists this Bot's workspace.", map[string]string{
+		"path": "Host path, ~, workspace-relative path, or empty for Bot workspace root",
+	}, func(ctx context.Context, args map[string]string) (any, error) {
+		ws, _ := a.s.db.EnsureBotWorkspace(botID)
+		return host.ListDir(ctx, ws, args["path"], 200)
+	})
+	bind("host_glob", "Find files recursively by glob pattern (read-only).", map[string]string{
+		"path":    "Base directory or empty for Bot workspace",
+		"pattern": "Glob pattern such as **/*.go",
+	}, func(ctx context.Context, args map[string]string) (any, error) {
+		ws, _ := a.s.db.EnsureBotWorkspace(botID)
+		return host.GlobFiles(ctx, ws, args["path"], args["pattern"], 100)
+	})
+	bind("host_grep", "Search UTF-8 text files recursively for a query (read-only).", map[string]string{
+		"path":  "File or directory or empty for Bot workspace",
+		"query": "Text or regex to search",
+	}, func(ctx context.Context, args map[string]string) (any, error) {
+		ws, _ := a.s.db.EnsureBotWorkspace(botID)
+		return host.GrepText(ctx, ws, args["path"], args["query"], "", false, false, 60)
+	})
+	bind("host_read", "Read the first 200 lines of a UTF-8 text file on the host (read-only).", map[string]string{
+		"path": "Host file path or workspace-relative path",
+	}, func(ctx context.Context, args map[string]string) (any, error) {
+		ws, _ := a.s.db.EnsureBotWorkspace(botID)
+		return host.ReadFile(ctx, ws, args["path"], 1, 200)
 	})
 	if len(nextChain) < 3 {
 		sub := &assistantRun{

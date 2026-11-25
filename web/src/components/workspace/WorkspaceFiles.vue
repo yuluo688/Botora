@@ -469,6 +469,7 @@ function downloadDraft(): void {
           <MarkdownText
             v-if="/\.md$/i.test(preview.name)"
             class="document-content"
+            :bot-id="bot.id"
             :text="preview.content"
           />
           <pre v-else class="document-content">{{ preview.content }}</pre>

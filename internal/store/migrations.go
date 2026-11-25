@@ -61,7 +61,7 @@ func initDB(db *sql.DB, dir string) error {
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&preVersion); err != nil {
 		return err
 	}
-	if preVersion > 22 {
+	if preVersion > 24 {
 		return errors.New("数据库 schema 比当前程序更新")
 	}
 	if preVersion == 19 {
@@ -78,7 +78,7 @@ func initDB(db *sql.DB, dir string) error {
 	if err := tx.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version > 22 {
+	if version > 24 {
 		return errors.New("数据库 schema 比当前程序更新")
 	}
 	if version == 0 {
@@ -375,19 +375,11 @@ PRAGMA user_version=19;`); err != nil {
 		}
 	}
 	if version < 21 {
-		for _, col := range []struct{ table, name, definition string }{
+		if err := ensureColumns(tx, []columnDef{
 			{"bots", "model_provider_id", "TEXT NOT NULL DEFAULT ''"},
 			{"bots", "model_id", "TEXT NOT NULL DEFAULT ''"},
-		} {
-			var found bool
-			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)`, col.table, col.name).Scan(&found); err != nil {
-				return err
-			}
-			if !found {
-				if _, err := tx.Exec(`ALTER TABLE ` + col.table + ` ADD COLUMN ` + col.name + ` ` + col.definition); err != nil {
-					return err
-				}
-			}
+		}); err != nil {
+			return err
 		}
 		if _, err := tx.Exec(`PRAGMA user_version=21;`); err != nil {
 			return err
@@ -428,5 +420,45 @@ PRAGMA user_version=22;`); err != nil {
 			return err
 		}
 	}
+	if version < 23 {
+		if err := ensureColumns(tx, []columnDef{
+			{"bots", "mcp_servers", "TEXT NOT NULL DEFAULT '[]'"},
+			{"bots", "skills", "TEXT NOT NULL DEFAULT '[]'"},
+		}); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`PRAGMA user_version=23;`); err != nil {
+			return err
+		}
+	}
+	if version < 24 {
+		if err := ensureColumns(tx, []columnDef{
+			{"bots", "host_control", "TEXT NOT NULL DEFAULT 'standard'"},
+		}); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`PRAGMA user_version=24;`); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
+}
+
+type columnDef struct {
+	table, name, definition string
+}
+
+func ensureColumns(tx *sql.Tx, cols []columnDef) error {
+	for _, col := range cols {
+		var found bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)`, col.table, col.name).Scan(&found); err != nil {
+			return err
+		}
+		if !found {
+			if _, err := tx.Exec(`ALTER TABLE ` + col.table + ` ADD COLUMN ` + col.name + ` ` + col.definition); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

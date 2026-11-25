@@ -1,4 +1,46 @@
-export type ModelProtocol = 'responses' | 'chat_completions' | (string & {})
+export type ModelProtocol = 'responses' | 'chat_completions' | 'anthropic' | 'gemini' | (string & {})
+
+export type MCPTransport = 'stdio' | 'streamable_http' | 'sse' | (string & {})
+
+export interface MCPServer {
+  id: string
+  name: string
+  enabled: boolean
+  transport: MCPTransport
+  command?: string
+  args?: string[]
+  env?: Record<string, string>
+  has_env?: boolean
+  url?: string
+  headers?: Record<string, string>
+  has_headers?: boolean
+  skip_confirmation?: boolean
+}
+
+export interface MCPToolSummary {
+  name: string
+  safe_name: string
+  description?: string
+}
+
+export interface TestMCPServerResponse {
+  ok: boolean
+  tools: MCPToolSummary[]
+  latency_ms: number
+}
+
+export interface SkillItem {
+  id: string
+  name: string
+  description: string
+  enabled: boolean
+  context?: '' | 'inline' | 'fork' | 'fork_with_context' | (string & {})
+  agent?: string
+  model?: string
+  content: string
+  base_directory?: string
+  updated_at?: string
+}
 
 export type ReasoningEffort =
   | ''
@@ -42,6 +84,7 @@ export interface AppSettings {
   revision: number
   production_model: ModelConfig | null
   providers?: ModelProvider[]
+  mcp_servers?: MCPServer[]
   default_provider_id?: string
   default_model_id?: string
   use_default_for_unspecified?: boolean

@@ -221,7 +221,7 @@
 
 .thread-flow {
   max-width: var(--thread-width);
-  padding: 24px 0 12px;
+  padding: 24px 0 28px;
   margin: auto;
   min-height: 100%;
   width: 100%;
@@ -303,9 +303,13 @@
 .chat-turn {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  margin-bottom: 25px;
+  gap: 10px;
+  margin-bottom: 24px;
   min-width: 0;
+}
+
+.chat-turn:last-child {
+  margin-bottom: 0;
 }
 
 .message-time {
@@ -346,7 +350,7 @@
 
 .assistant-message {
   position: relative;
-  margin-top: 9px;
+  margin-top: 0;
   padding-left: 36px;
 }
 
@@ -395,7 +399,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -403,7 +407,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
   min-width: 0;
 }
@@ -427,7 +431,7 @@
 }
 
 :is(.chat-bubble.reply, .chat-bubble.bot-progress-bubble) .markdown-text p {
-  margin: 0 0 12px;
+  margin: 0 0 8px;
 }
 
 .markdown-text p {
@@ -492,6 +496,19 @@
   color: var(--muted);
 }
 
+.markdown-text a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: rgba(190, 223, 156, 0.45);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.markdown-text a:hover {
+  color: var(--accent-hover);
+  text-decoration-color: currentColor;
+}
+
 .chat-meta {
   margin-left: 36px;
   padding: 10px 12px;
@@ -523,7 +540,7 @@
 
 .takeover-card {
   margin-left: 36px;
-  margin-top: 10px;
+  margin-top: 0;
   background: #29251c;
   border: 1px solid #4b3e29;
   border-radius: 12px;
@@ -534,7 +551,7 @@
 
 .assistant-message .takeover-card {
   margin-left: 0;
-  margin-top: 2px;
+  margin-top: 0;
   max-width: 100%;
 }
 
@@ -617,8 +634,12 @@
   white-space: pre-wrap;
 }
 
+.chat-artifact .browse-evidence {
+  margin-left: 0;
+}
+
 .screenshot-attachment {
-  margin: 0.55rem 0 0 36px;
+  margin: 0 0 0 36px;
   width: min(100%, 17rem);
   max-width: calc(100% - 36px);
   min-width: 0;
@@ -1084,6 +1105,7 @@ button.send-button.is-stop:hover:not(:disabled) {
   border-radius: 7px;
   background: var(--surface);
   opacity: 0;
+  pointer-events: none;
   transition: opacity .14s ease;
   flex: none;
 }
@@ -1097,12 +1119,28 @@ button.send-button.is-stop:hover:not(:disabled) {
 }
 
 .message-hover-actions.assistant-actions {
-  margin-top: 6px;
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 6;
+  margin-top: 0;
+  background: var(--surface-elevated);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
+}
+
+.message-hover-actions.assistant-actions::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -6px;
+  height: 6px;
 }
 
 .message-hover-wrap:hover .message-hover-actions,
 .message-hover-wrap:focus-within .message-hover-actions {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .message-hover-actions button {
@@ -1129,7 +1167,7 @@ button.send-button.is-stop:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 8px;
+  gap: 10px;
   max-width: 80%;
   min-width: 0;
 }
@@ -1431,47 +1469,7 @@ button.send-button.is-stop:hover:not(:disabled) {
   color: var(--ink);
 }
 
-/* Working banner & @mention popover */
-.working-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 7px 12px;
-  margin-bottom: 8px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--tile);
-  font-size: 13px;
-}
-
-.working-banner-main {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.working-banner-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  flex: none;
-}
-
-.working-banner-actions .text-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 13px;
-}
-
+/* @mention popover & lightbox controls */
 .lightbox-select {
   height: 30px;
   min-height: 30px;
@@ -1558,11 +1556,99 @@ button.send-button.is-stop:hover:not(:disabled) {
 
 .group-role-tag {
   font-size: 11px;
-  padding: 1px 6px;
+  line-height: 1.35;
+  padding: 1px 7px;
   border-radius: 999px;
   border: 1px solid var(--line);
   color: var(--muted);
   background: var(--tile);
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 0 1 auto;
+}
+
+.group-chat .thread-flow {
+  padding: 18px 0 14px;
+}
+
+.group-chat .chat-turn {
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.group-chat .chat-turn.same-sender {
+  margin-top: -6px;
+}
+
+.group-chat .chat-turn:last-child {
+  margin-bottom: 0;
+}
+
+.group-chat .message-time {
+  margin: 2px 0 4px;
+}
+
+.group-chat .user-message-stack {
+  gap: 6px;
+}
+
+.group-chat .assistant-message {
+  margin-top: 0;
+  padding-left: 36px;
+}
+
+.group-chat .assistant-message > header {
+  min-height: 26px;
+  gap: 8px;
+  margin-bottom: 5px;
+  line-height: 18px;
+}
+
+.group-chat .assistant-message > header .bot-avatar {
+  width: 26px;
+  height: 26px;
+}
+
+.group-chat .assistant-message > header strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-chat .assistant-message > header .message-hover-actions.inline {
+  padding: 1px 3px;
+  gap: 1px;
+}
+
+.group-chat .assistant-message > header .message-hover-actions.inline button {
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+}
+
+.group-chat .assistant-turn-body,
+.group-chat .assistant-progress-list {
+  gap: 6px;
+}
+
+.group-chat :is(.chat-bubble.prompt, .chat-bubble.reply, .chat-bubble.bot-progress-bubble) {
+  padding: 9px 14px;
+}
+
+.group-chat :is(.chat-bubble.reply, .chat-bubble.bot-progress-bubble) .markdown-text p:not(:last-child) {
+  margin: 0 0 8px;
+}
+
+.group-chat .user-input-card {
+  margin-top: 0;
+  margin-left: 36px;
+}
+
+.group-chat .screenshot-attachment {
+  margin-top: 0;
 }
 
 .screenshot-preview-btn {
@@ -1725,7 +1811,7 @@ button.send-button.is-stop:hover:not(:disabled) {
 
 /* V3 Interactive Choice & Credential Card */
 .user-input-card {
-  margin-top: 8px;
+  margin-top: 0;
   padding: 14px 16px;
   border-radius: 10px;
   background: var(--surface);
@@ -1742,6 +1828,11 @@ button.send-button.is-stop:hover:not(:disabled) {
   gap: 10px;
 }
 
+.user-input-title-wrap {
+  min-width: 0;
+  flex: 1;
+}
+
 .user-input-title-wrap strong {
   font-size: 14px;
   font-weight: 700;
@@ -1750,6 +1841,9 @@ button.send-button.is-stop:hover:not(:disabled) {
 
 .user-input-title-wrap p {
   margin: 4px 0 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
 }
 
 .user-input-options {

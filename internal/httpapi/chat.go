@@ -10,6 +10,7 @@ import (
 
 	"bothub/internal/botid"
 	"bothub/internal/sites"
+	"bothub/internal/skill"
 	"bothub/internal/store"
 )
 
@@ -19,6 +20,36 @@ type botFields struct {
 	Appearance      *store.BotAppearance `json:"appearance,omitempty"`
 	ModelProviderID *string              `json:"model_provider_id,omitempty"`
 	ModelID         *string              `json:"model_id,omitempty"`
+	MCPServers      *[]string            `json:"mcp_servers,omitempty"`
+	Skills          *[]string            `json:"skills,omitempty"`
+	HostControl     *string              `json:"host_control,omitempty"`
+}
+
+func validIDList(list *[]string, isSkill bool) bool {
+	if list == nil {
+		return true
+	}
+	if len(*list) > 64 {
+		return false
+	}
+	cleaned := make([]string, 0, len(*list))
+	seen := make(map[string]bool, len(*list))
+	for _, raw := range *list {
+		v := strings.TrimSpace(raw)
+		if v == "" || seen[v] {
+			continue
+		}
+		if isSkill && !skill.ValidID(v) {
+			return false
+		}
+		if !validText(v, 80) {
+			return false
+		}
+		seen[v] = true
+		cleaned = append(cleaned, v)
+	}
+	*list = cleaned
+	return true
 }
 
 func (in *botFields) valid() bool {
@@ -39,7 +70,14 @@ func (in *botFields) valid() bool {
 			return false
 		}
 	}
-	return true
+	if in.HostControl != nil {
+		hc := strings.TrimSpace(*in.HostControl)
+		*in.HostControl = hc
+		if !store.ValidHostControl(hc) {
+			return false
+		}
+	}
+	return validIDList(in.MCPServers, false) && validIDList(in.Skills, true)
 }
 
 func (a *API) createBot(w http.ResponseWriter, r *http.Request, _ authInfo) {
@@ -73,6 +111,16 @@ func (a *API) createBot(w http.ResponseWriter, r *http.Request, _ authInfo) {
 			b = updated
 		}
 	}
+	if in.MCPServers != nil || in.Skills != nil {
+		if updated, uErr := a.db.UpdateBotExtensions(b.ID, in.MCPServers, in.Skills); uErr == nil {
+			b = updated
+		}
+	}
+	if in.HostControl != nil {
+		if updated, uErr := a.db.UpdateBotHostControl(b.ID, *in.HostControl); uErr == nil {
+			b = updated
+		}
+	}
 	jsonOut(w, 201, b)
 }
 
@@ -101,6 +149,20 @@ func (a *API) updateBot(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	}
 	if in.ModelProviderID != nil && in.ModelID != nil {
 		b, err = a.db.UpdateBotModel(b.ID, *in.ModelProviderID, *in.ModelID)
+		if err != nil {
+			a.chatError(w, r, err)
+			return
+		}
+	}
+	if in.MCPServers != nil || in.Skills != nil {
+		b, err = a.db.UpdateBotExtensions(b.ID, in.MCPServers, in.Skills)
+		if err != nil {
+			a.chatError(w, r, err)
+			return
+		}
+	}
+	if in.HostControl != nil {
+		b, err = a.db.UpdateBotHostControl(b.ID, *in.HostControl)
 		if err != nil {
 			a.chatError(w, r, err)
 			return

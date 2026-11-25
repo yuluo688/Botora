@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"time"
 
 	"bothub/internal/platform"
 	"bothub/internal/provider"
@@ -46,7 +45,6 @@ func (c Config) NewFixtureModel(key string) (model.ToolCallingChatModel, error) 
 	}
 	opts := *c.FixtureModel
 	opts.APIKey = key
-	opts.Timeout = 45 * time.Second
 	m, err := provider.NewResponses(opts)
 	if err != nil {
 		return nil, err
@@ -61,7 +59,6 @@ func (c Config) NewProductionModel(key string) (model.ToolCallingChatModel, erro
 	}
 	opts := *c.ProductionModel
 	opts.APIKey = key
-	opts.Timeout = 45 * time.Second
 	m, err := provider.NewResponses(opts)
 	if err != nil {
 		return nil, err

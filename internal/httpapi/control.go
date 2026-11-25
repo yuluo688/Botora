@@ -70,6 +70,7 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 		PageID         string `json:"selected_page,omitempty"`
 		PublicFrame    bool   `json:"public_frame,omitempty"`
 		InteractiveWeb bool   `json:"interactive_web,omitempty"`
+		HostDesktop    bool   `json:"host_desktop,omitempty"`
 	}
 	type webUpdate struct {
 		Web browser.ManualState `json:"web"`
@@ -101,7 +102,7 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 			}
 		}
 	}()
-	if bot != "" && write(inputResult{PageID: c.PageID(), PublicFrame: c.PublicFrame(), InteractiveWeb: c.InteractiveWeb()}) != nil {
+	if bot != "" && write(inputResult{PageID: c.PageID(), PublicFrame: c.PublicFrame(), InteractiveWeb: c.InteractiveWeb(), HostDesktop: c.HostDesktop()}) != nil {
 		return
 	}
 	heartbeat := time.NewTicker(10 * time.Second)
@@ -180,6 +181,7 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 				result.PageID = c.PageID()
 				result.PublicFrame = c.PublicFrame()
 				result.InteractiveWeb = c.InteractiveWeb()
+				result.HostDesktop = c.HostDesktop()
 				if err != nil {
 					result.Notice = "页面操作未完成：标签可能已关闭或是最后一个标签"
 				}

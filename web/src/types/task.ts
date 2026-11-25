@@ -114,6 +114,7 @@ export interface ScreenshotInfo {
   width: number
   height: number
   workspace?: boolean
+  host?: boolean
 }
 
 export interface AttachmentInfo {

@@ -36,6 +36,21 @@ type ModelProvider struct {
 	Models   []ProviderModel `json:"models,omitempty"`
 }
 
+type MCPServer struct {
+	ID               string            `json:"id"`
+	Name             string            `json:"name"`
+	Enabled          bool              `json:"enabled"`
+	Transport        string            `json:"transport"`
+	Command          string            `json:"command,omitempty"`
+	Args             []string          `json:"args,omitempty"`
+	Env              map[string]string `json:"env,omitempty"`
+	HasEnv           bool              `json:"has_env,omitempty"`
+	URL              string            `json:"url,omitempty"`
+	Headers          map[string]string `json:"headers,omitempty"`
+	HasHeaders       bool              `json:"has_headers,omitempty"`
+	SkipConfirmation bool              `json:"skip_confirmation,omitempty"`
+}
+
 type Model struct {
 	Endpoint      string   `json:"endpoint"`
 	Name          string   `json:"model"`
@@ -51,6 +66,7 @@ type Settings struct {
 	Revision        int             `json:"revision"`
 	Model           *Model          `json:"production_model"`
 	Providers       []ModelProvider `json:"providers,omitempty"`
+	MCPServers      []MCPServer     `json:"mcp_servers,omitempty"`
 	DefaultProvider string          `json:"default_provider_id,omitempty"`
 	DefaultModel    string          `json:"default_model_id,omitempty"`
 	UseDefaultModel *bool           `json:"use_default_for_unspecified,omitempty"`
@@ -199,6 +215,16 @@ func (s Settings) Public() Settings {
 		}
 		s.Providers = ps
 	}
+	if len(s.MCPServers) > 0 {
+		ms := make([]MCPServer, len(s.MCPServers))
+		for i, srv := range s.MCPServers {
+			srv.Args = slices.Clone(srv.Args)
+			srv.Env, srv.HasEnv = redactStringMap(srv.Env)
+			srv.Headers, srv.HasHeaders = redactStringMap(srv.Headers)
+			ms[i] = srv
+		}
+		s.MCPServers = ms
+	}
 	if s.Diagnostic != nil {
 		m := *s.Diagnostic
 		m.Key = ""
@@ -247,9 +273,28 @@ func (v Vault) Load() (Settings, bool, error) {
 	return s, err == nil, err
 }
 
+func redactStringMap(in map[string]string) (map[string]string, bool) {
+	if len(in) == 0 {
+		return nil, false
+	}
+	out := make(map[string]string, len(in))
+	hasSecret := false
+	for k, v := range in {
+		if v != "" {
+			hasSecret = true
+		}
+		out[k] = ""
+	}
+	return out, hasSecret
+}
+
 func (v Vault) Save(s Settings, revokeX bool) error {
 	for i := range s.Providers {
 		s.Providers[i].HasKey = false
+	}
+	for i := range s.MCPServers {
+		s.MCPServers[i].HasEnv = false
+		s.MCPServers[i].HasHeaders = false
 	}
 	gcm, err := v.cipher(true)
 	if err != nil {

@@ -33,16 +33,24 @@ func newNoRedirectClient() *http.Client {
 
 func validateBaseConfig(c *Config, expectedProtocol, requiredSuffix, suffixErr string) error {
 	if c.Protocol != expectedProtocol {
-		if expectedProtocol == "responses" {
+		switch expectedProtocol {
+		case "responses":
 			return errors.New("模型仅支持显式配置协议 responses")
+		case "chat_completions":
+			return errors.New("模型协议须为 chat_completions")
+		case "anthropic":
+			return errors.New("模型协议须为 anthropic")
+		case "gemini":
+			return errors.New("模型协议须为 gemini")
+		default:
+			return errors.New("不支持的模型协议")
 		}
-		return errors.New("模型协议须为 chat_completions")
 	}
 	u, err := parseResponsesURL(c.Endpoint)
 	if err != nil {
 		return err
 	}
-	if !strings.HasSuffix(u.Path, requiredSuffix) {
+	if requiredSuffix != "" && !strings.HasSuffix(u.Path, requiredSuffix) {
 		return errors.New(suffixErr)
 	}
 	if strings.TrimSpace(c.Model) == "" || strings.TrimSpace(c.APIKey) == "" {
@@ -53,9 +61,6 @@ func validateBaseConfig(c *Config, expectedProtocol, requiredSuffix, suffixErr s
 	}
 	if !validEffort(c.ReasoningEffort) {
 		return errors.New("不支持的思考程度")
-	}
-	if c.Timeout <= 0 {
-		c.Timeout = 90 * time.Second
 	}
 	return nil
 }
@@ -136,7 +141,12 @@ func isTransientConnectionError(err error) bool {
 }
 
 func doJSONPostOnce(ctx context.Context, client *http.Client, endpoint, apiKey, protocol string, timeout time.Duration, payload []byte) ([]byte, bool, error) {
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	started := time.Now()
+	reqCtx := ctx
+	cancel := func() {}
+	if timeout > 0 {
+		reqCtx, cancel = context.WithTimeout(ctx, timeout)
+	}
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
@@ -147,6 +157,9 @@ func doJSONPostOnce(ctx context.Context, client *http.Client, endpoint, apiKey, 
 	res, err := client.Do(req)
 	if err != nil {
 		if reqCtx.Err() != nil {
+			if errors.Is(reqCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+				slog.Warn("model request timed out", "protocol", protocol, "host", req.URL.Hostname(), "timeout", timeout)
+			}
 			return nil, false, reqCtx.Err()
 		}
 		cause := unwrapURLError(err)
@@ -163,12 +176,18 @@ func doJSONPostOnce(ctx context.Context, client *http.Client, endpoint, apiKey, 
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
 	if err != nil {
 		if reqCtx.Err() != nil {
+			if errors.Is(reqCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+				slog.Warn("model response stream timed out", "protocol", protocol, "host", req.URL.Hostname(), "timeout", timeout)
+			}
 			return nil, false, reqCtx.Err()
 		}
 		return nil, false, errors.New("无法读取模型输出")
 	}
 	if len(data) > maxResponseBytes {
 		return nil, false, errors.New("模型输出过大")
+	}
+	if elapsed := time.Since(started); elapsed >= 15*time.Second {
+		slog.Info("model request completed", "protocol", protocol, "host", req.URL.Hostname(), "elapsed", elapsed.Round(time.Millisecond))
 	}
 	return data, false, nil
 }

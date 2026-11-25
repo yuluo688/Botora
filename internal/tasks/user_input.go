@@ -128,7 +128,7 @@ func asBool(v any) bool {
 
 func (a *assistantRun) userInputTool(gen uint64) tool.BaseTool {
 	return agent.Tool{
-		Name: "request_user_input",
+		Name:        "request_user_input",
 		Description: "Send an interactive choice and/or credential input card to the user and pause until they submit or skip. Use when offering selectable choices (A/B options) or requesting credentials/secrets (use type='password' for masked inputs) or missing parameters.",
 		Params: map[string]*schema.ParameterInfo{
 			"title":        {Type: schema.String, Desc: "Concise Chinese question or form title, up to 200 chars.", Required: true},
@@ -251,6 +251,25 @@ func (s *Service) SubmitTaskInput(taskID string, version int, sub store.UserInpu
 	runtimeText, secrets := formatSubmissionRuntime(prompt, sub, receipt)
 	s.mu.Lock()
 	if r := s.active[taskID]; r != nil {
+		if r.pendingHostApproval != nil && r.pendingHostApproval.PromptID == strings.TrimSpace(sub.PromptID) {
+			pending := r.pendingHostApproval
+			r.pendingHostApproval = nil
+			if !sub.Skipped && slices.Contains(sub.SelectedOptions, "approve_category") && pending.Category != "" {
+				if r.approvedHostCategories == nil {
+					r.approvedHostCategories = make(map[string]bool)
+				}
+				r.approvedHostCategories[pending.Category] = true
+				runtimeText = fmt.Sprintf("用户已批准本任务内放行此类操作（%s，当前触发：%s）。请立即用完全相同的参数重新调用对应工具执行该操作，然后根据真实返回结果答复用户。", pending.Category, pending.Summary)
+			} else if !sub.Skipped && slices.Contains(sub.SelectedOptions, "approve") {
+				if r.approvedHostKeys == nil {
+					r.approvedHostKeys = make(map[string]bool)
+				}
+				r.approvedHostKeys[pending.Key] = true
+				runtimeText = fmt.Sprintf("用户已批准执行这一次高危宿主机操作（%s）。请立即用完全相同的参数重新调用对应工具执行该操作（不要改动命令、路径、内容或工作目录），然后根据真实返回结果答复用户。", pending.Summary)
+			} else {
+				runtimeText = fmt.Sprintf("用户已拒绝执行高危宿主机操作（%s）。严禁再次尝试执行该操作；请告知用户操作已取消，或询问是否改用更安全的方案。", pending.Summary)
+			}
+		}
 		r.t = updated
 		r.pendingInputResult = runtimeText
 		r.pendingInputSecrets = slices.Clone(secrets)

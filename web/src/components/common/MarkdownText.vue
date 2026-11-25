@@ -1,7 +1,12 @@
 <script lang="ts">
-import { computed, defineComponent, h, onBeforeUnmount, ref, type VNodeChild } from 'vue'
+import { computed, defineComponent, h, onBeforeUnmount, ref, type PropType, type VNodeChild } from 'vue'
 import Icon from './Icon.vue'
-import { parseMarkdown, type MarkdownBlock, type MarkdownInline } from '@/utils/markdown'
+import {
+  parseMarkdown,
+  type MarkdownAttachmentRef,
+  type MarkdownBlock,
+  type MarkdownInline,
+} from '@/utils/markdown'
 
 function renderInline(nodes: MarkdownInline[]): VNodeChild[] {
   return nodes.map((part, index) => {
@@ -13,12 +18,19 @@ function renderInline(nodes: MarkdownInline[]): VNodeChild[] {
       case 'link':
         return h(
           'a',
-          {
-            key: index,
-            href: part.href,
-            target: '_blank',
-            rel: 'noreferrer noopener',
-          },
+          part.download
+            ? {
+                key: index,
+                href: part.href,
+                download: part.download,
+                class: 'markdown-download-link',
+              }
+            : {
+                key: index,
+                href: part.href,
+                target: '_blank',
+                rel: 'noreferrer noopener',
+              },
           part.label,
         )
       case 'text':
@@ -33,6 +45,18 @@ export default defineComponent({
     text: {
       type: String,
       default: '',
+    },
+    botId: {
+      type: String,
+      default: '',
+    },
+    taskId: {
+      type: String,
+      default: '',
+    },
+    attachments: {
+      type: Array as PropType<MarkdownAttachmentRef[]>,
+      default: () => [],
     },
   },
   setup(props) {
@@ -94,7 +118,11 @@ export default defineComponent({
     }
 
     const rendered = computed(() =>
-      parseMarkdown(props.text).map((block, index) => renderBlock(block, index)),
+      parseMarkdown(props.text, {
+        botId: props.botId,
+        taskId: props.taskId,
+        attachments: props.attachments,
+      }).map((block, index) => renderBlock(block, index)),
     )
     return () => h('div', { class: 'markdown-text' }, rendered.value)
   },

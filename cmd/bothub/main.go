@@ -137,7 +137,7 @@ func run() error {
 		if u, e := user.Current(); e == nil {
 			identity = u.Username
 		}
-		fmt.Printf("OS/架构: %s/%s\n身份: %s\n数据目录: %s\nSQLite: 已成功打开并初始化\n宿主机工具: 未启用\n工作区检查: 仅本机手动运行无 WASI 的 WebAssembly\n", runtime.GOOS, runtime.GOARCH, identity, cfg.DataDir)
+		fmt.Printf("OS/架构: %s/%s\n身份: %s\n数据目录: %s\nSQLite: 已成功打开并初始化\n宿主机工具: 已启用（系统状态、宿主机文件读写、宿主机命令执行，高危操作需确认）\n工作区检查: 仅本机手动运行无 WASI 的 WebAssembly\n", runtime.GOOS, runtime.GOARCH, identity, cfg.DataDir)
 		if err != nil {
 			return err
 		}

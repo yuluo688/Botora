@@ -242,6 +242,7 @@ func TestGroupChatAndImageUploadUI(t *testing.T) {
 	run(
 		chromedp.Click(`form.chat-compose .send-button.is-stop`),
 		pollJS(`!document.querySelector('.working-banner') && !document.querySelector('.group-quick-wrap') && !document.querySelector('.group-run-summary') && !document.querySelector('.group-quick-bar') && !document.querySelector('button[title="提及成员"]')`),
+		pollJS(`(() => { const msgs = Array.from(document.querySelectorAll('.group-chat .assistant-message')); const turns = Array.from(document.querySelectorAll('.group-chat .chat-turn')); if (msgs.length < 2 || turns.length < 3) return false; const headersOk = msgs.every((m) => { const h = m.querySelector('header'); const a = h?.querySelector('.bot-avatar'); const s = h?.querySelector('strong'); const b = m.querySelector('.assistant-turn-body'); if (!h || !a || !s || !b) return false; const hr = h.getBoundingClientRect(); const ar = a.getBoundingClientRect(); const sr = s.getBoundingClientRect(); const br = b.getBoundingClientRect(); return hr.height <= 27 && Math.abs((ar.top + ar.height / 2) - (sr.top + sr.height / 2)) <= 2 && br.top - hr.bottom >= 4 && br.top - hr.bottom <= 7; }); const gap = turns[2].getBoundingClientRect().top - turns[1].getBoundingClientRect().bottom; return headersOk && gap >= 12 && gap <= 18; })()`),
 	)
 	capture("desktop-group-chat-idle.png")
 	run(
@@ -274,6 +275,7 @@ func TestGroupChatAndImageUploadUI(t *testing.T) {
 		setDeviceMetrics(390, 844, true),
 		pollJS(`document.documentElement.scrollWidth <= 390 && document.querySelector('.chat-pane').scrollWidth <= 390`),
 		pollJS(`(() => { const flow = document.querySelector('.thread-flow'); const compose = document.querySelector('.chat-compose'); const prompt = document.querySelector('.chat-bubble.prompt'); if (!flow || !compose || !prompt) return false; const fr = flow.getBoundingClientRect(); const cr = compose.getBoundingClientRect(); const pr = prompt.getBoundingClientRect(); return Math.abs(fr.left - cr.left) <= 1 && Math.abs(fr.right - cr.right) <= 1 && Math.abs(pr.right - cr.right) <= 1; })()`),
+		pollJS(`(() => { const msgs = Array.from(document.querySelectorAll('.group-chat .assistant-message')); const turns = Array.from(document.querySelectorAll('.group-chat .chat-turn')); if (msgs.length < 2 || turns.length < 3) return false; const headersOk = msgs.every((m) => { const h = m.querySelector('header'); const a = h?.querySelector('.bot-avatar'); const s = h?.querySelector('strong'); const b = m.querySelector('.assistant-turn-body'); if (!h || !a || !s || !b) return false; const hr = h.getBoundingClientRect(); const ar = a.getBoundingClientRect(); const sr = s.getBoundingClientRect(); const br = b.getBoundingClientRect(); return hr.height <= 26 && Math.abs((ar.top + ar.height / 2) - (sr.top + sr.height / 2)) <= 2 && br.top - hr.bottom >= 3 && br.top - hr.bottom <= 6; }); const gap = turns[2].getBoundingClientRect().top - turns[1].getBoundingClientRect().bottom; return headersOk && gap >= 10 && gap <= 16; })()`),
 	)
 	capture("mobile-group-chat.png")
 

@@ -35,7 +35,7 @@ func (s *Service) SubmitMessageWithMedia(bot, owner, key, text string, imageIDs,
 				s.mu.Unlock()
 				return store.Task{}, err
 			}
-			if !interactive || (r.t.State != "running" && !r.workspaceWeb) {
+			if !interactive || (r.t.State != "running" && (!r.workspaceWeb || r.pendingHostApproval != nil || r.t.PendingInput != nil)) {
 				continue
 			}
 			// waiting_user is a request for help, not proof that the user has
@@ -96,7 +96,7 @@ func (s *Service) SubmitMessageWithMedia(bot, owner, key, text string, imageIDs,
 }
 
 func (s *Service) replyInterjection(t store.Task, parentID, parentGoal string, m model.ToolCallingChatModel) {
-	ctx, cancel := context.WithTimeout(s.ctx, assistantTimeout)
+	ctx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
 	conversation, _, err := s.chatContextForParent(t, parentID, min(32<<10, modelWindow(m)/2))
 	if err == nil {

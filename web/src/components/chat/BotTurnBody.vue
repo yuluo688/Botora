@@ -27,7 +27,11 @@ const props = withDefaults(
     bots?: Bot[]
     canTakeover?: boolean
     loginMode?: boolean
+    hostDesktop?: boolean
     controlsActive?: boolean
+    botId?: string
+    taskId?: string
+    attachments?: { name: string }[]
   }>(),
   {
     state: 'succeeded',
@@ -43,7 +47,11 @@ const props = withDefaults(
     bots: () => [],
     canTakeover: false,
     loginMode: false,
+    hostDesktop: false,
     controlsActive: true,
+    botId: '',
+    taskId: '',
+    attachments: () => [],
   },
 )
 
@@ -66,7 +74,7 @@ const takeoverText = computed(
   () =>
     props.fallbackNotice?.trim() ||
     formatLiveStatusLabel('waiting_user', props.progress || props.message) ||
-    '浏览器页面需要你接管确认。',
+    (props.hostDesktop ? '宿主机桌面需要你接管操作。' : '浏览器页面需要你接管确认。'),
 )
 
 const displayNotices = computed(() => {
@@ -130,7 +138,12 @@ function exchangeStateLabel(state: string): string {
         class="chat-bubble bot-progress-bubble"
         :class="{ reply: !hasVisibleReply }"
       >
-        <MarkdownText :text="item" />
+        <MarkdownText
+          :text="item"
+          :bot-id="botId"
+          :task-id="taskId"
+          :attachments="attachments"
+        />
       </div>
     </div>
 
@@ -157,12 +170,22 @@ function exchangeStateLabel(state: string): string {
     </div>
 
     <div v-if="hasVisibleReply" class="chat-bubble reply">
-      <MarkdownText :text="reply!" />
+      <MarkdownText
+        :text="reply!"
+        :bot-id="botId"
+        :task-id="taskId"
+        :attachments="attachments"
+      />
     </div>
 
     <div v-if="showTakeoverCard" class="takeover-card" role="status">
       <div class="chat-bubble reply">
-        <MarkdownText :text="takeoverText" />
+        <MarkdownText
+          :text="takeoverText"
+          :bot-id="botId"
+          :task-id="taskId"
+          :attachments="attachments"
+        />
       </div>
       <div v-if="canTakeover" class="takeover-actions">
         <button
@@ -172,7 +195,7 @@ function exchangeStateLabel(state: string): string {
           :disabled="!controlsActive"
           @click="emit('takeover')"
         >
-          {{ loginMode ? '接管并登录' : '接管浏览器' }}
+          {{ loginMode ? '接管并登录' : hostDesktop ? '接管桌面' : '接管浏览器' }}
         </button>
       </div>
     </div>

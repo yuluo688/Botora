@@ -15,6 +15,9 @@ import (
 	"bothub/internal/agent"
 	"bothub/internal/browser"
 	"bothub/internal/desktop"
+	"bothub/internal/host"
+	"bothub/internal/mcp"
+	"bothub/internal/skill"
 	"bothub/internal/store"
 	"bothub/internal/xpost"
 	"github.com/cloudwego/eino/components/model"
@@ -37,6 +40,8 @@ type Options struct {
 	ProductionModel         model.ToolCallingChatModel
 	Models                  map[string]model.ToolCallingChatModel
 	DefaultFallbackDisabled bool
+	MCPServers              []mcp.ServerConfig
+	Skills                  *skill.Store
 	X                       XPublisher
 	Profiles                *browser.Profiles
 	LoginProfiles           *browser.Profiles
@@ -94,38 +99,51 @@ type Service struct {
 	browserActive atomic.Int64
 	modelActive   atomic.Int64
 	desktopActive atomic.Int64
+	bg            *host.BgManager
 	wakeDispatch  chan struct{}
 	wakePublish   chan struct{}
 }
 
+type hostApproval struct {
+	PromptID string
+	Key      string
+	Category string
+	Summary  string
+}
+
 type run struct {
-	t                  store.Task
-	opt                *Options // immutable settings as of queue claim
-	ctx                context.Context
-	cancel             context.CancelFunc
-	page               *browser.Page
-	gate               sync.Mutex
-	gen                uint64
-	wake               chan struct{}
-	stepCancel         context.CancelFunc
-	last               browser.State
-	public             lessonPage
-	webURL             string // last verified anonymous URL for legacy chat browsing
-	webPage            *browser.PublicPage
-	assistantWeb       bool                    // read-only tool browser owned by the live assistant loop
-	workspaceWeb       bool                    // shared live page, fenced during human control
-	workspaceHandbacks int                     // successful handbacks, protected by Service.mu
-	workspaceSession   *browser.ProfileSession // shared tabs, only changed under the action gate
-	pages              []controlPage           // verified assistant pages, protected by Service.mu
-	focus              string                  // selected workspace page, protected by Service.mu
-	lesson             *lessonRecording
-	editor             *desktop.Session
-	profile            *browser.ProfileSession
-	login               *taskLogin // temporary login for just this claimed run
-	savedRevision       string     // nonempty only for an idle workspace; no task row
-	pendingInputResult  string     // in-memory user-input submission delivered only to active run
-	pendingInputSecrets []string   // password fields redacted from notices
-	closed              chan struct{}
+	t                      store.Task
+	opt                    *Options // immutable settings as of queue claim
+	ctx                    context.Context
+	cancel                 context.CancelFunc
+	page                   *browser.Page
+	gate                   sync.Mutex
+	gen                    uint64
+	wake                   chan struct{}
+	stepCancel             context.CancelFunc
+	last                   browser.State
+	public                 lessonPage
+	webURL                 string // last verified anonymous URL for legacy chat browsing
+	webPage                *browser.PublicPage
+	assistantWeb           bool                    // read-only tool browser owned by the live assistant loop
+	workspaceWeb           bool                    // shared live page, fenced during human control
+	workspaceHandbacks     int                     // successful handbacks, protected by Service.mu
+	workspaceSession       *browser.ProfileSession // shared tabs, only changed under the action gate
+	pages                  []controlPage           // verified assistant pages, protected by Service.mu
+	focus                  string                  // selected workspace page, protected by Service.mu
+	lesson                 *lessonRecording
+	editor                 *desktop.Session
+	profile                *browser.ProfileSession
+	login                  *taskLogin // temporary login for just this claimed run
+	savedRevision          string     // nonempty only for an idle workspace; no task row
+	pendingInputResult     string     // in-memory user-input submission delivered only to active run
+	pendingInputSecrets    []string   // password fields redacted from notices
+	pendingHostApproval    *hostApproval
+	approvedHostKeys       map[string]bool
+	approvedHostCategories map[string]bool
+	hostScreenActive       bool
+	hostResumeHandback     bool
+	closed                 chan struct{}
 }
 
 func New(ctx context.Context, db *store.Store, b *browser.Manager, opt Options) *Service {
@@ -138,6 +156,7 @@ func New(ctx context.Context, db *store.Store, b *browser.Manager, opt Options) 
 		active:       make(map[string]*run),
 		idleBrowsers: make(map[string]*browser.ProfileSession),
 		idleTimers:   make(map[string]*time.Timer),
+		bg:           host.NewBgManager(),
 		wakeDispatch: make(chan struct{}, 1),
 		wakePublish:  make(chan struct{}, 1),
 	}
@@ -215,6 +234,9 @@ func (s *Service) Close() {
 	s.cancel()
 	s.mu.Unlock()
 	s.wg.Wait()
+	if s.bg != nil {
+		s.bg.CloseAll()
+	}
 	for _, session := range retained {
 		session.Close()
 		s.decBrowser()

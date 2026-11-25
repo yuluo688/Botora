@@ -2,9 +2,10 @@
 import { computed, ref } from 'vue'
 import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
-import { buildModelSelectOptions } from '@/utils/settings'
+import { HOST_CONTROL_OPTIONS, buildModelSelectOptions } from '@/utils/settings'
 import AppearanceEditor from './AppearanceEditor.vue'
-import type { ModelProvider, NormalizedBotAppearance } from '@/types'
+import BotExtensionsPicker from './BotExtensionsPicker.vue'
+import type { HostControlLevel, MCPServer, ModelProvider, NormalizedBotAppearance, SkillItem } from '@/types'
 
 const props = withDefaults(
   defineProps<{
@@ -12,6 +13,8 @@ const props = withDefaults(
     saving: boolean
     error: string
     providers?: ModelProvider[]
+    mcpServers?: MCPServer[]
+    skills?: SkillItem[]
     defaultModelLabel?: string
   }>(),
   {
@@ -19,6 +22,8 @@ const props = withDefaults(
     saving: false,
     error: '',
     providers: () => [],
+    mcpServers: () => [],
+    skills: () => [],
     defaultModelLabel: '',
   },
 )
@@ -34,6 +39,11 @@ const appearance = defineModel<NormalizedBotAppearance>('appearance', {
 })
 const modelProviderId = defineModel<string>('modelProviderId', { default: '' })
 const modelId = defineModel<string>('modelId', { default: '' })
+const hostControl = defineModel<HostControlLevel>('hostControl', { default: 'standard' })
+const mcpIds = defineModel<string[]>('mcpIds', { default: () => [] })
+const skillIds = defineModel<string[]>('skillIds', { default: () => [] })
+
+const hostControlOptions = [...HOST_CONTROL_OPTIONS]
 
 const modelOptions = computed(() =>
   buildModelSelectOptions(props.providers, props.defaultModelLabel, '使用全局默认'),
@@ -126,6 +136,23 @@ defineExpose({ showModal, close })
         maxlength="500"
         rows="3"
         placeholder="例如：核对资料并附来源链接"
+        :disabled="saving"
+      />
+
+      <label for="bot-host-control">电脑控制权限</label>
+      <DarkSelect
+        id="bot-host-control"
+        v-model="hostControl"
+        :options="hostControlOptions"
+        aria-label="电脑控制权限"
+        :disabled="saving"
+      />
+
+      <BotExtensionsPicker
+        v-model:mcp-ids="mcpIds"
+        v-model:skill-ids="skillIds"
+        :mcp-servers="mcpServers"
+        :skills="skills"
         :disabled="saving"
       />
       <p v-if="error" role="alert" class="error">{{ error }}</p>

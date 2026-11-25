@@ -131,4 +131,28 @@ func TestDoJSONPostExhaustsRetriesAndSkipsPermanentErrors(t *testing.T) {
 			t.Fatalf("expected single-attempt HTTPError 502, got err=%v calls=%d", err, calls.Load())
 		}
 	})
+
+	t.Run("zero timeout imposes no client deadline", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(180 * time.Millisecond)
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		}))
+		defer srv.Close()
+		r, err := NewResponses(Config{
+			Endpoint: srv.URL + "/responses",
+			Model:    "no-timeout-test",
+			Protocol: "responses",
+			APIKey:   "k",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.config.Timeout != 0 {
+			t.Fatalf("expected Timeout=0 by default, got %v", r.config.Timeout)
+		}
+		data, err := doJSONPost(t.Context(), srv.Client(), srv.URL+"/responses", "k", "", r.config.Timeout, []byte(`{}`))
+		if err != nil || string(data) != `{"ok":true}` {
+			t.Fatalf("expected slow response to succeed when Timeout=0, got data=%q err=%v", data, err)
+		}
+	})
 }

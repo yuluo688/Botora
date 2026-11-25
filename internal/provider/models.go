@@ -23,6 +23,21 @@ func modelsEndpoint(normalized, protocol string) (string, error) {
 	if err != nil {
 		return "", errors.New("API 地址格式无效")
 	}
+	switch protocol {
+	case "gemini":
+		u.Path = strings.TrimSuffix(u.Path, "/") + "/models"
+		u.RawPath = ""
+		return u.String(), nil
+	case "anthropic":
+		trimmed := strings.TrimSuffix(u.Path, "/messages")
+		if trimmed == "" || trimmed == "/" {
+			u.Path = "/v1/models"
+		} else {
+			u.Path = strings.TrimSuffix(trimmed, "/") + "/models"
+		}
+		u.RawPath = ""
+		return u.String(), nil
+	}
 	suffix := "/responses"
 	if protocol == "chat_completions" {
 		suffix = "/chat/completions"
@@ -37,7 +52,7 @@ func modelsEndpoint(normalized, protocol string) (string, error) {
 	return u.String(), nil
 }
 
-// ProbeModels checks connectivity/auth against a provider's OpenAI-compatible /models endpoint.
+// ProbeModels checks connectivity/auth against a provider's /models endpoint.
 func ProbeModels(ctx context.Context, endpoint, protocol, apiKey string) (ProbeModelsResult, error) {
 	if protocol == "" {
 		protocol = "responses"
@@ -60,7 +75,15 @@ func ProbeModels(ctx context.Context, endpoint, protocol, apiKey string) (ProbeM
 	if err != nil {
 		return ProbeModelsResult{}, errors.New("模型列表请求地址无效")
 	}
-	req.Header.Set("Authorization", "Bearer "+key)
+	switch protocol {
+	case "anthropic":
+		req.Header.Set("x-api-key", key)
+		req.Header.Set("anthropic-version", "2023-06-01")
+	case "gemini":
+		req.Header.Set("x-goog-api-key", key)
+	default:
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
 	client := newNoRedirectClient()
 	start := time.Now()
 	res, err := client.Do(req)
@@ -94,6 +117,10 @@ func ProbeModels(ctx context.Context, endpoint, protocol, apiKey string) (ProbeM
 		Data []struct {
 			ID string `json:"id"`
 		} `json:"data"`
+		Models []struct {
+			Name                       string   `json:"name"`
+			SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
+		} `json:"models"`
 	}
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return ProbeModelsResult{
@@ -102,9 +129,18 @@ func ProbeModels(ctx context.Context, endpoint, protocol, apiKey string) (ProbeM
 			LatencyMS:          latency,
 		}, nil
 	}
-	out := make([]string, 0, len(payload.Data))
+	out := make([]string, 0, len(payload.Data)+len(payload.Models))
 	for _, item := range payload.Data {
 		id := strings.TrimSpace(item.ID)
+		if id != "" && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	for _, item := range payload.Models {
+		if len(item.SupportedGenerationMethods) > 0 && !slices.Contains(item.SupportedGenerationMethods, "generateContent") {
+			continue
+		}
+		id := strings.TrimPrefix(strings.TrimSpace(item.Name), "models/")
 		if id != "" && !slices.Contains(out, id) {
 			out = append(out, id)
 		}

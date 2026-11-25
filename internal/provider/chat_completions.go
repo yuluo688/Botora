@@ -33,13 +33,18 @@ func validEffort(s string) bool {
 }
 
 func NormalizeEndpoint(endpoint, protocol string) (string, error) {
-	if protocol == "" || protocol == "responses" {
+	switch protocol {
+	case "", "responses":
 		return NormalizeResponsesEndpoint(endpoint)
-	}
-	if protocol != "chat_completions" {
+	case "chat_completions":
+		return normalizeEndpointWithSuffix(endpoint, "/chat/completions", "请填写以 /v1 或 /chat/completions 结尾的 API 地址")
+	case "anthropic":
+		return NormalizeAnthropicEndpoint(endpoint)
+	case "gemini":
+		return NormalizeGeminiEndpoint(endpoint)
+	default:
 		return "", errors.New("不支持的模型协议")
 	}
-	return normalizeEndpointWithSuffix(endpoint, "/chat/completions", "请填写以 /v1 或 /chat/completions 结尾的 API 地址")
 }
 
 func NewChatCompletions(c Config) (*ChatCompletions, error) {
@@ -138,7 +143,7 @@ func (c *ChatCompletions) Generate(ctx context.Context, msgs []*schema.Message, 
 	if err != nil {
 		return nil, err
 	}
-	if budgeted && multimodalTextBudget(len(payload), msgs) > c.ContextWindow()-OutputReserve(c.ContextWindow()) {
+	if budgeted && max(0, multimodalTextBudget(len(payload), msgs)-toolBudgetDiscount(tools)) > c.ContextWindow()-OutputReserve(c.ContextWindow()) {
 		if compacted, ok := compactToolHistory(msgs); ok {
 			return c.Generate(ctx, compacted, opts...)
 		}

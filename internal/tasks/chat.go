@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"bothub/internal/agent"
@@ -245,9 +248,13 @@ func (s *Service) chat(r *run, task store.Task) {
 			}
 		}()
 	}
+	var botMCPIDs, botSkillIDs []string
+	hostControl := store.HostControlStandard
 	chatModel := r.opt.ProductionModel
 	if b, botErr := s.db.Bot(task.BotID); botErr == nil {
 		chatModel = r.opt.ModelForBot(b.ModelProviderID, b.ModelID)
+		botMCPIDs, botSkillIDs = b.MCPServers, b.Skills
+		hostControl = store.NormalizeHostControl(b.HostControl)
 	}
 	if chatModel == nil {
 		fail("对话模型未配置，未执行；请先在「应用设置」中配置模型或为该 Bot 指定模型")
@@ -283,10 +290,15 @@ func (s *Service) chat(r *run, task store.Task) {
 		return
 	}
 	a := &assistantRun{s: s, r: r, runID: task.RunID, goal: promptGoal, allowed: make(map[string]sites.Site), restricted: restricted, interactive: interactive, isGroup: isGroup,
-		historyBudget: min(32<<10, max(1024, inputBudget/12))}
+		historyBudget: min(32<<10, max(1024, inputBudget/12)),
+		botMCPIDs:     botMCPIDs,
+		botSkillIDs:   botSkillIDs,
+		hostControl:   hostControl,
+		chatModel:     chatModel}
 	if isGroup {
 		defer func() { groupEndRequested = a.groupEndRequested }()
 	}
+	stagedInputsNote := a.stageCurrentTaskInputs(task, isGroup, len(history.CurrentImages) > 0, len(history.CurrentFiles) > 0)
 	a.rememberNoticeSecrets(promptGoal)
 	for _, turn := range history.Turns {
 		a.rememberNoticeSecrets(turn.Prompt)
@@ -317,6 +329,7 @@ func (s *Service) chat(r *run, task store.Task) {
 		a.allowed[site.URL] = site
 	}
 	defer a.close()
+	a.initExtensions(r.ctx)
 	if olderBefore > 0 && interactive && !restricted {
 		var incomplete bool
 		history.Summary, incomplete = s.summarizeChat(provider.WithContextBudget(r.ctx), task, chatModel, olderBefore)
@@ -422,6 +435,14 @@ func (s *Service) chat(r *run, task store.Task) {
 			} else if a.inputRuntime != "" {
 				conversation.RuntimeAfterGoal = true
 				conversation.Runtime = a.inputRuntime
+			} else if r.hostResumeHandback {
+				r.hostResumeHandback = false
+				conversation.RuntimeAfterGoal = true
+				conversation.Runtime = "人工已交还电脑桌面。请先调用 host_screen(action=\"see\") 观察当前桌面状态，再根据实际画面继续任务。"
+				if r.workspaceWeb {
+					a.workspaceNeedsInspection = true
+					conversation.Runtime += " 若仍需操作 Bot 浏览器，也请先调用 inspect_browser_workspace。"
+				}
 			} else if r.workspaceWeb {
 				a.workspaceNeedsInspection = true
 				conversation.RuntimeAfterGoal = true
@@ -452,10 +473,40 @@ func (s *Service) chat(r *run, task store.Task) {
 		if r.login != nil && r.login.grant != nil {
 			parent = r.login.grant
 		}
-		ctx, cancel := context.WithTimeout(parent, assistantTimeout)
+		ctx, cancel := context.WithCancel(parent)
 		r.stepCancel = cancel
 		s.mu.Unlock()
-		reply, err := agent.RunAssistant(provider.WithContextBudget(ctx), chatModel, conversation, promptGoal, a.tools(gen))
+		if stagedInputsNote != "" {
+			if strings.TrimSpace(conversation.Runtime) != "" {
+				conversation.Runtime += "\n" + stagedInputsNote
+			} else {
+				conversation.Runtime = stagedInputsNote
+			}
+		}
+		if len(a.mcpWarnings) > 0 {
+			var warnBuf strings.Builder
+			if conversation.Runtime != "" {
+				warnBuf.WriteString(conversation.Runtime)
+				warnBuf.WriteByte('\n')
+			}
+			for _, w := range a.mcpWarnings {
+				warnBuf.WriteString("- ")
+				warnBuf.WriteString(w)
+				warnBuf.WriteByte('\n')
+			}
+			conversation.Runtime = warnBuf.String()
+		}
+		turnTools := a.tools(gen)
+		turnHandlers := a.skillHandlers(ctx, chatModel, turnTools, gen == 1)
+		runCtx := provider.WithContextBudget(ctx)
+		if !restricted && a.loginView.URL == "" {
+			runCtx = agent.WithStepTextCallback(runCtx, func(text string) {
+				a.publishStepText(ctx, text)
+			})
+		}
+		stopHeartbeat := a.startWaitHeartbeat(ctx)
+		reply, err := agent.RunAssistant(runCtx, chatModel, conversation, promptGoal, turnTools, turnHandlers...)
+		stopHeartbeat()
 		// A model may answer an explicit request to visit a supplied URL from
 		// memory without making any tool calls. Give it one bounded opportunity
 		// to actually do the work; never retry after any tool call or handover.
@@ -470,7 +521,7 @@ func (s *Service) chat(r *run, task store.Task) {
 			if interactive && r.opt.WorkspaceProfiles != nil {
 				conversation.Runtime = "用户明确要求访问所给网址。上一次回答未调用工具，不是网页观察；请实际调用 open_browser_workspace 并观察页面，无法访问时调用 report_blocked。不要凭记忆声称已访问。"
 			}
-			reply, err = agent.RunAssistant(provider.WithContextBudget(ctx), chatModel, conversation, promptGoal, a.tools(gen))
+			reply, err = agent.RunAssistant(runCtx, chatModel, conversation, promptGoal, turnTools, turnHandlers...)
 			r.gate.Lock()
 			s.mu.Lock()
 			if err == nil && ctx.Err() == nil && gen == r.gen && r.t.State == "running" && !a.publicOpenAttempted && a.blocked == "" {
@@ -499,6 +550,148 @@ func (s *Service) chat(r *run, task store.Task) {
 			return
 		}
 	}
+}
+
+func (a *assistantRun) startWaitHeartbeat(ctx context.Context) func() {
+	started := time.Now()
+	a.lastEventUnix.Store(started.Unix())
+	stopCh := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				nowUnix := time.Now().Unix()
+				if nowUnix-a.lastEventUnix.Load() >= 15 {
+					secs := int(time.Since(started).Seconds())
+					a.event("thinking", fmt.Sprintf("正在等待模型或工具响应（已耗时 %d 秒）…", secs))
+				}
+			}
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			close(stopCh)
+			wg.Wait()
+		})
+	}
+}
+
+func safeStagedInputName(name, fallbackExt string, idx int) string {
+	base := strings.TrimSpace(filepath.Base(strings.ReplaceAll(name, "\\", "/")))
+	base = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == '<' || r == '>' || r == ':' || r == '"' || r == '/' || r == '\\' || r == '|' || r == '?' || r == '*' {
+			return '_'
+		}
+		return r
+	}, base)
+	base = strings.TrimLeft(base, ".")
+	if base == "" || base == "." || base == ".." {
+		base = fmt.Sprintf("upload-%d%s", idx+1, fallbackExt)
+	}
+	if filepath.Ext(base) == "" && fallbackExt != "" {
+		base += fallbackExt
+	}
+	return base
+}
+
+func extensionForImageMIME(mimeType string) string {
+	switch strings.ToLower(strings.TrimSpace(mimeType)) {
+	case "image/png":
+		return ".png"
+	case "image/jpeg":
+		return ".jpg"
+	case "image/webp":
+		return ".webp"
+	default:
+		return ".bin"
+	}
+}
+
+func (a *assistantRun) stageCurrentTaskInputs(task store.Task, isGroup, hasImages, hasFiles bool) string {
+	if a.hostControl == store.HostControlOff || a.restricted || (!hasImages && !hasFiles) {
+		return ""
+	}
+	ws := a.botWorkspaceDir()
+	if ws == "" {
+		return ""
+	}
+	var imgs []store.ChatImage
+	var files []store.ChatInputFile
+	if isGroup {
+		if info, err := a.s.db.GroupTaskContext(task, 0); err == nil && len(info.History) > 0 {
+			last := info.History[len(info.History)-1]
+			if last.ID == info.Run.TriggerMessageID {
+				if hasImages {
+					imgs, _ = a.s.db.GroupMessageImages(last.ID)
+				}
+				if hasFiles {
+					files, _ = a.s.db.GroupMessageFiles(last.ID)
+				}
+			}
+		}
+	} else {
+		if hasImages {
+			imgs, _ = a.s.db.TaskInputImages(task.ID)
+		}
+		if hasFiles {
+			files, _ = a.s.db.TaskInputFiles(task.ID)
+		}
+	}
+	if len(imgs) == 0 && len(files) == 0 {
+		return ""
+	}
+	prefix := task.ID
+	if len(prefix) > 8 {
+		prefix = prefix[:8]
+	}
+	dir := filepath.Join(ws, "inputs", prefix)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return ""
+	}
+	used := map[string]bool{}
+	writeUnique := func(rawName, ext string, idx int, data []byte) string {
+		name := safeStagedInputName(rawName, ext, idx)
+		stem := strings.TrimSuffix(name, filepath.Ext(name))
+		sfx := filepath.Ext(name)
+		candidate := name
+		for n := 2; used[strings.ToLower(candidate)]; n++ {
+			candidate = fmt.Sprintf("%s-%d%s", stem, n, sfx)
+		}
+		used[strings.ToLower(candidate)] = true
+		dst := filepath.Join(dir, candidate)
+		if err := os.WriteFile(dst, data, 0o600); err != nil {
+			return ""
+		}
+		return dst
+	}
+	var paths []string
+	for i, img := range imgs {
+		if len(img.Data) == 0 {
+			continue
+		}
+		if p := writeUnique(img.Name, extensionForImageMIME(img.MIMEType), i, img.Data); p != "" {
+			paths = append(paths, p)
+		}
+	}
+	for i, f := range files {
+		if p := writeUnique(f.Name, "", i, f.Data); p != "" {
+			paths = append(paths, p)
+		}
+	}
+	if len(paths) == 0 {
+		return ""
+	}
+	return "本轮用户上传的原始文件已保存至工作区，可直接用宿主机工具读取处理：\n- " + strings.Join(paths, "\n- ")
 }
 
 // Caller holds Service.mu; a generation can restart due to an interjection

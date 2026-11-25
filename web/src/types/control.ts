@@ -24,6 +24,7 @@ export interface ControlAckPacket {
   selected_page?: string
   public_frame?: boolean
   interactive_web?: boolean
+  host_desktop?: boolean
 }
 
 export interface ControlWebPacket {

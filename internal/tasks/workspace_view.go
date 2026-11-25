@@ -6,6 +6,7 @@ import (
 
 	"bothub/internal/browser"
 	"bothub/internal/desktop"
+	"bothub/internal/host"
 	"bothub/internal/store"
 )
 
@@ -32,19 +33,21 @@ type WorkspacePage struct {
 	PublicFrame    bool   `json:"public_frame,omitempty"`
 	InteractiveWeb bool   `json:"interactive_web,omitempty"`
 	SharedBrowser  bool   `json:"shared_browser,omitempty"`
+	HostDesktop    bool   `json:"host_desktop,omitempty"`
 }
 
 type controlPage struct {
 	WorkspacePage
-	page   *browser.Page
-	public *browser.PublicPage
-	editor *desktop.Session
+	page        *browser.Page
+	public      *browser.PublicPage
+	editor      *desktop.Session
+	hostDesktop bool
 }
 
 func livePages(r *run) []controlPage {
 	var pages []controlPage
 	if r.assistantWeb {
-		pages = r.pages
+		pages = append(pages, r.pages...)
 	} else if r.editor != nil {
 		pages = []controlPage{{WorkspacePage: WorkspacePage{ID: "editor", Title: "隔离文本编辑器"}, editor: r.editor}}
 	} else if r.page != nil {
@@ -62,6 +65,12 @@ func livePages(r *run) []controlPage {
 			p.Title = "本任务的临时登录会话"
 		}
 		pages = []controlPage{{WorkspacePage: p, page: r.page}}
+	}
+	if r.hostScreenActive && r.login == nil && r.editor == nil {
+		pages = append(pages, controlPage{
+			WorkspacePage: WorkspacePage{ID: host.HostScreenTarget, Title: "电脑桌面", HostDesktop: true},
+			hostDesktop:   true,
+		})
 	}
 	out := make([]controlPage, 0, len(pages))
 	for _, p := range pages {

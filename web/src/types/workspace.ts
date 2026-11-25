@@ -8,6 +8,7 @@ export interface WorkspacePage {
   public_frame?: boolean
   interactive_web?: boolean
   shared_browser?: boolean
+  host_desktop?: boolean
 }
 
 export interface WorkspaceRestore {

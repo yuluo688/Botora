@@ -9,6 +9,7 @@ import (
 
 	"bothub/internal/browser"
 	"bothub/internal/desktop"
+	"bothub/internal/host"
 	"bothub/internal/store"
 )
 
@@ -45,6 +46,7 @@ type Control struct {
 	cast        *browser.Cast
 	editor      *desktop.Session
 	desktopCast *desktop.Cast
+	hostCast    *host.ScreenCast
 	pt          browser.Pointer
 	seq         uint64
 	workspace   controlPage
@@ -54,6 +56,7 @@ func (c *Control) Done() <-chan struct{} { return c.ctx.Done() }
 func (c *Control) PageID() string        { return c.workspace.ID }
 func (c *Control) PublicFrame() bool     { return c.workspace.PublicFrame }
 func (c *Control) InteractiveWeb() bool  { return c.workspace.InteractiveWeb }
+func (c *Control) HostDesktop() bool     { return c.workspace.HostDesktop }
 func (c *Control) WebState() browser.ManualState {
 	if !c.InteractiveWeb() {
 		return browser.ManualState{}
@@ -61,12 +64,18 @@ func (c *Control) WebState() browser.ManualState {
 	return c.page.ManualState()
 }
 func (c *Control) Frames() <-chan *browser.Frame {
+	if c.hostCast != nil {
+		return c.hostCast.Frames
+	}
 	if c.desktopCast != nil {
 		return c.desktopCast.Frames
 	}
 	return c.cast.Frames
 }
 func (c *Control) CastDone() <-chan struct{} {
+	if c.hostCast != nil {
+		return c.hostCast.Done()
+	}
 	if c.desktopCast != nil {
 		return c.desktopCast.Done()
 	}
@@ -74,6 +83,10 @@ func (c *Control) CastDone() <-chan struct{} {
 }
 
 func (c *Control) stopCapture() {
+	if c.hostCast != nil {
+		c.hostCast.Stop()
+		return
+	}
 	if c.desktopCast != nil {
 		c.desktopCast.Stop()
 		return
@@ -88,7 +101,11 @@ func (c *Control) stopCapture() {
 
 func (c *Control) startCapture(p controlPage) error {
 	c.workspace, c.page, c.editor = p, p.page, p.editor
-	c.cast, c.desktopCast, c.pt = nil, nil, browser.Pointer{}
+	c.cast, c.desktopCast, c.hostCast, c.pt = nil, nil, nil, browser.Pointer{}
+	if p.hostDesktop {
+		c.hostCast = host.StartScreenCast(c.ctx, 1)
+		return nil
+	}
 	if c.editor != nil {
 		c.desktopCast = c.editor.Start(c.ctx)
 		return nil
@@ -181,6 +198,8 @@ func (s *Service) TakeoverBot(bot, id string, version int, owner string) (store.
 		message := "人工接管中；断线不会自动恢复执行"
 		if r.t.Kind == store.KindDesktop {
 			message = "隔离编辑器由你控制；交还后读取文本并保存产物"
+		} else if r.hostScreenActive && !r.assistantWeb {
+			message = "电脑桌面由你接管；操作完成后请交还 Bot"
 		} else if r.login != nil || r.t.Kind == store.KindProfile {
 			message = "人工登录会话；模型不读取画面或输入，断线保持暂停"
 		} else if r.workspaceWeb {
@@ -329,7 +348,7 @@ func (s *Service) startControlCapture(c *Control, p controlPage) error {
 	if !valid {
 		return ErrControl
 	}
-	if !p.InteractiveWeb || c.l.r.workspaceWeb {
+	if !p.InteractiveWeb || c.l.r.workspaceWeb || p.hostDesktop {
 		return c.startCapture(p)
 	}
 	l := c.l
@@ -600,6 +619,9 @@ func (s *Service) Input(c *Control, in browser.Input) error {
 		return errors.New("示教中只能使用核对后的导航或滚动按钮")
 	}
 	s.mu.Unlock()
+	if c.hostCast != nil {
+		return c.hostCast.Apply(c.ctx, in)
+	}
 	if c.editor != nil {
 		return c.editor.Apply(c.ctx, c.desktopCast, in)
 	}
@@ -728,6 +750,17 @@ func (s *Service) releaseBot(bot, id string, version int, owner string, authoriz
 		return r.t, err
 	}
 	s.mu.Lock()
+	if r.hostScreenActive && (!r.assistantWeb || r.focus == host.HostScreenTarget) {
+		defer s.mu.Unlock()
+		if r.t.State != "pausing" || r.ctx.Err() != nil {
+			return r.t, store.ErrConflict
+		}
+		err := s.change(r, "running", "人工已交还电脑桌面；Bot 将重新观察屏幕")
+		if err == nil {
+			r.hostResumeHandback = true
+		}
+		return r.t, err
+	}
 	if r.workspaceWeb {
 		selected, ok := findPage(livePages(r), r.focus)
 		s.mu.Unlock()

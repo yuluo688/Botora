@@ -250,7 +250,7 @@ describe('ChatPanel and BotTurnBody', () => {
     const stopBtn = chatEmpty.find('button.send-button.is-stop')
     expect(stopBtn.exists()).toBe(true)
     expect(stopBtn.attributes('aria-label')).toBe('停止任务')
-    expect(chatEmpty.find('.working-banner button.stop-task-btn').exists()).toBe(false)
+    expect(chatEmpty.find('.working-banner').exists()).toBe(false)
     await stopBtn.trigger('click')
     await flushPromises()
     expect(fetchCalls.some((url) => url.includes('/api/tasks/t-run/cancel'))).toBe(true)
@@ -603,6 +603,94 @@ describe('Group chat components and BotSidebar integration', () => {
 
     expect(wrapper.findAll('.message-time')).toHaveLength(2)
     expect(wrapper.findAll('.assistant-message header time')).toHaveLength(0)
+  })
+
+  it('marks consecutive messages from the same sender only when not separated by a time divider', () => {
+    const conv: GroupConversation = {
+      id: 'g1',
+      group: sampleGroup,
+      messages: [
+        {
+          id: 1,
+          group_id: 'g1',
+          sender_type: 'user',
+          body: '第一条用户消息',
+          state: 'succeeded',
+          created_at: '2026-11-24T12:00:00Z',
+        },
+        {
+          id: 2,
+          group_id: 'g1',
+          sender_type: 'user',
+          body: '第二条用户补充',
+          state: 'succeeded',
+          created_at: '2026-11-24T12:01:00Z',
+        },
+        {
+          id: 3,
+          group_id: 'g1',
+          sender_type: 'bot',
+          sender_bot_id: 'b1',
+          round: 1,
+          body: 'b1 第一条回复',
+          state: 'succeeded',
+          created_at: '2026-11-24T12:02:00Z',
+        },
+        {
+          id: 4,
+          group_id: 'g1',
+          sender_type: 'bot',
+          sender_bot_id: 'b1',
+          round: 2,
+          body: 'b1 连续第二条回复',
+          state: 'succeeded',
+          created_at: '2026-11-24T12:03:00Z',
+        },
+        {
+          id: 5,
+          group_id: 'g1',
+          sender_type: 'bot',
+          sender_bot_id: 'b2',
+          round: 2,
+          body: 'b2 接着回复',
+          state: 'succeeded',
+          created_at: '2026-11-24T12:04:00Z',
+        },
+        {
+          id: 6,
+          group_id: 'g1',
+          sender_type: 'bot',
+          sender_bot_id: 'b2',
+          round: 3,
+          body: '40 分钟后 b2 再次回复',
+          state: 'succeeded',
+          created_at: '2026-11-24T12:44:00Z',
+        },
+      ],
+    }
+
+    const wrapper = mount(GroupChatPanel, {
+      props: {
+        group: sampleGroup,
+        bots: sampleBots,
+        draft: '',
+        conversation: conv,
+        session: activeSession,
+        taskState: () => '已完成',
+      },
+      global: { stubs: { Teleport: true } },
+    })
+
+    const turns = wrapper.findAll('.chat-turn')
+    expect(turns).toHaveLength(6)
+    expect(turns.map((item) => item.classes().includes('same-sender'))).toEqual([
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+    ])
   })
 
   it('supports any-file attachment upload, button rename to 附件, and standalone user file chips', async () => {

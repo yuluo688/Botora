@@ -45,6 +45,20 @@ describe('settings utilities', () => {
     expect(baseChat.status).toBe('will_normalize')
     expect(baseChat.normalized).toBe('https://api.example.com/v1/chat/completions')
 
+    const baseAnth = analyzeEndpoint('https://api.anthropic.com', 'anthropic')
+    expect(baseAnth.status).toBe('will_normalize')
+    expect(baseAnth.normalized).toBe('https://api.anthropic.com/v1/messages')
+
+    const exactAnth = analyzeEndpoint('https://api.anthropic.com/v1/messages', 'anthropic')
+    expect(exactAnth.status).toBe('exact')
+
+    const baseGem = analyzeEndpoint('https://generativelanguage.googleapis.com', 'gemini')
+    expect(baseGem.status).toBe('will_normalize')
+    expect(baseGem.normalized).toBe('https://generativelanguage.googleapis.com/v1beta')
+
+    const exactGem = analyzeEndpoint('https://generativelanguage.googleapis.com/v1beta', 'gemini')
+    expect(exactGem.status).toBe('exact')
+
     const mismatch = analyzeEndpoint('https://api.example.com/v1/responses', 'chat_completions')
     expect(mismatch.status).toBe('protocol_mismatch')
     expect(mismatch.suggestedEndpoint).toBe('https://api.example.com/v1/chat/completions')
@@ -296,7 +310,8 @@ describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
     await flushPromises()
 
     const navButtons = wrapper.findAll('.app-settings-nav button')
-    await navButtons[1].trigger('click')
+    const passwordBtn = navButtons.find((b) => b.text().includes('管理员密码'))
+    await passwordBtn!.trigger('click')
     expect(wrapper.find('form.password-settings').isVisible()).toBe(true)
 
     await wrapper.find('#current-password').setValue('old-password-1234')
@@ -313,6 +328,78 @@ describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
 
     expect(wrapper.find('form.password-settings .settings-notice').text()).toContain('密码已更新')
     expect(wrapper.emitted('session')?.[0]?.[0]).toMatchObject({ csrf: 'rotated-456' })
+    wrapper.unmount()
+  })
+
+  it('supports MCP server creation/testing and Skill CRUD tabs', async () => {
+    setCsrfProvider(() => 'csrf-abc')
+    const savedBodies: AppSettings[] = []
+    let skillsState = [
+      {
+        id: 'weekly-report',
+        name: 'weekly-report',
+        description: '周报规范',
+        enabled: true,
+        content: '# 规范\n1. 先总结',
+      },
+    ]
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/settings/mcp/test') && init?.method === 'POST') {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              tools: [{ name: 'ping', safe_name: 'mcp__test__ping', description: 'Ping' }],
+              latency_ms: 15,
+            }),
+            { status: 200 },
+          )
+        }
+        if (url.endsWith('/settings') && init?.method === 'PUT') {
+          const payload = JSON.parse(String(init.body)) as AppSettings
+          savedBodies.push(payload)
+          return makeSettingsResponse({ ...payload, revision: 2 })
+        }
+        if (url.endsWith('/skills') && (!init?.method || init.method === 'GET')) {
+          return new Response(JSON.stringify({ skills: skillsState }), { status: 200 })
+        }
+        if (url.includes('/skills/') && init?.method === 'PUT') {
+          const saved = JSON.parse(String(init.body))
+          skillsState = [...skillsState.filter((s) => s.id !== saved.id), saved]
+          return new Response(JSON.stringify(saved), { status: 200 })
+        }
+        return makeSettingsResponse({ revision: 1, production_model: null, mcp_servers: [] })
+      }),
+    )
+
+    const wrapper = mount(ApplicationSettings, {
+      props: { session: sampleSession },
+      attachTo: document.body,
+    })
+    await flushPromises()
+
+    const mcpTabBtn = wrapper.findAll('.app-settings-nav button').find((b) => b.text().includes('MCP 服务'))
+    await mcpTabBtn!.trigger('click')
+    await wrapper.find('#add-mcp-btn').trigger('click')
+    await wrapper.find('#mcp-name').setValue('本地服务')
+    await wrapper.find('#mcp-url').setValue('http://127.0.0.1:3000/mcp')
+    await wrapper.find('.provider-probe-btn').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('ping')
+
+    const saveMcpBtn = wrapper.findAll('button').find((b) => b.text().includes('保存 MCP 配置'))
+    await saveMcpBtn!.trigger('click')
+    await flushPromises()
+    expect(savedBodies).toHaveLength(1)
+    expect(savedBodies[0].mcp_servers?.[0]?.name).toBe('本地服务')
+
+    const skillTabBtn = wrapper.findAll('.app-settings-nav button').find((b) => b.text().includes('Skill 技能'))
+    await skillTabBtn!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('weekly-report')
     wrapper.unmount()
   })
 })

@@ -504,8 +504,12 @@
   }
 
   .chat-turn {
-    gap: 12px;
-    margin-bottom: 22px;
+    gap: 10px;
+    margin-bottom: 20px;
+  }
+
+  .chat-turn:last-child {
+    margin-bottom: 0;
   }
 
   .assistant-message {
@@ -530,6 +534,73 @@
   }
 
   .assistant-message .takeover-card {
+    margin-left: 0;
+  }
+
+  .group-chat .thread-flow {
+    padding: 14px 0 10px;
+  }
+
+  .group-chat .chat-turn {
+    gap: 6px;
+    margin-bottom: 14px;
+  }
+
+  .group-chat .chat-turn.same-sender {
+    margin-top: -5px;
+  }
+
+  .group-chat .chat-turn:last-child {
+    margin-bottom: 0;
+  }
+
+  .group-chat .assistant-message {
+    padding-left: 32px;
+  }
+
+  .group-chat .assistant-message > header {
+    min-height: 24px;
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+
+  .group-chat .assistant-message > header .bot-avatar {
+    width: 24px;
+    height: 24px;
+  }
+
+  .group-chat .group-role-tag {
+    max-width: 110px;
+  }
+
+  .group-chat .assistant-message > header .message-hover-actions.inline button {
+    width: 20px;
+    height: 20px;
+    min-height: 20px;
+  }
+
+  .group-chat :is(.chat-bubble.prompt, .chat-bubble.reply, .chat-bubble.bot-progress-bubble) {
+    padding: 8px 12px;
+  }
+
+  .group-chat .chat-meta,
+  .group-chat .takeover-card,
+  .group-chat .chat-artifact,
+  .group-chat .browse-evidence,
+  .group-chat .screenshot-attachment,
+  .group-chat .user-input-card {
+    margin-left: 32px;
+  }
+
+  .group-chat .screenshot-attachment {
+    max-width: calc(100% - 32px);
+  }
+
+  .group-chat .screenshot-attachment.landscape {
+    width: calc(100% - 32px);
+  }
+
+  .group-chat .chat-artifact .browse-evidence {
     margin-left: 0;
   }
 
@@ -1044,16 +1115,24 @@
 
   .message-hover-actions {
     opacity: 1;
+    pointer-events: auto;
+  }
+
+  .message-hover-actions.assistant-actions {
+    position: static;
+    margin-top: 6px;
+    width: fit-content;
+    background: var(--surface);
+    box-shadow: none;
+  }
+
+  .message-hover-actions.assistant-actions::before {
+    display: none;
   }
 
   .user-image-grid {
     width: min(280px, 100%);
     max-width: 100%;
-  }
-
-  .working-banner {
-    flex-wrap: wrap;
-    gap: 6px;
   }
 
   .composer-hint {
@@ -1100,6 +1179,19 @@
 @media (hover: none) {
   .message-hover-actions {
     opacity: 1;
+    pointer-events: auto;
+  }
+
+  .message-hover-actions.assistant-actions {
+    position: static;
+    margin-top: 6px;
+    width: fit-content;
+    background: var(--surface);
+    box-shadow: none;
+  }
+
+  .message-hover-actions.assistant-actions::before {
+    display: none;
   }
 }
 

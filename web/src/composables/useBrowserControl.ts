@@ -49,6 +49,21 @@ const SPECIAL_KEYS = new Set([
   'ArrowDown',
   'Delete',
 ])
+const DESKTOP_EXTRA_KEYS = new Set([
+  'Insert',
+  'F1',
+  'F2',
+  'F3',
+  'F4',
+  'F5',
+  'F6',
+  'F7',
+  'F8',
+  'F9',
+  'F10',
+  'F11',
+  'F12',
+])
 
 function isAckPacket(packet: ControlPacket): packet is ControlAckPacket {
   return 'ack' in packet && packet.ack !== undefined
@@ -65,6 +80,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
   const pageID = ref('')
   const switchingPage = ref('')
   const interactiveWeb = ref(false)
+  const hostDesktop = ref(false)
   const webState = ref<WebDialogState | null>(null)
   const address = ref('')
   const dialogText = ref('')
@@ -110,6 +126,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
   function isReadOnly(entry?: Pick<Task, 'kind'> | null): boolean {
     return (
       !interactiveWeb.value &&
+      !hostDesktop.value &&
       (Boolean(savedReview.value) ||
         (currentPage.value?.read_only ??
           ['chat', 'chat_browse', 'lesson'].includes(entry?.kind ?? '')))
@@ -193,6 +210,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     hasFrame.value = false
     publicFrame.value = false
     interactiveWeb.value = false
+    hostDesktop.value = false
     webState.value = null
     latest = null
     paintEpoch += 1
@@ -232,10 +250,12 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
         if (packet.selected_page) {
           const changed =
             pageID.value !== packet.selected_page ||
-            interactiveWeb.value !== Boolean(packet.interactive_web)
+            interactiveWeb.value !== Boolean(packet.interactive_web) ||
+            hostDesktop.value !== Boolean(packet.host_desktop)
           pageID.value = packet.selected_page
           publicFrame.value = packet.public_frame === true
           interactiveWeb.value = packet.interactive_web === true
+          hostDesktop.value = packet.host_desktop === true
           switchingPage.value = ''
           if (changed) {
             frame = null
@@ -280,6 +300,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
       publicFrame.value = false
       typed.value = ''
       interactiveWeb.value = false
+      hostDesktop.value = false
       webState.value = null
       address.value = ''
       dialogText.value = ''
@@ -313,6 +334,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     pageID.value = ''
     savedReview.value = ''
     interactiveWeb.value = false
+    hostDesktop.value = false
     webState.value = null
     address.value = ''
     dialogText.value = ''
@@ -382,7 +404,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
 
   function saveFrame(): void {
     if (
-      (!publicFrame.value && !interactiveWeb.value) ||
+      (!publicFrame.value && !interactiveWeb.value && !hostDesktop.value) ||
       !frame?.jpeg ||
       !controllable.value ||
       switchingPage.value ||
@@ -391,18 +413,22 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
       return
     }
     if (
-      interactiveWeb.value &&
+      (interactiveWeb.value || hostDesktop.value) &&
       !window.confirm(
-        '截图可能包含登录状态、个人信息或验证码。确定保存当前画面到本机？截图不会自动发送到对话。',
+        hostDesktop.value
+          ? '截图包含当前宿主机电脑桌面画面。确定保存当前画面到本机？截图不会自动发送到对话。'
+          : '截图可能包含登录状态、个人信息或验证码。确定保存当前画面到本机？截图不会自动发送到对话。',
       )
     ) {
       return
     }
     const link = document.createElement('a')
     link.href = `data:image/jpeg;base64,${frame.jpeg}`
-    link.download = interactiveWeb.value
-      ? 'bothub-browser-screen.jpg'
-      : 'bothub-public-page.jpg'
+    link.download = hostDesktop.value
+      ? 'bothub-host-screen.jpg'
+      : interactiveWeb.value
+        ? 'bothub-browser-screen.jpg'
+        : 'bothub-public-page.jpg'
     link.click()
   }
 
@@ -440,7 +466,8 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     ) {
       return
     }
-    if (interactiveWeb.value) canvas.value.focus({ preventScroll: true })
+    const directInput = interactiveWeb.value || hostDesktop.value
+    if (directInput) canvas.value.focus({ preventScroll: true })
     canvas.value.setPointerCapture(e.pointerId)
     const p = point(e)
     gesture = {
@@ -448,7 +475,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
       x: p.x,
       y: p.y,
       moved: false,
-      scroll: scrolling.value || (interactiveWeb.value && e.pointerType === 'touch'),
+      scroll: scrolling.value || (directInput && e.pointerType === 'touch'),
     }
     if (!gesture.scroll) send('down', p)
   }
@@ -456,7 +483,11 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
   function move(e: PointerEvent): void {
     if (!frame || switchingPage.value || webState.value?.dialog) return
     if (!gesture) {
-      if (interactiveWeb.value && e.pointerType === 'mouse' && e.timeStamp - lastHover >= 50) {
+      if (
+        (interactiveWeb.value || hostDesktop.value) &&
+        e.pointerType === 'mouse' &&
+        e.timeStamp - lastHover >= 50
+      ) {
         lastHover = e.timeStamp
         send('hover', point(e))
       }
@@ -520,21 +551,42 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
 
   function sendKey(e: KeyboardEvent): void {
     if (
-      !interactiveWeb.value ||
+      (!interactiveWeb.value && !hostDesktop.value) ||
       !controllable.value ||
       webState.value?.dialog ||
-      e.isComposing ||
-      e.ctrlKey ||
-      e.altKey ||
-      e.metaKey
+      e.isComposing
     ) {
+      return
+    }
+    if (hostDesktop.value && (e.ctrlKey || e.altKey || e.metaKey)) {
+      if (['Control', 'Alt', 'Meta', 'Shift'].includes(e.key)) return
+      const keyName =
+        e.key === ' '
+          ? 'Space'
+          : e.key === 'Enter' || e.key === 'Backspace' || SPECIAL_KEYS.has(e.key) || DESKTOP_EXTRA_KEYS.has(e.key)
+            ? e.key
+            : [...e.key].length === 1
+              ? e.key
+              : ''
+      if (!keyName) return
+      const parts: string[] = []
+      if (e.ctrlKey) parts.push('Ctrl')
+      if (e.altKey) parts.push('Alt')
+      if (e.metaKey) parts.push('Win')
+      if (e.shiftKey) parts.push('Shift')
+      parts.push(keyName)
+      e.preventDefault()
+      send('key', { key: parts.join('+') })
+      return
+    }
+    if (e.ctrlKey || e.altKey || e.metaKey) {
       return
     }
     const mapped = e.key === 'Enter' ? 'enter' : e.key === 'Backspace' ? 'backspace' : ''
     if (mapped) {
       e.preventDefault()
       send(mapped)
-    } else if (SPECIAL_KEYS.has(e.key)) {
+    } else if (SPECIAL_KEYS.has(e.key) || (hostDesktop.value && DESKTOP_EXTRA_KEYS.has(e.key))) {
       e.preventDefault()
       send('key', { key: e.key })
     } else if ([...e.key].length === 1) {
@@ -675,6 +727,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     pageID,
     switchingPage,
     interactiveWeb,
+    hostDesktop,
     webState,
     address,
     dialogText,

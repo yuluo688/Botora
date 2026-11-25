@@ -1628,6 +1628,35 @@ button.danger-button:hover:not(:disabled) {
   white-space: nowrap;
 }
 
+.settings-tab-intro {
+  margin: 0 0 12px;
+  line-height: 1.5;
+}
+
+.kv-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto;
+  gap: 8px;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.inline-toggle-pill {
+  width: fit-content;
+}
+
+.mcp-tool-tags {
+  margin-top: 8px;
+}
+
+.settings-label-text {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
 @media (max-width: 850px) {
   .auth-shell {
     grid-template-columns: 1fr;
@@ -1652,5 +1681,9 @@ button.danger-button:hover:not(:disabled) {
   .provider-key-row,
   .provider-add-model-row {
     flex-direction: column;
+  }
+
+  .kv-row {
+    grid-template-columns: 1fr;
   }
 }

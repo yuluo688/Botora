@@ -41,26 +41,42 @@ function handleRecording(value: boolean): void {
     <div class="view-head">
       <div class="view-head-main">
         <button
-          v-if="(control.publicFrame || control.interactiveWeb) && !isNarrow"
+          v-if="(control.publicFrame || control.interactiveWeb || control.hostDesktop) && !isNarrow"
           class="text-button browser-layout-toggle"
           type="button"
           :aria-pressed="control.wideViewer"
           @click="control.cancelGesture(); control.wideViewer = !control.wideViewer"
         >
           <Icon :name="control.wideViewer ? 'chat' : 'external'" :size="14" />
-          {{ control.wideViewer ? '返回对话' : '全屏浏览器' }}
+          {{
+            control.wideViewer
+              ? '返回对话'
+              : control.hostDesktop
+                ? '全屏桌面'
+                : '全屏浏览器'
+          }}
         </button>
         <strong role="status">
           {{
-            control.controllable && control.interactiveWeb
-              ? '由你控制 · Bot 已暂停'
-              : control.controllable && task?.kind === 'lesson'
-                ? '公开浏览示教'
-                : control.controlState
+            control.controllable && control.hostDesktop
+              ? '由你控制电脑桌面 · Bot 已暂停'
+              : control.controllable && control.interactiveWeb
+                ? '由你控制 · Bot 已暂停'
+                : control.controllable && task?.kind === 'lesson'
+                  ? '公开浏览示教'
+                  : control.controlState
           }}
         </strong>
         <span
-          v-if="control.interactiveWeb || control.currentPage?.url"
+          v-if="control.hostDesktop"
+          class="host-security-badge"
+          title="宿主机桌面画面"
+        >
+          <Icon name="screen" :size="11" />
+          <span>宿主机桌面</span>
+        </span>
+        <span
+          v-else-if="control.interactiveWeb || control.currentPage?.url"
           class="host-security-badge"
           :data-https="(control.currentPage?.url || '').startsWith('https://')"
           :title="control.currentPage?.url || control.browserHost"
@@ -280,7 +296,7 @@ function handleRecording(value: boolean): void {
         width="520"
         height="760"
         aria-label="当前接管画面"
-        :tabindex="control.interactiveWeb ? 0 : undefined"
+        :tabindex="control.interactiveWeb || control.hostDesktop ? 0 : undefined"
         @keydown="control.sendKey"
         @pointerdown.prevent="control.down"
         @pointermove.prevent="control.move"
@@ -332,7 +348,7 @@ function handleRecording(value: boolean): void {
       <button
         v-if="
           control.moreControls &&
-          (control.publicFrame || control.interactiveWeb) &&
+          (control.publicFrame || control.interactiveWeb || control.hostDesktop) &&
           control.controllable &&
           !control.switchingPage
         "
@@ -362,7 +378,7 @@ function handleRecording(value: boolean): void {
       </form>
       <div v-if="control.moreControls && !control.isReadOnly(task)" class="control-row">
         <button
-          v-if="!control.interactiveWeb || !isNarrow"
+          v-if="(!control.interactiveWeb && !control.hostDesktop) || !isNarrow"
           type="button"
           :aria-pressed="control.scrolling"
           @click="control.scrolling = !control.scrolling; control.cancelGesture()"
@@ -379,6 +395,7 @@ function handleRecording(value: boolean): void {
         <button
           v-if="
             control.interactiveWeb ||
+            control.hostDesktop ||
             control.loginRead ||
             ['desktop', 'profile'].includes(task?.kind ?? '')
           "

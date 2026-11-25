@@ -1,0 +1,351 @@
+package skill
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"unicode"
+	"unicode/utf8"
+
+	einoskill "github.com/cloudwego/eino/adk/middlewares/skill"
+	"gopkg.in/yaml.v3"
+)
+
+var validSkillIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
+
+const maxSkillContentBytes = 128 << 10
+
+// Item is the editable and API-serializable representation of one Skill stored in <data_dir>/skills/<id>/SKILL.md.
+type Item struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Description   string `json:"description"`
+	Enabled       bool   `json:"enabled"`
+	Context       string `json:"context,omitempty"`
+	Agent         string `json:"agent,omitempty"`
+	Model         string `json:"model,omitempty"`
+	Content       string `json:"content"`
+	BaseDirectory string `json:"base_directory,omitempty"`
+	UpdatedAt     string `json:"updated_at,omitempty"`
+}
+
+// Store manages SKILL.md files strictly inside BotHub's data_dir/skills directory
+// and implements eino/adk/middlewares/skill.Backend.
+type Store struct {
+	mu      sync.RWMutex
+	rootDir string
+}
+
+// NewStore returns a Skill store rooted exclusively at <dataDir>/skills.
+func NewStore(dataDir string) (*Store, error) {
+	abs, err := filepath.Abs(strings.TrimSpace(dataDir))
+	if err != nil {
+		return nil, err
+	}
+	root := filepath.Join(abs, "skills")
+	if err := os.MkdirAll(root, 0755); err != nil {
+		return nil, err
+	}
+	return &Store{rootDir: root}, nil
+}
+
+// ValidID reports whether id is safe for a single directory segment under skills/.
+func ValidID(id string) bool {
+	return validSkillIDPattern.MatchString(id)
+}
+
+func (s *Store) skillFilePath(id string) (dir string, file string, err error) {
+	if !ValidID(id) {
+		return "", "", errors.New("Skill ID 仅允许字母、数字、点、下划线和连字符，长度 1-64")
+	}
+	dir = filepath.Join(s.rootDir, id)
+	rel, err := filepath.Rel(s.rootDir, dir)
+	if err != nil || rel != id {
+		return "", "", errors.New("非法的 Skill 路径")
+	}
+	return dir, filepath.Join(dir, "SKILL.md"), nil
+}
+
+type frontMatterDoc struct {
+	Name        string `yaml:"name"`
+	Description string `yaml:"description"`
+	Context     string `yaml:"context,omitempty"`
+	Agent       string `yaml:"agent,omitempty"`
+	Model       string `yaml:"model,omitempty"`
+	Enabled     *bool  `yaml:"enabled,omitempty"`
+}
+
+// List implements eino/adk/middlewares/skill.Backend (globally enabled skills only).
+func (s *Store) List(_ context.Context) ([]einoskill.FrontMatter, error) {
+	return s.listFrontMatters(nil, false)
+}
+
+// Get implements eino/adk/middlewares/skill.Backend (globally enabled skills only).
+func (s *Store) Get(_ context.Context, name string) (einoskill.Skill, error) {
+	return s.getEnabledSkill(nil, false, name)
+}
+
+// ForBot returns a skill.Backend scoped strictly to the Bot's allowed skill IDs
+// (and still respecting global enabled status).
+func (s *Store) ForBot(allowedIDs []string) einoskill.Backend {
+	return &filteredBackend{
+		store:   s,
+		allowed: slices.Clone(allowedIDs),
+	}
+}
+
+type filteredBackend struct {
+	store   *Store
+	allowed []string
+}
+
+func (f *filteredBackend) List(_ context.Context) ([]einoskill.FrontMatter, error) {
+	return f.store.listFrontMatters(f.allowed, true)
+}
+
+func (f *filteredBackend) Get(_ context.Context, name string) (einoskill.Skill, error) {
+	return f.store.getEnabledSkill(f.allowed, true, name)
+}
+
+func (s *Store) listFrontMatters(allowed []string, filterAllowed bool) ([]einoskill.FrontMatter, error) {
+	if filterAllowed && len(allowed) == 0 {
+		return nil, nil
+	}
+	items, err := s.ListItems()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]einoskill.FrontMatter, 0, len(items))
+	for _, it := range items {
+		if !it.Enabled || (filterAllowed && !slices.Contains(allowed, it.ID)) {
+			continue
+		}
+		out = append(out, toEinoFrontMatter(it))
+	}
+	return out, nil
+}
+
+func (s *Store) getEnabledSkill(allowed []string, filterAllowed bool, name string) (einoskill.Skill, error) {
+	if filterAllowed && len(allowed) == 0 {
+		return einoskill.Skill{}, fmt.Errorf("skill %q 未启用", name)
+	}
+	items, err := s.ListItems()
+	if err != nil {
+		return einoskill.Skill{}, err
+	}
+	for _, it := range items {
+		if !it.Enabled || (filterAllowed && !slices.Contains(allowed, it.ID)) {
+			continue
+		}
+		if it.Name == name || it.ID == name {
+			return einoskill.Skill{
+				FrontMatter:   toEinoFrontMatter(it),
+				Content:       it.Content,
+				BaseDirectory: it.BaseDirectory,
+			}, nil
+		}
+	}
+	return einoskill.Skill{}, fmt.Errorf("skill %q 不存在或未启用", name)
+}
+
+func toEinoFrontMatter(it Item) einoskill.FrontMatter {
+	return einoskill.FrontMatter{
+		Name:        it.Name,
+		Description: it.Description,
+		Context:     einoskill.ContextMode(it.Context),
+		Agent:       it.Agent,
+		Model:       it.Model,
+	}
+}
+
+// ListItems returns all SKILL.md entries stored in <data_dir>/skills/.
+func (s *Store) ListItems() ([]Item, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	entries, err := os.ReadDir(s.rootDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return []Item{}, nil
+		}
+		return nil, err
+	}
+	items := make([]Item, 0, len(entries))
+	for _, entry := range entries {
+		id := entry.Name()
+		if !ValidID(id) || entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
+			continue
+		}
+		item, err := s.readItemUnlocked(id)
+		if err != nil {
+			continue
+		}
+		items = append(items, item)
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].ID < items[j].ID
+	})
+	return items, nil
+}
+
+// GetItem reads a single Skill by directory ID.
+func (s *Store) GetItem(id string) (Item, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.readItemUnlocked(id)
+}
+
+func (s *Store) readItemUnlocked(id string) (Item, error) {
+	dir, file, err := s.skillFilePath(id)
+	if err != nil {
+		return Item{}, err
+	}
+	info, err := os.Lstat(file)
+	if err != nil {
+		return Item{}, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || info.IsDir() || info.Size() > maxSkillContentBytes*2 {
+		return Item{}, errors.New("Skill 文件无效")
+	}
+	rawBytes, err := os.ReadFile(file)
+	if err != nil {
+		return Item{}, err
+	}
+	doc, body, err := parseSkillMarkdown(string(rawBytes))
+	if err != nil {
+		return Item{}, err
+	}
+	name := strings.TrimSpace(doc.Name)
+	if name == "" {
+		name = id
+	}
+	enabled := true
+	if doc.Enabled != nil {
+		enabled = *doc.Enabled
+	}
+	return Item{
+		ID:            id,
+		Name:          name,
+		Description:   strings.TrimSpace(doc.Description),
+		Enabled:       enabled,
+		Context:       strings.TrimSpace(doc.Context),
+		Agent:         strings.TrimSpace(doc.Agent),
+		Model:         strings.TrimSpace(doc.Model),
+		Content:       body,
+		BaseDirectory: dir,
+		UpdatedAt:     info.ModTime().UTC().Format("2006-01-02T15:04:05Z"),
+	}, nil
+}
+
+// SaveItem creates or overwrites <data_dir>/skills/<id>/SKILL.md.
+func (s *Store) SaveItem(in Item) (Item, error) {
+	in.ID = strings.TrimSpace(in.ID)
+	in.Name = strings.TrimSpace(in.Name)
+	if in.ID == "" && ValidID(in.Name) {
+		in.ID = in.Name
+	}
+	if in.Name == "" {
+		in.Name = in.ID
+	}
+	dir, file, err := s.skillFilePath(in.ID)
+	if err != nil {
+		return Item{}, err
+	}
+	if in.Name == "" || utf8.RuneCountInString(in.Name) > 80 || strings.ContainsFunc(in.Name, unicode.IsControl) {
+		return Item{}, errors.New("Skill 名称无效")
+	}
+	in.Description = strings.TrimSpace(in.Description)
+	if in.Description == "" || utf8.RuneCountInString(in.Description) > 400 || strings.ContainsFunc(in.Description, unicode.IsControl) {
+		return Item{}, errors.New("Skill 描述不能为空且不超过 400 个字符")
+	}
+	in.Context = strings.TrimSpace(in.Context)
+	switch in.Context {
+	case "", "inline", string(einoskill.ContextModeFork), string(einoskill.ContextModeForkWithContext):
+	default:
+		return Item{}, errors.New("Skill context 仅支持留空（inline）、fork 或 fork_with_context")
+	}
+	if len(in.Content) > maxSkillContentBytes || strings.ContainsRune(in.Content, 0) {
+		return Item{}, errors.New("Skill 正文过长或包含非法字符")
+	}
+
+	doc := frontMatterDoc{
+		Name:        in.Name,
+		Description: in.Description,
+		Context:     in.Context,
+		Agent:       strings.TrimSpace(in.Agent),
+		Model:       strings.TrimSpace(in.Model),
+	}
+	if !in.Enabled {
+		disabled := false
+		doc.Enabled = &disabled
+	}
+	fmBytes, err := yaml.Marshal(&doc)
+	if err != nil {
+		return Item{}, err
+	}
+	body := strings.ReplaceAll(in.Content, "\r\n", "\n")
+	var out strings.Builder
+	out.WriteString("---\n")
+	out.Write(fmBytes)
+	out.WriteString("---\n\n")
+	out.WriteString(strings.TrimLeft(body, "\n"))
+	if !strings.HasSuffix(out.String(), "\n") {
+		out.WriteByte('\n')
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return Item{}, err
+	}
+	if err := os.WriteFile(file, []byte(out.String()), 0644); err != nil {
+		return Item{}, err
+	}
+	return s.readItemUnlocked(in.ID)
+}
+
+// DeleteItem deletes <data_dir>/skills/<id>.
+func (s *Store) DeleteItem(id string) error {
+	dir, _, err := s.skillFilePath(strings.TrimSpace(id))
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, statErr := os.Lstat(dir); errors.Is(statErr, os.ErrNotExist) {
+		return os.ErrNotExist
+	}
+	return os.RemoveAll(dir)
+}
+
+func parseSkillMarkdown(raw string) (frontMatterDoc, string, error) {
+	normalized := strings.ReplaceAll(strings.TrimPrefix(raw, "\uFEFF"), "\r\n", "\n")
+	if !strings.HasPrefix(normalized, "---\n") {
+		return frontMatterDoc{}, "", errors.New("SKILL.md 缺少 YAML frontmatter")
+	}
+	rest := normalized[len("---\n"):]
+	idx := strings.Index(rest, "\n---\n")
+	endCut := "\n---\n"
+	if idx < 0 {
+		idx = strings.Index(rest, "\n---")
+		endCut = "\n---"
+	}
+	if idx < 0 {
+		return frontMatterDoc{}, "", errors.New("SKILL.md frontmatter 缺少结束分隔符 ---")
+	}
+	fmRaw := rest[:idx]
+	body := strings.TrimPrefix(rest[idx+len(endCut):], "\n")
+
+	var doc frontMatterDoc
+	if err := yaml.Unmarshal([]byte(fmRaw), &doc); err != nil {
+		return frontMatterDoc{}, "", fmt.Errorf("解析 SKILL.md frontmatter 失败: %w", err)
+	}
+	return doc, body, nil
+}

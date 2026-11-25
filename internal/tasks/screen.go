@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 
+	"bothub/internal/host"
 	"bothub/internal/store"
 )
 
@@ -23,13 +24,24 @@ func (s *Service) Screen(ctx context.Context, id string) ([]byte, error) {
 	}
 	defer r.gate.Unlock()
 	s.mu.Lock()
-	if s.active[id] != r || r.ctx.Err() != nil || r.page == nil || (r.t.State != "running" && r.t.State != "waiting_user") || r.login != nil || r.t.Kind == store.KindProfile || r.t.Kind == store.KindDesktop {
+	if s.active[id] != r || r.ctx.Err() != nil || (r.t.State != "running" && r.t.State != "waiting_user") || r.login != nil || r.t.Kind == store.KindProfile || r.t.Kind == store.KindDesktop {
 		s.mu.Unlock()
 		return nil, sql.ErrNoRows
 	}
+	useHost := r.hostScreenActive && (r.page == nil || r.focus == host.HostScreenTarget)
 	p, gen := r.page, r.gen
 	s.mu.Unlock()
-	image, err := p.Thumbnail(ctx)
+	var image []byte
+	var err error
+	if useHost {
+		var shot host.CaptureScreenResult
+		shot, err = host.CaptureScreen(ctx, host.CaptureScreenRequest{MaxWidth: 960, Quality: 65, IncludeCursor: true})
+		image = shot.JPEG
+	} else if p != nil {
+		image, err = p.Thumbnail(ctx)
+	} else {
+		return nil, sql.ErrNoRows
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil || gen != r.gen || ctx.Err() != nil || r.ctx.Err() != nil || (r.t.State != "running" && r.t.State != "waiting_user") {

@@ -1,11 +1,15 @@
 package tasks
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
 
+	"bothub/internal/agent"
+	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
+	"github.com/cloudwego/eino/schema"
 )
 
 func TestProgressNoticeIsModelOwnedAndFenced(t *testing.T) {
@@ -35,5 +39,63 @@ func TestProgressNoticeIsModelOwnedAndFenced(t *testing.T) {
 	a.r.gen++
 	if _, err := progress.InvokableRun(t.Context(), `{"message":"旧步骤迟到的提示"}`); !errors.Is(err, errFenced) || a.r.t.Notice != ownWords {
 		t.Fatal("late generation overwrote the notice", err)
+	}
+}
+
+type stepTextMockModel struct {
+	step int
+}
+
+func (m *stepTextMockModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	return m, nil
+}
+
+func (m *stepTextMockModel) Stream(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	msg, err := m.Generate(ctx, msgs, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{msg}), nil
+}
+
+func (m *stepTextMockModel) Generate(_ context.Context, _ []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+	m.step++
+	switch m.step {
+	case 1:
+		return schema.AssistantMessage("好的，我先把文件打包成 zip 压缩包再发给你。", []schema.ToolCall{
+			{ID: "c1", Type: "function", Function: schema.FunctionCall{Name: "list_workspace_files", Arguments: `{"path":""}`}},
+		}), nil
+	case 2:
+		return schema.AssistantMessage("这句与 report_task_progress 同轮出现不应重复记录。", []schema.ToolCall{
+			{ID: "c2", Type: "function", Function: schema.FunctionCall{Name: "report_task_progress", Arguments: `{"message":"已找到目标图片，正在压缩。"}`}},
+		}), nil
+	case 3:
+		return schema.AssistantMessage("密码是 synthetic-pass-713 正在打包", []schema.ToolCall{
+			{ID: "c3", Type: "function", Function: schema.FunctionCall{Name: "list_workspace_files", Arguments: `{"path":""}`}},
+		}), nil
+	default:
+		return schema.AssistantMessage("打包已完成。", nil), nil
+	}
+}
+
+func TestIntermediateStepTextForwardsPreWorkReplyWithoutDuplicatesOrSecrets(t *testing.T) {
+	a := newTestAssistant(t)
+	a.goal = "密码: synthetic-pass-713 把图片打包"
+	a.interactive = true
+	mock := &stepTextMockModel{}
+	runCtx := agent.WithStepTextCallback(t.Context(), func(text string) {
+		a.publishStepText(t.Context(), text)
+	})
+	reply, err := agent.RunAssistant(runCtx, mock, agent.Conversation{}, a.goal, a.tools(a.r.gen))
+	if err != nil || reply != "打包已完成。" {
+		t.Fatalf("unexpected reply=%q err=%v", reply, err)
+	}
+	conv, err := a.s.db.Conversation(a.r.t.BotID, 0)
+	if err != nil || len(conv.Turns) != 1 {
+		t.Fatalf("Conversation failed: %+v err=%v", conv.Turns, err)
+	}
+	got := conv.Turns[0].Notices
+	if len(got) != 2 || got[0] != "好的，我先把文件打包成 zip 压缩包再发给你。" || got[1] != "已找到目标图片，正在压缩。" {
+		t.Fatalf("unexpected notices: %#v", got)
 	}
 }

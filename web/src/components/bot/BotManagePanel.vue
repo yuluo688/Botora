@@ -4,11 +4,12 @@ import { updateBotProfile } from '@/api'
 import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
 import { formatErrorMessage } from '@/utils/format'
-import { buildModelSelectOptions } from '@/utils/settings'
+import { HOST_CONTROL_OPTIONS, buildModelSelectOptions } from '@/utils/settings'
 import BotAvatar from './BotAvatar.vue'
+import BotExtensionsPicker from './BotExtensionsPicker.vue'
 import BotPreferences from './BotPreferences.vue'
 import BotRoutines from './BotRoutines.vue'
-import type { Bot, ModelProvider, SessionInfo, TaskState } from '@/types'
+import type { Bot, HostControlLevel, MCPServer, ModelProvider, SessionInfo, SkillItem, TaskState } from '@/types'
 
 const props = withDefaults(
   defineProps<{
@@ -16,11 +17,15 @@ const props = withDefaults(
     session: SessionInfo
     taskState?: TaskState
     providers?: ModelProvider[]
+    mcpServers?: MCPServer[]
+    skills?: SkillItem[]
     defaultModelLabel?: string
   }>(),
   {
     taskState: undefined,
     providers: () => [],
+    mcpServers: () => [],
+    skills: () => [],
     defaultModelLabel: '',
   },
 )
@@ -39,8 +44,13 @@ const profileName = ref('')
 const profileRole = ref('')
 const profileProviderId = ref('')
 const profileModelId = ref('')
+const profileHostControl = ref<HostControlLevel>('standard')
+const profileMcpIds = ref<string[]>([])
+const profileSkillIds = ref<string[]>([])
 const profileBusy = ref(false)
 const profileNotice = ref('')
+
+const hostControlOptions = [...HOST_CONTROL_OPTIONS]
 
 const profileModelOptions = computed(() =>
   buildModelSelectOptions(props.providers, props.defaultModelLabel, '使用全局默认'),
@@ -64,7 +74,16 @@ const profileModelKey = computed({
 })
 
 watch(
-  () => [props.bot.id, props.bot.name, props.bot.role, props.bot.model_provider_id ?? '', props.bot.model_id ?? ''] as const,
+  () => [
+    props.bot.id,
+    props.bot.name,
+    props.bot.role,
+    props.bot.model_provider_id ?? '',
+    props.bot.model_id ?? '',
+    props.bot.host_control ?? 'standard',
+    (props.bot.mcp_servers ?? []).join('\0'),
+    (props.bot.skills ?? []).join('\0'),
+  ] as const,
   (next, prev) => {
     if (!prev || next[0] !== prev[0] || profileName.value === prev[1]) {
       profileName.value = next[1]
@@ -77,6 +96,15 @@ watch(
     }
     if (!prev || next[0] !== prev[0] || profileModelId.value === prev[4]) {
       profileModelId.value = next[4]
+    }
+    if (!prev || next[0] !== prev[0] || profileHostControl.value === prev[5]) {
+      profileHostControl.value = next[5]
+    }
+    if (!prev || next[0] !== prev[0] || profileMcpIds.value.join('\0') === prev[6]) {
+      profileMcpIds.value = [...(props.bot.mcp_servers ?? [])]
+    }
+    if (!prev || next[0] !== prev[0] || profileSkillIds.value.join('\0') === prev[7]) {
+      profileSkillIds.value = [...(props.bot.skills ?? [])]
     }
     if (!prev || next[0] !== prev[0]) {
       profileNotice.value = ''
@@ -93,8 +121,11 @@ async function saveProfile(): Promise<void> {
     const saved = await updateBotProfile(props.bot.id, {
       name: profileName.value,
       role: profileRole.value,
+      host_control: profileHostControl.value,
       model_provider_id: profileProviderId.value,
       model_id: profileModelId.value,
+      mcp_servers: [...profileMcpIds.value],
+      skills: [...profileSkillIds.value],
     })
     emit('updated', saved)
     profileNotice.value = '已保存'
@@ -155,6 +186,20 @@ async function saveProfile(): Promise<void> {
           <label for="profile-role">分工</label>
           <textarea id="profile-role" v-model="profileRole" maxlength="500" rows="3" />
           <p class="muted small">分工会发送给模型，不影响工具权限。</p>
+          <label for="profile-host-control">电脑控制权限</label>
+          <DarkSelect
+            id="profile-host-control"
+            v-model="profileHostControl"
+            :options="hostControlOptions"
+            aria-label="电脑控制权限"
+          />
+          <BotExtensionsPicker
+            v-model:mcp-ids="profileMcpIds"
+            v-model:skill-ids="profileSkillIds"
+            :mcp-servers="mcpServers"
+            :skills="skills"
+            :disabled="profileBusy"
+          />
           <footer>
             <span role="status">{{ profileNotice }}</span>
             <button class="accent" :disabled="profileBusy">保存设置</button>

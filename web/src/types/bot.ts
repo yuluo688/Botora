@@ -1,6 +1,8 @@
 import type { BotAppearance } from './appearance'
 import type { Task } from './task'
 
+export type HostControlLevel = 'standard' | 'full' | 'off'
+
 export interface Bot {
   id: string
   name: string
@@ -10,8 +12,11 @@ export interface Bot {
   preview?: string
   last_message_at?: string
   appearance: BotAppearance
+  host_control?: HostControlLevel
   model_provider_id?: string
   model_id?: string
+  mcp_servers?: string[]
+  skills?: string[]
   pinned: boolean
   archived?: boolean
 }
@@ -20,8 +25,11 @@ export interface CreateBotPayload {
   name: string
   role: string
   appearance: BotAppearance
+  host_control?: HostControlLevel
   model_provider_id?: string
   model_id?: string
+  mcp_servers?: string[]
+  skills?: string[]
   client_request_id: string
 }
 
@@ -29,8 +37,11 @@ export interface UpdateBotPayload {
   name: string
   role: string
   appearance: BotAppearance
+  host_control?: HostControlLevel
   model_provider_id?: string
   model_id?: string
+  mcp_servers?: string[]
+  skills?: string[]
 }
 
 export interface UpdateBotUIPayload {
