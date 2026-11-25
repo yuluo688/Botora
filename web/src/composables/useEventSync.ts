@@ -1,15 +1,19 @@
 import { onBeforeUnmount, ref, type Ref } from 'vue'
 import {
   getConversation,
+  getGroupConversation,
   getTaskDetail,
   getWorkspace,
   listBots,
+  listGroups,
 } from '@/api'
 import { formatErrorMessage } from '@/utils/format'
 import {
   ApiError,
   type Bot,
+  type ChatGroup,
   type Conversation,
+  type GroupConversation,
   type SessionInfo,
   type TaskDetail,
   type Workspace,
@@ -19,7 +23,9 @@ export type SyncStatus = '连接中' | '已连接' | '正在重连'
 
 export interface UseEventSyncOptions {
   auth: Ref<SessionInfo | null>
+  activeMode?: Ref<'bot' | 'group'>
   activeBot: Ref<string>
+  activeGroup?: Ref<string>
   selectedTaskId: Ref<string>
   view: Ref<'dashboard' | 'detail' | 'control'>
   getSavedReview: () => string
@@ -32,7 +38,9 @@ export interface UseEventSyncOptions {
 
 export function useEventSync(options: UseEventSyncOptions) {
   const bots = ref<Bot[]>([])
+  const groups = ref<ChatGroup[]>([])
   const conversation = ref<Conversation | null>(null)
+  const groupConversation = ref<GroupConversation | null>(null)
   const workspace = ref<Workspace | null>(null)
   const task = ref<TaskDetail | null>(null)
   const status = ref<SyncStatus>('连接中')
@@ -69,8 +77,10 @@ export function useEventSync(options: UseEventSyncOptions) {
   function resetSyncState(): void {
     stopEvents()
     bots.value = []
+    groups.value = []
     task.value = null
     conversation.value = null
+    groupConversation.value = null
     workspace.value = null
     syncError.value = ''
     status.value = '连接中'
@@ -91,12 +101,102 @@ export function useEventSync(options: UseEventSyncOptions) {
     const marker = selection.value
     const id = options.selectedTaskId.value
     const bot = options.activeBot.value
+    const mode = options.activeMode?.value ?? 'bot'
+    const groupId = options.activeGroup?.value ?? ''
 
     try {
-      const initialList = await listBots()
+      const [initialList, initialGroups] = await Promise.all([listBots(), listGroups()])
+
+      if (mode === 'group') {
+        if (!groupId || !initialGroups.some((g) => g.id === groupId)) {
+          if (options.auth.value !== session || marker !== selection.value) return
+          bots.value = initialList
+          groups.value = initialGroups
+          if (initialGroups.length && options.activeGroup) {
+            options.activeGroup.value = initialGroups[0]!.id
+            groupConversation.value = null
+            bumpSelection()
+            syncAgain = true
+          } else {
+            if (options.activeMode) options.activeMode.value = 'bot'
+            if (options.activeGroup) options.activeGroup.value = ''
+            groupConversation.value = null
+            if (!initialList.some((b) => b.id === options.activeBot.value)) {
+              options.activeBot.value = initialList[0]?.id || ''
+            }
+            bumpSelection()
+            if (options.activeBot.value) syncAgain = true
+          }
+          return
+        }
+
+        const activeGroupObj = initialGroups.find((g) => g.id === groupId)
+        let targetBot = bot
+        if (!initialList.some((b) => b.id === targetBot)) {
+          targetBot =
+            activeGroupObj?.member_ids.find((mid) => initialList.some((b) => b.id === mid)) ||
+            initialList[0]?.id ||
+            ''
+          if (targetBot) options.activeBot.value = targetBot
+        }
+
+        const taskPromise: Promise<
+          { value: TaskDetail; error?: never } | { error: unknown; value?: never }
+        > | null = id
+          ? getTaskDetail(id).then(
+              (value) => ({ value }),
+              (error: unknown) => ({ error }),
+            )
+          : null
+
+        const [detail, groupThread, computer] = await Promise.all([
+          taskPromise,
+          getGroupConversation(groupId),
+          targetBot ? getWorkspace(targetBot) : Promise.resolve(null),
+        ])
+
+        if (options.auth.value !== session || marker !== selection.value) return
+
+        bots.value = initialList
+        groups.value = initialGroups
+        syncError.value = ''
+        updated.value = new Date().toLocaleTimeString('zh-CN')
+        if (groupThread) groupConversation.value = groupThread
+        workspace.value = computer
+
+        const currentReview = options.getSavedReview()
+        if (
+          computer &&
+          currentReview &&
+          (computer.saved_revision !== currentReview || !computer.can_release)
+        ) {
+          options.onCloseViewer()
+        }
+
+        const details = detail?.value
+        if (details) {
+          task.value = details
+          if (details.bot_id !== options.activeBot.value && options.view.value !== 'control') {
+            options.activeBot.value = details.bot_id
+            workspace.value = null
+            options.manageMounted.value = false
+            options.inspectorTab.value = 'screen'
+            syncAgain = true
+          }
+          if (
+            options.view.value === 'control' &&
+            !['manual', 'pausing'].includes(details.state)
+          ) {
+            options.onCloseViewer()
+          }
+        }
+        return
+      }
+
       if (!initialList.some((b) => b.id === bot)) {
         if (options.auth.value !== session || marker !== selection.value) return
         bots.value = initialList
+        groups.value = initialGroups
         options.activeBot.value = initialList[0]?.id || ''
         conversation.value = null
         workspace.value = null
@@ -124,6 +224,7 @@ export function useEventSync(options: UseEventSyncOptions) {
       if (options.auth.value !== session || marker !== selection.value) return
 
       bots.value = list
+      groups.value = initialGroups
       syncError.value = ''
       updated.value = new Date().toLocaleTimeString('zh-CN')
       if (thread) conversation.value = thread
@@ -199,7 +300,9 @@ export function useEventSync(options: UseEventSyncOptions) {
 
   return {
     bots,
+    groups,
     conversation,
+    groupConversation,
     workspace,
     task,
     status,

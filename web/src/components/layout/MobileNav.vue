@@ -24,7 +24,7 @@ const emit = defineEmits<{
       :disabled="view === 'control'"
       @click="emit('update:mobilePane', 'list')"
     >
-      <Icon name="bot" :size="19" />Bot
+      <Icon name="bot" :size="19" />列表
     </button>
     <button
       type="button"
@@ -39,12 +39,13 @@ const emit = defineEmits<{
       :disabled="!currentBot"
       @click="emit('inspector')"
     >
-      <Icon name="screen" :size="19" />工作区
+      <Icon name="screen" :size="19" />{{ view === 'control' ? '接管画面' : '工作区' }}
     </button>
     <button
       v-if="session.settings"
       type="button"
       aria-label="应用设置"
+      :disabled="view === 'control'"
       @click="emit('settings')"
     >
       <Icon name="sliders" :size="19" />设置

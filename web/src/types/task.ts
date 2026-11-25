@@ -1,3 +1,5 @@
+import type { BotExchange, ChatImageInfo } from './chat'
+
 export type TaskState =
   | 'idle'
   | 'queued'
@@ -23,6 +25,56 @@ export type TaskKind =
   | 'desktop'
   | (string & {})
 
+export interface UserInputOption {
+  id: string
+  label: string
+  description?: string
+}
+
+export interface UserInputField {
+  name: string
+  label: string
+  type: 'text' | 'password' | 'number' | (string & {})
+  placeholder?: string
+  required?: boolean
+}
+
+export interface UserInputPrompt {
+  prompt_id: string
+  title: string
+  description?: string
+  multi_select?: boolean
+  allow_custom?: boolean
+  custom_label?: string
+  options?: UserInputOption[]
+  fields?: UserInputField[]
+}
+
+export interface UserInputSubmission {
+  version: number
+  prompt_id: string
+  skipped?: boolean
+  selected_options?: string[]
+  custom_text?: string
+  values?: Record<string, string>
+}
+
+export interface UserInputReceiptField {
+  name: string
+  label: string
+  masked?: boolean
+  value?: string
+}
+
+export interface UserInputReceipt {
+  prompt_id: string
+  title: string
+  skipped?: boolean
+  selected_labels?: string[]
+  custom_text?: string
+  fields?: UserInputReceiptField[]
+}
+
 export interface Task {
   id: string
   bot_id: string
@@ -32,6 +84,8 @@ export interface Task {
   run_id?: string
   message: string
   notice?: string
+  pending_input?: UserInputPrompt
+  input_receipt?: UserInputReceipt
   created_at: string
   updated_at: string
   site?: string
@@ -88,6 +142,8 @@ export interface TaskDetail extends Task {
   note_sha256?: string
   authorized_read?: boolean
   authorized_source_url?: string
+  input_images?: ChatImageInfo[]
+  exchanges?: BotExchange[]
 }
 
 export interface TaskActionResult extends Partial<Task> {

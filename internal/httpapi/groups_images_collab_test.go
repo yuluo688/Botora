@@ -1,0 +1,666 @@
+package httpapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"bothub/internal/provider"
+	"bothub/internal/store"
+	"bothub/internal/tasks"
+)
+
+func samplePNGBytes(w, h int) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	img.Set(0, 0, color.RGBA{R: 190, G: 223, B: 156, A: 255})
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	return buf.Bytes()
+}
+
+func TestImageUploadMultimodalChatAndBotCollaboration(t *testing.T) {
+	const origin = "http://127.0.0.1:8787"
+	const session = "012345678901234567890123456789012345678901234567"
+	const csrf = "csrf-token"
+
+	var sawMultimodal atomic.Bool
+	var consultCalled atomic.Bool
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rawBody, _ := io.ReadAll(r.Body)
+		var in struct {
+			Input []struct {
+				Role    string          `json:"role"`
+				Type    string          `json:"type"`
+				Output  string          `json:"output"`
+				Content json.RawMessage `json:"content"`
+			} `json:"input"`
+		}
+		if err := json.Unmarshal(rawBody, &in); err != nil || len(in.Input) == 0 {
+			w.WriteHeader(400)
+			return
+		}
+		last := in.Input[len(in.Input)-1]
+		// Sub-call from ask_other_bot to b2 (系统提示含“同事 Bot”)
+		if len(in.Input) >= 2 && strings.Contains(string(rawBody), "内部协作提问") {
+			consultCalled.Store(true)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": "completed",
+				"output": []any{map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]string{"type": "output_text", "text": "来自技术 Bot 的核对建议：可用 SQLite WAL。"}}}},
+			})
+			return
+		}
+		if last.Type == "function_call_output" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": "completed",
+				"output": []any{map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]string{"type": "output_text", "text": "已向 b2 咨询并整合：推荐 SQLite WAL。"}}}},
+			})
+			return
+		}
+		// Check if multimodal array content was sent
+		if len(last.Content) > 0 && last.Content[0] == '[' {
+			if strings.Contains(string(last.Content), "data:image/png;base64,") {
+				sawMultimodal.Store(true)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": "completed",
+				"output": []any{map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]string{"type": "output_text", "text": "已识别上传的 PNG 图片。"}}}},
+			})
+			return
+		}
+		var text string
+		_ = json.Unmarshal(last.Content, &text)
+		if strings.Contains(text, "问问技术 Bot") {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": "completed",
+				"output": []any{map[string]any{
+					"type":      "function_call",
+					"call_id":   "ask-b2",
+					"name":      "ask_other_bot",
+					"arguments": `{"bot_id":"b2","message":"群组并发怎么存？"}`,
+				}},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "completed",
+			"output": []any{map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]string{"type": "output_text", "text": "ok"}}}},
+		})
+	}))
+	defer upstream.Close()
+
+	// Intentionally set a small ContextTokens (16384) to verify image base64 doesn't trip text budget!
+	m, err := provider.NewResponses(provider.Config{
+		Endpoint:      upstream.URL + "/responses",
+		Model:         "vision-test",
+		Protocol:      "responses",
+		APIKey:        "key",
+		ContextTokens: 16384,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.CreateBot("b2-init", "技术专家", "负责架构与数据库"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddSession(digest(session), csrf, time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	svc := tasks.New(t.Context(), db, nil, tasks.Options{ProductionModel: m})
+	defer svc.Close()
+	h := New(db, svc, origin)
+
+	// 1. Upload PNG image
+	req := httptest.NewRequest("POST", origin+"/api/chat-images?name=preview.png", bytes.NewReader(samplePNGBytes(24, 24)))
+	req.AddCookie(&http.Cookie{Name: cookie, Value: session})
+	req.Header.Set("Origin", origin)
+	req.Header.Set("X-CSRF-Token", csrf)
+	req.Header.Set("Content-Type", "image/png")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 201 {
+		t.Fatalf("upload failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var uploaded store.ChatImageInfo
+	if err := json.Unmarshal(rec.Body.Bytes(), &uploaded); err != nil || uploaded.ID == "" {
+		t.Fatalf("bad upload response: %s", rec.Body.String())
+	}
+
+	// 2. Send image-only message to b1
+	sendBody, _ := json.Marshal(map[string]any{"text": "", "client_request_id": "img-only-1", "image_ids": []string{uploaded.ID}})
+	req2 := httptest.NewRequest("POST", origin+"/api/bots/b1/messages", bytes.NewReader(sendBody))
+	req2.AddCookie(&http.Cookie{Name: cookie, Value: session})
+	req2.Header.Set("Origin", origin)
+	req2.Header.Set("X-CSRF-Token", csrf)
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, req2)
+	if rec2.Code != 202 {
+		t.Fatalf("send image message failed: %d %s", rec2.Code, rec2.Body.String())
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		c, err := db.Conversation("b1", 0)
+		if err == nil && len(c.Turns) == 1 && c.Turns[0].State == "succeeded" {
+			if !sawMultimodal.Load() || len(c.Turns[0].InputImages) != 1 {
+				t.Fatalf("multimodal image missing: saw=%v turn=%+v", sawMultimodal.Load(), c.Turns[0])
+			}
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !sawMultimodal.Load() {
+		t.Fatal("model did not receive multimodal PNG image")
+	}
+
+	// 3. Test ask_other_bot consultation from b1 to b2
+	consultBody := `{"text":"帮我问问技术 Bot 数据库方案","client_request_id":"consult-1"}`
+	req3 := httptest.NewRequest("POST", origin+"/api/bots/b1/messages", strings.NewReader(consultBody))
+	req3.AddCookie(&http.Cookie{Name: cookie, Value: session})
+	req3.Header.Set("Origin", origin)
+	req3.Header.Set("X-CSRF-Token", csrf)
+	rec3 := httptest.NewRecorder()
+	h.ServeHTTP(rec3, req3)
+	if rec3.Code != 202 {
+		t.Fatalf("consult message failed: %d %s", rec3.Code, rec3.Body.String())
+	}
+
+	var completed bool
+	for time.Now().Before(time.Now().Add(5 * time.Second)) {
+		c, err := db.Conversation("b1", 0)
+		if err == nil && len(c.Turns) == 2 && c.Turns[1].State == "succeeded" {
+			if !consultCalled.Load() || len(c.Turns[1].Exchanges) != 1 || c.Turns[1].Exchanges[0].ToBotID != "b2" {
+				t.Fatalf("expected bot exchange record, got %+v", c.Turns[1])
+			}
+			completed = true
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !completed {
+		t.Fatal("bot consultation did not complete in time")
+	}
+}
+
+func TestGroupChatEndToEndHTTPAndMultiBotDiscussion(t *testing.T) {
+	const origin = "http://127.0.0.1:8787"
+	const session = "012345678901234567890123456789012345678901234567"
+	const csrf = "csrf-token"
+
+	var turnCount atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		n := turnCount.Add(1)
+		reply := "研究助手观点"
+		if strings.Contains(string(raw), "你的身份：写作搭档") {
+			reply = "写作搭档补充"
+			if !strings.Contains(string(raw), "[研究助手]：研究助手观点") {
+				t.Errorf("second bot did not receive first bot's group turn: %s", raw)
+			}
+		}
+		if n >= 3 {
+			reply = "最终定稿总结"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "completed",
+			"output": []any{map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]string{"type": "output_text", "text": reply}}}},
+		})
+	}))
+	defer upstream.Close()
+
+	m, err := provider.NewResponses(provider.Config{Endpoint: upstream.URL + "/responses", Model: "group-test", Protocol: "responses", APIKey: "key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.UpdateBot("b1", "研究助手", "调研分析"); err != nil {
+		t.Fatal(err)
+	}
+	b2, err := db.CreateBot("b2-writer", "写作搭档", "撰写总结")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddSession(digest(session), csrf, time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	svc := tasks.New(t.Context(), db, nil, tasks.Options{ProductionModel: m})
+	defer svc.Close()
+	h := New(db, svc, origin)
+
+	call := func(method, path, body string, code int, out any) {
+		t.Helper()
+		r := httptest.NewRequest(method, origin+path, strings.NewReader(body))
+		r.AddCookie(&http.Cookie{Name: cookie, Value: session})
+		r.Header.Set("Origin", origin)
+		r.Header.Set("X-CSRF-Token", csrf)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != code {
+			t.Fatalf("%s %s: got %d want %d (%s)", method, path, w.Code, code, w.Body.String())
+		}
+		if out != nil {
+			if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	var grp store.ChatGroup
+	call("POST", "/api/groups", `{"name":"产品文案组","topic":"协作写稿","mode":"discuss","max_rounds":2,"member_ids":["b1","`+b2.ID+`"],"client_request_id":"grp-create-1"}`, 201, &grp)
+	call("POST", "/api/groups/"+grp.ID+"/messages", `{"text":"请围绕 AI 工作区写一段亮点","client_request_id":"grp-msg-1"}`, 202, nil)
+
+	deadline := time.Now().Add(8 * time.Second)
+	var conv store.GroupConversation
+	for time.Now().Before(deadline) {
+		var nextConv store.GroupConversation
+		call("GET", "/api/groups/"+grp.ID+"/conversation", "", 200, &nextConv)
+		conv = nextConv
+		if conv.Group.ActiveRun == nil && len(conv.Messages) == 5 {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	// 1 user + 2 rounds * 2 bots = 5 messages!
+	if len(conv.Messages) != 5 || conv.Group.ActiveRun != nil {
+		t.Fatalf("expected 5 messages (1 user + 4 bot turns) and completed run, got len=%d active=%+v", len(conv.Messages), conv.Group.ActiveRun)
+	}
+	// Verify 1-on-1 private chats were untouched
+	priv1, _ := db.Conversation("b1", 0)
+	priv2, _ := db.Conversation(b2.ID, 0)
+	if len(priv1.Turns) != 0 || len(priv2.Turns) != 0 {
+		t.Fatalf("private conversations were polluted by group chat: %d / %d", len(priv1.Turns), len(priv2.Turns))
+	}
+}
+
+func TestAllRoutinesAndAllWorkspaceFilesEndpoints(t *testing.T) {
+	const origin = "http://127.0.0.1:8787"
+	const session = "012345678901234567890123456789012345678901234567"
+	const csrf = "csrf-token"
+
+	m, err := provider.NewResponses(provider.Config{
+		Endpoint: "https://models.example/v1/responses",
+		Model:    "global-hub-test",
+		Protocol: "responses",
+		APIKey:   "key",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	b2, err := db.CreateBot("hub-b2", "归档助手", "文件汇总", store.BotAppearance{Color: "mint", Shape: "round", Style: "volume", Eyes: "natural"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddSession(digest(session), csrf, time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AddRoutine(store.Routine{BotID: "b1", Name: "早报", Goal: "整理早报", At: "09:00", Zone: "Asia/Shanghai"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AddRoutine(store.Routine{BotID: b2.ID, Name: "晚报", Goal: "整理晚报", At: "21:00", Zone: "Asia/Shanghai"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateWorkspaceDirectory("b1", "", "docs"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UploadWorkspaceFile("b1", "docs/readme.md", []byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UploadWorkspaceFile(b2.ID, "summary.txt", []byte("world")); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := tasks.New(t.Context(), db, nil, tasks.Options{ProductionModel: m})
+	defer svc.Close()
+	h := New(db, svc, origin)
+
+	getJSON := func(path string, out any) {
+		t.Helper()
+		r := httptest.NewRequest("GET", origin+path, nil)
+		r.AddCookie(&http.Cookie{Name: cookie, Value: session})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatalf("GET %s: got %d (%s)", path, w.Code, w.Body.String())
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var routines []store.Routine
+	getJSON("/api/routines", &routines)
+	if len(routines) != 2 || routines[0].BotID == routines[1].BotID {
+		t.Fatalf("expected routines from both active bots, got %+v", routines)
+	}
+
+	var allFiles []store.BotWorkspaceFiles
+	getJSON("/api/files", &allFiles)
+	if len(allFiles) != 2 {
+		t.Fatalf("expected 2 workspace entries groups, got %+v", allFiles)
+	}
+	if len(allFiles[0].Entries) != 2 || allFiles[0].Entries[1].Path != "docs/readme.md" {
+		t.Fatalf("expected nested readme.md in first bot workspace, got %+v", allFiles[0].Entries)
+	}
+	if len(allFiles[1].Entries) != 1 || allFiles[1].Entries[0].Path != "summary.txt" {
+		t.Fatalf("expected summary.txt in second bot workspace, got %+v", allFiles[1].Entries)
+	}
+}
+
+func TestAllUnifiedFilesEndpoint(t *testing.T) {
+	const origin = "http://127.0.0.1:8787"
+	const session = "012345678901234567890123456789012345678901234567"
+	const csrf = "csrf-token"
+
+	m, err := provider.NewResponses(provider.Config{
+		Endpoint: "https://models.example/v1/responses",
+		Model:    "unified-files-test",
+		Protocol: "responses",
+		APIKey:   "key",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	b2, err := db.CreateBot("hub-u2", "归档助手", "文件汇总", store.BotAppearance{Color: "mint", Shape: "round", Style: "volume", Eyes: "natural"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddSession(digest(session), csrf, time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateWorkspaceDirectory("b1", "", "assets"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UploadWorkspaceFile("b1", "assets/mock.png", samplePNGBytes(12, 12)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UploadWorkspaceFile(b2.ID, "summary.txt", []byte("world")); err != nil {
+		t.Fatal(err)
+	}
+
+	chatImg, err := db.SaveUploadedImage("owner-1", "user-chat.png", "image/png", samplePNGBytes(16, 16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SubmitMessageWithImages("b1", "owner-1", "unified-chat-1", "请看图", []string{chatImg.ID}, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := db.Claim(t.Context(), "b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.FinishAssistant(claimed.ID, claimed.Version, "收到，附件在此", store.BrowseReceipt{}, "", "", nil, nil, &store.ChatAttachment{Name: "report.pdf", Data: []byte("%PDF-1.4")}); err != nil {
+		t.Fatal(err)
+	}
+
+	grp, err := db.CreateGroup("grp-files", "综合群", "文件汇总", "discuss", 1, []string{"b1", b2.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grpImg, err := db.SaveUploadedImage("owner-1", "group-photo.png", "image/png", samplePNGBytes(16, 16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := db.SubmitGroupMessage(grp.ID, "owner-1", "grp-msg-1", "群图片", nil, []string{grpImg.ID}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := tasks.New(t.Context(), db, nil, tasks.Options{ProductionModel: m})
+	defer svc.Close()
+	h := New(db, svc, origin)
+
+	reqAll := httptest.NewRequest("GET", origin+"/api/all-files", nil)
+	reqAll.AddCookie(&http.Cookie{Name: cookie, Value: session})
+	recAll := httptest.NewRecorder()
+	h.ServeHTTP(recAll, reqAll)
+	if recAll.Code != 200 {
+		t.Fatalf("GET /api/all-files: %d %s", recAll.Code, recAll.Body.String())
+	}
+	rawJSON := recAll.Body.String()
+	for _, forbiddenKey := range []string{`"bot_id"`, `"bot_name"`, `"owner"`, `"sender"`} {
+		if strings.Contains(rawJSON, forbiddenKey) {
+			t.Fatalf("unexpected attribution key %s in /api/all-files response: %s", forbiddenKey, rawJSON)
+		}
+	}
+	var unified []store.UnifiedFileItem
+	if err := json.Unmarshal(recAll.Body.Bytes(), &unified); err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]store.UnifiedFileItem{}
+	for _, it := range unified {
+		byName[it.Name] = it
+	}
+	for _, expected := range []string{"summary.txt", "mock.png", "user-chat.png", "group-photo.png", "report.pdf"} {
+		if _, ok := byName[expected]; !ok {
+			t.Fatalf("expected %s in unified files, got %+v", expected, unified)
+		}
+	}
+	if byName["mock.png"].Kind != "image" || !strings.Contains(byName["mock.png"].PreviewURL, "inline=1") {
+		t.Fatalf("expected workspace image inline preview URL, got %+v", byName["mock.png"])
+	}
+	if byName["report.pdf"].Kind != "file" {
+		t.Fatalf("expected pdf kind=file, got %+v", byName["report.pdf"])
+	}
+
+	reqInline := httptest.NewRequest("GET", origin+byName["mock.png"].PreviewURL, nil)
+	reqInline.AddCookie(&http.Cookie{Name: cookie, Value: session})
+	recInline := httptest.NewRecorder()
+	h.ServeHTTP(recInline, reqInline)
+	if recInline.Code != 200 || recInline.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("inline workspace image failed: code=%d ct=%q", recInline.Code, recInline.Header().Get("Content-Type"))
+	}
+}
+
+func TestChatFileUploadSingleAndGroupChats(t *testing.T) {
+	const origin = "http://127.0.0.1:8787"
+	const session = "012345678901234567890123456789012345678901234567"
+	const csrf = "csrf-token"
+
+	var sawFileText atomic.Bool
+	var sawGroupFileText atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rawBody, _ := io.ReadAll(r.Body)
+		bodyText := string(rawBody)
+		if strings.Contains(bodyText, "Alpha-Plan-2026") && strings.Contains(bodyText, "spec.pdf") {
+			if strings.Contains(bodyText, "讨论组") {
+				sawGroupFileText.Store(true)
+			} else {
+				sawFileText.Store(true)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "completed",
+			"output": []any{map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]string{"type": "output_text", "text": "已读取用户上传的附件摘要。"}}}},
+		})
+	}))
+	defer upstream.Close()
+
+	m, err := provider.NewResponses(provider.Config{
+		Endpoint: upstream.URL + "/responses",
+		Model:    "chat-files-test",
+		Protocol: "responses",
+		APIKey:   "key",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.AddSession(digest(session), csrf, time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	svc := tasks.New(t.Context(), db, nil, tasks.Options{ProductionModel: m})
+	defer svc.Close()
+	h := New(db, svc, origin)
+
+	uploadFile := func(name, ct string, data []byte) store.ChatInputFileInfo {
+		t.Helper()
+		req := httptest.NewRequest("POST", origin+"/api/chat-files?name="+name, bytes.NewReader(data))
+		req.AddCookie(&http.Cookie{Name: cookie, Value: session})
+		req.Header.Set("Origin", origin)
+		req.Header.Set("X-CSRF-Token", csrf)
+		req.Header.Set("Content-Type", ct)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != 201 {
+			t.Fatalf("upload %s failed: %d %s", name, rec.Code, rec.Body.String())
+		}
+		var out store.ChatInputFileInfo
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.ID == "" {
+			t.Fatalf("bad upload response for %s: %s", name, rec.Body.String())
+		}
+		return out
+	}
+
+	mdInfo := uploadFile("notes.md", "text/markdown", []byte("# Plan\nAlpha-Plan-2026"))
+	pdfInfo := uploadFile("spec.pdf", "application/pdf", []byte("%PDF-1.4\x00binary"))
+	htmlInfo := uploadFile("page.html", "text/html", []byte("<script>alert(1)</script>"))
+
+	// Security: HTML must never be served inline even with ?inline=1
+	reqHTML := httptest.NewRequest("GET", origin+"/api/chat-files/"+htmlInfo.ID+"?inline=1", nil)
+	reqHTML.AddCookie(&http.Cookie{Name: cookie, Value: session})
+	recHTML := httptest.NewRecorder()
+	h.ServeHTTP(recHTML, reqHTML)
+	if recHTML.Code != 200 || recHTML.Header().Get("Content-Type") != "application/octet-stream" || !strings.Contains(recHTML.Header().Get("Content-Disposition"), "attachment") {
+		t.Fatalf("expected attachment download for HTML chat file, got code=%d ct=%q cd=%q", recHTML.Code, recHTML.Header().Get("Content-Type"), recHTML.Header().Get("Content-Disposition"))
+	}
+
+	// Send files-only message in 1-on-1 chat
+	body1, _ := json.Marshal(map[string]any{"text": "", "client_request_id": "files-only-1", "file_ids": []string{mdInfo.ID, pdfInfo.ID}})
+	reqSend := httptest.NewRequest("POST", origin+"/api/bots/b1/messages", bytes.NewReader(body1))
+	reqSend.AddCookie(&http.Cookie{Name: cookie, Value: session})
+	reqSend.Header.Set("Origin", origin)
+	reqSend.Header.Set("X-CSRF-Token", csrf)
+	recSend := httptest.NewRecorder()
+	h.ServeHTTP(recSend, reqSend)
+	if recSend.Code != 202 {
+		t.Fatalf("send chat files failed: %d %s", recSend.Code, recSend.Body.String())
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		c, err := db.Conversation("b1", 0)
+		if err == nil && len(c.Turns) == 1 && c.Turns[0].State == "succeeded" {
+			if len(c.Turns[0].InputFiles) != 2 || c.Turns[0].InputFiles[0].Name != "notes.md" || c.Turns[0].InputFiles[1].Name != "spec.pdf" {
+				t.Fatalf("expected 2 input files in turn, got %+v", c.Turns[0].InputFiles)
+			}
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !sawFileText.Load() {
+		t.Fatal("model did not receive readable text attachment preview and binary attachment metadata")
+	}
+
+	// Upload another attachment pair and send in group chat
+	b2, err := db.CreateBot("grp-files-b2", "整理助手", "整理群聊附件", store.BotAppearance{Color: "mint", Shape: "round", Style: "volume", Eyes: "natural"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grpMD := uploadFile("group-notes.md", "text/markdown", []byte("Alpha-Plan-2026 group"))
+	grpPDF := uploadFile("spec.pdf", "application/pdf", []byte("%PDF-1.7\x00grp"))
+	grp, err := db.CreateGroup("grp-files-2", "附件讨论组", "测试群附件", "discuss", 1, []string{"b1", b2.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodyGrp, _ := json.Marshal(map[string]any{"text": "", "client_request_id": "grp-files-1", "file_ids": []string{grpMD.ID, grpPDF.ID}})
+	reqGrp := httptest.NewRequest("POST", origin+"/api/groups/"+grp.ID+"/messages", bytes.NewReader(bodyGrp))
+	reqGrp.AddCookie(&http.Cookie{Name: cookie, Value: session})
+	reqGrp.Header.Set("Origin", origin)
+	reqGrp.Header.Set("X-CSRF-Token", csrf)
+	recGrp := httptest.NewRecorder()
+	h.ServeHTTP(recGrp, reqGrp)
+	if recGrp.Code != 202 {
+		t.Fatalf("send group files failed: %d %s", recGrp.Code, recGrp.Body.String())
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	var groupDone bool
+	for time.Now().Before(deadline) {
+		conv, err := db.GroupConversation(grp.ID, 0)
+		if err == nil && len(conv.Messages) >= 2 && conv.Messages[1].State == "succeeded" {
+			if len(conv.Messages[0].InputFiles) != 2 {
+				t.Fatalf("expected 2 input files on user group message, got %+v", conv.Messages[0].InputFiles)
+			}
+			groupDone = true
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !groupDone || !sawGroupFileText.Load() {
+		t.Fatalf("group model did not receive readable attachment context: done=%v saw=%v", groupDone, sawGroupFileText.Load())
+	}
+
+	// Verify GET /api/all-files includes chat_input_files and group_message_files
+	reqAll := httptest.NewRequest("GET", origin+"/api/all-files", nil)
+	reqAll.AddCookie(&http.Cookie{Name: cookie, Value: session})
+	recAll := httptest.NewRecorder()
+	h.ServeHTTP(recAll, reqAll)
+	if recAll.Code != 200 {
+		t.Fatalf("GET /api/all-files failed: %d %s", recAll.Code, recAll.Body.String())
+	}
+	var all []store.UnifiedFileItem
+	if err := json.Unmarshal(recAll.Body.Bytes(), &all); err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, it := range all {
+		names[it.Name] = true
+	}
+	for _, want := range []string{"notes.md", "spec.pdf", "group-notes.md"} {
+		if !names[want] {
+			t.Fatalf("expected %s in GET /api/all-files, got %+v", want, all)
+		}
+	}
+
+	// Verify long messages (>2000 runes) succeed in both 1-on-1 and group chats without artificial char cap
+	longBody, _ := json.Marshal(map[string]any{"text": strings.Repeat("长", 5000), "client_request_id": "long-direct-5k"})
+	reqLongDirect := httptest.NewRequest("POST", origin+"/api/bots/b1/messages", bytes.NewReader(longBody))
+	reqLongDirect.AddCookie(&http.Cookie{Name: cookie, Value: session})
+	reqLongDirect.Header.Set("Origin", origin)
+	reqLongDirect.Header.Set("X-CSRF-Token", csrf)
+	recLongDirect := httptest.NewRecorder()
+	h.ServeHTTP(recLongDirect, reqLongDirect)
+	if recLongDirect.Code != 202 {
+		t.Fatalf("expected 5000-rune direct message to return 202, got %d %s", recLongDirect.Code, recLongDirect.Body.String())
+	}
+
+	longGrpBody, _ := json.Marshal(map[string]any{"text": strings.Repeat("群", 5000), "client_request_id": "long-group-5k"})
+	reqLongGrp := httptest.NewRequest("POST", origin+"/api/groups/"+grp.ID+"/messages", bytes.NewReader(longGrpBody))
+	reqLongGrp.AddCookie(&http.Cookie{Name: cookie, Value: session})
+	reqLongGrp.Header.Set("Origin", origin)
+	reqLongGrp.Header.Set("X-CSRF-Token", csrf)
+	recLongGrp := httptest.NewRecorder()
+	h.ServeHTTP(recLongGrp, reqLongGrp)
+	if recLongGrp.Code != 202 {
+		t.Fatalf("expected 5000-rune group message to return 202, got %d %s", recLongGrp.Code, recLongGrp.Body.String())
+	}
+}

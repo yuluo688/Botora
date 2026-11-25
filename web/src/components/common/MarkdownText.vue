@@ -1,5 +1,6 @@
 <script lang="ts">
-import { computed, defineComponent, h, type VNodeChild } from 'vue'
+import { computed, defineComponent, h, onBeforeUnmount, ref, type VNodeChild } from 'vue'
+import Icon from './Icon.vue'
 import { parseMarkdown, type MarkdownBlock, type MarkdownInline } from '@/utils/markdown'
 
 function renderInline(nodes: MarkdownInline[]): VNodeChild[] {
@@ -26,25 +27,6 @@ function renderInline(nodes: MarkdownInline[]): VNodeChild[] {
   })
 }
 
-function renderBlock(block: MarkdownBlock, index: number) {
-  switch (block.type) {
-    case 'code':
-      return h('pre', { key: index }, h('code', block.code))
-    case 'heading':
-      return h(`h${block.level}`, { key: index }, renderInline(block.inlines))
-    case 'list':
-      return h(
-        block.ordered ? 'ol' : 'ul',
-        { key: index },
-        block.items.map((item, itemIdx) => h('li', { key: itemIdx }, renderInline(item))),
-      )
-    case 'blockquote':
-      return h('blockquote', { key: index }, renderInline(block.inlines))
-    case 'paragraph':
-      return h('p', { key: index }, renderInline(block.inlines))
-  }
-}
-
 export default defineComponent({
   name: 'MarkdownText',
   props: {
@@ -54,6 +36,63 @@ export default defineComponent({
     },
   },
   setup(props) {
+    const copiedIndex = ref<number | null>(null)
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    onBeforeUnmount(() => clearTimeout(timer))
+
+    async function copyCode(code: string, index: number): Promise<void> {
+      try {
+        await navigator.clipboard.writeText(code)
+        copiedIndex.value = index
+        clearTimeout(timer)
+        timer = setTimeout(() => {
+          if (copiedIndex.value === index) copiedIndex.value = null
+        }, 1600)
+      } catch {
+        // Ignore clipboard denial; selection remains available.
+      }
+    }
+
+    function renderBlock(block: MarkdownBlock, index: number) {
+      switch (block.type) {
+        case 'code': {
+          const copied = copiedIndex.value === index
+          return h('div', { key: index, class: 'code-block' }, [
+            h('div', { class: 'code-block-head' }, [
+              h('span', { class: 'code-lang' }, block.lang || '代码'),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'code-copy-btn',
+                  'aria-label': copied ? '已复制代码' : '复制代码',
+                  onClick: () => void copyCode(block.code, index),
+                },
+                [
+                  h(Icon, { name: copied ? 'check' : 'copy', size: 12 }),
+                  h('span', copied ? '已复制' : '复制'),
+                ],
+              ),
+            ]),
+            h('pre', h('code', block.code)),
+          ])
+        }
+        case 'heading':
+          return h(`h${block.level}`, { key: index }, renderInline(block.inlines))
+        case 'list':
+          return h(
+            block.ordered ? 'ol' : 'ul',
+            { key: index },
+            block.items.map((item, itemIdx) => h('li', { key: itemIdx }, renderInline(item))),
+          )
+        case 'blockquote':
+          return h('blockquote', { key: index }, renderInline(block.inlines))
+        case 'paragraph':
+          return h('p', { key: index }, renderInline(block.inlines))
+      }
+    }
+
     const rendered = computed(() =>
       parseMarkdown(props.text).map((block, index) => renderBlock(block, index)),
     )

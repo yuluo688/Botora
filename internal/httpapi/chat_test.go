@@ -82,7 +82,16 @@ func TestChatThroughHTTPQueueAndResponses(t *testing.T) {
 			Input []struct{ Role, Content string }
 		}
 		decodeErr := json.NewDecoder(r.Body).Decode(&in)
-		expectedTools := map[string]bool{"report_task_progress": true, "attach_text_file": true, "list_workspace_files": true, "attach_workspace_file": true, "report_blocked": true}
+		expectedTools := map[string]bool{
+			"report_task_progress":   true,
+			"request_user_input":     true,
+			"attach_text_file":       true,
+			"list_workspace_files":   true,
+			"attach_workspace_file":  true,
+			"list_collaborator_bots": true,
+			"ask_other_bot":          true,
+			"report_blocked":         true,
+		}
 		validTools := len(in.Tools) == len(expectedTools)
 		for _, tool := range in.Tools {
 			if !expectedTools[tool.Name] {
@@ -588,7 +597,7 @@ func TestChatRejectsMalformedAndUnknownBot(t *testing.T) {
 		{"GET", "unknown/conversation", "", 404},
 		{"PATCH", "unknown", `{"name":"新名字"}`, 404},
 		{"POST", "b1/messages", `{"text":"hello","client_request_id":"a","capabilities":["host"]}`, 400},
-		{"POST", "b1/messages", `{"text":"` + strings.Repeat("你", 1001) + `","client_request_id":"a"}`, 400},
+		{"POST", "b1/messages", `{"text":"bad\u0000msg","client_request_id":"a"}`, 400},
 	} {
 		r := httptest.NewRequest(tc.method, origin+"/api/bots/"+tc.path, strings.NewReader(tc.body))
 		r.AddCookie(&http.Cookie{Name: cookie, Value: session})
@@ -600,5 +609,17 @@ func TestChatRejectsMalformedAndUnknownBot(t *testing.T) {
 		if w.Code != tc.status {
 			t.Errorf("%s %s: got %d want %d (%s)", tc.method, tc.path, w.Code, tc.status, b)
 		}
+	}
+
+	// Verify long messages (>1000 chars) pass input validation instead of failing 400
+	longMsg := `{"text":"` + strings.Repeat("你", 5000) + `","client_request_id":"long-chat-1"}`
+	reqLong := httptest.NewRequest("POST", origin+"/api/bots/b1/messages", strings.NewReader(longMsg))
+	reqLong.AddCookie(&http.Cookie{Name: cookie, Value: session})
+	reqLong.Header.Set("Origin", origin)
+	reqLong.Header.Set("X-CSRF-Token", csrf)
+	recLong := httptest.NewRecorder()
+	h.ServeHTTP(recLong, reqLong)
+	if recLong.Code == 400 {
+		t.Fatalf("long 1-on-1 message unexpectedly rejected with 400: %s", recLong.Body.String())
 	}
 }

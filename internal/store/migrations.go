@@ -8,7 +8,67 @@ import (
 	"path/filepath"
 )
 
+func migrateV19ToV20(db *sql.DB) error {
+	if _, err := db.Exec(`PRAGMA foreign_keys = OFF`); err != nil {
+		return err
+	}
+	defer func() {
+		_, _ = db.Exec(`PRAGMA foreign_keys = ON`)
+	}()
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`
+CREATE TABLE chat_groups_v20(
+ id TEXT PRIMARY KEY,
+ name TEXT NOT NULL,
+ topic TEXT NOT NULL DEFAULT '',
+ mode TEXT NOT NULL DEFAULT 'discuss' CHECK(mode IN ('discuss','mention')),
+ max_rounds INTEGER NOT NULL DEFAULT 0 CHECK(max_rounds >= 0),
+ pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+ archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),
+ created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL
+);
+INSERT INTO chat_groups_v20(id,name,topic,mode,max_rounds,pinned,archived,created_at,updated_at)
+ SELECT id,name,topic,mode,0,pinned,archived,created_at,updated_at FROM chat_groups;
+DROP TABLE chat_groups;
+ALTER TABLE chat_groups_v20 RENAME TO chat_groups;
+PRAGMA user_version=20;`); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`PRAGMA foreign_keys = ON`); err != nil {
+		return err
+	}
+	rows, err := db.Query(`PRAGMA foreign_key_check`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	if rows.Next() {
+		return errors.New("数据库外键一致性检查失败")
+	}
+	return rows.Err()
+}
+
 func initDB(db *sql.DB, dir string) error {
+	var preVersion int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&preVersion); err != nil {
+		return err
+	}
+	if preVersion > 22 {
+		return errors.New("数据库 schema 比当前程序更新")
+	}
+	if preVersion == 19 {
+		if err := migrateV19ToV20(db); err != nil {
+			return err
+		}
+	}
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -18,7 +78,7 @@ func initDB(db *sql.DB, dir string) error {
 	if err := tx.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version > 18 {
+	if version > 22 {
 		return errors.New("数据库 schema 比当前程序更新")
 	}
 	if version == 0 {
@@ -191,6 +251,180 @@ PRAGMA user_version=10;`); err != nil {
 'shape',CASE (CAST(substr(id,2) AS INTEGER)-1)%6 WHEN 0 THEN 'square' WHEN 1 THEN 'capsule' WHEN 2 THEN 'hexagon' WHEN 3 THEN 'round' WHEN 4 THEN 'triangle' ELSE 'flower' END,
 'style','volume','eyes',CASE (CAST(substr(id,2) AS INTEGER)-1)%4 WHEN 1 THEN 'curious' WHEN 2 THEN 'focused' WHEN 3 THEN 'round' ELSE 'natural' END)
 WHERE appearance='{}'; PRAGMA user_version=18;`); err != nil {
+			return err
+		}
+	}
+	if version < 19 {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS uploaded_images(
+ id TEXT PRIMARY KEY,
+ owner TEXT NOT NULL,
+ name TEXT NOT NULL,
+ mime_type TEXT NOT NULL CHECK(mime_type IN ('image/jpeg','image/png','image/webp')),
+ width INTEGER NOT NULL CHECK(width BETWEEN 1 AND 32767),
+ height INTEGER NOT NULL CHECK(height BETWEEN 1 AND 32767),
+ data BLOB NOT NULL CHECK(length(data) BETWEEN 1 AND 4194304),
+ created_at TEXT NOT NULL,
+ bound_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS uploaded_images_created ON uploaded_images(bound_at, created_at);
+CREATE TABLE IF NOT EXISTS chat_input_images(
+ id TEXT PRIMARY KEY,
+ task_id TEXT NOT NULL REFERENCES tasks(id),
+ position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 3),
+ name TEXT NOT NULL,
+ mime_type TEXT NOT NULL CHECK(mime_type IN ('image/jpeg','image/png','image/webp')),
+ width INTEGER NOT NULL CHECK(width BETWEEN 1 AND 32767),
+ height INTEGER NOT NULL CHECK(height BETWEEN 1 AND 32767),
+ data BLOB NOT NULL CHECK(length(data) BETWEEN 1 AND 4194304),
+ UNIQUE(task_id, position)
+);
+CREATE INDEX IF NOT EXISTS chat_input_images_task ON chat_input_images(task_id, position);
+CREATE TABLE IF NOT EXISTS bot_exchanges(
+ id TEXT PRIMARY KEY,
+ parent_task_id TEXT NOT NULL REFERENCES tasks(id),
+ seq INTEGER NOT NULL,
+ from_bot_id TEXT NOT NULL REFERENCES bots(id),
+ to_bot_id TEXT NOT NULL REFERENCES bots(id),
+ prompt TEXT NOT NULL,
+ reply TEXT NOT NULL DEFAULT '',
+ state TEXT NOT NULL CHECK(state IN ('running','succeeded','failed')),
+ created_at TEXT NOT NULL,
+ UNIQUE(parent_task_id, seq)
+);
+CREATE INDEX IF NOT EXISTS bot_exchanges_task ON bot_exchanges(parent_task_id, seq);
+CREATE TABLE IF NOT EXISTS chat_groups(
+ id TEXT PRIMARY KEY,
+ name TEXT NOT NULL,
+ topic TEXT NOT NULL DEFAULT '',
+ mode TEXT NOT NULL DEFAULT 'discuss' CHECK(mode IN ('discuss','mention')),
+ max_rounds INTEGER NOT NULL DEFAULT 0 CHECK(max_rounds >= 0),
+ pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+ archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),
+ created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS group_members(
+ group_id TEXT NOT NULL REFERENCES chat_groups(id),
+ bot_id TEXT NOT NULL REFERENCES bots(id),
+ position INTEGER NOT NULL DEFAULT 0,
+ joined_at TEXT NOT NULL,
+ PRIMARY KEY(group_id, bot_id)
+);
+CREATE TABLE IF NOT EXISTS group_requests(
+ group_id TEXT PRIMARY KEY REFERENCES chat_groups(id),
+ request_id TEXT NOT NULL UNIQUE,
+ name TEXT NOT NULL,
+ topic TEXT NOT NULL,
+ members TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS group_runs(
+ id TEXT PRIMARY KEY,
+ group_id TEXT NOT NULL REFERENCES chat_groups(id),
+ trigger_message_id INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('running','stopped','completed','failed')),
+ current_round INTEGER NOT NULL DEFAULT 1,
+ max_rounds INTEGER NOT NULL DEFAULT 3,
+ pin_single_bot INTEGER NOT NULL DEFAULT 0 CHECK(pin_single_bot IN (0,1)),
+ pending_bots TEXT NOT NULL DEFAULT '[]',
+ last_bot_id TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS group_runs_group ON group_runs(group_id, state, created_at DESC);
+CREATE TABLE IF NOT EXISTS group_messages(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ group_id TEXT NOT NULL REFERENCES chat_groups(id),
+ client_request_id TEXT UNIQUE,
+ sender_type TEXT NOT NULL CHECK(sender_type IN ('user','bot','system')),
+ sender_bot_id TEXT REFERENCES bots(id),
+ task_id TEXT REFERENCES tasks(id),
+ group_run_id TEXT REFERENCES group_runs(id),
+ round INTEGER NOT NULL DEFAULT 0,
+ body TEXT NOT NULL,
+ state TEXT NOT NULL DEFAULT 'succeeded' CHECK(state IN ('queued','running','waiting_user','manual','pausing','succeeded','failed','cancelled','interrupted')),
+ status_text TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL,
+ deleted INTEGER NOT NULL DEFAULT 0 CHECK(deleted IN (0,1))
+);
+CREATE INDEX IF NOT EXISTS group_messages_thread ON group_messages(group_id, id);
+CREATE TABLE IF NOT EXISTS group_task_links(
+ task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+ group_id TEXT NOT NULL REFERENCES chat_groups(id),
+ group_run_id TEXT NOT NULL REFERENCES group_runs(id),
+ group_message_id INTEGER NOT NULL REFERENCES group_messages(id)
+);
+CREATE TABLE IF NOT EXISTS group_message_images(
+ id TEXT PRIMARY KEY,
+ group_message_id INTEGER NOT NULL REFERENCES group_messages(id),
+ position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 3),
+ name TEXT NOT NULL,
+ mime_type TEXT NOT NULL CHECK(mime_type IN ('image/jpeg','image/png','image/webp')),
+ width INTEGER NOT NULL CHECK(width BETWEEN 1 AND 32767),
+ height INTEGER NOT NULL CHECK(height BETWEEN 1 AND 32767),
+ data BLOB NOT NULL CHECK(length(data) BETWEEN 1 AND 4194304),
+ UNIQUE(group_message_id, position)
+);
+CREATE INDEX IF NOT EXISTS group_message_images_msg ON group_message_images(group_message_id, position);
+PRAGMA user_version=19;`); err != nil {
+			return err
+		}
+	}
+	if version < 20 {
+		if _, err := tx.Exec(`PRAGMA user_version=20;`); err != nil {
+			return err
+		}
+	}
+	if version < 21 {
+		for _, col := range []struct{ table, name, definition string }{
+			{"bots", "model_provider_id", "TEXT NOT NULL DEFAULT ''"},
+			{"bots", "model_id", "TEXT NOT NULL DEFAULT ''"},
+		} {
+			var found bool
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)`, col.table, col.name).Scan(&found); err != nil {
+				return err
+			}
+			if !found {
+				if _, err := tx.Exec(`ALTER TABLE ` + col.table + ` ADD COLUMN ` + col.name + ` ` + col.definition); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := tx.Exec(`PRAGMA user_version=21;`); err != nil {
+			return err
+		}
+	}
+	if version < 22 {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS uploaded_files(
+ id TEXT PRIMARY KEY,
+ owner TEXT NOT NULL,
+ name TEXT NOT NULL,
+ mime_type TEXT NOT NULL,
+ data BLOB NOT NULL CHECK(length(data) BETWEEN 0 AND 8388608),
+ created_at TEXT NOT NULL,
+ bound_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS uploaded_files_created ON uploaded_files(bound_at, created_at);
+CREATE TABLE IF NOT EXISTS chat_input_files(
+ id TEXT PRIMARY KEY,
+ task_id TEXT NOT NULL REFERENCES tasks(id),
+ position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 7),
+ name TEXT NOT NULL,
+ mime_type TEXT NOT NULL,
+ data BLOB NOT NULL CHECK(length(data) BETWEEN 0 AND 8388608),
+ UNIQUE(task_id, position)
+);
+CREATE INDEX IF NOT EXISTS chat_input_files_task ON chat_input_files(task_id, position);
+CREATE TABLE IF NOT EXISTS group_message_files(
+ id TEXT PRIMARY KEY,
+ group_message_id INTEGER NOT NULL REFERENCES group_messages(id),
+ position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 7),
+ name TEXT NOT NULL,
+ mime_type TEXT NOT NULL,
+ data BLOB NOT NULL CHECK(length(data) BETWEEN 0 AND 8388608),
+ UNIQUE(group_message_id, position)
+);
+CREATE INDEX IF NOT EXISTS group_message_files_msg ON group_message_files(group_message_id, position);
+PRAGMA user_version=22;`); err != nil {
 			return err
 		}
 	}

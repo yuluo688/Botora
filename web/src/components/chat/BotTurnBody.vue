@@ -1,0 +1,201 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import BotAvatar from '@/components/bot/BotAvatar.vue'
+import Icon from '@/components/common/Icon.vue'
+import MarkdownText from '@/components/common/MarkdownText.vue'
+import {
+  buildDisplayNotices,
+  formatLiveStatusLabel,
+  isActiveTaskState,
+  isTerminalErrorState,
+  sanitizeTerminalMessage,
+} from '@/utils/chatTurn'
+import type { Bot, BotExchange, TaskState } from '@/types'
+
+const props = withDefaults(
+  defineProps<{
+    state?: TaskState | string
+    message?: string
+    progress?: string
+    notices?: string[]
+    fallbackNotice?: string
+    reply?: string
+    replyDeleted?: boolean
+    pendingInputTitle?: string
+    inputReceiptTitle?: string
+    exchanges?: BotExchange[]
+    bots?: Bot[]
+    canTakeover?: boolean
+    loginMode?: boolean
+    controlsActive?: boolean
+  }>(),
+  {
+    state: 'succeeded',
+    message: '',
+    progress: '',
+    notices: () => [],
+    fallbackNotice: '',
+    reply: '',
+    replyDeleted: false,
+    pendingInputTitle: '',
+    inputReceiptTitle: '',
+    exchanges: () => [],
+    bots: () => [],
+    canTakeover: false,
+    loginMode: false,
+    controlsActive: true,
+  },
+)
+
+const emit = defineEmits<{
+  takeover: []
+}>()
+
+const hasVisibleReply = computed(() => Boolean(props.reply?.trim()) && !props.replyDeleted)
+
+const showTakeoverCard = computed(
+  () =>
+    props.state === 'waiting_user' &&
+    !hasVisibleReply.value &&
+    !props.replyDeleted &&
+    !props.pendingInputTitle &&
+    (Boolean(props.fallbackNotice?.trim()) || props.canTakeover),
+)
+
+const takeoverText = computed(
+  () =>
+    props.fallbackNotice?.trim() ||
+    formatLiveStatusLabel('waiting_user', props.progress || props.message) ||
+    '浏览器页面需要你接管确认。',
+)
+
+const displayNotices = computed(() => {
+  const excluded: (string | undefined)[] = [props.pendingInputTitle, props.inputReceiptTitle]
+  if (showTakeoverCard.value) {
+    excluded.push(takeoverText.value)
+  }
+  return buildDisplayNotices({
+    notices: props.notices,
+    fallbackNotice: props.fallbackNotice,
+    reply: props.replyDeleted ? '' : props.reply,
+    excludedTitles: excluded,
+  })
+})
+
+const showLiveStatus = computed(
+  () =>
+    !hasVisibleReply.value &&
+    !props.replyDeleted &&
+    !showTakeoverCard.value &&
+    isActiveTaskState(props.state) &&
+    !(props.state === 'waiting_user' && Boolean(props.pendingInputTitle)),
+)
+
+const liveStatusText = computed(() =>
+  formatLiveStatusLabel(props.state, props.progress || props.message),
+)
+
+const showTerminalNote = computed(
+  () => !hasVisibleReply.value && !props.replyDeleted && isTerminalErrorState(props.state),
+)
+
+const terminalNoteText = computed(() => sanitizeTerminalMessage(props.state, props.message))
+
+function findBot(id: string): Bot | undefined {
+  return props.bots.find((item) => item.id === id)
+}
+
+function exchangeStateLabel(state: string): string {
+  switch (state) {
+    case 'running':
+      return '沟通中'
+    case 'succeeded':
+      return '已答复'
+    default:
+      return '失败'
+  }
+}
+</script>
+
+<template>
+  <div class="assistant-turn-body">
+    <div
+      v-if="displayNotices.length"
+      :class="hasVisibleReply ? 'assistant-progress-list' : 'bot-notice assistant-progress-list'"
+      :role="hasVisibleReply ? undefined : 'status'"
+    >
+      <div
+        v-for="(item, idx) in displayNotices"
+        :key="`${idx}:${item}`"
+        class="chat-bubble bot-progress-bubble"
+        :class="{ reply: !hasVisibleReply }"
+      >
+        <MarkdownText :text="item" />
+      </div>
+    </div>
+
+    <div v-if="exchanges?.length" class="bot-exchanges">
+      <div v-for="ex in exchanges" :key="ex.id" class="bot-exchange-item">
+        <div class="bot-exchange-head">
+          <BotAvatar
+            v-if="findBot(ex.to_bot_id)"
+            :id="ex.to_bot_id"
+            :appearance="findBot(ex.to_bot_id)!.appearance"
+            :state="ex.state === 'running' ? 'running' : 'idle'"
+            static
+          />
+          <span>
+            向 <strong>{{ ex.to_bot_name || findBot(ex.to_bot_id)?.name || ex.to_bot_id }}</strong> 协作提问
+          </span>
+          <span class="badge" :data-state="ex.state">
+            {{ exchangeStateLabel(ex.state) }}
+          </span>
+        </div>
+        <p class="bot-exchange-prompt">{{ ex.prompt }}</p>
+        <p v-if="ex.reply" class="bot-exchange-reply">{{ ex.reply }}</p>
+      </div>
+    </div>
+
+    <div v-if="hasVisibleReply" class="chat-bubble reply">
+      <MarkdownText :text="reply!" />
+    </div>
+
+    <div v-if="showTakeoverCard" class="takeover-card" role="status">
+      <div class="chat-bubble reply">
+        <MarkdownText :text="takeoverText" />
+      </div>
+      <div v-if="canTakeover" class="takeover-actions">
+        <button
+          type="button"
+          class="accent"
+          :class="{ 'chat-login': loginMode }"
+          :disabled="!controlsActive"
+          @click="emit('takeover')"
+        >
+          {{ loginMode ? '接管并登录' : '接管浏览器' }}
+        </button>
+      </div>
+    </div>
+
+    <div v-if="showLiveStatus" class="bot-live-status" :data-state="state" role="status">
+      <span class="step-pulse" aria-hidden="true" />
+      <span class="bot-live-text">{{ liveStatusText }}</span>
+      <div v-if="canTakeover" class="bot-live-actions">
+        <button
+          type="button"
+          class="text-button"
+          :class="{ 'chat-login': loginMode }"
+          :disabled="!controlsActive"
+          @click="emit('takeover')"
+        >
+          <Icon :name="loginMode ? 'lock' : 'screen'" :size="13" />
+          {{ loginMode ? '登录验证' : '接管' }}
+        </button>
+      </div>
+    </div>
+
+    <div v-if="showTerminalNote" class="bot-terminal-note" :data-state="state">
+      <span>{{ terminalNoteText }}</span>
+    </div>
+  </div>
+</template>

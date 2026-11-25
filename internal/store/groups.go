@@ -1,0 +1,1055 @@
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"bothub/internal/botid"
+)
+
+type ChatGroup struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Topic       string    `json:"topic"`
+	Mode        string    `json:"mode"`
+	MaxRounds   int       `json:"max_rounds"`
+	Pinned      bool      `json:"pinned"`
+	Archived    bool      `json:"archived,omitempty"`
+	MemberIDs   []string  `json:"member_ids"`
+	Members     []Bot     `json:"members,omitempty"`
+	Preview     string    `json:"preview,omitempty"`
+	LastMessage string    `json:"last_message_at,omitempty"`
+	ActiveRun   *GroupRun `json:"active_run,omitempty"`
+	LastRun     *GroupRun `json:"last_run,omitempty"`
+}
+
+type GroupRun struct {
+	ID               string `json:"id"`
+	GroupID          string `json:"group_id"`
+	TriggerMessageID int64  `json:"trigger_message_id"`
+	State            string `json:"state"`
+	CurrentRound     int    `json:"current_round"`
+	MaxRounds        int    `json:"max_rounds"`
+	BotReplyCount    int    `json:"bot_reply_count,omitempty"`
+	CreatedAt        string `json:"created_at"`
+	UpdatedAt        string `json:"updated_at"`
+}
+
+type GroupMessage struct {
+	ID               int64            `json:"id"`
+	GroupID          string           `json:"group_id"`
+	SenderType       string           `json:"sender_type"`
+	SenderBotID      string           `json:"sender_bot_id,omitempty"`
+	TaskID           string           `json:"task_id,omitempty"`
+	GroupRunID       string           `json:"group_run_id,omitempty"`
+	Round            int              `json:"round,omitempty"`
+	Body             string           `json:"body"`
+	State            string           `json:"state"`
+	StatusText       string           `json:"status_text,omitempty"`
+	Progress         string           `json:"progress,omitempty"`
+	Notice           string           `json:"notice,omitempty"`
+	Notices          []string         `json:"notices,omitempty"`
+	Steps            []Event          `json:"steps,omitempty"`
+	InputImages      []ChatImageInfo     `json:"input_images,omitempty"`
+	InputFiles       []ChatInputFileInfo `json:"input_files,omitempty"`
+	Screenshot       *ScreenshotInfo  `json:"screenshot,omitempty"`
+	Attachment       *AttachmentInfo  `json:"attachment,omitempty"`
+	Attachments      []AttachmentInfo `json:"attachments,omitempty"`
+	Browse           string           `json:"browse_artifact_url,omitempty"`
+	Evidence         string           `json:"browse_evidence,omitempty"`
+	AuthorizedSource string           `json:"authorized_source_url,omitempty"`
+	Exchanges        []BotExchange     `json:"exchanges,omitempty"`
+	PendingInput     *UserInputPrompt  `json:"pending_input,omitempty"`
+	InputReceipt     *UserInputReceipt `json:"input_receipt,omitempty"`
+	CreatedAt        string            `json:"created_at"`
+	Deleted          bool              `json:"deleted,omitempty"`
+}
+
+type GroupConversation struct {
+	ID         string         `json:"id"`
+	Group      ChatGroup      `json:"group"`
+	Messages   []GroupMessage `json:"messages"`
+	NextBefore int64          `json:"next_before,omitempty"`
+}
+
+type GroupTaskInfo struct {
+	Group   ChatGroup
+	Run     GroupRun
+	Message GroupMessage
+	Members []Bot
+	History []GroupMessage
+	BotRole string
+}
+
+func ValidGroupID(id string) bool {
+	if len(id) < 2 || len(id) > 12 || !strings.HasPrefix(id, "g") {
+		return false
+	}
+	n, err := strconv.Atoi(id[1:])
+	return err == nil && n > 0 && id == fmt.Sprintf("g%d", n)
+}
+
+func validGroupFields(name, topic, mode string, maxRounds int, memberIDs []string) error {
+	name = strings.TrimSpace(name)
+	topic = strings.TrimSpace(topic)
+	if name == "" || utf8.RuneCountInString(name) > 40 || strings.ContainsAny(name, "\r\n\x00") {
+		return ErrConflict
+	}
+	if utf8.RuneCountInString(topic) > 500 || strings.ContainsRune(topic, 0) {
+		return ErrConflict
+	}
+	if mode != "discuss" && mode != "mention" {
+		return ErrConflict
+	}
+	if maxRounds < 0 {
+		return ErrConflict
+	}
+	if len(memberIDs) < 2 || len(memberIDs) > 16 {
+		return ErrConflict
+	}
+	seen := make(map[string]bool, len(memberIDs))
+	for _, id := range memberIDs {
+		if !botid.Valid(id) || seen[id] {
+			return ErrConflict
+		}
+		seen[id] = true
+	}
+	return nil
+}
+
+func (s *Store) CreateGroup(key, name, topic, mode string, maxRounds int, memberIDs []string) (ChatGroup, error) {
+	name = strings.TrimSpace(name)
+	topic = strings.TrimSpace(topic)
+	if mode == "" {
+		mode = "discuss"
+	}
+	if err := validGroupFields(name, topic, mode, maxRounds, memberIDs); err != nil {
+		return ChatGroup{}, err
+	}
+	membersJSONBytes, _ := json.Marshal(memberIDs)
+	membersJSON := string(membersJSONBytes)
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return ChatGroup{}, err
+	}
+	defer tx.Rollback()
+
+	var existingID, savedName, savedTopic, savedMembers string
+	err = tx.QueryRow(`SELECT group_id,name,topic,members FROM group_requests WHERE request_id=?`, key).
+		Scan(&existingID, &savedName, &savedTopic, &savedMembers)
+	if err == nil {
+		if savedName != name || savedTopic != topic || savedMembers != membersJSON {
+			return ChatGroup{}, ErrConflict
+		}
+		return s.loadGroupTx(tx, existingID)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return ChatGroup{}, err
+	}
+
+	for _, id := range memberIDs {
+		var ok int
+		if err := tx.QueryRow(`SELECT 1 FROM bots WHERE id=? AND archived=0`, id).Scan(&ok); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ChatGroup{}, ErrConflict
+			}
+			return ChatGroup{}, err
+		}
+	}
+
+	var last int
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(CAST(substr(id,2) AS INTEGER)),0) FROM chat_groups`).Scan(&last); err != nil {
+		return ChatGroup{}, err
+	}
+	groupID := fmt.Sprintf("g%d", last+1)
+	ts := now()
+	if _, err := tx.Exec(`INSERT INTO chat_groups(id,name,topic,mode,max_rounds,pinned,archived,created_at,updated_at) VALUES(?,?,?,?,?,0,0,?,?)`,
+		groupID, name, topic, mode, maxRounds, ts, ts); err != nil {
+		return ChatGroup{}, err
+	}
+	for i, botID := range memberIDs {
+		if _, err := tx.Exec(`INSERT INTO group_members(group_id,bot_id,position,joined_at) VALUES(?,?,?,?)`, groupID, botID, i, ts); err != nil {
+			return ChatGroup{}, err
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO group_requests(group_id,request_id,name,topic,members) VALUES(?,?,?,?,?)`,
+		groupID, key, name, topic, membersJSON); err != nil {
+		return ChatGroup{}, err
+	}
+	g, err := s.loadGroupTx(tx, groupID)
+	if err != nil {
+		return ChatGroup{}, err
+	}
+	if err := s.commitEvents(tx); err != nil {
+		return ChatGroup{}, err
+	}
+	return g, nil
+}
+
+func (s *Store) UpdateGroup(id, name, topic, mode string, maxRounds int, memberIDs []string) (ChatGroup, error) {
+	if !ValidGroupID(id) {
+		return ChatGroup{}, sql.ErrNoRows
+	}
+	name = strings.TrimSpace(name)
+	topic = strings.TrimSpace(topic)
+	if err := validGroupFields(name, topic, mode, maxRounds, memberIDs); err != nil {
+		return ChatGroup{}, err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return ChatGroup{}, err
+	}
+	defer tx.Rollback()
+	var exists int
+	if err := tx.QueryRow(`SELECT 1 FROM chat_groups WHERE id=? AND archived=0`, id).Scan(&exists); err != nil {
+		return ChatGroup{}, err
+	}
+	for _, botID := range memberIDs {
+		var ok int
+		if err := tx.QueryRow(`SELECT 1 FROM bots WHERE id=? AND archived=0`, botID).Scan(&ok); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ChatGroup{}, ErrConflict
+			}
+			return ChatGroup{}, err
+		}
+	}
+	ts := now()
+	if _, err := tx.Exec(`UPDATE chat_groups SET name=?,topic=?,mode=?,max_rounds=?,updated_at=? WHERE id=?`,
+		name, topic, mode, maxRounds, ts, id); err != nil {
+		return ChatGroup{}, err
+	}
+	if _, err := tx.Exec(`DELETE FROM group_members WHERE group_id=?`, id); err != nil {
+		return ChatGroup{}, err
+	}
+	for i, botID := range memberIDs {
+		if _, err := tx.Exec(`INSERT INTO group_members(group_id,bot_id,position,joined_at) VALUES(?,?,?,?)`, id, botID, i, ts); err != nil {
+			return ChatGroup{}, err
+		}
+	}
+	g, err := s.loadGroupTx(tx, id)
+	if err != nil {
+		return ChatGroup{}, err
+	}
+	if err := s.commitEvents(tx); err != nil {
+		return ChatGroup{}, err
+	}
+	return g, nil
+}
+
+func (s *Store) UpdateGroupUI(id string, pinned *bool) (ChatGroup, error) {
+	if !ValidGroupID(id) {
+		return ChatGroup{}, sql.ErrNoRows
+	}
+	if pinned != nil {
+		res, err := s.db.Exec(`UPDATE chat_groups SET pinned=? WHERE id=? AND archived=0`, *pinned, id)
+		if err != nil {
+			return ChatGroup{}, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ChatGroup{}, sql.ErrNoRows
+		}
+		s.events.notify()
+	}
+	return s.Group(id)
+}
+
+func (s *Store) ArchiveGroup(id string, archived bool) (ChatGroup, error) {
+	if !ValidGroupID(id) {
+		return ChatGroup{}, sql.ErrNoRows
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return ChatGroup{}, err
+	}
+	defer tx.Rollback()
+	var exists int
+	if err := tx.QueryRow(`SELECT 1 FROM chat_groups WHERE id=?`, id).Scan(&exists); err != nil {
+		return ChatGroup{}, err
+	}
+	if archived {
+		var busy bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM group_runs WHERE group_id=? AND state='running')`, id).Scan(&busy); err != nil {
+			return ChatGroup{}, err
+		}
+		if busy {
+			return ChatGroup{}, ErrConflict
+		}
+	}
+	if _, err := tx.Exec(`UPDATE chat_groups SET archived=?,pinned=CASE WHEN ? THEN 0 ELSE pinned END WHERE id=?`, archived, archived, id); err != nil {
+		return ChatGroup{}, err
+	}
+	g, err := s.loadGroupTx(tx, id)
+	if err != nil {
+		return ChatGroup{}, err
+	}
+	if err := s.commitEvents(tx); err != nil {
+		return ChatGroup{}, err
+	}
+	return g, nil
+}
+
+func (s *Store) Groups() ([]ChatGroup, error) {
+	rows, err := s.db.Query(`SELECT id FROM chat_groups WHERE archived=0 ORDER BY pinned DESC,length(id),id`)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	out := make([]ChatGroup, 0, len(ids))
+	for _, id := range ids {
+		g, err := s.Group(id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, nil
+}
+
+func (s *Store) Group(id string) (ChatGroup, error) {
+	if !ValidGroupID(id) {
+		return ChatGroup{}, sql.ErrNoRows
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return ChatGroup{}, err
+	}
+	defer tx.Rollback()
+	return s.loadGroupTx(tx, id)
+}
+
+func (s *Store) loadGroupTx(q interface {
+	QueryRow(string, ...any) *sql.Row
+	Query(string, ...any) (*sql.Rows, error)
+}, id string) (ChatGroup, error) {
+	var g ChatGroup
+	err := q.QueryRow(`SELECT id,name,topic,mode,max_rounds,pinned,archived FROM chat_groups WHERE id=?`, id).
+		Scan(&g.ID, &g.Name, &g.Topic, &g.Mode, &g.MaxRounds, &g.Pinned, &g.Archived)
+	if err != nil {
+		return ChatGroup{}, err
+	}
+	mRows, err := q.Query(`SELECT b.id,b.name,b.role,b.appearance,b.model_provider_id,b.model_id,b.pinned,b.archived
+		FROM group_members m JOIN bots b ON b.id=m.bot_id
+		WHERE m.group_id=? AND b.archived=0
+		ORDER BY m.position ASC, length(b.id), b.id`, id)
+	if err != nil {
+		return ChatGroup{}, err
+	}
+	g.MemberIDs = make([]string, 0)
+	g.Members = make([]Bot, 0)
+	for mRows.Next() {
+		var b Bot
+		var app string
+		if err := mRows.Scan(&b.ID, &b.Name, &b.Role, &app, &b.ModelProviderID, &b.ModelID, &b.Pinned, &b.Archived); err != nil {
+			mRows.Close()
+			return ChatGroup{}, err
+		}
+		b.Appearance = parseAppearance(app)
+		g.MemberIDs = append(g.MemberIDs, b.ID)
+		g.Members = append(g.Members, b)
+	}
+	if err := mRows.Err(); err != nil {
+		mRows.Close()
+		return ChatGroup{}, err
+	}
+	mRows.Close()
+
+	var preview, lastAt string
+	err = q.QueryRow(`SELECT substr(body,1,100),created_at FROM group_messages WHERE group_id=? AND deleted=0 AND body<>'' ORDER BY id DESC LIMIT 1`, id).
+		Scan(&preview, &lastAt)
+	if err == nil {
+		g.Preview = preview
+		g.LastMessage = lastAt
+	}
+
+	var run GroupRun
+	err = q.QueryRow(`SELECT id,group_id,trigger_message_id,state,current_round,max_rounds,created_at,updated_at FROM group_runs WHERE group_id=? AND state='running' ORDER BY rowid DESC LIMIT 1`, id).
+		Scan(&run.ID, &run.GroupID, &run.TriggerMessageID, &run.State, &run.CurrentRound, &run.MaxRounds, &run.CreatedAt, &run.UpdatedAt)
+	if err == nil {
+		_ = q.QueryRow(`SELECT COUNT(*) FROM group_messages WHERE group_run_id=? AND sender_type='bot' AND deleted=0`, run.ID).Scan(&run.BotReplyCount)
+		g.ActiveRun = &run
+		runCopy := run
+		g.LastRun = &runCopy
+	} else {
+		var lastRun GroupRun
+		err = q.QueryRow(`SELECT id,group_id,trigger_message_id,state,current_round,max_rounds,created_at,updated_at FROM group_runs WHERE group_id=? ORDER BY rowid DESC LIMIT 1`, id).
+			Scan(&lastRun.ID, &lastRun.GroupID, &lastRun.TriggerMessageID, &lastRun.State, &lastRun.CurrentRound, &lastRun.MaxRounds, &lastRun.CreatedAt, &lastRun.UpdatedAt)
+		if err == nil {
+			_ = q.QueryRow(`SELECT COUNT(*) FROM group_messages WHERE group_run_id=? AND sender_type='bot' AND deleted=0`, lastRun.ID).Scan(&lastRun.BotReplyCount)
+			g.LastRun = &lastRun
+		}
+	}
+	return g, nil
+}
+
+func (s *Store) GroupConversation(groupID string, before int64) (GroupConversation, error) {
+	g, err := s.Group(groupID)
+	if err != nil || g.Archived {
+		if err == nil {
+			err = sql.ErrNoRows
+		}
+		return GroupConversation{}, err
+	}
+	const pageSize = 30
+	msgs, err := s.queryGroupMessages(groupID, before, pageSize+1, false)
+	if err != nil {
+		return GroupConversation{}, err
+	}
+	var nextBefore int64
+	if len(msgs) > pageSize {
+		msgs = msgs[1:]
+		nextBefore = msgs[0].ID
+	}
+	return GroupConversation{
+		ID:         groupID,
+		Group:      g,
+		Messages:   msgs,
+		NextBefore: nextBefore,
+	}, nil
+}
+
+func (s *Store) queryGroupMessages(groupID string, before int64, limit int, ascending bool) ([]GroupMessage, error) {
+	query := `SELECT m.id,m.group_id,m.sender_type,COALESCE(m.sender_bot_id,''),COALESCE(m.task_id,''),COALESCE(m.group_run_id,''),m.round,m.body,m.state,m.status_text,m.created_at,
+		COALESCE(b.observed_url,''),COALESCE(b.evidence,''),
+		COALESCE(p.source_url,''),COALESCE(p.reopened,0),COALESCE(p.width,0),COALESCE(p.height,0),
+		EXISTS(SELECT 1 FROM task_events WHERE task_id=m.task_id AND type='workspace_screenshot'),
+		COALESCE(f.name,''),COALESCE(length(f.data),0),
+		COALESCE((SELECT json_group_array(json_object('name',name,'size',size)) FROM (SELECT name,length(data) AS size FROM chat_attachment_extras WHERE task_id=m.task_id ORDER BY position)),'[]'),
+		CASE WHEN m.state IN ('running','waiting_user','manual','pausing') AND m.task_id IS NOT NULL THEN COALESCE((SELECT message FROM task_events WHERE task_id=m.task_id ORDER BY id DESC LIMIT 1),'') ELSE '' END,
+		CASE WHEN m.task_id IS NOT NULL THEN COALESCE((SELECT message FROM task_events WHERE task_id=m.task_id AND type='assistant_notice' ORDER BY id DESC LIMIT 1),'') ELSE '' END
+	FROM group_messages m
+	LEFT JOIN browse_artifacts b ON b.task_id=m.task_id
+	LEFT JOIN public_screenshots p ON p.task_id=m.task_id
+	LEFT JOIN chat_attachments f ON f.task_id=m.task_id
+	WHERE m.group_id=? AND m.deleted=0`
+	args := []any{groupID}
+	if before > 0 {
+		if ascending {
+			query += ` AND m.id<=?`
+		} else {
+			query += ` AND m.id<?`
+		}
+		args = append(args, before)
+	}
+	if limit > 0 {
+		query += ` ORDER BY m.id DESC LIMIT ?`
+		args = append(args, limit)
+	} else {
+		query += ` ORDER BY m.id DESC`
+	}
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	var out []GroupMessage
+	for rows.Next() {
+		var m GroupMessage
+		var shot ScreenshotInfo
+		var attachment AttachmentInfo
+		var extraJSON string
+		if err := rows.Scan(&m.ID, &m.GroupID, &m.SenderType, &m.SenderBotID, &m.TaskID, &m.GroupRunID, &m.Round, &m.Body, &m.State, &m.StatusText, &m.CreatedAt,
+			&m.Browse, &m.Evidence,
+			&shot.URL, &shot.Reopened, &shot.Width, &shot.Height, &shot.Workspace,
+			&attachment.Name, &attachment.Size, &extraJSON,
+			&m.Progress, &m.Notice); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if shot.URL != "" {
+			m.Screenshot = &shot
+		}
+		if attachment.Name != "" {
+			m.Attachment = &attachment
+			var extras []AttachmentInfo
+			if err := json.Unmarshal([]byte(extraJSON), &extras); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if len(extras) > 0 {
+				m.Attachments = append([]AttachmentInfo{attachment}, extras...)
+			}
+		}
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	for left, right := 0, len(out)-1; left < right; left, right = left+1, right-1 {
+		out[left], out[right] = out[right], out[left]
+	}
+	for i := range out {
+		imgs, err := s.GroupMessageImages(out[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		if len(imgs) > 0 {
+			infos := make([]ChatImageInfo, len(imgs))
+			for j := range imgs {
+				infos[j] = imgs[j].ChatImageInfo
+			}
+			out[i].InputImages = infos
+		}
+		files, err := s.GroupMessageFileInfos(out[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		if len(files) > 0 {
+			out[i].InputFiles = files
+		}
+		if out[i].TaskID != "" {
+			notices, err := s.taskNotices(out[i].TaskID)
+			if err != nil {
+				return nil, err
+			}
+			out[i].Notices = notices
+			steps, err := s.taskSteps(out[i].TaskID)
+			if err != nil {
+				return nil, err
+			}
+			out[i].Steps = steps
+			if out[i].State == "waiting_user" {
+				out[i].PendingInput = s.activeTaskPrompt(out[i].TaskID)
+			}
+			out[i].InputReceipt = s.latestTaskReceipt(out[i].TaskID)
+			exchanges, err := s.BotExchanges(out[i].TaskID)
+			if err != nil {
+				return nil, err
+			}
+			out[i].Exchanges = exchanges
+		}
+	}
+	return out, nil
+}
+
+func parseMentionsFromText(body string, members []Bot) []string {
+	var out []string
+	// Prefer longer names first so "@研究助手Pro" matches before "@研究助手".
+	sorted := slices.Clone(members)
+	slices.SortFunc(sorted, func(a, b Bot) int {
+		return len(b.Name) - len(a.Name)
+	})
+	lower := strings.ToLower(body)
+	for _, m := range sorted {
+		needle := "@" + strings.ToLower(m.Name)
+		if strings.Contains(lower, needle) && !slices.Contains(out, m.ID) {
+			out = append(out, m.ID)
+		}
+	}
+	return out
+}
+
+func mergeTargets(explicit []string, text string, members []Bot) []string {
+	memberSet := make(map[string]bool, len(members))
+	for _, m := range members {
+		memberSet[m.ID] = true
+	}
+	var targets []string
+	for _, id := range explicit {
+		if memberSet[id] && !slices.Contains(targets, id) {
+			targets = append(targets, id)
+		}
+	}
+	for _, id := range parseMentionsFromText(text, members) {
+		if memberSet[id] && !slices.Contains(targets, id) {
+			targets = append(targets, id)
+		}
+	}
+	return targets
+}
+
+func (s *Store) SubmitGroupMessage(groupID, owner, key, body string, mentions []string, imageIDs []string, modelEnabled bool) (GroupRun, GroupMessage, []string, error) {
+	return s.SubmitGroupMessageWithMedia(groupID, owner, key, body, mentions, imageIDs, nil, modelEnabled)
+}
+
+func (s *Store) SubmitGroupMessageWithMedia(groupID, owner, key, body string, mentions []string, imageIDs, fileIDs []string, modelEnabled bool) (GroupRun, GroupMessage, []string, error) {
+	if !modelEnabled {
+		return GroupRun{}, GroupMessage{}, nil, ErrChatUnavailable
+	}
+	if !ValidGroupID(groupID) {
+		return GroupRun{}, GroupMessage{}, nil, sql.ErrNoRows
+	}
+	if strings.HasPrefix(key, "internal:") {
+		return GroupRun{}, GroupMessage{}, nil, ErrConflict
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return GroupRun{}, GroupMessage{}, nil, err
+	}
+	defer tx.Rollback()
+
+	var existingID int64
+	var existingGroupID, existingBody string
+	err = tx.QueryRow(`SELECT id,group_id,body FROM group_messages WHERE client_request_id=?`, key).
+		Scan(&existingID, &existingGroupID, &existingBody)
+	if err == nil {
+		if existingGroupID != groupID || existingBody != body {
+			return GroupRun{}, GroupMessage{}, nil, ErrConflict
+		}
+		var run GroupRun
+		_ = tx.QueryRow(`SELECT id,group_id,trigger_message_id,state,current_round,max_rounds,created_at,updated_at FROM group_runs WHERE trigger_message_id=?`, existingID).
+			Scan(&run.ID, &run.GroupID, &run.TriggerMessageID, &run.State, &run.CurrentRound, &run.MaxRounds, &run.CreatedAt, &run.UpdatedAt)
+		return run, GroupMessage{ID: existingID, GroupID: groupID, SenderType: "user", Body: existingBody, State: "succeeded"}, nil, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return GroupRun{}, GroupMessage{}, nil, err
+	}
+
+	g, err := s.loadGroupTx(tx, groupID)
+	if err != nil {
+		return GroupRun{}, GroupMessage{}, nil, err
+	}
+	if g.Archived || len(g.Members) == 0 {
+		return GroupRun{}, GroupMessage{}, nil, ErrConflict
+	}
+
+	// Supersede any existing running group runs and cancel queued tasks from them.
+	supersededActive, err := stopGroupRunsTx(tx, groupID)
+	if err != nil {
+		return GroupRun{}, GroupMessage{}, nil, err
+	}
+
+	ts := now()
+	res, err := tx.Exec(`INSERT INTO group_messages(group_id,client_request_id,sender_type,body,state,status_text,created_at) VALUES(?,?,'user',?,'succeeded','',?)`,
+		groupID, key, body, ts)
+	if err != nil {
+		return GroupRun{}, GroupMessage{}, nil, err
+	}
+	userMsgID, err := res.LastInsertId()
+	if err != nil {
+		return GroupRun{}, GroupMessage{}, nil, err
+	}
+	if err := bindImagesToGroupMessageTx(tx, owner, userMsgID, imageIDs); err != nil {
+		return GroupRun{}, GroupMessage{}, nil, err
+	}
+	if err := bindFilesToGroupMessageTx(tx, owner, userMsgID, fileIDs); err != nil {
+		return GroupRun{}, GroupMessage{}, nil, err
+	}
+
+	targets := mergeTargets(mentions, body, g.Members)
+	pinSingle := len(targets) == 1
+	if len(targets) == 0 {
+		for _, m := range g.Members {
+			targets = append(targets, m.ID)
+		}
+	}
+
+	nextBot := targets[0]
+	rest := targets[1:]
+	pendingJSON, _ := json.Marshal(rest)
+	run := GroupRun{
+		ID:               ID(),
+		GroupID:          groupID,
+		TriggerMessageID: userMsgID,
+		State:            "running",
+		CurrentRound:     1,
+		MaxRounds:        g.MaxRounds,
+		CreatedAt:        ts,
+		UpdatedAt:        ts,
+	}
+	if _, err := tx.Exec(`INSERT INTO group_runs(id,group_id,trigger_message_id,state,current_round,max_rounds,pin_single_bot,pending_bots,last_bot_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		run.ID, groupID, userMsgID, run.State, run.CurrentRound, run.MaxRounds, pinSingle, string(pendingJSON), nextBot, ts, ts); err != nil {
+		return GroupRun{}, GroupMessage{}, nil, err
+	}
+
+	promptGoal := body
+	if strings.TrimSpace(promptGoal) == "" {
+		promptGoal = "请结合群聊中的图片与讨论内容回复。"
+	}
+	if _, err := dispatchGroupBotTx(tx, groupID, run.ID, 1, 1, nextBot, promptGoal); err != nil {
+		return GroupRun{}, GroupMessage{}, nil, err
+	}
+
+	if err := s.commitTaskAndEvents(tx); err != nil {
+		return GroupRun{}, GroupMessage{}, nil, err
+	}
+	return run, GroupMessage{ID: userMsgID, GroupID: groupID, SenderType: "user", Body: body, State: "succeeded", CreatedAt: ts}, supersededActive, nil
+}
+
+func dispatchGroupBotTx(tx *sql.Tx, groupID, runID string, round, seq int, botID, goal string) (Task, error) {
+	key := fmt.Sprintf("internal:group:%s:%d:%d:%s", runID, round, seq, botID)
+	t, err := submitTaskCoreTx(tx, key, newChatTask(botID, goal, ""), false)
+	if err != nil {
+		return Task{}, err
+	}
+	res, err := tx.Exec(`INSERT INTO group_messages(group_id,sender_type,sender_bot_id,task_id,group_run_id,round,body,state,status_text,created_at) VALUES(?,?,?,?,?,?,?,'queued','等待轮次执行',?)`,
+		groupID, "bot", botID, t.ID, runID, round, "", t.Created)
+	if err != nil {
+		return Task{}, err
+	}
+	msgID, err := res.LastInsertId()
+	if err != nil {
+		return Task{}, err
+	}
+	if _, err := tx.Exec(`INSERT INTO group_task_links(task_id,group_id,group_run_id,group_message_id) VALUES(?,?,?,?)`,
+		t.ID, groupID, runID, msgID); err != nil {
+		return Task{}, err
+	}
+	return t, nil
+}
+
+func stopGroupRunsTx(tx *sql.Tx, groupID string) ([]string, error) {
+	ts := now()
+	if _, err := tx.Exec(`UPDATE group_runs SET state='stopped',pending_bots='[]',updated_at=? WHERE group_id=? AND state='running'`, ts, groupID); err != nil {
+		return nil, err
+	}
+	// Cancel queued tasks tied to stopped runs directly in DB.
+	rows, err := tx.Query(`SELECT t.id,t.version FROM group_task_links l JOIN tasks t ON t.id=l.task_id WHERE l.group_id=? AND t.state IN ('queued','running','waiting_user','manual','pausing')`, groupID)
+	if err != nil {
+		return nil, err
+	}
+	var queued []string
+	var activeIDs []string
+	for rows.Next() {
+		var id string
+		var ver int
+		if err := rows.Scan(&id, &ver); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		queued = append(queued, id)
+	}
+	rows.Close()
+	for _, id := range queued {
+		t, err := scan(tx.QueryRow(`SELECT `+columns+` FROM tasks WHERE id=?`, id))
+		if err != nil {
+			continue
+		}
+		if t.State == "queued" {
+			if _, err := transition(tx, t, "cancelled", "群聊讨论已停止"); err != nil {
+				return nil, err
+			}
+		} else if t.State == "running" || t.State == "waiting_user" || t.State == "manual" || t.State == "pausing" {
+			activeIDs = append(activeIDs, t.ID)
+		}
+	}
+	return activeIDs, nil
+}
+
+func (s *Store) StopGroupRun(groupID string) ([]string, error) {
+	if !ValidGroupID(groupID) {
+		return nil, sql.ErrNoRows
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var exists int
+	if err := tx.QueryRow(`SELECT 1 FROM chat_groups WHERE id=? AND archived=0`, groupID).Scan(&exists); err != nil {
+		return nil, err
+	}
+	activeIDs, err := stopGroupRunsTx(tx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.commitTaskAndEvents(tx); err != nil {
+		return nil, err
+	}
+	return activeIDs, nil
+}
+
+func (s *Store) ContinueGroupRun(groupID string, modelEnabled bool) (GroupRun, error) {
+	if !modelEnabled {
+		return GroupRun{}, ErrChatUnavailable
+	}
+	if !ValidGroupID(groupID) {
+		return GroupRun{}, sql.ErrNoRows
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return GroupRun{}, err
+	}
+	defer tx.Rollback()
+
+	g, err := s.loadGroupTx(tx, groupID)
+	if err != nil || g.Archived || len(g.Members) == 0 {
+		if err == nil {
+			err = ErrConflict
+		}
+		return GroupRun{}, err
+	}
+	if g.ActiveRun != nil {
+		return *g.ActiveRun, nil
+	}
+
+	var lastMsgID int64
+	var lastBotID string
+	err = tx.QueryRow(`SELECT id,COALESCE(sender_bot_id,'') FROM group_messages WHERE group_id=? AND deleted=0 ORDER BY id DESC LIMIT 1`, groupID).
+		Scan(&lastMsgID, &lastBotID)
+	if err != nil {
+		return GroupRun{}, ErrConflict
+	}
+
+	order := make([]string, 0, len(g.Members))
+	start := 0
+	for i, m := range g.Members {
+		if m.ID == lastBotID {
+			start = (i + 1) % len(g.Members)
+			break
+		}
+	}
+	for i := 0; i < len(g.Members); i++ {
+		order = append(order, g.Members[(start+i)%len(g.Members)].ID)
+	}
+	nextBot := order[0]
+	pendingJSON, _ := json.Marshal(order[1:])
+	ts := now()
+	run := GroupRun{
+		ID:               ID(),
+		GroupID:          groupID,
+		TriggerMessageID: lastMsgID,
+		State:            "running",
+		CurrentRound:     1,
+		MaxRounds:        1,
+		CreatedAt:        ts,
+		UpdatedAt:        ts,
+	}
+	if _, err := tx.Exec(`INSERT INTO group_runs(id,group_id,trigger_message_id,state,current_round,max_rounds,pin_single_bot,pending_bots,last_bot_id,created_at,updated_at) VALUES(?,?,?,?,?,?,0,?,?,?,?)`,
+		run.ID, groupID, lastMsgID, run.State, run.CurrentRound, run.MaxRounds, string(pendingJSON), nextBot, ts, ts); err != nil {
+		return GroupRun{}, err
+	}
+	if _, err := dispatchGroupBotTx(tx, groupID, run.ID, 1, 1, nextBot, "请基于以上群聊讨论继续深入或补充你的观点。"); err != nil {
+		return GroupRun{}, err
+	}
+	if err := s.commitTaskAndEvents(tx); err != nil {
+		return GroupRun{}, err
+	}
+	return run, nil
+}
+
+func (s *Store) AdvanceGroupRun(taskID string, endRequested bool) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var groupID, runID string
+	var msgID int64
+	err = tx.QueryRow(`SELECT group_id,group_run_id,group_message_id FROM group_task_links WHERE task_id=?`, taskID).
+		Scan(&groupID, &runID, &msgID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	var runState, pendingRaw, lastBot string
+	var currentRound, maxRounds int
+	var pinSingle bool
+	err = tx.QueryRow(`SELECT state,current_round,max_rounds,pin_single_bot,pending_bots,last_bot_id FROM group_runs WHERE id=?`, runID).
+		Scan(&runState, &currentRound, &maxRounds, &pinSingle, &pendingRaw, &lastBot)
+	if err != nil || runState != "running" {
+		return err
+	}
+
+	var taskState, senderBotID, replyBody string
+	if err := tx.QueryRow(`SELECT t.state,m.sender_bot_id,m.body FROM tasks t JOIN group_messages m ON m.id=? WHERE t.id=?`, msgID, taskID).
+		Scan(&taskState, &senderBotID, &replyBody); err != nil {
+		return err
+	}
+
+	ts := now()
+	if taskState == "cancelled" || taskState == "interrupted" {
+		if _, err := tx.Exec(`UPDATE group_runs SET state='stopped',pending_bots='[]',updated_at=? WHERE id=?`, ts, runID); err != nil {
+			return err
+		}
+		return s.commitEvents(tx)
+	}
+
+	g, err := s.loadGroupTx(tx, groupID)
+	if err != nil || g.Archived || len(g.Members) == 0 {
+		_, _ = tx.Exec(`UPDATE group_runs SET state='completed',pending_bots='[]',updated_at=? WHERE id=?`, ts, runID)
+		return s.commitEvents(tx)
+	}
+
+	var pending []string
+	_ = json.Unmarshal([]byte(pendingRaw), &pending)
+
+	// Filter pending to active members.
+	activeSet := make(map[string]bool, len(g.Members))
+	for _, m := range g.Members {
+		activeSet[m.ID] = true
+	}
+	filteredPending := make([]string, 0, len(pending))
+	for _, id := range pending {
+		if activeSet[id] {
+			filteredPending = append(filteredPending, id)
+		}
+	}
+	pending = filteredPending
+
+	var totalTurns int
+	_ = tx.QueryRow(`SELECT COUNT(*) FROM group_messages WHERE group_run_id=? AND sender_type='bot'`, runID).Scan(&totalTurns)
+
+	if endRequested {
+		if _, err := tx.Exec(`UPDATE group_runs SET state='completed',pending_bots='[]',updated_at=? WHERE id=?`, ts, runID); err != nil {
+			return err
+		}
+		return s.commitEvents(tx)
+	}
+
+	// Detect explicit @Bot mentions in this bot's reply (excluding self).
+	if taskState == "succeeded" && strings.TrimSpace(replyBody) != "" && (maxRounds == 0 || totalTurns < maxRounds*len(g.Members)) {
+		mentioned := parseMentionsFromText(replyBody, g.Members)
+		wasEmpty := len(pending) == 0
+		addedAny := false
+		for _, target := range mentioned {
+			if target != senderBotID && !slices.Contains(pending, target) {
+				pending = append(pending, target)
+				addedAny = true
+				if pinSingle {
+					pinSingle = false
+				}
+			}
+		}
+		if wasEmpty && addedAny && (maxRounds == 0 || currentRound < maxRounds) {
+			currentRound++
+		}
+	}
+
+	var nextBot string
+	if len(pending) > 0 {
+		nextBot = pending[0]
+		pending = pending[1:]
+	} else if g.Mode == "discuss" && !pinSingle && (maxRounds == 0 || currentRound < maxRounds) && taskState == "succeeded" {
+		currentRound++
+		start := 0
+		for i, m := range g.Members {
+			if m.ID == senderBotID {
+				start = (i + 1) % len(g.Members)
+				break
+			}
+		}
+		roundList := make([]string, 0, len(g.Members))
+		for i := 0; i < len(g.Members); i++ {
+			roundList = append(roundList, g.Members[(start+i)%len(g.Members)].ID)
+		}
+		nextBot = roundList[0]
+		pending = roundList[1:]
+	}
+
+	if nextBot == "" {
+		if _, err := tx.Exec(`UPDATE group_runs SET state='completed',pending_bots='[]',updated_at=? WHERE id=?`, ts, runID); err != nil {
+			return err
+		}
+		return s.commitEvents(tx)
+	}
+
+	nextPendingJSON, _ := json.Marshal(pending)
+	if _, err := tx.Exec(`UPDATE group_runs SET current_round=?,pin_single_bot=?,pending_bots=?,last_bot_id=?,updated_at=? WHERE id=?`,
+		currentRound, pinSingle, string(nextPendingJSON), nextBot, ts, runID); err != nil {
+		return err
+	}
+	goal := "请查看群聊中成员的最新消息并继续你的回复或协作。"
+	if _, err := dispatchGroupBotTx(tx, groupID, runID, currentRound, totalTurns+1, nextBot, goal); err != nil {
+		return err
+	}
+	return s.commitTaskAndEvents(tx)
+}
+
+func (s *Store) IsGroupTask(taskID string) (bool, error) {
+	var ok bool
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM group_task_links WHERE task_id=?)`, taskID).Scan(&ok)
+	return ok, err
+}
+
+func (s *Store) GroupTaskContext(t Task, budget int) (GroupTaskInfo, error) {
+	var info GroupTaskInfo
+	var groupID, runID string
+	var msgID int64
+	err := s.db.QueryRow(`SELECT group_id,group_run_id,group_message_id FROM group_task_links WHERE task_id=?`, t.ID).
+		Scan(&groupID, &runID, &msgID)
+	if err != nil {
+		return info, err
+	}
+	g, err := s.Group(groupID)
+	if err != nil {
+		return info, err
+	}
+	info.Group = g
+	info.Members = g.Members
+	for _, m := range g.Members {
+		if m.ID == t.BotID {
+			info.BotRole = m.Role
+			break
+		}
+	}
+	if info.BotRole == "" {
+		if b, err := s.Bot(t.BotID); err == nil {
+			info.BotRole = b.Role
+		}
+	}
+	_ = s.db.QueryRow(`SELECT id,group_id,trigger_message_id,state,current_round,max_rounds,created_at,updated_at FROM group_runs WHERE id=?`, runID).
+		Scan(&info.Run.ID, &info.Run.GroupID, &info.Run.TriggerMessageID, &info.Run.State, &info.Run.CurrentRound, &info.Run.MaxRounds, &info.Run.CreatedAt, &info.Run.UpdatedAt)
+
+	all, err := s.queryGroupMessages(groupID, msgID, 60, false)
+	if err != nil {
+		return info, err
+	}
+	kept := make([]GroupMessage, 0, len(all))
+	used := 0
+	for i := len(all) - 1; i >= 0; i-- {
+		m := all[i]
+		if m.SenderType == "bot" && m.State != "succeeded" && m.Body == "" {
+			continue
+		}
+		sz := len(m.Body) + len(m.Browse) + len(m.Evidence) + 128
+		if used+sz > budget && len(kept) > 0 {
+			break
+		}
+		used += sz
+		kept = append(kept, m)
+	}
+	slices.Reverse(kept)
+	info.History = kept
+	return info, nil
+}
+
+func (s *Store) DeleteGroupMessage(groupID string, msgID int64) error {
+	if !ValidGroupID(groupID) {
+		return sql.ErrNoRows
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var busy bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM group_runs WHERE group_id=? AND state='running')`, groupID).Scan(&busy); err != nil {
+		return err
+	}
+	if busy {
+		return ErrConflict
+	}
+	res, err := tx.Exec(`UPDATE group_messages SET deleted=1 WHERE id=? AND group_id=?`, msgID, groupID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return s.commitEvents(tx)
+}

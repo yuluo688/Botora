@@ -1,18 +1,29 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { updateBotProfile } from '@/api'
+import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
 import { formatErrorMessage } from '@/utils/format'
+import { buildModelSelectOptions } from '@/utils/settings'
 import BotAvatar from './BotAvatar.vue'
 import BotPreferences from './BotPreferences.vue'
 import BotRoutines from './BotRoutines.vue'
-import type { Bot, SessionInfo, TaskState } from '@/types'
+import type { Bot, ModelProvider, SessionInfo, TaskState } from '@/types'
 
-const props = defineProps<{
-  bot: Bot
-  session: SessionInfo
-  taskState?: TaskState
-}>()
+const props = withDefaults(
+  defineProps<{
+    bot: Bot
+    session: SessionInfo
+    taskState?: TaskState
+    providers?: ModelProvider[]
+    defaultModelLabel?: string
+  }>(),
+  {
+    taskState: undefined,
+    providers: () => [],
+    defaultModelLabel: '',
+  },
+)
 
 const emit = defineEmits<{
   appearance: []
@@ -26,17 +37,46 @@ const section = defineModel<'profile' | 'preferences' | 'routines'>('section', {
 
 const profileName = ref('')
 const profileRole = ref('')
+const profileProviderId = ref('')
+const profileModelId = ref('')
 const profileBusy = ref(false)
 const profileNotice = ref('')
 
+const profileModelOptions = computed(() =>
+  buildModelSelectOptions(props.providers, props.defaultModelLabel, '使用全局默认'),
+)
+
+const profileModelKey = computed({
+  get: () =>
+    profileProviderId.value && profileModelId.value
+      ? `${profileProviderId.value}\0${profileModelId.value}`
+      : '',
+  set: (val: string) => {
+    if (!val) {
+      profileProviderId.value = ''
+      profileModelId.value = ''
+      return
+    }
+    const idx = val.indexOf('\0')
+    profileProviderId.value = idx >= 0 ? val.slice(0, idx) : ''
+    profileModelId.value = idx >= 0 ? val.slice(idx + 1) : ''
+  },
+})
+
 watch(
-  () => [props.bot.id, props.bot.name, props.bot.role] as const,
+  () => [props.bot.id, props.bot.name, props.bot.role, props.bot.model_provider_id ?? '', props.bot.model_id ?? ''] as const,
   (next, prev) => {
     if (!prev || next[0] !== prev[0] || profileName.value === prev[1]) {
       profileName.value = next[1]
     }
     if (!prev || next[0] !== prev[0] || profileRole.value === prev[2]) {
       profileRole.value = next[2]
+    }
+    if (!prev || next[0] !== prev[0] || profileProviderId.value === prev[3]) {
+      profileProviderId.value = next[3]
+    }
+    if (!prev || next[0] !== prev[0] || profileModelId.value === prev[4]) {
+      profileModelId.value = next[4]
     }
     if (!prev || next[0] !== prev[0]) {
       profileNotice.value = ''
@@ -53,6 +93,8 @@ async function saveProfile(): Promise<void> {
     const saved = await updateBotProfile(props.bot.id, {
       name: profileName.value,
       role: profileRole.value,
+      model_provider_id: profileProviderId.value,
+      model_id: profileModelId.value,
     })
     emit('updated', saved)
     profileNotice.value = '已保存'
@@ -101,6 +143,15 @@ async function saveProfile(): Promise<void> {
         <form @submit.prevent="saveProfile">
           <label for="profile-name">名称</label>
           <input id="profile-name" v-model="profileName" maxlength="40" required>
+          <template v-if="providers.length">
+            <label for="profile-model">使用模型</label>
+            <DarkSelect
+              id="profile-model"
+              v-model="profileModelKey"
+              :options="profileModelOptions"
+              aria-label="使用模型"
+            />
+          </template>
           <label for="profile-role">分工</label>
           <textarea id="profile-role" v-model="profileRole" maxlength="500" rows="3" />
           <p class="muted small">分工会发送给模型，不影响工具权限。</p>

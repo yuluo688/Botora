@@ -14,14 +14,32 @@ import (
 )
 
 type botFields struct {
-	Name       string               `json:"name"`
-	Role       string               `json:"role"`
-	Appearance *store.BotAppearance `json:"appearance,omitempty"`
+	Name            string               `json:"name"`
+	Role            string               `json:"role"`
+	Appearance      *store.BotAppearance `json:"appearance,omitempty"`
+	ModelProviderID *string              `json:"model_provider_id,omitempty"`
+	ModelID         *string              `json:"model_id,omitempty"`
 }
 
 func (in *botFields) valid() bool {
 	in.Name, in.Role = strings.TrimSpace(in.Name), strings.TrimSpace(in.Role)
-	return in.Name != "" && utf8.RuneCountInString(in.Name) <= 40 && utf8.RuneCountInString(in.Role) <= 500 && !strings.ContainsAny(in.Name, "\r\n\x00") && !strings.ContainsRune(in.Role, 0)
+	if !(in.Name != "" && utf8.RuneCountInString(in.Name) <= 40 && utf8.RuneCountInString(in.Role) <= 500 && !strings.ContainsAny(in.Name, "\r\n\x00") && !strings.ContainsRune(in.Role, 0)) {
+		return false
+	}
+	if in.ModelProviderID != nil || in.ModelID != nil {
+		if in.ModelProviderID == nil || in.ModelID == nil {
+			return false
+		}
+		p, m := strings.TrimSpace(*in.ModelProviderID), strings.TrimSpace(*in.ModelID)
+		*in.ModelProviderID, *in.ModelID = p, m
+		if (p == "") != (m == "") {
+			return false
+		}
+		if p != "" && (!validText(p, 128) || !validText(m, 256)) {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *API) createBot(w http.ResponseWriter, r *http.Request, _ authInfo) {
@@ -50,6 +68,11 @@ func (a *API) createBot(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		a.chatError(w, r, err)
 		return
 	}
+	if in.ModelProviderID != nil && *in.ModelProviderID != "" {
+		if updated, uErr := a.db.UpdateBotModel(b.ID, *in.ModelProviderID, *in.ModelID); uErr == nil {
+			b = updated
+		}
+	}
 	jsonOut(w, 201, b)
 }
 
@@ -75,6 +98,13 @@ func (a *API) updateBot(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	if err != nil {
 		a.chatError(w, r, err)
 		return
+	}
+	if in.ModelProviderID != nil && in.ModelID != nil {
+		b, err = a.db.UpdateBotModel(b.ID, *in.ModelProviderID, *in.ModelID)
+		if err != nil {
+			a.chatError(w, r, err)
+			return
+		}
 	}
 	jsonOut(w, 200, b)
 }
@@ -114,32 +144,34 @@ func (a *API) botHistory(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	jsonOut(w, 200, page)
 }
 
-func (a *API) submitMessage(w http.ResponseWriter, r *http.Request, _ authInfo) {
+func (a *API) submitMessage(w http.ResponseWriter, r *http.Request, info authInfo) {
 	bot := r.PathValue("bot")
 	if !a.requireBot(w, r, bot) {
 		return
 	}
 	var in struct {
-		Text string `json:"text"`
-		Key  string `json:"client_request_id"`
-		Site string `json:"site"`
+		Text     string   `json:"text"`
+		Key      string   `json:"client_request_id"`
+		Site     string   `json:"site"`
+		ImageIDs []string `json:"image_ids"`
+		FileIDs  []string `json:"file_ids"`
 	}
-	if decode(w, r, &in) != nil {
+	if decodeLimit(w, r, &in, 1<<20) != nil {
 		a.problem(w, r, 400, "invalid_request", "消息格式无效", nil)
 		return
 	}
 	in.Text, in.Key = strings.TrimSpace(in.Text), strings.TrimSpace(in.Key)
-	if in.Text == "" || utf8.RuneCountInString(in.Text) > 1000 || in.Key == "" || len(in.Key) > 128 || strings.ContainsRune(in.Text, 0) {
-		a.problem(w, r, 400, "invalid_request", "请输入不超过 1000 个字符的消息及有效请求编号", nil)
+	if (in.Text == "" && len(in.ImageIDs) == 0 && len(in.FileIDs) == 0) || !utf8.ValidString(in.Text) || in.Key == "" || len(in.Key) > 128 || strings.ContainsRune(in.Text, 0) || len(in.ImageIDs) > store.MaxChatInputImages || len(in.FileIDs) > store.MaxChatInputFiles {
+		a.problem(w, r, 400, "invalid_request", "请输入有效消息、请求编号及最多 4 张图片与 8 个附件", nil)
 		return
 	}
 	if in.Site != "" {
 		a.problem(w, r, 400, "site_field_removed", "请把公开网址直接写进消息，不再使用 site 字段", nil)
 		return
 	}
-	modelEnabled := a.tasks.ChatEnabled()
+	modelEnabled := a.tasks.ChatEnabledForBot(bot)
 	var directURL string
-	if !modelEnabled && a.tasks.ChatOpenEnabled() {
+	if !modelEnabled && a.tasks.ChatOpenEnabled() && len(in.ImageIDs) == 0 && len(in.FileIDs) == 0 {
 		// A standalone literal URL is explicit navigation, not natural-language dispatch.
 		if site, ok := sites.PublicWeb(in.Text); ok && !sites.IsAccessPage("", site.URL) {
 			directURL = site.URL
@@ -148,9 +180,9 @@ func (a *API) submitMessage(w http.ResponseWriter, r *http.Request, _ authInfo) 
 	var t store.Task
 	var err error
 	if a.tasks != nil {
-		t, err = a.tasks.SubmitMessage(bot, in.Key, in.Text, modelEnabled, directURL)
+		t, err = a.tasks.SubmitMessageWithMedia(bot, info.owner, in.Key, in.Text, in.ImageIDs, in.FileIDs, modelEnabled, directURL)
 	} else {
-		t, err = a.db.SubmitMessage(bot, in.Key, in.Text, modelEnabled, directURL)
+		t, err = a.db.SubmitMessageWithMedia(bot, info.owner, in.Key, in.Text, in.ImageIDs, in.FileIDs, modelEnabled, directURL)
 	}
 	if errors.Is(err, store.ErrChatUnavailable) {
 		a.problem(w, r, 409, "chat_disabled", "自然语言任务需要对话模型，请打开「应用设置」；未配置模型时只能发送单独的公开 HTTPS 链接", nil)
@@ -186,4 +218,43 @@ func (a *API) requireBot(w http.ResponseWriter, r *http.Request, id string) bool
 		return false
 	}
 	return true
+}
+
+func (a *API) submitTaskInput(w http.ResponseWriter, r *http.Request, _ authInfo) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if !validText(id, 64) {
+		a.problem(w, r, 404, "not_found", "任务不存在", nil)
+		return
+	}
+	var in struct {
+		Version         int               `json:"version"`
+		PromptID        string            `json:"prompt_id"`
+		Skipped         bool              `json:"skipped"`
+		SelectedOptions []string          `json:"selected_options"`
+		CustomText      string            `json:"custom_text"`
+		Values          map[string]string `json:"values"`
+	}
+	if decodeLimit(w, r, &in, 32<<10) != nil || strings.TrimSpace(in.PromptID) == "" {
+		a.problem(w, r, 400, "invalid_request", "交互表单提交格式无效", nil)
+		return
+	}
+	sub := store.UserInputSubmission{
+		PromptID:        strings.TrimSpace(in.PromptID),
+		Skipped:         in.Skipped,
+		SelectedOptions: in.SelectedOptions,
+		CustomText:      in.CustomText,
+		Values:          in.Values,
+	}
+	var t store.Task
+	var err error
+	if a.tasks != nil {
+		t, err = a.tasks.SubmitTaskInput(id, in.Version, sub)
+	} else {
+		t, _, _, err = a.db.SubmitUserInput(id, in.Version, sub)
+	}
+	if err != nil {
+		a.fail(w, r, err, id)
+		return
+	}
+	jsonOut(w, 200, t)
 }

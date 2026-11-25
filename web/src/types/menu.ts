@@ -8,7 +8,6 @@ export type IconName =
   | 'pin'
   | 'edit'
   | 'rename'
-  | 'trash'
   | 'delete'
   | 'copy'
   | 'reply'
@@ -33,10 +32,12 @@ export type IconName =
   | 'arrowRight'
   | 'back'
   | 'panel'
+  | 'grid'
   | 'list'
   | 'down'
   | 'download'
   | 'upload'
+  | 'attachment'
   | 'refresh'
   | 'rotate'
   | 'hand'
@@ -52,6 +53,11 @@ export type IconName =
   | 'close'
   | 'logout'
   | 'settings'
+  | 'image'
+  | 'stop'
+  | 'users'
+  | 'at'
+  | 'chevron-up'
 
 export interface MenuActionItem {
   id: string

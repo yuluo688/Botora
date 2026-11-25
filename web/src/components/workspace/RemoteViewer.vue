@@ -39,56 +39,69 @@ function handleRecording(value: boolean): void {
 <template>
   <div class="viewer">
     <div class="view-head">
-      <button
-        v-if="(control.publicFrame || control.interactiveWeb) && !isNarrow"
-        class="text-button browser-layout-toggle"
-        type="button"
-        :aria-pressed="control.wideViewer"
-        @click="control.cancelGesture(); control.wideViewer = !control.wideViewer"
-      >
-        <Icon :name="control.wideViewer ? 'chat' : 'external'" :size="14" />
-        {{ control.wideViewer ? '返回对话' : '全屏浏览器' }}
-      </button>
-      <strong role="status">
-        {{
-          control.controllable && control.interactiveWeb
-            ? '由你控制 · Bot 已暂停'
-            : control.controllable && task?.kind === 'lesson'
-              ? '公开浏览示教'
-              : control.controlState
-        }}
-      </strong>
-      <button
-        type="button"
-        class="text-button"
-        :aria-expanded="control.textControls"
-        @click="control.textControls = !control.textControls"
-      >
-        <Icon name="keyboard" :size="14" />
-        输入文字
-      </button>
-      <button
-        class="text-button"
-        type="button"
-        :aria-expanded="control.moreControls"
-        @click="control.moreControls = !control.moreControls"
-      >
-        <Icon name="more" :size="14" />
-        更多
-      </button>
-      <template v-if="!control.socketActive">
-        <button class="reconnect-button" type="button" @click="control.connect()">
-          重连
+      <div class="view-head-main">
+        <button
+          v-if="(control.publicFrame || control.interactiveWeb) && !isNarrow"
+          class="text-button browser-layout-toggle"
+          type="button"
+          :aria-pressed="control.wideViewer"
+          @click="control.cancelGesture(); control.wideViewer = !control.wideViewer"
+        >
+          <Icon :name="control.wideViewer ? 'chat' : 'external'" :size="14" />
+          {{ control.wideViewer ? '返回对话' : '全屏浏览器' }}
         </button>
+        <strong role="status">
+          {{
+            control.controllable && control.interactiveWeb
+              ? '由你控制 · Bot 已暂停'
+              : control.controllable && task?.kind === 'lesson'
+                ? '公开浏览示教'
+                : control.controlState
+          }}
+        </strong>
+        <span
+          v-if="control.interactiveWeb || control.currentPage?.url"
+          class="host-security-badge"
+          :data-https="(control.currentPage?.url || '').startsWith('https://')"
+          :title="control.currentPage?.url || control.browserHost"
+        >
+          <Icon :name="(control.currentPage?.url || '').startsWith('https://') ? 'lock' : 'globe'" :size="11" />
+          <span>{{ control.browserHost || '未打开网页' }}</span>
+        </span>
+      </div>
+      <div class="view-head-actions">
         <button
           type="button"
           class="text-button"
-          :disabled="control.locking"
-          @click="control.closeViewer()"
+          :aria-expanded="control.textControls"
+          @click="control.textControls = !control.textControls"
         >
-          返回工作区
+          <Icon name="keyboard" :size="14" />
+          输入文字
         </button>
-      </template>
+        <button
+          class="text-button"
+          type="button"
+          :aria-expanded="control.moreControls"
+          @click="control.moreControls = !control.moreControls"
+        >
+          <Icon name="more" :size="14" />
+          更多
+        </button>
+        <template v-if="!control.socketActive">
+          <button class="reconnect-button" type="button" @click="control.connect()">
+            重连
+          </button>
+          <button
+            type="button"
+            class="text-button"
+            :disabled="control.locking"
+            @click="control.closeViewer()"
+          >
+            返回工作区
+          </button>
+        </template>
+      </div>
     </div>
 
     <nav v-if="control.pages.length" class="workspace-tabs" aria-label="切换接管页面">

@@ -123,15 +123,26 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 	run(setDeviceMetrics(390, 844, true), chromedp.Navigate(origin),
 		chromedp.WaitVisible(`#setup-password`), chromedp.SendKeys(`#setup-password`, password), chromedp.SendKeys(`#confirm-password`, password), chromedp.Click(`.login form button`))
 	run(
-		chromedp.WaitVisible(`#model-enabled`),
+		chromedp.WaitVisible(`#add-provider-btn`),
 		pollJS(`document.title === 'BotHub' && !/诊断|预设公开网站|X 发布|GitHub|工作区工具|隔离编辑器/.test(document.querySelector('.app-settings').textContent)`))
 	run(chromedp.Click(`[aria-label="关闭应用设置"]`), chromedp.WaitVisible(`#chat-message`),
 		pollJS(`!document.querySelector('#chat-message').disabled && document.querySelector('.model-offline').textContent.includes('公开网址')`))
-	run(pollJS(`!document.querySelector('.app-settings')`), chromedp.Click(`.mobile-nav button[aria-label="应用设置"]`), chromedp.WaitVisible(`#model-enabled`))
+	run(pollJS(`!document.querySelector('.app-settings')`), chromedp.Click(`.mobile-nav button[aria-label="应用设置"]`), chromedp.WaitVisible(`#add-provider-btn`))
 	run(
-		chromedp.Click(`#model-enabled`), chromedp.SendKeys(`#model-endpoint`, upstream.URL+"/v1"),
-		chromedp.SendKeys(`#model-name`, "ui-test"), chromedp.SendKeys(`#model-key`, "synthetic"), chromedp.Click(`#save-app-settings`),
-		chromedp.WaitVisible(`.settings-notice`), pollJS(`document.querySelector('#model-key').value === '' && document.querySelector('#model-endpoint').value.endsWith('/v1/responses')`))
+		chromedp.Click(`#add-provider-btn`),
+		chromedp.WaitVisible(`#provider-name`),
+		chromedp.SendKeys(`#provider-name`, "合成测试站"),
+		chromedp.SendKeys(`#model-endpoint`, upstream.URL+"/v1"),
+		chromedp.SendKeys(`#model-name`, "ui-test"),
+		chromedp.SendKeys(`#model-key`, "synthetic"),
+		chromedp.Click(`#save-provider-btn`),
+		chromedp.WaitVisible(`.settings-notice`),
+		chromedp.Click(`.provider-card-actions .text-button`),
+		chromedp.WaitVisible(`#model-endpoint`),
+		pollJS(`document.querySelector('#model-key').value === '' && document.querySelector('#model-endpoint').value.endsWith('/v1/responses')`),
+		chromedp.Click(`.settings-back-btn`),
+		chromedp.WaitVisible(`#add-provider-btn`),
+	)
 	run(chromedp.Click(`[aria-label="关闭应用设置"]`),
 		chromedp.WaitVisible(`#chat-message`), pollJS(`document.querySelectorAll('.bot-row').length === 1`),
 		pollJS(`!document.querySelector('#chat-site') && !document.querySelector('button[aria-label="选择公开浏览站点"]')`),

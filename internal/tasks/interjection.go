@@ -12,8 +12,20 @@ import (
 
 // SubmitMessage routes interactive chat messages to the currently running task.
 func (s *Service) SubmitMessage(bot, key, text string, modelEnabled bool, directURL string) (store.Task, error) {
+	return s.SubmitMessageWithImages(bot, "", key, text, nil, modelEnabled, directURL)
+}
+
+// SubmitMessageWithImages sends a message with image attachments, preserving
+// the original signature for existing callers.
+func (s *Service) SubmitMessageWithImages(bot, owner, key, text string, imageIDs []string, modelEnabled bool, directURL string) (store.Task, error) {
+	return s.SubmitMessageWithMedia(bot, owner, key, text, imageIDs, nil, modelEnabled, directURL)
+}
+
+// SubmitMessageWithMedia sends a message with image and/or non-image file
+// attachments, routing plain text follow-ups through active run interjection.
+func (s *Service) SubmitMessageWithMedia(bot, owner, key, text string, imageIDs, fileIDs []string, modelEnabled bool, directURL string) (store.Task, error) {
 	s.mu.Lock()
-	if !s.closing && modelEnabled {
+	if !s.closing && modelEnabled && len(imageIDs) == 0 && len(fileIDs) == 0 && strings.TrimSpace(text) != "" {
 		for _, r := range s.active {
 			if r.t.BotID != bot || r.t.Kind != store.KindChat || (r.t.State != "running" && r.t.State != "manual" && r.t.State != "waiting_user") {
 				continue
@@ -56,21 +68,22 @@ func (s *Service) SubmitMessage(bot, key, text string, modelEnabled bool, direct
 					default:
 					}
 				}
-				parentID, parentGoal, m := r.t.ID, r.t.Goal, r.opt.ProductionModel
+				parentID, parentGoal := r.t.ID, r.t.Goal
+				m := s.modelForBotLocked(r.opt, bot)
 				s.wg.Add(1)
 				go func() { defer s.wg.Done(); s.replyInterjection(t, parentID, parentGoal, m) }()
 			}
 			s.mu.Unlock()
 			return t, nil
 		}
-		if r := s.idleControl; r != nil && r.workspaceWeb && r.t.BotID == bot && r.opt.ProductionModel != nil {
+		if r := s.idleControl; r != nil && r.workspaceWeb && r.t.BotID == bot && s.modelForBotLocked(r.opt, bot) != nil {
 			t, created, err := s.db.SubmitIdleInterjection(bot, key, text)
 			if err != nil {
 				s.mu.Unlock()
 				return t, err
 			}
 			if created {
-				m := r.opt.ProductionModel
+				m := s.modelForBotLocked(r.opt, bot)
 				s.wg.Add(1)
 				go func() { defer s.wg.Done(); s.replyInterjection(t, "", "", m) }()
 			}
@@ -79,7 +92,7 @@ func (s *Service) SubmitMessage(bot, key, text string, modelEnabled bool, direct
 		}
 	}
 	s.mu.Unlock()
-	return s.db.SubmitMessage(bot, key, text, modelEnabled, directURL)
+	return s.db.SubmitMessageWithMedia(bot, owner, key, text, imageIDs, fileIDs, modelEnabled, directURL)
 }
 
 func (s *Service) replyInterjection(t store.Task, parentID, parentGoal string, m model.ToolCallingChatModel) {

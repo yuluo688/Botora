@@ -164,6 +164,23 @@ SELECT ?,id,?,?,?,?,?,1,?,NULLIF(?,''),?,NULLIF(?,'') FROM bots WHERE id=?`, r.I
 	return scanRoutine(s.db.QueryRow(`SELECT `+routineColumns+` FROM routines WHERE id=?`, r.ID))
 }
 
+func (s *Store) AllRoutines() ([]Routine, error) {
+	rows, err := s.db.Query(`SELECT ` + routineColumns + ` FROM routines WHERE bot_id IN (SELECT id FROM bots WHERE archived=0) ORDER BY enabled DESC,next_at,name,id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []Routine{}
+	for rows.Next() {
+		r, err := scanRoutine(rows)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, r)
+	}
+	return result, rows.Err()
+}
+
 func (s *Store) Routines(bot string) ([]Routine, error) {
 	rows, err := s.db.Query(`SELECT `+routineColumns+` FROM routines WHERE bot_id=? ORDER BY name,id`, bot)
 	if err != nil {

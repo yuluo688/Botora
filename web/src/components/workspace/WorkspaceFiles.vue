@@ -28,9 +28,11 @@ const props = withDefaults(
     bot: Bot
     active?: boolean
     drafts: Record<string, WorkspaceDraft>
+    initialTarget?: { botId: string; path: string; directory: boolean; nonce: number } | null
   }>(),
   {
     active: false,
+    initialTarget: null,
   },
 )
 
@@ -118,6 +120,25 @@ watch(
   () => props.active,
   (active) => {
     if (active) void load(draft.value?.folder ?? path.value)
+  },
+  { immediate: true },
+)
+
+watch(
+  () => props.initialTarget?.nonce,
+  async () => {
+    const target = props.initialTarget
+    if (!target || target.botId !== props.bot.id || !props.active) return
+    if (target.directory) {
+      preview.value = null
+      await load(target.path)
+      return
+    }
+    const idx = target.path.lastIndexOf('/')
+    const folder = idx >= 0 ? target.path.slice(0, idx) : ''
+    const name = idx >= 0 ? target.path.slice(idx + 1) : target.path
+    await load(folder)
+    await previewText({ name, path: target.path, directory: false })
   },
   { immediate: true },
 )
@@ -380,7 +401,7 @@ function downloadDraft(): void {
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <p v-else-if="loading" role="status">正在加载…</p>
 
-    <div class="file-browser">
+    <div class="file-browser" :class="{ 'has-active-preview': Boolean(preview || editingPath) }">
       <div class="file-list-panel">
         <header>
           <span>名称</span>
@@ -433,6 +454,14 @@ function downloadDraft(): void {
 
       <div v-if="!editingPath" class="file-preview">
         <header>
+          <button
+            v-if="preview"
+            type="button"
+            class="text-button narrow-file-back"
+            @click="preview = null"
+          >
+            <Icon name="left" :size="13" /> 文件列表
+          </button>
           <Icon name="file" :size="17" />
           <strong>{{ preview?.name || '文件预览' }}</strong>
         </header>

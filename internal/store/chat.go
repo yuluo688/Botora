@@ -23,16 +23,23 @@ type ChatTurn struct {
 	Evidence         string           `json:"browse_evidence,omitempty"`
 	AuthorizedSource string           `json:"authorized_source_url,omitempty"`
 	Screenshot       *ScreenshotInfo  `json:"screenshot,omitempty"`
-	Attachment       *AttachmentInfo  `json:"attachment,omitempty"`
-	Attachments      []AttachmentInfo `json:"attachments,omitempty"`
-	WorkspaceOpened  bool             `json:"workspace_opened,omitempty"`
-	Progress         string           `json:"progress,omitempty"`
-	State            string           `json:"state"`
-	Message          string           `json:"message"`
-	Notice           string           `json:"notice,omitempty"`
-	Created          string           `json:"created_at"`
-	PromptDeleted    bool             `json:"prompt_deleted,omitempty"`
-	ReplyDeleted     bool             `json:"reply_deleted,omitempty"`
+	Attachment       *AttachmentInfo     `json:"attachment,omitempty"`
+	Attachments      []AttachmentInfo    `json:"attachments,omitempty"`
+	InputImages      []ChatImageInfo     `json:"input_images,omitempty"`
+	InputFiles       []ChatInputFileInfo `json:"input_files,omitempty"`
+	Exchanges        []BotExchange     `json:"exchanges,omitempty"`
+	Steps            []Event           `json:"steps,omitempty"`
+	WorkspaceOpened  bool              `json:"workspace_opened,omitempty"`
+	Progress         string            `json:"progress,omitempty"`
+	State            string            `json:"state"`
+	Message          string            `json:"message"`
+	Notice           string            `json:"notice,omitempty"`
+	Notices          []string          `json:"notices,omitempty"`
+	PendingInput     *UserInputPrompt  `json:"pending_input,omitempty"`
+	InputReceipt     *UserInputReceipt `json:"input_receipt,omitempty"`
+	Created          string            `json:"created_at"`
+	PromptDeleted    bool              `json:"prompt_deleted,omitempty"`
+	ReplyDeleted     bool              `json:"reply_deleted,omitempty"`
 }
 
 type Conversation struct {
@@ -51,7 +58,7 @@ func (s *Store) UpdateBot(botID, name, role string, appearances ...BotAppearance
 		args = append(args, appearanceJSON(appearances[0]))
 	}
 	args = append(args, botID)
-	err := s.db.QueryRow(query+` WHERE id=? AND archived=0 RETURNING id,name,role,appearance,pinned`, args...).Scan(&b.ID, &b.Name, &b.Role, &raw, &b.Pinned)
+	err := s.db.QueryRow(query+` WHERE id=? AND archived=0 RETURNING id,name,role,appearance,model_provider_id,model_id,pinned`, args...).Scan(&b.ID, &b.Name, &b.Role, &raw, &b.ModelProviderID, &b.ModelID, &b.Pinned)
 	b.Appearance = parseAppearance(raw)
 	return b, err
 }
@@ -69,6 +76,14 @@ var ErrChatUnavailable = errors.New("chat is unavailable for new submissions")
 // SubmitMessage checks for a prior submission before applying today's feature
 // availability. A settings change cannot reinterpret or duplicate a retry.
 func (s *Store) SubmitMessage(bot, key, prompt string, modelEnabled bool, directURL string) (Task, error) {
+	return s.SubmitMessageWithImages(bot, "", key, prompt, nil, modelEnabled, directURL)
+}
+
+func (s *Store) SubmitMessageWithImages(bot, owner, key, prompt string, imageIDs []string, modelEnabled bool, directURL string) (Task, error) {
+	return s.SubmitMessageWithMedia(bot, owner, key, prompt, imageIDs, nil, modelEnabled, directURL)
+}
+
+func (s *Store) SubmitMessageWithMedia(bot, owner, key, prompt string, imageIDs, fileIDs []string, modelEnabled bool, directURL string) (Task, error) {
 	if strings.HasPrefix(key, "internal:") {
 		return Task{}, ErrConflict
 	}
@@ -79,7 +94,15 @@ func (s *Store) SubmitMessage(bot, key, prompt string, modelEnabled bool, direct
 	defer tx.Rollback()
 	t, err := scan(tx.QueryRow(`SELECT `+columns+` FROM tasks WHERE client_request_id=?`, key))
 	if err == nil {
-		if t.BotID != bot || t.Goal != prompt || !t.IsChat() || t.Kind == KindPatch {
+		sameImages, imgErr := taskInputImagesEqualTx(tx, t.ID, imageIDs)
+		if imgErr != nil {
+			return Task{}, imgErr
+		}
+		sameFiles, fileErr := taskInputFilesEqualTx(tx, t.ID, fileIDs)
+		if fileErr != nil {
+			return Task{}, fileErr
+		}
+		if t.BotID != bot || t.Goal != prompt || !t.IsChat() || t.Kind == KindPatch || !sameImages || !sameFiles {
 			return Task{}, ErrConflict
 		}
 		return t, nil
@@ -89,7 +112,7 @@ func (s *Store) SubmitMessage(bot, key, prompt string, modelEnabled bool, direct
 	}
 	wanted := Task{BotID: bot, Goal: prompt, Kind: KindChat}
 	if !modelEnabled {
-		if directURL == "" {
+		if directURL == "" || len(imageIDs) > 0 || len(fileIDs) > 0 {
 			return Task{}, ErrChatUnavailable
 		}
 		wanted.Kind, wanted.Site, wanted.Tabs = KindChatBrowse, directURL, 1
@@ -97,6 +120,12 @@ func (s *Store) SubmitMessage(bot, key, prompt string, modelEnabled bool, direct
 	t, err = submitTx(tx, key, wanted)
 	if err != nil {
 		return t, err
+	}
+	if err = bindImagesToTaskTx(tx, owner, t.ID, imageIDs); err != nil {
+		return Task{}, err
+	}
+	if err = bindFilesToTaskTx(tx, owner, t.ID, fileIDs); err != nil {
+		return Task{}, err
 	}
 	return t, s.commitTaskAndEvents(tx)
 }
@@ -349,12 +378,22 @@ func (s *Store) completeChat(id string, version int, reply, hash, diff, url stri
 }
 
 func appendChatReply(tx *sql.Tx, id, reply string) error {
-	inserted, err := tx.Exec(`INSERT INTO chat_messages(conversation_id,task_id,role,body,created_at)
+	var isGroup bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM group_task_links WHERE task_id=?)`, id).Scan(&isGroup); err != nil {
+		return err
+	}
+	var res sql.Result
+	var err error
+	if isGroup {
+		res, err = tx.Exec(`UPDATE group_messages SET body=? WHERE task_id=? AND sender_type='bot'`, reply, id)
+	} else {
+		res, err = tx.Exec(`INSERT INTO chat_messages(conversation_id,task_id,role,body,created_at)
  SELECT conversation_id,task_id,'assistant',?,? FROM chat_messages WHERE task_id=? AND role='user'`, reply, now(), id)
+	}
 	if err != nil {
 		return err
 	}
-	if n, err := inserted.RowsAffected(); err != nil {
+	if n, err := res.RowsAffected(); err != nil {
 		return err
 	} else if n != 1 {
 		return sql.ErrNoRows
@@ -384,7 +423,10 @@ func (s *Store) ChatReply(task string) (string, error) {
 	var text string
 	err := s.db.QueryRow(`SELECT body FROM chat_messages WHERE task_id=? AND role='assistant'`, task).Scan(&text)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		err = s.db.QueryRow(`SELECT body FROM group_messages WHERE task_id=? AND sender_type='bot'`, task).Scan(&text)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
 	}
 	return text, err
 }
@@ -581,10 +623,92 @@ WHERE u.conversation_id=? AND u.role='user' AND (u.deleted=0 OR (a.id IS NOT NUL
 		}
 		turns = append(turns, t)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	rows.Close()
 	if !compact {
 		for left, right := 0, len(turns)-1; left < right; left, right = left+1, right-1 {
 			turns[left], turns[right] = turns[right], turns[left]
 		}
 	}
-	return turns, olderBefore, rows.Err()
+	if contextBudget == 0 && !compact {
+		for i := range turns {
+			if !turns[i].PromptDeleted {
+				imgs, imgErr := s.TaskInputImageInfos(turns[i].TaskID)
+				if imgErr != nil {
+					return nil, 0, imgErr
+				}
+				turns[i].InputImages = imgs
+				files, fileErr := s.TaskInputFileInfos(turns[i].TaskID)
+				if fileErr != nil {
+					return nil, 0, fileErr
+				}
+				turns[i].InputFiles = files
+			}
+			if !turns[i].ReplyDeleted {
+				exchanges, exErr := s.BotExchanges(turns[i].TaskID)
+				if exErr != nil {
+					return nil, 0, exErr
+				}
+				turns[i].Exchanges = exchanges
+				notices, noticeErr := s.taskNotices(turns[i].TaskID)
+				if noticeErr != nil {
+					return nil, 0, noticeErr
+				}
+				turns[i].Notices = notices
+				steps, stepErr := s.taskSteps(turns[i].TaskID)
+				if stepErr != nil {
+					return nil, 0, stepErr
+				}
+				turns[i].Steps = steps
+				if turns[i].State == "waiting_user" {
+					turns[i].PendingInput = s.activeTaskPrompt(turns[i].TaskID)
+				}
+				turns[i].InputReceipt = s.latestTaskReceipt(turns[i].TaskID)
+			}
+		}
+	}
+	return turns, olderBefore, nil
+}
+
+func (s *Store) taskNotices(taskID string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT message FROM task_events WHERE task_id=? AND type=? AND message<>'' ORDER BY id ASC`, taskID, assistantNoticeEvent)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var notices []string
+	for rows.Next() {
+		var msg string
+		if err := rows.Scan(&msg); err != nil {
+			return nil, err
+		}
+		if len(notices) > 0 && notices[len(notices)-1] == msg {
+			continue
+		}
+		notices = append(notices, msg)
+	}
+	return notices, rows.Err()
+}
+
+func (s *Store) taskSteps(taskID string) ([]Event, error) {
+	rows, err := s.db.Query(`SELECT id,task_id,type,message,time FROM (
+		SELECT id,task_id,type,message,time FROM task_events
+		WHERE task_id=? AND message<>'' AND type NOT IN ('queued','running','succeeded','user_input_prompt','user_input_reply','assistant_notice')
+		ORDER BY id DESC LIMIT 64
+	) ORDER BY id ASC`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var steps []Event
+	for rows.Next() {
+		var e Event
+		if err := rows.Scan(&e.ID, &e.TaskID, &e.Type, &e.Message, &e.Time); err != nil {
+			return nil, err
+		}
+		steps = append(steps, e)
+	}
+	return steps, rows.Err()
 }

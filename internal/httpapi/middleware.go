@@ -43,7 +43,11 @@ func jsonOut(w http.ResponseWriter, status int, v any) {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, dst any) error {
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	return decodeLimit(w, r, dst, 16<<10)
+}
+
+func decodeLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) error {
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	d.DisallowUnknownFields()
 	if err := d.Decode(dst); err != nil {
 		return err

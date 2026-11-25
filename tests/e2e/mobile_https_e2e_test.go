@@ -348,7 +348,7 @@ func TestMobileWorkspaceBehindHTTPSProxy(t *testing.T) {
 		t.Fatal("reconnect did not use a new TLS connection")
 	}
 	paused()
-	run(pollJS(`document.querySelector('.browser-address input')?.value === `+fmt.Sprintf("%q", otherPage)))
+	run(pollJS(`document.querySelector('.browser-address input')?.value === ` + fmt.Sprintf("%q", otherPage)))
 	run(chromedp.Click(`.control-row .accent`), chromedp.WaitNotPresent(`.viewer`),
 		chromedp.Click(`[aria-label="返回对话"]`), chromedp.WaitVisible(`.chat-compose`),
 		pollJS(`document.querySelector('.chat-artifact a')?.href === `+fmt.Sprintf("%q", page)),

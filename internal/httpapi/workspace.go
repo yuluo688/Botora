@@ -143,23 +143,29 @@ func (a *API) task(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	if authorizedRead && t.State == "succeeded" {
 		authorizedSource = store.AuthorizedSource(reply)
 	}
+	inputImages, _ := a.db.TaskInputImageInfos(id)
+	inputFiles, _ := a.db.TaskInputFileInfos(id)
+	exchanges, _ := a.db.BotExchanges(id)
 	jsonOut(w, 200, struct {
 		store.Task
-		Events           []store.Event         `json:"recent_events"`
-		Actions          []string              `json:"allowed_actions"`
-		Parent           string                `json:"handoff_parent,omitempty"`
-		Child            string                `json:"handoff_child,omitempty"`
-		Patch            *store.WorkPatch      `json:"work_patch,omitempty"`
-		Browse           string                `json:"browse_artifact_url,omitempty"`
-		Evidence         string                `json:"browse_evidence,omitempty"`
-		Screenshot       *store.ScreenshotInfo `json:"screenshot,omitempty"`
-		Reply            string                `json:"reply,omitempty"`
-		Lesson           []store.LessonStep    `json:"lesson,omitempty"`
-		CanTeach         bool                  `json:"can_teach,omitempty"`
-		NoteSHA          string                `json:"note_sha256,omitempty"`
-		AuthorizedRead   bool                  `json:"authorized_read,omitempty"`
-		AuthorizedSource string                `json:"authorized_source_url,omitempty"`
-	}{t, e, actions, parent, child, patch, browse.URL, browse.Evidence, screenshot, reply, lesson, len(lesson) == 0 && a.tasks.CanTeach(id), noteSHA, authorizedRead, authorizedSource})
+		Events           []store.Event             `json:"recent_events"`
+		Actions          []string                  `json:"allowed_actions"`
+		Parent           string                    `json:"handoff_parent,omitempty"`
+		Child            string                    `json:"handoff_child,omitempty"`
+		Patch            *store.WorkPatch          `json:"work_patch,omitempty"`
+		Browse           string                    `json:"browse_artifact_url,omitempty"`
+		Evidence         string                    `json:"browse_evidence,omitempty"`
+		Screenshot       *store.ScreenshotInfo     `json:"screenshot,omitempty"`
+		Reply            string                    `json:"reply,omitempty"`
+		Lesson           []store.LessonStep        `json:"lesson,omitempty"`
+		CanTeach         bool                      `json:"can_teach,omitempty"`
+		NoteSHA          string                    `json:"note_sha256,omitempty"`
+		AuthorizedRead   bool                      `json:"authorized_read,omitempty"`
+		AuthorizedSource string                    `json:"authorized_source_url,omitempty"`
+		InputImages      []store.ChatImageInfo     `json:"input_images,omitempty"`
+		InputFiles       []store.ChatInputFileInfo `json:"input_files,omitempty"`
+		Exchanges        []store.BotExchange       `json:"exchanges,omitempty"`
+	}{t, e, actions, parent, child, patch, browse.URL, browse.Evidence, screenshot, reply, lesson, len(lesson) == 0 && a.tasks.CanTeach(id), noteSHA, authorizedRead, authorizedSource, inputImages, inputFiles, exchanges})
 }
 
 func (a *API) action(kind string) authenticated {

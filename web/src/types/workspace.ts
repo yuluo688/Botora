@@ -35,6 +35,26 @@ export interface WorkspaceFileEntry {
   path: string
   directory: boolean
   size?: number
+  updated_at?: string
+}
+
+export interface BotWorkspaceFiles {
+  bot_id: string
+  entries: WorkspaceFileEntry[]
+}
+
+export interface UnifiedFileItem {
+  id: string
+  name: string
+  path?: string
+  size: number
+  content_type?: string
+  kind: 'image' | 'file' | (string & {})
+  width?: number
+  height?: number
+  created_at?: string
+  preview_url?: string
+  download_url: string
 }
 
 export interface WorkspaceTextFile {

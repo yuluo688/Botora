@@ -10,6 +10,8 @@ export interface Bot {
   preview?: string
   last_message_at?: string
   appearance: BotAppearance
+  model_provider_id?: string
+  model_id?: string
   pinned: boolean
   archived?: boolean
 }
@@ -18,6 +20,8 @@ export interface CreateBotPayload {
   name: string
   role: string
   appearance: BotAppearance
+  model_provider_id?: string
+  model_id?: string
   client_request_id: string
 }
 
@@ -25,11 +29,15 @@ export interface UpdateBotPayload {
   name: string
   role: string
   appearance: BotAppearance
+  model_provider_id?: string
+  model_id?: string
 }
 
 export interface UpdateBotUIPayload {
   appearance?: BotAppearance
   pinned?: boolean
+  model_provider_id?: string
+  model_id?: string
 }
 
 export interface Routine {

@@ -116,6 +116,12 @@ func TestWebSetupAndSettings(t *testing.T) {
 	if err != nil || reloaded.current.Model.Name != "b" || reloaded.current.Model.Key != "secret-chat" || reloaded.current.Model.Effort != "xhigh" || len(reloaded.current.Model.Models) != 2 {
 		t.Fatal("multiple models or secret not preserved", err)
 	}
+	call("PUT", "/api/settings", `{"revision":4,"providers":[{"id":"p1","name":"Custom","protocol":"responses","endpoint":"https://models.example/v1","api_key":"secret-prov","models":[{"id":"gpt-5.4","reasoning_effort":"bogus"}]}],"default_provider_id":"p1","default_model_id":"gpt-5.4"}`, 400, session, info.CSRF)
+	redacted(call("PUT", "/api/settings", `{"revision":4,"providers":[{"id":"p1","name":"Custom","protocol":"responses","endpoint":"https://models.example/v1","api_key":"secret-prov","models":[{"id":"gpt-5.4","context_tokens":131072,"reasoning_effort":"high"}]}],"default_provider_id":"p1","default_model_id":"gpt-5.4"}`, 200, session, info.CSRF))
+	reloaded, optReloaded, err := NewApplicationSettings(db, dir, origin, appsettings.Settings{}, nil)
+	if err != nil || reloaded.current.Model == nil || reloaded.current.Model.Effort != "high" || optReloaded.Models["p1\x00gpt-5.4"] == nil {
+		t.Fatalf("provider reasoning_effort did not persist or compile: model=%+v err=%v", reloaded.current.Model, err)
+	}
 	call("PUT", "/api/password", `{"current_password":"first web password","new_password":"a newer web password","confirm_password":"a newer web password"}`, 200, session, info.CSRF)
 	call("GET", "/api/session", "", 401, session, "")
 	call("POST", "/api/session", `{"password":"a newer web password"}`, 200, nil, "")

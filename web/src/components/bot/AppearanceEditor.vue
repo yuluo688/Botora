@@ -10,7 +10,10 @@ import {
 import { normalizeAppearance } from '@/utils/avatarSvg'
 import type { BotAppearance, BotMotionState, NormalizedBotAppearance } from '@/types'
 import BotAvatar from './BotAvatar.vue'
+import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
+
+const previewStateOptions = BOT_STATES.map((st) => ({ value: st.id, label: st.name }))
 
 const props = withDefaults(
   defineProps<{
@@ -112,11 +115,12 @@ function switchTab(event: KeyboardEvent): void {
       <BotAvatar :appearance="appearance" :state="preview" />
       <label class="preview-state-label">
         预览状态
-        <select v-model="preview" aria-label="预览状态">
-          <option v-for="st in BOT_STATES" :key="st.id" :value="st.id">
-            {{ st.name }}
-          </option>
-        </select>
+        <DarkSelect
+          v-model="preview"
+          :options="previewStateOptions"
+          variant="compact"
+          aria-label="预览状态"
+        />
       </label>
     </div>
 

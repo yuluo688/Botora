@@ -27,17 +27,22 @@ func inputContent(m *schema.Message, responses bool) (any, error) {
 			}
 			parts = append(parts, map[string]any{"type": typ, "text": p.Text})
 		case schema.ChatMessagePartTypeImageURL:
-			if p.Image == nil || p.Image.Base64Data == nil || p.Image.URL != nil || p.Image.FileID != nil || p.Image.MIMEType != "image/jpeg" {
-				return nil, errors.New("仅支持本地 JPEG 图像输入")
+			if p.Image == nil || p.Image.Base64Data == nil || p.Image.URL != nil || p.Image.FileID != nil {
+				return nil, errors.New("仅支持本地图像输入")
+			}
+			switch p.Image.MIMEType {
+			case "image/jpeg", "image/png", "image/webp":
+			default:
+				return nil, errors.New("仅支持 JPEG、PNG 或 WebP 图像输入")
 			}
 			data := *p.Image.Base64Data
-			if len(data) == 0 || len(data) > 600<<10 {
+			if len(data) == 0 || len(data) > 6<<20 {
 				return nil, errors.New("图像数据大小无效")
 			}
 			if _, err := base64.StdEncoding.DecodeString(data); err != nil {
 				return nil, errors.New("图像数据格式无效")
 			}
-			url := "data:image/jpeg;base64," + data
+			url := "data:" + p.Image.MIMEType + ";base64," + data
 			if responses {
 				parts = append(parts, map[string]any{"type": "input_image", "image_url": url})
 			} else {
@@ -51,4 +56,27 @@ func inputContent(m *schema.Message, responses bool) (any, error) {
 		return nil, errors.New("图像消息格式无效")
 	}
 	return parts, nil
+}
+
+// multimodalTextBudget subtracts raw base64 image data bytes from serialized JSON
+// size and charges a bounded visual token proxy per image so local image inputs
+// do not spuriously trip text context window guards.
+func multimodalTextBudget(payloadLen int, msgs []*schema.Message) int {
+	var rawImageBytes, imageCount int
+	for _, m := range msgs {
+		if m == nil {
+			continue
+		}
+		for _, p := range m.UserInputMultiContent {
+			if p.Type == schema.ChatMessagePartTypeImageURL && p.Image != nil && p.Image.Base64Data != nil {
+				rawImageBytes += len(*p.Image.Base64Data)
+				imageCount++
+			}
+		}
+	}
+	adjusted := payloadLen - rawImageBytes + imageCount*1024
+	if adjusted < 0 {
+		return 0
+	}
+	return adjusted
 }

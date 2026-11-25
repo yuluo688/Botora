@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { createBotRoutine, handoffTask, listTaskPublications } from '@/api'
+import DarkSelect from '@/components/common/DarkSelect.vue'
 import { formatErrorMessage } from '@/utils/format'
 import type { Bot, Publication, SessionInfo, TaskDetail } from '@/types'
 
@@ -21,6 +22,13 @@ const error = ref('')
 const busy = ref(false)
 const routine = ref({ name: '', at: '09:00', zone: 'Asia/Shanghai' })
 const routineNotice = ref('')
+
+const handoffOptions = computed(() => [
+  { value: '', label: '请选择' },
+  ...props.bots
+    .filter((b) => b.id !== props.task.bot_id)
+    .map((target) => ({ value: target.id, label: target.name })),
+])
 
 const statusLabels: Record<string, string> = {
   draft: '待批准',
@@ -146,16 +154,14 @@ onBeforeUnmount(() => {
       </p>
       <form @submit.prevent="run(send)">
         <label for="handoff-bot">目标 Bot</label>
-        <select id="handoff-bot" v-model="bot" required :disabled="busy">
-          <option value="">请选择</option>
-          <option
-            v-for="target in bots.filter((b) => b.id !== task.bot_id)"
-            :key="target.id"
-            :value="target.id"
-          >
-            {{ target.name }}
-          </option>
-        </select>
+        <DarkSelect
+          id="handoff-bot"
+          v-model="bot"
+          :options="handoffOptions"
+          aria-label="目标 Bot"
+          required
+          :disabled="busy"
+        />
         <label for="handoff-goal">交接目标</label>
         <textarea id="handoff-goal" v-model="goal" maxlength="1000" rows="2" required :disabled="busy" />
         <button :disabled="busy">提交交接</button>

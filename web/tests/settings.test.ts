@@ -1,0 +1,318 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import ApplicationSettings from '@/components/settings/ApplicationSettings.vue'
+import { setCsrfProvider } from '@/api/client'
+import {
+  analyzeEndpoint,
+  formatContextWindowHint,
+  isModelConfigEqual,
+  parseModelList,
+} from '@/utils/settings'
+import type { AppSettings, SessionInfo } from '@/types'
+
+const sampleSession: SessionInfo = {
+  csrf: 'token-123',
+  settings: true,
+  password_minimum: 14,
+  chat: true,
+  chat_open: true,
+  x_account_id: '',
+  github_login: false,
+  workspace_patches: false,
+  desktop_editor: false,
+  browser_login_url: '',
+}
+
+function makeSettingsResponse(settings: AppSettings, session = sampleSession) {
+  return new Response(
+    JSON.stringify({
+      settings,
+      session,
+      https: false,
+      linux: false,
+    }),
+    { status: 200 },
+  )
+}
+
+describe('settings utilities', () => {
+  it('analyzes endpoints accurately for both protocols', () => {
+    const baseResponses = analyzeEndpoint('https://api.example.com/v1', 'responses')
+    expect(baseResponses.status).toBe('will_normalize')
+    expect(baseResponses.normalized).toBe('https://api.example.com/v1/responses')
+
+    const baseChat = analyzeEndpoint('https://api.example.com/v1/', 'chat_completions')
+    expect(baseChat.status).toBe('will_normalize')
+    expect(baseChat.normalized).toBe('https://api.example.com/v1/chat/completions')
+
+    const mismatch = analyzeEndpoint('https://api.example.com/v1/responses', 'chat_completions')
+    expect(mismatch.status).toBe('protocol_mismatch')
+    expect(mismatch.suggestedEndpoint).toBe('https://api.example.com/v1/chat/completions')
+
+    const loopbackHttp = analyzeEndpoint('http://127.0.0.1:8080/v1', 'responses')
+    expect(loopbackHttp.status).toBe('will_normalize')
+
+    const localhostHttp = analyzeEndpoint('http://localhost:8080/v1', 'responses')
+    expect(localhostHttp.status).toBe('invalid')
+
+    const withQuery = analyzeEndpoint('https://api.example.com/v1?foo=1', 'responses')
+    expect(withQuery.status).toBe('invalid')
+  })
+
+  it('deduplicates model lists and reports duplicates', () => {
+    const parsed = parseModelList(' gpt-4o \n\ngpt-4o-mini\ngpt-4o\n')
+    expect(parsed.unique).toEqual(['gpt-4o', 'gpt-4o-mini'])
+    expect(parsed.duplicates).toEqual(['gpt-4o'])
+  })
+
+  it('compares model configs and formats context window hints', () => {
+    const base = {
+      endpoint: 'https://api.example.com/v1/responses',
+      model: 'gpt-4o',
+      models: ['gpt-4o', 'gpt-4o-mini'],
+      protocol: 'responses' as const,
+      reasoning_effort: 'medium' as const,
+      api_key: '',
+      include_encrypted_reasoning: false,
+      context_tokens: 131072,
+    }
+    expect(isModelConfigEqual({ ...base }, base, ['gpt-4o', 'gpt-4o-mini'])).toBe(true)
+    expect(isModelConfigEqual({ ...base, api_key: 'sk-new' }, base, ['gpt-4o', 'gpt-4o-mini'])).toBe(false)
+    expect(formatContextWindowHint(0)).toContain('默认值')
+    expect(formatContextWindowHint(131072)).toBe('约 128K tokens')
+    expect(formatContextWindowHint(1048576)).toBe('约 1M tokens')
+  })
+})
+
+describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
+  afterEach(() => {
+    setCsrfProvider(() => undefined)
+    vi.unstubAllGlobals()
+  })
+
+  it('opens on list view, supports dirty guard on default switch, and reverts cleanly', async () => {
+    setCsrfProvider(() => 'csrf-abc')
+    const initialSettings: AppSettings = {
+      revision: 1,
+      production_model: null,
+      providers: [
+        {
+          id: 'p1',
+          name: 'OpenAI',
+          protocol: 'responses',
+          endpoint: 'https://api.example.com/v1/responses',
+          has_key: true,
+          models: [{ id: 'gpt-4.1' }, { id: 'gpt-5.4' }],
+        },
+      ],
+      default_provider_id: 'p1',
+      default_model_id: 'gpt-4.1',
+      use_default_for_unspecified: true,
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => makeSettingsResponse(initialSettings)),
+    )
+
+    const wrapper = mount(ApplicationSettings, {
+      props: { session: sampleSession },
+      attachTo: document.body,
+    })
+    await flushPromises()
+
+    expect(wrapper.find('.app-settings').text()).not.toMatch(
+      /诊断|预设公开网站|X 发布|GitHub|工作区工具|隔离编辑器/,
+    )
+    expect(wrapper.find('#add-provider-btn').exists()).toBe(true)
+    expect(wrapper.text()).toContain('OpenAI')
+    expect(wrapper.text()).toContain('gpt-4.1')
+    expect(wrapper.text()).toContain('gpt-5.4')
+
+    // Clean close emits immediately
+    await wrapper.find('[aria-label="关闭应用设置"]').trigger('click')
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    wrapper.unmount()
+
+    // Remount and test dirty guard after changing global default
+    const dirtyWrapper = mount(ApplicationSettings, {
+      props: { session: sampleSession },
+      attachTo: document.body,
+    })
+    await flushPromises()
+
+    const setDefaultBtn = dirtyWrapper.findAll('.provider-model-ops .text-button')[0]
+    await setDefaultBtn.trigger('click')
+    expect(dirtyWrapper.find('.settings-dirty-badge').exists()).toBe(true)
+
+    await dirtyWrapper.find('[aria-label="关闭应用设置"]').trigger('click')
+    expect(dirtyWrapper.emitted('close')).toBeUndefined()
+    expect(dirtyWrapper.find('.settings-discard-bar').exists()).toBe(true)
+
+    await dirtyWrapper.find('.settings-discard-actions button:first-child').trigger('click')
+    expect(dirtyWrapper.find('.settings-discard-bar').exists()).toBe(false)
+
+    await dirtyWrapper.find('.settings-footer-actions button:not(#save-app-settings)').trigger('click')
+    expect(dirtyWrapper.find('.settings-dirty-badge').exists()).toBe(false)
+
+    await dirtyWrapper.find('[aria-label="关闭应用设置"]').trigger('click')
+    expect(dirtyWrapper.emitted('close')).toHaveLength(1)
+    dirtyWrapper.unmount()
+  })
+
+  it('adds a provider via V3-08 subpage with probe, mismatch quick fix, and context presets', async () => {
+    setCsrfProvider(() => 'csrf-abc')
+    const savedBodies: AppSettings[] = []
+    const existing: AppSettings = {
+      revision: 3,
+      production_model: {
+        endpoint: 'https://api.example.com/v1/responses',
+        model: 'gpt-4o',
+        models: ['gpt-4o'],
+        protocol: 'responses',
+        include_encrypted_reasoning: false,
+      },
+      providers: [
+        {
+          id: 'p1',
+          name: 'OpenAI',
+          protocol: 'responses',
+          endpoint: 'https://api.example.com/v1/responses',
+          has_key: true,
+          models: [{ id: 'gpt-4o' }],
+        },
+      ],
+      default_provider_id: 'p1',
+      default_model_id: 'gpt-4o',
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/settings/provider/test') && init?.method === 'POST') {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              normalized_endpoint: 'https://api.deepseek.com/v1/chat/completions',
+              models: ['deepseek-chat', 'deepseek-reasoner'],
+              latency_ms: 42,
+            }),
+            { status: 200 },
+          )
+        }
+        if (init?.method === 'PUT') {
+          const payload = JSON.parse(String(init.body)) as AppSettings
+          savedBodies.push(payload)
+          return makeSettingsResponse({
+            ...payload,
+            revision: 4,
+          })
+        }
+        return makeSettingsResponse(existing)
+      }),
+    )
+
+    const wrapper = mount(ApplicationSettings, {
+      props: { session: sampleSession },
+      attachTo: document.body,
+    })
+    await flushPromises()
+
+    await wrapper.find('#add-provider-btn').trigger('click')
+    expect(wrapper.find('#model-protocol').exists()).toBe(true)
+    expect(wrapper.find('.settings-dirty-badge').exists()).toBe(false)
+
+    await wrapper.find('#provider-name').setValue('DeepSeek')
+    expect(wrapper.find('.settings-dirty-badge').exists()).toBe(true)
+    await wrapper.find('#model-endpoint').setValue('https://api.deepseek.com/v1/responses')
+    await wrapper.find('#model-protocol').setValue('chat_completions')
+    expect(wrapper.find('.settings-field-help .warn').text()).toContain('不匹配')
+    await wrapper.find('.settings-field-help button').trigger('click')
+    expect((wrapper.find('#model-endpoint').element as HTMLInputElement).value).toBe(
+      'https://api.deepseek.com/v1/chat/completions',
+    )
+
+    const keyInput = wrapper.find('#model-key')
+    expect(keyInput.attributes('type')).toBe('password')
+    await wrapper.find('.input-visibility-btn').trigger('click')
+    expect(keyInput.attributes('type')).toBe('text')
+    await keyInput.setValue('sk-deepseek-test')
+
+    // Probe models
+    await wrapper.find('.provider-probe-btn').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('连通成功 · 42ms')
+    expect(wrapper.text()).toContain('deepseek-chat')
+    expect(wrapper.text()).toContain('deepseek-reasoner')
+
+    // Select second model as well
+    const checkboxes = wrapper.findAll('.provider-check-pill input')
+    expect(checkboxes).toHaveLength(2)
+    await checkboxes[1].setValue(true)
+
+    // Pick reasoning effort & apply 128K context window preset
+    await wrapper.find('#model-effort').setValue('high')
+    const preset128k = wrapper.findAll('.preset-chip').find((b) => b.text() === '128K')
+    await preset128k?.trigger('click')
+    expect((wrapper.find('#model-window').element as HTMLInputElement).value).toBe('131072')
+
+    await wrapper.find('form.settings-model').trigger('submit')
+    await flushPromises()
+
+    expect(savedBodies).toHaveLength(1)
+    expect(savedBodies[0].providers).toHaveLength(2)
+    const added = savedBodies[0].providers![1]
+    expect(added.name).toBe('DeepSeek')
+    expect(added.protocol).toBe('chat_completions')
+    expect(added.api_key).toBe('sk-deepseek-test')
+    expect(added.models.map((m) => m.id)).toEqual(['deepseek-chat', 'deepseek-reasoner'])
+    expect(added.models[0].context_tokens).toBe(131072)
+    expect(added.models[0].reasoning_effort).toBe('high')
+
+    expect(wrapper.find('.settings-notice').text()).toContain('已保存')
+    expect(wrapper.text()).toContain('思考: 高')
+    expect(wrapper.find('#add-provider-btn').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('switches to password tab cleanly while preserving edits and validates passwords', async () => {
+    setCsrfProvider(() => 'csrf-abc')
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/password') && init?.method === 'PUT') {
+        return new Response(
+          JSON.stringify({ ...sampleSession, csrf: 'rotated-456' }),
+          { status: 200 },
+        )
+      }
+      return makeSettingsResponse({ revision: 1, production_model: null })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mount(ApplicationSettings, {
+      props: { session: sampleSession },
+      attachTo: document.body,
+    })
+    await flushPromises()
+
+    const navButtons = wrapper.findAll('.app-settings-nav button')
+    await navButtons[1].trigger('click')
+    expect(wrapper.find('form.password-settings').isVisible()).toBe(true)
+
+    await wrapper.find('#current-password').setValue('old-password-1234')
+    await wrapper.find('#next-password').setValue('short')
+    await wrapper.find('#confirm-next-password').setValue('short')
+    await wrapper.find('form.password-settings').trigger('submit')
+    expect(wrapper.find('form.password-settings [role="alert"]').text()).toContain('至少需要 14 个字符')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    await wrapper.find('#next-password').setValue('new-strong-password-14')
+    await wrapper.find('#confirm-next-password').setValue('new-strong-password-14')
+    await wrapper.find('form.password-settings').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.find('form.password-settings .settings-notice').text()).toContain('密码已更新')
+    expect(wrapper.emitted('session')?.[0]?.[0]).toMatchObject({ csrf: 'rotated-456' })
+    wrapper.unmount()
+  })
+})

@@ -19,12 +19,17 @@ type ChatCompletions struct {
 	tools  []*schema.ToolInfo
 }
 
-func validEffort(s string) bool {
+// ValidEffort reports whether s is a supported reasoning effort value.
+func ValidEffort(s string) bool {
 	switch s {
 	case "", "none", "minimal", "low", "medium", "high", "xhigh", "max":
 		return true
 	}
 	return false
+}
+
+func validEffort(s string) bool {
+	return ValidEffort(s)
 }
 
 func NormalizeEndpoint(endpoint, protocol string) (string, error) {
@@ -133,7 +138,7 @@ func (c *ChatCompletions) Generate(ctx context.Context, msgs []*schema.Message, 
 	if err != nil {
 		return nil, err
 	}
-	if budgeted && len(payload) > c.ContextWindow()-OutputReserve(c.ContextWindow()) {
+	if budgeted && multimodalTextBudget(len(payload), msgs) > c.ContextWindow()-OutputReserve(c.ContextWindow()) {
 		if compacted, ok := compactToolHistory(msgs); ok {
 			return c.Generate(ctx, compacted, opts...)
 		}

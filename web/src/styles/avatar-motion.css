@@ -15,7 +15,34 @@
 }
 
 .bot-creature [data-part="body"] {
-  transform-origin: 50px 78px;
+  transform-box: view-box;
+  transform-origin: 50px 54px;
+  transition:
+    rotate 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    translate 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bot-creature [data-part="gaze"] {
+  transform-box: view-box;
+  transition: translate 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bot-creature[data-gaze-active="true"] [data-part="body"] {
+  rotate: calc(var(--look-tilt, 0) * 1deg);
+  translate: calc(var(--look-x, 0) * 0.45px) calc(var(--look-y, 0) * 0.35px);
+  transition:
+    rotate 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    translate 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bot-creature[data-gaze-active="true"] [data-part="gaze"] {
+  translate: calc(var(--look-x, 0) * 1px) calc(var(--look-y, 0) * 1px);
+  transition: translate 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bot-creature[data-gaze-active="true"] [data-part="pupils"],
+.bot-creature[data-gaze-active="true"][data-state="working"] [data-part="gaze"] {
+  animation: none;
 }
 
 .bot-creature [data-part="eyes"] {

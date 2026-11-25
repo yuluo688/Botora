@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"bothub/internal/botid"
 )
@@ -49,6 +50,7 @@ type Entry struct {
 	Path      string `json:"path"`
 	Directory bool   `json:"directory"`
 	Size      int64  `json:"size,omitempty"`
+	UpdatedAt string `json:"updated_at,omitempty"`
 }
 
 // descend opens each actual directory relative to its already anchored parent.
@@ -126,7 +128,13 @@ func ListFiles(dir, bot, path string) ([]Entry, error) {
 		if e != nil || (!info.IsDir() && !info.Mode().IsRegular()) {
 			continue
 		}
-		entries = append(entries, Entry{Name: name, Path: rel, Directory: info.IsDir(), Size: info.Size()})
+		entries = append(entries, Entry{
+			Name:      name,
+			Path:      rel,
+			Directory: info.IsDir(),
+			Size:      info.Size(),
+			UpdatedAt: info.ModTime().UTC().Format(time.RFC3339Nano),
+		})
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		if entries[i].Directory != entries[j].Directory {
@@ -135,6 +143,39 @@ func ListFiles(dir, bot, path string) ([]Entry, error) {
 		return entries[i].Name < entries[j].Name
 	})
 	return entries, nil
+}
+
+// ListAllFiles collects entries across a Bot's workspace subdirectories up to a safe bound.
+func ListAllFiles(dir, bot string) []Entry {
+	const (
+		maxDepth   = 3
+		maxEntries = 200
+	)
+	var out []Entry
+	var walk func(rel string, depth int)
+	walk = func(rel string, depth int) {
+		if depth > maxDepth || len(out) >= maxEntries {
+			return
+		}
+		items, err := ListFiles(dir, bot, rel)
+		if err != nil {
+			return
+		}
+		for _, item := range items {
+			out = append(out, item)
+			if len(out) >= maxEntries {
+				return
+			}
+			if item.Directory && depth < maxDepth {
+				walk(item.Path, depth+1)
+			}
+		}
+	}
+	walk("", 0)
+	if out == nil {
+		return []Entry{}
+	}
+	return out
 }
 
 // DownloadFile copies a stable ordinary file without interpreting its contents.

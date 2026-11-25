@@ -1,0 +1,414 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { listAllUnifiedFiles } from '@/api'
+import Icon from '@/components/common/Icon.vue'
+import ImageLightbox, { type LightboxImageItem } from '@/components/common/ImageLightbox.vue'
+import { classifyFileCategory, getFileBadgeInfo, type FileCategory } from '@/utils/fileTypes'
+import { formatErrorMessage, formatSidebarTime } from '@/utils/format'
+import type { UnifiedFileItem } from '@/types'
+
+const emit = defineEmits<{
+  back: []
+}>()
+
+type ViewMode = 'masonry' | 'list'
+
+const items = ref<UnifiedFileItem[]>([])
+const loading = ref(false)
+const error = ref('')
+const search = ref('')
+const filterCategory = ref<FileCategory>('all')
+const viewMode = ref<ViewMode>('masonry')
+const lightboxIndex = ref(-1)
+const bodyRef = ref<HTMLElement | null>(null)
+const columnCount = ref(4)
+
+let resizeObserver: ResizeObserver | null = null
+
+function updateColumnCount(width: number): void {
+  if (width >= 980) {
+    columnCount.value = 4
+  } else if (width >= 680) {
+    columnCount.value = 3
+  } else if (width >= 340) {
+    columnCount.value = 2
+  } else {
+    columnCount.value = 1
+  }
+}
+
+function syncColumns(): void {
+  const w = bodyRef.value?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1200)
+  updateColumnCount(w)
+}
+
+const categoryCounts = computed(() => {
+  let image = 0
+  let code = 0
+  let other = 0
+  for (const item of items.value) {
+    const cat = classifyFileCategory(item)
+    if (cat === 'image') image += 1
+    else if (cat === 'code') code += 1
+    else other += 1
+  }
+  return { all: items.value.length, image, code, other }
+})
+
+const categoryTabs = computed<{ id: FileCategory; label: string; count: number }[]>(() => [
+  { id: 'all', label: '全部', count: categoryCounts.value.all },
+  { id: 'image', label: '图片', count: categoryCounts.value.image },
+  { id: 'code', label: '代码', count: categoryCounts.value.code },
+  { id: 'other', label: '其他', count: categoryCounts.value.other },
+])
+
+const filteredItems = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  return items.value.filter((item) => {
+    if (filterCategory.value !== 'all' && classifyFileCategory(item) !== filterCategory.value) {
+      return false
+    }
+    if (!q) return true
+    const label = (item.path || item.name || '').toLowerCase()
+    return label.includes(q) || item.name.toLowerCase().includes(q)
+  })
+})
+
+const masonryColumns = computed(() => {
+  const count = Math.max(1, columnCount.value)
+  const cols: UnifiedFileItem[][] = Array.from({ length: count }, () => [])
+  const heights = new Array<number>(count).fill(0)
+  for (let i = 0; i < filteredItems.value.length; i += 1) {
+    const item = filteredItems.value[i]
+    let targetCol = 0
+    if (i < count) {
+      targetCol = i
+    } else {
+      for (let c = 1; c < count; c += 1) {
+        if (heights[c] < heights[targetCol]) targetCol = c
+      }
+    }
+    cols[targetCol].push(item)
+    const estRatio =
+      isPreviewable(item) && item.width && item.height
+        ? Math.min(2.2, Math.max(0.45, item.height / item.width))
+        : isPreviewable(item)
+          ? 0.72
+          : 0.36
+    heights[targetCol] += estRatio + 0.08
+  }
+  return cols
+})
+
+const previewableItems = computed(() =>
+  filteredItems.value.filter((item) => isPreviewable(item)),
+)
+
+const lightboxImages = computed<LightboxImageItem[]>(() =>
+  previewableItems.value.map((item) => ({
+    src: item.preview_url!,
+    name: item.name,
+    caption: buildCaption(item),
+    downloadUrl: item.download_url,
+  })),
+)
+
+function buildCaption(item: UnifiedFileItem): string {
+  const parts: string[] = []
+  if (item.width && item.height) parts.push(`${item.width} × ${item.height}`)
+  if (item.size > 0) parts.push(formatSize(item.size))
+  const timeText = formatSidebarTime(item.created_at)
+  if (timeText) parts.push(timeText)
+  return parts.join(' · ')
+}
+
+function formatSize(bytes?: number): string {
+  if (!bytes || bytes <= 0) return '0 B'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
+
+function displayName(item: UnifiedFileItem): string {
+  return item.path || item.name
+}
+
+function isPreviewable(item: UnifiedFileItem): boolean {
+  return item.kind === 'image' && Boolean(item.preview_url)
+}
+
+function imageBoxStyle(item: UnifiedFileItem): Record<string, string> | undefined {
+  if (item.width && item.height) {
+    return { aspectRatio: `${item.width} / ${item.height}` }
+  }
+  return undefined
+}
+
+function openPreview(item: UnifiedFileItem): void {
+  if (!isPreviewable(item)) return
+  const idx = previewableItems.value.findIndex((entry) => entry.id === item.id)
+  if (idx >= 0) {
+    lightboxIndex.value = idx
+  }
+}
+
+async function load(): Promise<void> {
+  if (loading.value) return
+  loading.value = true
+  error.value = ''
+  try {
+    items.value = await listAllUnifiedFiles()
+  } catch (err) {
+    error.value = formatErrorMessage(err)
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(() => {
+  syncColumns()
+  if (typeof ResizeObserver !== 'undefined' && bodyRef.value) {
+    resizeObserver = new ResizeObserver((entries) => {
+      const entry = entries[0]
+      if (entry) updateColumnCount(entry.contentRect.width)
+    })
+    resizeObserver.observe(bodyRef.value)
+  } else if (typeof window !== 'undefined') {
+    window.addEventListener('resize', syncColumns)
+  }
+  void load()
+})
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('resize', syncColumns)
+  }
+})
+</script>
+
+<template>
+  <section class="global-hub" aria-labelledby="global-files-title">
+    <header class="global-hub-head global-files-head">
+      <div class="global-hub-title">
+        <button
+          class="icon-button mobile-only"
+          type="button"
+          aria-label="返回对话"
+          @click="emit('back')"
+        >
+          <Icon name="back" />
+        </button>
+        <Icon name="folder" :size="18" class="hub-head-icon" />
+        <h2 id="global-files-title">所有文件</h2>
+      </div>
+
+      <div class="global-hub-actions global-files-controls">
+        <div class="global-hub-search global-files-search">
+          <Icon name="search" :size="14" />
+          <input
+            v-model="search"
+            type="search"
+            placeholder="搜索文件名…"
+            aria-label="搜索全部文件"
+          >
+        </div>
+
+        <div class="view-mode-switch" role="group" aria-label="切换展示方式">
+          <button
+            type="button"
+            class="view-mode-btn"
+            :aria-pressed="viewMode === 'masonry'"
+            title="瀑布流视图"
+            aria-label="瀑布流视图"
+            @click="viewMode = 'masonry'"
+          >
+            <Icon name="grid" :size="15" />
+          </button>
+          <button
+            type="button"
+            class="view-mode-btn"
+            :aria-pressed="viewMode === 'list'"
+            title="列表视图"
+            aria-label="列表视图"
+            @click="viewMode = 'list'"
+          >
+            <Icon name="list" :size="15" />
+          </button>
+        </div>
+
+        <button
+          class="icon-button"
+          type="button"
+          title="刷新全部文件"
+          aria-label="刷新全部文件"
+          :disabled="loading"
+          @click="load"
+        >
+          <Icon name="refresh" :size="16" />
+        </button>
+      </div>
+    </header>
+
+    <div class="global-files-tabs-bar" role="tablist" aria-label="按文件类型筛选">
+      <button
+        v-for="tab in categoryTabs"
+        :key="tab.id"
+        type="button"
+        role="tab"
+        class="global-files-tab"
+        :aria-selected="filterCategory === tab.id"
+        @click="filterCategory = tab.id"
+      >
+        <span>{{ tab.label }}</span>
+        <small>{{ tab.count }}</small>
+      </button>
+    </div>
+
+    <div ref="bodyRef" class="global-hub-body global-files-gallery-body">
+      <p v-if="error" class="error small" role="alert">{{ error }}</p>
+
+      <div v-if="loading && !items.length" class="global-hub-empty">
+        <p class="muted">正在加载全部文件…</p>
+      </div>
+
+      <div v-else-if="!filteredItems.length" class="global-hub-empty">
+        <Icon name="folder" :size="24" class="muted" />
+        <p>{{ search.trim() ? '没有匹配的文件' : '暂无文件' }}</p>
+      </div>
+
+      <div
+        v-else-if="viewMode === 'masonry'"
+        class="global-masonry-grid"
+        :style="{ '--masonry-cols': String(columnCount) }"
+      >
+        <div
+          v-for="(col, colIdx) in masonryColumns"
+          :key="colIdx"
+          class="global-masonry-col"
+        >
+          <template v-for="item in col" :key="item.id">
+            <article v-if="isPreviewable(item)" class="global-masonry-item is-image">
+              <button
+                type="button"
+                class="global-masonry-image-trigger"
+                :style="imageBoxStyle(item)"
+                :aria-label="`放大查看 ${item.name}`"
+                @click="openPreview(item)"
+              >
+                <img :src="item.preview_url" :alt="item.name" loading="lazy">
+                <span class="global-masonry-overlay">
+                  <span class="global-masonry-overlay-name">{{ displayName(item) }}</span>
+                  <span class="global-masonry-overlay-meta">{{ buildCaption(item) }}</span>
+                </span>
+              </button>
+              <a
+                class="global-masonry-dl"
+                :href="item.download_url"
+                :download="item.name"
+                title="下载文件"
+                aria-label="下载文件"
+                @click.stop
+              >
+                <Icon name="download" :size="13" />
+              </a>
+            </article>
+
+            <article v-else class="global-masonry-item is-file">
+              <div class="global-masonry-file-top">
+                <span class="file-ext-badge" :data-tone="getFileBadgeInfo(item).tone">
+                  {{ getFileBadgeInfo(item).label }}
+                </span>
+                <strong class="global-masonry-file-title" :title="displayName(item)">
+                  {{ displayName(item) }}
+                </strong>
+                <a
+                  class="icon-button global-card-dl"
+                  :href="item.download_url"
+                  :download="item.name"
+                  title="下载文件"
+                  aria-label="下载文件"
+                >
+                  <Icon name="download" :size="14" />
+                </a>
+              </div>
+              <div class="global-masonry-file-meta">
+                <span>{{ formatSize(item.size) }}</span>
+                <span v-if="item.created_at">{{ formatSidebarTime(item.created_at) }}</span>
+              </div>
+            </article>
+          </template>
+        </div>
+      </div>
+
+      <div v-else class="global-files-card">
+        <div class="global-files-rows">
+          <div v-for="item in filteredItems" :key="item.id" class="global-file-row">
+            <button
+              v-if="isPreviewable(item)"
+              type="button"
+              class="global-file-main previewable"
+              @click="openPreview(item)"
+            >
+              <span class="global-file-thumb">
+                <img :src="item.preview_url" :alt="item.name" loading="lazy">
+              </span>
+              <span class="global-file-info">
+                <span class="global-file-path">{{ displayName(item) }}</span>
+                <span class="global-file-meta">
+                  <span>{{ formatSize(item.size) }}</span>
+                  <span v-if="item.width && item.height">{{ item.width }} × {{ item.height }}</span>
+                  <span v-if="item.created_at">{{ formatSidebarTime(item.created_at) }}</span>
+                </span>
+              </span>
+            </button>
+
+            <div v-else class="global-file-main">
+              <span class="global-file-icon-box">
+                <span class="file-ext-badge compact" :data-tone="getFileBadgeInfo(item).tone">
+                  {{ getFileBadgeInfo(item).label }}
+                </span>
+              </span>
+              <span class="global-file-info">
+                <span class="global-file-path">{{ displayName(item) }}</span>
+                <span class="global-file-meta">
+                  <span>{{ formatSize(item.size) }}</span>
+                  <span v-if="item.created_at">{{ formatSidebarTime(item.created_at) }}</span>
+                </span>
+              </span>
+            </div>
+
+            <div class="global-file-actions">
+              <button
+                v-if="isPreviewable(item)"
+                type="button"
+                class="icon-button"
+                title="放大查看"
+                aria-label="放大查看"
+                @click="openPreview(item)"
+              >
+                <Icon name="expand" :size="14" />
+              </button>
+              <a
+                class="icon-button"
+                :href="item.download_url"
+                :download="item.name"
+                title="下载文件"
+                aria-label="下载文件"
+              >
+                <Icon name="download" :size="14" />
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <ImageLightbox
+      v-if="lightboxIndex >= 0 && lightboxImages.length"
+      :images="lightboxImages"
+      :start-index="lightboxIndex"
+      @close="lightboxIndex = -1"
+    />
+  </section>
+</template>

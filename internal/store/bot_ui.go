@@ -49,9 +49,19 @@ func sameAppearance(a, b BotAppearance) bool { return appearanceJSON(a) == appea
 func (s *Store) Bot(id string) (Bot, error) {
 	var b Bot
 	var raw string
-	err := s.db.QueryRow(`SELECT id,name,role,appearance,pinned,archived FROM bots WHERE id=?`, id).Scan(&b.ID, &b.Name, &b.Role, &raw, &b.Pinned, &b.Archived)
+	err := s.db.QueryRow(`SELECT id,name,role,appearance,model_provider_id,model_id,pinned,archived FROM bots WHERE id=?`, id).Scan(&b.ID, &b.Name, &b.Role, &raw, &b.ModelProviderID, &b.ModelID, &b.Pinned, &b.Archived)
 	b.Appearance = parseAppearance(raw)
 	return b, err
+}
+func (s *Store) UpdateBotModel(id, providerID, modelID string) (Bot, error) {
+	res, err := s.db.Exec(`UPDATE bots SET model_provider_id=?,model_id=? WHERE id=? AND archived=0`, providerID, modelID, id)
+	if err != nil {
+		return Bot{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Bot{}, sql.ErrNoRows
+	}
+	return s.Bot(id)
 }
 func (s *Store) UpdateBotUI(id string, appearance *BotAppearance, pinned *bool) (Bot, error) {
 	if appearance != nil {
@@ -103,7 +113,7 @@ func (s *Store) ArchiveBot(id string, archived bool) (Bot, error) {
 	return s.Bot(id)
 }
 func (s *Store) ArchivedBots() ([]Bot, error) {
-	rows, err := s.db.Query(`SELECT id,name,role,appearance FROM bots WHERE archived=1 ORDER BY length(id),id`)
+	rows, err := s.db.Query(`SELECT id,name,role,appearance,model_provider_id,model_id FROM bots WHERE archived=1 ORDER BY length(id),id`)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +122,7 @@ func (s *Store) ArchivedBots() ([]Bot, error) {
 	for rows.Next() {
 		var b Bot
 		var raw string
-		if err = rows.Scan(&b.ID, &b.Name, &b.Role, &raw); err != nil {
+		if err = rows.Scan(&b.ID, &b.Name, &b.Role, &raw, &b.ModelProviderID, &b.ModelID); err != nil {
 			return nil, err
 		}
 		b.Appearance = parseAppearance(raw)

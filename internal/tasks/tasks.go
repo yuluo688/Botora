@@ -30,23 +30,44 @@ type Busy struct{ BotID string }
 func (b Busy) Error() string { return "接管名额已被 " + b.BotID + " 占用" }
 
 type Options struct {
-	Interval          time.Duration
-	Target            int
-	Grace             time.Duration
-	FixtureModel      model.ToolCallingChatModel
-	ProductionModel   model.ToolCallingChatModel
-	X                 XPublisher
-	Profiles          *browser.Profiles
-	LoginProfiles     *browser.Profiles
-	WorkspaceProfiles *browser.Profiles
-	LoginURL          string
-	LoginReadURL      string
-	LoginReadSelector string
-	LoginReadPath     string
-	LoginReadJSON     string
-	Workspace         string
-	Desktop           *desktop.Runner
-	WorkspaceIdleTTL  time.Duration
+	Interval                time.Duration
+	Target                  int
+	Grace                   time.Duration
+	FixtureModel            model.ToolCallingChatModel
+	ProductionModel         model.ToolCallingChatModel
+	Models                  map[string]model.ToolCallingChatModel
+	DefaultFallbackDisabled bool
+	X                       XPublisher
+	Profiles                *browser.Profiles
+	LoginProfiles           *browser.Profiles
+	WorkspaceProfiles       *browser.Profiles
+	LoginURL                string
+	LoginReadURL            string
+	LoginReadSelector       string
+	LoginReadPath           string
+	LoginReadJSON           string
+	Workspace               string
+	Desktop                 *desktop.Runner
+	WorkspaceIdleTTL        time.Duration
+}
+
+func ModelKey(providerID, modelID string) string {
+	return providerID + "\x00" + modelID
+}
+
+func (o *Options) ModelForBot(providerID, modelID string) model.ToolCallingChatModel {
+	if o == nil {
+		return nil
+	}
+	if providerID != "" && modelID != "" {
+		if m, ok := o.Models[ModelKey(providerID, modelID)]; ok && m != nil {
+			return m
+		}
+	}
+	if o.DefaultFallbackDisabled {
+		return nil
+	}
+	return o.ProductionModel
 }
 
 type XPublisher interface {
@@ -56,13 +77,13 @@ type XPublisher interface {
 }
 
 type Service struct {
-	ctx          context.Context
-	cancel       context.CancelFunc
-	db           *store.Store
-	browser      *browser.Manager
-	opt          atomic.Pointer[Options]
-	mu           sync.Mutex
-	screenMu     sync.Mutex
+	ctx           context.Context
+	cancel        context.CancelFunc
+	db            *store.Store
+	browser       *browser.Manager
+	opt           atomic.Pointer[Options]
+	mu            sync.Mutex
+	screenMu      sync.Mutex
 	active        map[string]*run
 	idleBrowsers  map[string]*browser.ProfileSession // one retained workspace per Bot
 	idleTimers    map[string]*time.Timer
@@ -100,9 +121,11 @@ type run struct {
 	lesson             *lessonRecording
 	editor             *desktop.Session
 	profile            *browser.ProfileSession
-	login              *taskLogin // temporary login for just this claimed run
-	savedRevision      string     // nonempty only for an idle workspace; no task row
-	closed             chan struct{}
+	login               *taskLogin // temporary login for just this claimed run
+	savedRevision       string     // nonempty only for an idle workspace; no task row
+	pendingInputResult  string     // in-memory user-input submission delivered only to active run
+	pendingInputSecrets []string   // password fields redacted from notices
+	closed              chan struct{}
 }
 
 func New(ctx context.Context, db *store.Store, b *browser.Manager, opt Options) *Service {
@@ -153,6 +176,15 @@ func (s *Service) prepare(opt Options) *Options {
 	}
 	if opt.ProductionModel != nil {
 		opt.ProductionModel = countedModel{opt.ProductionModel, &s.modelActive}
+	}
+	if len(opt.Models) > 0 {
+		wrapped := make(map[string]model.ToolCallingChatModel, len(opt.Models))
+		for k, m := range opt.Models {
+			if m != nil {
+				wrapped[k] = countedModel{m, &s.modelActive}
+			}
+		}
+		opt.Models = wrapped
 	}
 	return &opt
 }
@@ -277,7 +309,33 @@ func (s *Service) evictIdleWorkspace(bot string, expected *browser.ProfileSessio
 	debug.FreeOSMemory()
 }
 
-func (s *Service) ChatEnabled() bool { return s != nil && s.opt.Load().ProductionModel != nil }
+func (s *Service) ChatEnabled() bool {
+	if s == nil {
+		return false
+	}
+	opt := s.opt.Load()
+	return opt != nil && (opt.ProductionModel != nil || len(opt.Models) > 0)
+}
+
+func (s *Service) ChatEnabledForBot(botID string) bool {
+	if s == nil {
+		return false
+	}
+	opt := s.opt.Load()
+	return s.modelForBotLocked(opt, botID) != nil
+}
+
+func (s *Service) modelForBotLocked(opt *Options, botID string) model.ToolCallingChatModel {
+	if opt == nil {
+		return nil
+	}
+	if s != nil && s.db != nil && botID != "" {
+		if b, err := s.db.Bot(botID); err == nil {
+			return opt.ModelForBot(b.ModelProviderID, b.ModelID)
+		}
+	}
+	return opt.ModelForBot("", "")
+}
 
 func (s *Service) ChatOpenEnabled() bool { return s != nil && s.browser != nil }
 
@@ -567,7 +625,11 @@ func (s *Service) Cancel(id string, version int) (store.Task, error) {
 		if t.State != "queued" && t.State != "interrupted" {
 			return t, store.ErrConflict
 		}
-		return s.db.Transition(id, version, "cancelled", "任务已取消")
+		cancelled, err := s.db.Transition(id, version, "cancelled", "任务已取消")
+		if err == nil {
+			_ = s.db.AdvanceGroupRun(id, false)
+		}
+		return cancelled, err
 	}
 	if r.t.Version != version || (r.t.State != "running" && r.t.State != "waiting_user" && r.t.State != "manual" && r.t.State != "pausing") {
 		t := r.t
@@ -587,4 +649,18 @@ func (s *Service) Cancel(id string, version int) (store.Task, error) {
 	t := r.t
 	s.mu.Unlock()
 	return t, nil
+}
+
+func (s *Service) StopGroupRun(groupID string) error {
+	activeIDs, err := s.db.StopGroupRun(groupID)
+	if err != nil {
+		return err
+	}
+	for _, id := range activeIDs {
+		t, err := s.db.Task(id)
+		if err == nil {
+			_, _ = s.Cancel(id, t.Version)
+		}
+	}
+	return nil
 }

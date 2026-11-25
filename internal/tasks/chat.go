@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,6 +15,144 @@ import (
 	"bothub/internal/sites"
 	"bothub/internal/store"
 )
+
+func toAgentImages(imgs []store.ChatImage) []agent.ImageInput {
+	if len(imgs) == 0 {
+		return nil
+	}
+	out := make([]agent.ImageInput, 0, len(imgs))
+	for _, img := range imgs {
+		out = append(out, agent.ImageInput{
+			MIMEType: img.MIMEType,
+			Base64:   base64.StdEncoding.EncodeToString(img.Data),
+		})
+	}
+	return out
+}
+
+func (s *Service) groupChatContext(task store.Task, budget int) (agent.Conversation, string, error) {
+	info, err := s.db.GroupTaskContext(task, budget)
+	if err != nil {
+		return agent.Conversation{}, "", err
+	}
+	mem, err := s.db.Memory(task.BotID)
+	if err != nil {
+		return agent.Conversation{}, "", err
+	}
+	memberNames := make(map[string]string, len(info.Members))
+	var roster strings.Builder
+	selfName := task.BotID
+	for _, m := range info.Members {
+		memberNames[m.ID] = m.Name
+		if m.ID == task.BotID {
+			selfName = m.Name
+		}
+		roster.WriteString("- @")
+		roster.WriteString(m.Name)
+		roster.WriteString(" (ID: ")
+		roster.WriteString(m.ID)
+		roster.WriteString(")")
+		if m.Role != "" {
+			roster.WriteString("：")
+			roster.WriteString(m.Role)
+		}
+		roster.WriteByte('\n')
+	}
+	var sys strings.Builder
+	fmt.Fprintf(&sys, "你正在群聊「%s」中与管理员及其他 Bot 协作成员对话。\n你的身份：%s（ID: %s）。\n", info.Group.Name, selfName, task.BotID)
+	if info.Group.Topic != "" {
+		fmt.Fprintf(&sys, "群聊主题：%s\n", info.Group.Topic)
+	}
+	sys.WriteString("群聊成员列表：\n")
+	sys.WriteString(roster.String())
+	sys.WriteString("协作规则：\n1. 直接以你的身份与分工发言，不要在回复开头自加「[名称]：」前缀。\n2. 不要重复其他成员已说过的内容；可以补充、验证、反驳、追问或整合推进。\n3. 需要指定某位成员继续回应或接手时，请在回复中写出 `@成员名称`。\n4. 如果问题已得到充分解决且无需继续讨论，请调用 `end_group_discussion` 工具并给出你的收尾回复。")
+
+	c := agent.Conversation{
+		Role:              info.BotRole,
+		Memory:            mem,
+		GroupSystemPrompt: sys.String(),
+	}
+
+	prompt := task.Goal
+	hist := info.History
+	if len(hist) > 0 && hist[len(hist)-1].ID == info.Run.TriggerMessageID {
+		last := hist[len(hist)-1]
+		hist = hist[:len(hist)-1]
+		if strings.TrimSpace(last.Body) != "" {
+			prompt = last.Body
+		} else {
+			prompt = "请查看群聊中的图片、附件与讨论内容回复。"
+		}
+		if len(last.InputImages) > 0 {
+			imgs, err := s.db.GroupMessageImages(last.ID)
+			if err == nil {
+				c.CurrentImages = toAgentImages(imgs)
+			}
+		}
+		remainingFileText := totalAgentFileTextPreviewBudget
+		if len(last.InputFiles) > 0 {
+			files, err := s.db.GroupMessageFiles(last.ID)
+			if err == nil {
+				c.CurrentFiles = toAgentFiles(files, &remainingFileText)
+			}
+		}
+	}
+
+	// Attach up to 4 total images across current + recent group turns.
+	remainingImages := store.MaxChatInputImages - len(c.CurrentImages)
+	remainingHistoryFileText := max(0, totalAgentFileTextPreviewBudget/2)
+	turns := make([]agent.ChatTurn, len(hist))
+	for i := len(hist) - 1; i >= 0; i-- {
+		m := hist[i]
+		speaker := "用户"
+		isSelf := false
+		if m.SenderType == "bot" {
+			if name, ok := memberNames[m.SenderBotID]; ok {
+				speaker = name
+			} else if m.SenderBotID != "" {
+				speaker = m.SenderBotID
+			} else {
+				speaker = "Bot"
+			}
+			isSelf = m.SenderBotID == task.BotID
+		}
+		turn := agent.ChatTurn{
+			Speaker:       speaker,
+			IsSelf:        isSelf,
+			State:         m.State,
+			Status:        m.StatusText,
+			SourceURL:     m.Browse,
+			Evidence:      m.Evidence,
+			ScreenshotURL: "",
+		}
+		if isSelf {
+			turn.Reply = m.Body
+		} else {
+			turn.Prompt = m.Body
+		}
+		if m.Screenshot != nil {
+			turn.ScreenshotURL = m.Screenshot.URL
+			turn.WorkspaceScreenshot = m.Screenshot.Workspace
+		}
+		if !isSelf && len(m.InputImages) > 0 && remainingImages > 0 {
+			if imgs, err := s.db.GroupMessageImages(m.ID); err == nil && len(imgs) > 0 {
+				if len(imgs) > remainingImages {
+					imgs = imgs[len(imgs)-remainingImages:]
+				}
+				turn.Images = toAgentImages(imgs)
+				remainingImages -= len(turn.Images)
+			}
+		}
+		if !isSelf && len(m.InputFiles) > 0 {
+			if files, err := s.db.GroupMessageFiles(m.ID); err == nil && len(files) > 0 {
+				turn.Files = toAgentFiles(files, &remainingHistoryFileText)
+			}
+		}
+		turns[i] = turn
+	}
+	c.Turns = turns
+	return c, prompt, nil
+}
 
 func (s *Service) chatContext(task store.Task, budget ...int) (agent.Conversation, int64, error) {
 	return s.chatContextForParent(task, "", budget...)
@@ -55,6 +194,35 @@ func (s *Service) chatContextForParent(task store.Task, parent string, budget ..
 		}
 		c.Turns = append(c.Turns, record)
 	}
+	currentImgs, imgErr := s.db.TaskInputImages(task.ID)
+	if imgErr == nil && len(currentImgs) > 0 {
+		c.CurrentImages = toAgentImages(currentImgs)
+	}
+	remainingFileText := totalAgentFileTextPreviewBudget
+	currentFiles, fileErr := s.db.TaskInputFiles(task.ID)
+	if fileErr == nil && len(currentFiles) > 0 {
+		c.CurrentFiles = toAgentFiles(currentFiles, &remainingFileText)
+	}
+	remainingImages := store.MaxChatInputImages - len(c.CurrentImages)
+	for i := len(history) - 1; i >= 0 && remainingImages > 0; i-- {
+		imgs, err := s.db.TaskInputImages(history[i].TaskID)
+		if err != nil || len(imgs) == 0 {
+			continue
+		}
+		if len(imgs) > remainingImages {
+			imgs = imgs[len(imgs)-remainingImages:]
+		}
+		c.Turns[i].Images = toAgentImages(imgs)
+		remainingImages -= len(imgs)
+	}
+	for i := len(history) - 1; i >= 0; i-- {
+		if len(history[i].InputFiles) == 0 {
+			continue
+		}
+		if files, err := s.db.TaskInputFiles(history[i].TaskID); err == nil && len(files) > 0 {
+			c.Turns[i].Files = toAgentFiles(files, &remainingFileText)
+		}
+	}
 	return c, olderBefore, nil
 }
 
@@ -68,14 +236,38 @@ func (s *Service) chat(r *run, task store.Task) {
 			_ = s.change(r, "failed", message)
 		}
 	}
-	if r.opt.ProductionModel == nil {
-		fail("正式模型未配置，未执行；配置后可在对话中重新发送")
+	isGroup, _ := s.db.IsGroupTask(task.ID)
+	var groupEndRequested bool
+	if isGroup {
+		defer func() {
+			if err := s.db.AdvanceGroupRun(task.ID, groupEndRequested); err != nil {
+				slog.Warn("advance group run failed", "task", task.ID, "error", err)
+			}
+		}()
+	}
+	chatModel := r.opt.ProductionModel
+	if b, botErr := s.db.Bot(task.BotID); botErr == nil {
+		chatModel = r.opt.ModelForBot(b.ModelProviderID, b.ModelID)
+	}
+	if chatModel == nil {
+		fail("对话模型未配置，未执行；请先在「应用设置」中配置模型或为该 Bot 指定模型")
 		return
 	}
-	window := modelWindow(r.opt.ProductionModel)
+	window := modelWindow(chatModel)
 	inputBudget := window - provider.OutputReserve(window)
-	historyBudget := min(192<<10, inputBudget*2/3, inputBudget-(9<<10)) - len(task.Goal)
-	history, olderBefore, err := s.chatContext(task, historyBudget)
+	historyBudget := max(0, min(192<<10, inputBudget*2/3, inputBudget-(9<<10))-len(task.Goal))
+	var history agent.Conversation
+	var olderBefore int64
+	var err error
+	promptGoal := task.Goal
+	if isGroup {
+		history, promptGoal, err = s.groupChatContext(task, historyBudget)
+	} else {
+		history, olderBefore, err = s.chatContext(task, historyBudget)
+		if strings.TrimSpace(promptGoal) == "" && (len(history.CurrentImages) > 0 || len(history.CurrentFiles) > 0) {
+			promptGoal = "请查看并分析用户上传的图片或附件。"
+		}
+	}
 	if err != nil {
 		fail("无法读取对话上下文，未调用模型")
 		return
@@ -90,9 +282,12 @@ func (s *Service) chat(r *run, task store.Task) {
 		fail("无法读取任务来源，未调用模型")
 		return
 	}
-	a := &assistantRun{s: s, r: r, runID: task.RunID, goal: task.Goal, allowed: make(map[string]sites.Site), restricted: restricted, interactive: interactive,
+	a := &assistantRun{s: s, r: r, runID: task.RunID, goal: promptGoal, allowed: make(map[string]sites.Site), restricted: restricted, interactive: interactive, isGroup: isGroup,
 		historyBudget: min(32<<10, max(1024, inputBudget/12))}
-	a.rememberNoticeSecrets(task.Goal)
+	if isGroup {
+		defer func() { groupEndRequested = a.groupEndRequested }()
+	}
+	a.rememberNoticeSecrets(promptGoal)
 	for _, turn := range history.Turns {
 		a.rememberNoticeSecrets(turn.Prompt)
 	}
@@ -118,13 +313,13 @@ func (s *Service) chat(r *run, task store.Task) {
 			s.decBrowser()
 		}
 	}
-	for _, site := range sites.ExplicitLinks(task.Goal) {
+	for _, site := range sites.ExplicitLinks(promptGoal) {
 		a.allowed[site.URL] = site
 	}
 	defer a.close()
 	if olderBefore > 0 && interactive && !restricted {
 		var incomplete bool
-		history.Summary, incomplete = s.summarizeChat(provider.WithContextBudget(r.ctx), task, r.opt.ProductionModel, olderBefore)
+		history.Summary, incomplete = s.summarizeChat(provider.WithContextBudget(r.ctx), task, chatModel, olderBefore)
 		if incomplete && r.ctx.Err() == nil {
 			a.event("history_partial", "较早对话未能全部整理；原文仍可查阅")
 		}
@@ -215,6 +410,18 @@ func (s *Service) chat(r *run, task store.Task) {
 				a.gateError = ""
 				a.noteText = ""
 				conversation.Runtime = "管理员已授权本任务读取指定页面。本次仅可读已核对的指定正文，交付需核对原文摘录。"
+			} else if r.pendingInputResult != "" {
+				for _, sec := range r.pendingInputSecrets {
+					a.rememberNoticeSecrets(sec)
+				}
+				a.inputRuntime = r.pendingInputResult
+				r.pendingInputResult = ""
+				r.pendingInputSecrets = nil
+				conversation.RuntimeAfterGoal = true
+				conversation.Runtime = a.inputRuntime
+			} else if a.inputRuntime != "" {
+				conversation.RuntimeAfterGoal = true
+				conversation.Runtime = a.inputRuntime
 			} else if r.workspaceWeb {
 				a.workspaceNeedsInspection = true
 				conversation.RuntimeAfterGoal = true
@@ -248,13 +455,13 @@ func (s *Service) chat(r *run, task store.Task) {
 		ctx, cancel := context.WithTimeout(parent, assistantTimeout)
 		r.stepCancel = cancel
 		s.mu.Unlock()
-		reply, err := agent.RunAssistant(provider.WithContextBudget(ctx), r.opt.ProductionModel, conversation, task.Goal, a.tools(gen))
+		reply, err := agent.RunAssistant(provider.WithContextBudget(ctx), chatModel, conversation, promptGoal, a.tools(gen))
 		// A model may answer an explicit request to visit a supplied URL from
 		// memory without making any tool calls. Give it one bounded opportunity
 		// to actually do the work; never retry after any tool call or handover.
 		r.gate.Lock()
 		s.mu.Lock()
-		retryVisit := err == nil && ctx.Err() == nil && gen == 1 && gen == r.gen && r.t.State == "running" && !restricted && s.browser != nil && a.calls == 0 && explicitVisit(task.Goal)
+		retryVisit := err == nil && ctx.Err() == nil && gen == 1 && gen == r.gen && r.t.State == "running" && !restricted && s.browser != nil && a.calls == 0 && explicitVisit(promptGoal)
 		s.mu.Unlock()
 		r.gate.Unlock()
 		if retryVisit {
@@ -263,7 +470,7 @@ func (s *Service) chat(r *run, task store.Task) {
 			if interactive && r.opt.WorkspaceProfiles != nil {
 				conversation.Runtime = "用户明确要求访问所给网址。上一次回答未调用工具，不是网页观察；请实际调用 open_browser_workspace 并观察页面，无法访问时调用 report_blocked。不要凭记忆声称已访问。"
 			}
-			reply, err = agent.RunAssistant(provider.WithContextBudget(ctx), r.opt.ProductionModel, conversation, task.Goal, a.tools(gen))
+			reply, err = agent.RunAssistant(provider.WithContextBudget(ctx), chatModel, conversation, promptGoal, a.tools(gen))
 			r.gate.Lock()
 			s.mu.Lock()
 			if err == nil && ctx.Err() == nil && gen == r.gen && r.t.State == "running" && !a.publicOpenAttempted && a.blocked == "" {

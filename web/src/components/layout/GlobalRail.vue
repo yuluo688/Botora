@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import Icon from '@/components/common/Icon.vue'
-import type { Bot, SessionInfo } from '@/types'
+import type { SessionInfo } from '@/types'
 
 defineProps<{
-  fullWorkspace: boolean
-  inspectorTab: 'screen' | 'files' | 'manage'
-  manageSection: 'profile' | 'preferences' | 'routines'
+  globalPage: 'chat' | 'routines' | 'files'
+  activeMode?: 'bot' | 'group'
   view: 'dashboard' | 'detail' | 'control'
-  currentBot?: Bot
   session: SessionInfo
 }>()
 
@@ -27,35 +25,33 @@ const emit = defineEmits<{
     </span>
     <button
       class="rail-button"
-      :class="{ active: !fullWorkspace }"
+      :class="{ active: globalPage === 'chat' }"
       type="button"
-      title="对话"
-      aria-label="对话"
+      :title="activeMode === 'group' ? '群协作对话' : '对话'"
+      :aria-label="activeMode === 'group' ? '群协作对话' : '对话'"
       :disabled="view === 'control'"
       @click="emit('chat')"
     >
-      <Icon name="chat" />
+      <Icon :name="activeMode === 'group' ? 'users' : 'chat'" />
     </button>
     <button
       class="rail-button"
-      :class="{
-        active: fullWorkspace && manageSection === 'routines' && inspectorTab === 'manage',
-      }"
+      :class="{ active: globalPage === 'routines' }"
       type="button"
-      title="定时例程"
-      aria-label="定时例程"
-      :disabled="view === 'control' || !currentBot"
+      title="全部定时任务"
+      aria-label="全部定时任务"
+      :disabled="view === 'control'"
       @click="emit('routines')"
     >
       <Icon name="repeat" />
     </button>
     <button
       class="rail-button"
-      :class="{ active: fullWorkspace && inspectorTab === 'files' }"
+      :class="{ active: globalPage === 'files' }"
       type="button"
-      title="文件"
-      aria-label="文件"
-      :disabled="view === 'control' || !currentBot"
+      title="全部文件"
+      aria-label="全部文件"
+      :disabled="view === 'control'"
       @click="emit('files')"
     >
       <Icon name="folder" />

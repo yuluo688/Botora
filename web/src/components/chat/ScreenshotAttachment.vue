@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import ImageLightbox, { type LightboxImageItem } from '@/components/common/ImageLightbox.vue'
 import { extractHostname, isHttpUrl } from '@/utils/url'
 import type { ScreenshotInfo } from '@/types'
 
@@ -8,6 +9,8 @@ const props = defineProps<{
   taskId: string
   screenshot: ScreenshotInfo
 }>()
+
+const lightboxOpen = ref(false)
 
 const path = computed(
   () => `/api/bots/${props.botId}/tasks/${props.taskId}/screenshot`,
@@ -18,16 +21,27 @@ const landscape = computed(() => width.value > height.value)
 const host = computed(
   () => extractHostname(props.screenshot.url) || props.screenshot.url,
 )
+
+const lightboxItems = computed<LightboxImageItem[]>(() => [
+  {
+    src: path.value,
+    name: 'bothub-public-page.jpg',
+    caption: `${host.value} · ${width.value} × ${height.value}`,
+    downloadUrl: `${path.value}?download=1`,
+    sourceUrl: isHttpUrl(props.screenshot.url) ? props.screenshot.url : undefined,
+  },
+])
 </script>
 
 <template>
   <figure class="screenshot-attachment" :class="{ landscape }">
     <a
-      class="screenshot-preview"
       :href="path"
       target="_blank"
       rel="noopener"
-      aria-label="打开原图（新标签页）"
+      class="screenshot-preview screenshot-preview-btn"
+      aria-label="放大查看截图"
+      @click.prevent="lightboxOpen = true"
     >
       <img
         :src="path"
@@ -58,6 +72,9 @@ const host = computed(
         }}
       </p>
       <div class="screenshot-actions">
+        <button type="button" class="text-button" @click="lightboxOpen = true">
+          放大查看
+        </button>
         <a :href="path" target="_blank" rel="noopener">打开原图 ↗</a>
         <a
           v-if="isHttpUrl(screenshot.url)"
@@ -70,5 +87,10 @@ const host = computed(
         <a :href="`${path}?download=1`" download="bothub-public-page.jpg">下载截图 ↓</a>
       </div>
     </figcaption>
+    <ImageLightbox
+      v-if="lightboxOpen"
+      :images="lightboxItems"
+      @close="lightboxOpen = false"
+    />
   </figure>
 </template>

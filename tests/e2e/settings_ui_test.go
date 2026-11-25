@@ -1,0 +1,152 @@
+package e2e_test
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"bothub/internal/appsettings"
+	"bothub/internal/browser"
+	"bothub/internal/fixture"
+	"bothub/internal/httpapi"
+	"bothub/internal/platform"
+	"bothub/internal/store"
+	"bothub/internal/tasks"
+	"github.com/chromedp/chromedp"
+)
+
+func TestAppSettingsDialogDesktopAndMobile(t *testing.T) {
+	if os.Getenv("BOTHUB_E2E") != "1" {
+		t.Skip("set BOTHUB_E2E=1 and build Vue to test the application settings dialog in Chromium")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Second)
+	defer cancel()
+	exe, err := platform.BrowserPath(os.Getenv("BOTHUB_BROWSER_EXECUTABLE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	db, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	proxy, stopProxy, err := fixture.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stopProxy()
+	backend := browser.New(ctx, exe, proxy, time.Second)
+	defer backend.Close()
+
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := "http://" + l.Addr().String()
+	initial := appsettings.Settings{
+		Model: &appsettings.Model{
+			Endpoint: "http://127.0.0.1:54233/v1/responses",
+			Protocol: "responses",
+			Name:     "ui-acceptance-model",
+			Key:      "synthetic-key",
+		},
+	}
+	settings, opt, err := httpapi.NewApplicationSettings(db, dir, origin, initial, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := tasks.New(ctx, db, backend, opt)
+	defer svc.Close()
+	srv := &http.Server{Handler: httpapi.NewApplication(db, svc, origin, "", settings)}
+	defer srv.Close()
+	go srv.Serve(l)
+
+	opts := append(
+		chromedp.DefaultExecAllocatorOptions[:len(chromedp.DefaultExecAllocatorOptions):len(chromedp.DefaultExecAllocatorOptions)],
+		chromedp.ExecPath(exe),
+		chromedp.Flag("no-sandbox", false),
+		chromedp.Flag("no-proxy-server", true),
+	)
+	alloc, stop := chromedp.NewExecAllocator(ctx, opts...)
+	defer stop()
+	panel, closePanel := chromedp.NewContext(alloc, chromedp.WithErrorf(func(string, ...any) {}))
+	defer closePanel()
+
+	run := func(actions ...chromedp.Action[chromedp.Void]) {
+		t.Helper()
+		if err := chromedp.Do(panel, actions...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	capture := func(name string) {
+		t.Helper()
+		if outDir := os.Getenv("BOTHUB_UI_SCREENSHOT_DIR"); outDir != "" {
+			png, err := chromedp.Run(panel, chromedp.CaptureScreenshot())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(outDir, name), png, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	const password = "synthetic test password"
+	run(
+		setDeviceMetrics(1440, 900, false),
+		chromedp.Navigate(origin),
+		chromedp.WaitVisible(`#setup-password`),
+		chromedp.SendKeys(`#setup-password`, password),
+		chromedp.SendKeys(`#confirm-password`, password),
+		chromedp.Click(`.login form button`),
+		chromedp.WaitVisible(`.global-rail button[aria-label="应用设置"]`),
+		chromedp.Click(`.global-rail button[aria-label="应用设置"]`),
+		chromedp.WaitVisible(`.app-settings #add-provider-btn`),
+		pollJS(`document.activeElement?.classList.contains('app-settings')`),
+		pollJS(`(() => { const d = document.querySelector('.app-settings'); const m = document.querySelector('.app-settings-main'); return d.scrollWidth <= d.clientWidth && m.scrollWidth <= m.clientWidth; })()`),
+	)
+	capture("settings-desktop-model.png")
+
+	// Open provider editor, pick 128K preset, switch protocol to inspect mismatch + quick fix
+	run(
+		chromedp.Click(`.provider-card-actions .text-button`),
+		chromedp.WaitVisible(`#model-protocol`),
+		chromedp.Click(chromedp.Search(`//button[contains(@class,'preset-chip') and normalize-space()='128K']`)),
+		pollJS(`document.querySelector('#model-window').value === '131072'`),
+		chromedp.SetValue(`#model-protocol`, "chat_completions"),
+		evalVoid(`document.querySelector('#model-protocol').dispatchEvent(new Event('change', { bubbles: true }))`),
+		chromedp.WaitVisible(`.settings-field-help .warn`),
+		pollJS(`document.querySelector('.settings-dirty-badge')?.textContent.includes('未保存更改')`),
+	)
+	capture("settings-desktop-advanced-dirty.png")
+
+	// Switch to password tab, verify draft persists & check layout
+	run(
+		chromedp.Click(chromedp.Search(`//nav[contains(@class,'app-settings-nav')]//button[contains(.,'管理员密码')]`)),
+		chromedp.WaitVisible(`#current-password`),
+	)
+	capture("settings-desktop-password.png")
+
+	// Attempt closing with unsaved changes -> triggers discard confirmation bar
+	run(
+		chromedp.Click(`[aria-label="关闭应用设置"]`),
+		chromedp.WaitVisible(`.settings-discard-bar`),
+	)
+	capture("settings-desktop-discard.png")
+
+	// Discard changes cleanly and reopen in mobile 390x844 viewport
+	run(
+		chromedp.Click(`.settings-discard-actions .danger-button`),
+		pollJS(`!document.querySelector('.app-settings')`),
+		setDeviceMetrics(390, 844, true),
+		chromedp.Click(`.mobile-nav button[aria-label="应用设置"]`),
+		chromedp.WaitVisible(`.app-settings #add-provider-btn`),
+		pollJS(`(() => { const d = document.querySelector('.app-settings'); const m = document.querySelector('.app-settings-main'); return document.documentElement.scrollWidth <= 390 && d.scrollWidth <= d.clientWidth && m.scrollWidth <= m.clientWidth; })()`),
+	)
+	capture("settings-mobile-model.png")
+}

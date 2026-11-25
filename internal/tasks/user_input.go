@@ -1,0 +1,265 @@
+package tasks
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"bothub/internal/agent"
+	"bothub/internal/store"
+	"github.com/cloudwego/eino/components/tool"
+	"github.com/cloudwego/eino/schema"
+)
+
+func parseOptionsRaw(raw any) ([]store.UserInputOption, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	if str, ok := raw.(string); ok {
+		str = strings.TrimSpace(str)
+		if str == "" {
+			return nil, nil
+		}
+		var parsed any
+		if err := json.Unmarshal([]byte(str), &parsed); err != nil {
+			return nil, errors.New("options JSON 格式无效")
+		}
+		raw = parsed
+	}
+	arr, ok := raw.([]any)
+	if !ok {
+		return nil, errors.New("options 须为数组")
+	}
+	out := make([]store.UserInputOption, 0, len(arr))
+	for i, item := range arr {
+		switch v := item.(type) {
+		case string:
+			label := strings.TrimSpace(v)
+			if label != "" {
+				out = append(out, store.UserInputOption{
+					ID:    fmt.Sprintf("opt_%d", i+1),
+					Label: label,
+				})
+			}
+		case map[string]any:
+			opt := store.UserInputOption{
+				ID:          strings.TrimSpace(asString(v["id"])),
+				Label:       strings.TrimSpace(asString(v["label"])),
+				Description: strings.TrimSpace(asString(v["description"])),
+			}
+			if opt.Label == "" {
+				opt.Label = strings.TrimSpace(asString(v["title"]))
+			}
+			if opt.ID == "" {
+				opt.ID = fmt.Sprintf("opt_%d", i+1)
+			}
+			if opt.Label != "" {
+				out = append(out, opt)
+			}
+		}
+	}
+	return out, nil
+}
+
+func parseFieldsRaw(raw any) ([]store.UserInputField, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	if str, ok := raw.(string); ok {
+		str = strings.TrimSpace(str)
+		if str == "" {
+			return nil, nil
+		}
+		var parsed any
+		if err := json.Unmarshal([]byte(str), &parsed); err != nil {
+			return nil, errors.New("fields JSON 格式无效")
+		}
+		raw = parsed
+	}
+	arr, ok := raw.([]any)
+	if !ok {
+		return nil, errors.New("fields 须为数组")
+	}
+	out := make([]store.UserInputField, 0, len(arr))
+	for i, item := range arr {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		f := store.UserInputField{
+			Name:        strings.TrimSpace(asString(m["name"])),
+			Label:       strings.TrimSpace(asString(m["label"])),
+			Type:        strings.TrimSpace(asString(m["type"])),
+			Placeholder: strings.TrimSpace(asString(m["placeholder"])),
+			Required:    asBool(m["required"]),
+		}
+		if f.Label == "" {
+			f.Label = f.Name
+		}
+		if f.Name == "" {
+			f.Name = fmt.Sprintf("field_%d", i+1)
+		}
+		if f.Type == "" {
+			f.Type = "text"
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+func asString(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func asBool(v any) bool {
+	switch val := v.(type) {
+	case bool:
+		return val
+	case string:
+		return strings.EqualFold(strings.TrimSpace(val), "true")
+	default:
+		return false
+	}
+}
+
+func (a *assistantRun) userInputTool(gen uint64) tool.BaseTool {
+	return agent.Tool{
+		Name: "request_user_input",
+		Description: "Send an interactive choice and/or credential input card to the user and pause until they submit or skip. Use when offering selectable choices (A/B options) or requesting credentials/secrets (use type='password' for masked inputs) or missing parameters.",
+		Params: map[string]*schema.ParameterInfo{
+			"title":        {Type: schema.String, Desc: "Concise Chinese question or form title, up to 200 chars.", Required: true},
+			"description":  {Type: schema.String, Desc: "Optional brief helper sentence explaining why this is needed.", Required: false},
+			"options_json": {Type: schema.String, Desc: "Optional JSON array of selectable options: [{\"id\":\"A\",\"label\":\"Option text\",\"description\":\"Optional detail\"}]", Required: false},
+			"multi_select": {Type: schema.Boolean, Desc: "Whether multiple options can be selected simultaneously.", Required: false},
+			"allow_custom": {Type: schema.Boolean, Desc: "Whether to include a custom free-text option/input.", Required: false},
+			"custom_label": {Type: schema.String, Desc: "Optional label for the custom option, default 其他。", Required: false},
+			"fields_json":  {Type: schema.String, Desc: "Optional JSON array of input fields: [{\"name\":\"username\",\"label\":\"账号\",\"type\":\"text\",\"required\":true},{\"name\":\"password\",\"label\":\"密码\",\"type\":\"password\",\"required\":true}]", Required: false},
+		},
+		Run: func(ctx context.Context, raw string) (string, error) {
+			a.r.gate.Lock()
+			defer a.r.gate.Unlock()
+			a.s.mu.Lock()
+			current := a.r.gen == gen && a.r.t.State == "running" && ctx.Err() == nil
+			a.s.mu.Unlock()
+			if !current {
+				return "", errFenced
+			}
+			var payload map[string]any
+			if len(raw) > 64<<10 || json.Unmarshal([]byte(raw), &payload) != nil || payload == nil {
+				return `{"error":"请求参数无效"}`, nil
+			}
+			optionsVal := payload["options_json"]
+			if optionsVal == nil {
+				optionsVal = payload["options"]
+			}
+			opts, err := parseOptionsRaw(optionsVal)
+			if err != nil {
+				b, _ := json.Marshal(map[string]string{"error": err.Error()})
+				return string(b), nil
+			}
+			fieldsVal := payload["fields_json"]
+			if fieldsVal == nil {
+				fieldsVal = payload["fields"]
+			}
+			fields, err := parseFieldsRaw(fieldsVal)
+			if err != nil {
+				b, _ := json.Marshal(map[string]string{"error": err.Error()})
+				return string(b), nil
+			}
+			prompt := store.UserInputPrompt{
+				PromptID:    store.ID(),
+				Title:       strings.TrimSpace(asString(payload["title"])),
+				Description: strings.TrimSpace(asString(payload["description"])),
+				MultiSelect: asBool(payload["multi_select"]),
+				AllowCustom: asBool(payload["allow_custom"]),
+				CustomLabel: strings.TrimSpace(asString(payload["custom_label"])),
+				Options:     opts,
+				Fields:      fields,
+			}
+			if !store.NormalizeAndValidateUserInputPrompt(&prompt) {
+				return `{"error":"交互卡片标题、选项或字段格式无效"}`, nil
+			}
+			if err := a.validateNotice(prompt.Title); err != nil {
+				b, _ := json.Marshal(map[string]string{"error": err.Error()})
+				return string(b), nil
+			}
+			a.s.mu.Lock()
+			if ctx.Err() != nil || a.r.ctx.Err() != nil || a.r.t.State != "running" {
+				a.s.mu.Unlock()
+				return "", errFenced
+			}
+			updated, err := a.s.db.RequestUserInput(a.r.t.ID, a.r.t.Version, prompt)
+			if err != nil {
+				a.s.mu.Unlock()
+				b, _ := json.Marshal(map[string]string{"error": err.Error()})
+				return string(b), nil
+			}
+			a.r.t = updated
+			select {
+			case a.r.wake <- struct{}{}:
+			default:
+			}
+			a.s.mu.Unlock()
+			b, _ := json.Marshal(map[string]any{
+				"waiting_for_user_input": true,
+				"prompt_id":              prompt.PromptID,
+				"title":                  prompt.Title,
+			})
+			return string(b), nil
+		},
+	}
+}
+
+func formatSubmissionRuntime(prompt store.UserInputPrompt, sub store.UserInputSubmission, receipt store.UserInputReceipt) (string, []string) {
+	if sub.Skipped {
+		return fmt.Sprintf("用户已跳过交互请求「%s」。请说明跳过的影响，并询问是否需要其他方式继续。", prompt.Title), nil
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "用户已完成交互卡片「%s」的填写，以下是用户的真实答复；据此继续执行原任务，不要在聊天正文或步骤提示中复述任何密码或密钥：\n", prompt.Title)
+	if len(receipt.SelectedLabels) > 0 {
+		fmt.Fprintf(&b, "- 已选选项：%s\n", strings.Join(receipt.SelectedLabels, "；"))
+	}
+	if receipt.CustomText != "" {
+		fmt.Fprintf(&b, "- 补充说明：%s\n", receipt.CustomText)
+	}
+	var secrets []string
+	for _, f := range prompt.Fields {
+		val := sub.Values[f.Name]
+		if f.Type != "password" {
+			val = strings.TrimSpace(val)
+		}
+		if val == "" {
+			continue
+		}
+		if f.Type == "password" {
+			secrets = append(secrets, val)
+		}
+		fmt.Fprintf(&b, "- %s（%s）：%s\n", f.Label, f.Name, val)
+	}
+	return b.String(), secrets
+}
+
+func (s *Service) SubmitTaskInput(taskID string, version int, sub store.UserInputSubmission) (store.Task, error) {
+	updated, prompt, receipt, err := s.db.SubmitUserInput(taskID, version, sub)
+	if err != nil {
+		return updated, err
+	}
+	runtimeText, secrets := formatSubmissionRuntime(prompt, sub, receipt)
+	s.mu.Lock()
+	if r := s.active[taskID]; r != nil {
+		r.t = updated
+		r.pendingInputResult = runtimeText
+		r.pendingInputSecrets = slices.Clone(secrets)
+		r.gen++
+		select {
+		case r.wake <- struct{}{}:
+		default:
+		}
+	}
+	s.mu.Unlock()
+	return updated, nil
+}

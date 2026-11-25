@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import BotAvatar from '@/components/bot/BotAvatar.vue'
 import { BOT_COLORS, BOT_SHAPES } from '@/constants/appearance'
 import { creatureSVG, normalizeAppearance, resolveEyes } from '@/utils/avatarSvg'
 
@@ -66,6 +68,8 @@ describe('bot appearance helpers', () => {
     expect(volumeSvg).toContain('<radialGradient id="avatar-42"')
     expect(volumeSvg).toContain('<linearGradient id="avatar-42-sd"')
     expect(volumeSvg).toContain('clipPath id="avatar-42-clip"')
+    expect(volumeSvg).toContain('stroke="url(#avatar-42-sd)"')
+    expect(volumeSvg).toContain('data-part="gaze"')
     expect(volumeSvg).toContain('data-effect="volume"')
 
     const brightFlatSvg = creatureSVG(
@@ -74,5 +78,123 @@ describe('bot appearance helpers', () => {
     )
     expect(brightFlatSvg).not.toContain('<radialGradient')
     expect(brightFlatSvg).toContain('#13222E')
+  })
+
+  it('tracks pointer only while hovering the bot avatar or its row card and ignores static avatars', async () => {
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => {
+        cb(0)
+        return 1
+      })
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+
+    const row = document.createElement('button')
+    row.className = 'bot-row'
+    document.body.appendChild(row)
+
+    try {
+      const standalone = mount(BotAvatar, {
+        props: { id: 'b0', state: 'idle' },
+      })
+      const rowBot = mount(BotAvatar, {
+        attachTo: row,
+        props: { id: 'b1', state: 'idle' },
+      })
+      const fixed = mount(BotAvatar, {
+        props: { id: 'b2', state: 'idle', static: true },
+      })
+
+      vi.spyOn(standalone.element, 'getBoundingClientRect').mockReturnValue({
+        left: 320,
+        top: 16,
+        right: 348,
+        bottom: 44,
+        width: 28,
+        height: 28,
+        x: 320,
+        y: 16,
+        toJSON: () => ({}),
+      } as DOMRect)
+      vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({
+        left: 16,
+        top: 110,
+        right: 244,
+        bottom: 164,
+        width: 228,
+        height: 54,
+        x: 16,
+        y: 110,
+        toJSON: () => ({}),
+      } as DOMRect)
+      vi.spyOn(rowBot.element, 'getBoundingClientRect').mockReturnValue({
+        left: 26,
+        top: 121,
+        right: 58,
+        bottom: 153,
+        width: 32,
+        height: 32,
+        x: 26,
+        y: 121,
+        toJSON: () => ({}),
+      } as DOMRect)
+      vi.spyOn(fixed.element, 'getBoundingClientRect').mockReturnValue({
+        left: 60,
+        top: 180,
+        right: 92,
+        bottom: 212,
+        width: 32,
+        height: 32,
+        x: 60,
+        y: 180,
+        toJSON: () => ({}),
+      } as DOMRect)
+
+      const moveTo = async (clientX: number, clientY: number, pointerType = 'mouse') => {
+        const ev = new Event('pointermove') as PointerEvent
+        Object.defineProperty(ev, 'clientX', { value: clientX })
+        Object.defineProperty(ev, 'clientY', { value: clientY })
+        Object.defineProperty(ev, 'pointerType', { value: pointerType })
+        window.dispatchEvent(ev)
+        await flushPromises()
+      }
+
+      // Hovering inside the sidebar bot row activates ONLY that row's bot
+      await moveTo(120, 140)
+      expect(rowBot.attributes('data-gaze-active')).toBe('true')
+      expect(standalone.attributes('data-gaze-active')).toBeUndefined()
+      const rowLookX = Number((rowBot.element as HTMLElement).style.getPropertyValue('--look-x'))
+      const rowTilt = Number((rowBot.element as HTMLElement).style.getPropertyValue('--look-tilt'))
+      expect(rowLookX).toBeGreaterThan(6)
+      expect(rowTilt).toBeGreaterThan(10)
+
+      // Moving cursor over the chat panel leaves ALL bots neutral
+      await moveTo(476, 136)
+      expect(rowBot.attributes('data-gaze-active')).toBeUndefined()
+      expect(standalone.attributes('data-gaze-active')).toBeUndefined()
+      expect((rowBot.element as HTMLElement).style.getPropertyValue('--look-x')).toBe('0')
+
+      // Hovering directly over the standalone header avatar tracks inside it with expressive amplitude
+      await moveTo(345, 30)
+      expect(standalone.attributes('data-gaze-active')).toBe('true')
+      expect(rowBot.attributes('data-gaze-active')).toBeUndefined()
+      expect(Number((standalone.element as HTMLElement).style.getPropertyValue('--look-x'))).toBeGreaterThan(6)
+
+      // Touch events clear hover gaze instead of sticking
+      await moveTo(345, 30, 'touch')
+      expect(standalone.attributes('data-gaze-active')).toBeUndefined()
+
+      // Hovering directly over a static avatar remains neutral
+      await moveTo(76, 196)
+      expect(fixed.attributes('data-gaze-active')).toBeUndefined()
+
+      standalone.unmount()
+      rowBot.unmount()
+      fixed.unmount()
+    } finally {
+      row.remove()
+      rafSpy.mockRestore()
+      cancelSpy.mockRestore()
+    }
   })
 })

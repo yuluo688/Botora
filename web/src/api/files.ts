@@ -1,5 +1,19 @@
-import { ApiError, type WorkspaceFileEntry, type WorkspaceTextFile } from '@/types'
+import {
+  ApiError,
+  type BotWorkspaceFiles,
+  type UnifiedFileItem,
+  type WorkspaceFileEntry,
+  type WorkspaceTextFile,
+} from '@/types'
 import { apiRequest, getCsrfToken } from './client'
+
+export function listAllWorkspaceFiles(): Promise<BotWorkspaceFiles[]> {
+  return apiRequest<BotWorkspaceFiles[]>('/files')
+}
+
+export function listAllUnifiedFiles(): Promise<UnifiedFileItem[]> {
+  return apiRequest<UnifiedFileItem[]>('/all-files')
+}
 
 export function listWorkspaceFiles(botId: string, path = ''): Promise<WorkspaceFileEntry[]> {
   return apiRequest<WorkspaceFileEntry[]>(`/bots/${botId}/files?path=${encodeURIComponent(path)}`)

@@ -13,10 +13,6 @@ export function listBots(): Promise<Bot[]> {
   return apiRequest<Bot[]>('/bots')
 }
 
-export function listRemovedBots(): Promise<Bot[]> {
-  return apiRequest<Bot[]>('/bots/removed')
-}
-
 export function createBot(payload: CreateBotPayload): Promise<Bot> {
   return apiRequest<Bot>('/bots', 'POST', payload)
 }
@@ -27,7 +23,12 @@ export function updateBot(botId: string, payload: UpdateBotPayload): Promise<Bot
 
 export function updateBotProfile(
   botId: string,
-  payload: { name: string; role: string },
+  payload: {
+    name: string
+    role: string
+    model_provider_id?: string
+    model_id?: string
+  },
 ): Promise<Bot> {
   return apiRequest<Bot>(`/bots/${botId}`, 'PATCH', payload)
 }
@@ -40,10 +41,6 @@ export function archiveBot(botId: string): Promise<Bot> {
   return apiRequest<Bot>(`/bots/${botId}`, 'DELETE')
 }
 
-export function restoreBot(botId: string): Promise<Bot> {
-  return apiRequest<Bot>(`/bots/${botId}/restore`, 'POST', {})
-}
-
 export function getBotMemory(botId: string): Promise<{ text: string }> {
   return apiRequest<{ text: string }>(`/bots/${botId}/memory`)
 }
@@ -54,6 +51,10 @@ export function saveBotMemory(botId: string, text: string): Promise<{ text: stri
 
 export function listBotLessons(botId: string): Promise<SavedLesson[]> {
   return apiRequest<SavedLesson[]>(`/bots/${botId}/lessons`)
+}
+
+export function listAllRoutines(): Promise<Routine[]> {
+  return apiRequest<Routine[]>('/routines')
 }
 
 export function listBotRoutines(botId: string): Promise<Routine[]> {

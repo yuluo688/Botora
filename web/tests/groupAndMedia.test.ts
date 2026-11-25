@@ -1,0 +1,731 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { setCsrfProvider } from '@/api/client'
+import BotTurnBody from '@/components/chat/BotTurnBody.vue'
+import ChatPanel from '@/components/chat/ChatPanel.vue'
+import GroupChatPanel from '@/components/chat/GroupChatPanel.vue'
+import ImageLightbox from '@/components/common/ImageLightbox.vue'
+import MarkdownText from '@/components/common/MarkdownText.vue'
+import GroupFormDialog from '@/components/group/GroupFormDialog.vue'
+import GroupInspector from '@/components/group/GroupInspector.vue'
+import BotSidebar from '@/components/layout/BotSidebar.vue'
+import { parseMarkdown } from '@/utils/markdown'
+import type { Bot, ChatGroup, GroupConversation, SessionInfo } from '@/types'
+
+const sampleBots: Bot[] = [
+  {
+    id: 'b1',
+    name: '产品策划',
+    role: '产品设计与拆解',
+    queued: 0,
+    appearance: { color: 'teal', shape: 'round', style: 'volume', eyes: 'natural' },
+    pinned: false,
+  },
+  {
+    id: 'b2',
+    name: '技术架构',
+    role: '架构与代码评审',
+    queued: 0,
+    appearance: { color: 'blue', shape: 'hexagon', style: 'volume', eyes: 'focused' },
+    pinned: false,
+  },
+]
+
+const sampleGroup: ChatGroup = {
+  id: 'g1',
+  name: '架构与产品评审组',
+  topic: '对齐需求边界并检查多 Bot 协作流程',
+  mode: 'discuss',
+  max_rounds: 3,
+  pinned: true,
+  member_ids: ['b1', 'b2'],
+  members: sampleBots,
+  active_run: null,
+}
+
+const activeSession: SessionInfo = {
+  csrf: 'csrf-token',
+  settings: true,
+  password_minimum: 8,
+  chat: true,
+  chat_open: true,
+  x_account_id: '',
+  github_login: false,
+  workspace_patches: false,
+  desktop_editor: false,
+  browser_login_url: '',
+}
+
+describe('Markdown code blocks and ImageLightbox', () => {
+  it('parses fenced code language tags and renders copy header', () => {
+    const blocks = parseMarkdown('```ts\nconst ok = true\n```')
+    expect(blocks).toEqual([{ type: 'code', code: 'const ok = true', lang: 'ts' }])
+
+    const wrapper = mount(MarkdownText, {
+      props: { text: '```ts\nconst ok = true\n```' },
+    })
+    expect(wrapper.find('.code-lang').text()).toBe('ts')
+    expect(wrapper.find('.code-copy-btn').text()).toContain('复制')
+  })
+
+  it('navigates, zooms, and closes ImageLightbox', async () => {
+    const wrapper = mount(ImageLightbox, {
+      props: {
+        images: [
+          { src: '/api/chat-images/i1', name: 'first.png', caption: '100 × 100' },
+          { src: '/api/chat-images/i2', name: 'second.png', caption: '200 × 200' },
+        ],
+      },
+      global: { stubs: { Teleport: true } },
+    })
+
+    expect(wrapper.text()).toContain('first.png')
+    expect(wrapper.text()).toContain('1 / 2')
+
+    await wrapper.find('button[aria-label="下一张"]').trigger('click')
+    expect(wrapper.text()).toContain('second.png')
+    expect(wrapper.text()).toContain('2 / 2')
+
+    const zoomBtn = wrapper
+      .findAll('button.lightbox-btn')
+      .find((btn) => btn.text().includes('放大查看'))
+    expect(zoomBtn).toBeTruthy()
+    await zoomBtn!.trigger('click')
+    expect(wrapper.find('.lightbox-stage').classes()).toContain('zoomed')
+
+    await wrapper.find('button[aria-label="关闭预览"]').trigger('click')
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+})
+
+describe('ChatPanel and BotTurnBody', () => {
+  it('renders uploaded image grid, stacked notices, and cross-bot exchanges without process clutter', async () => {
+    const wrapper = mount(ChatPanel, {
+      props: {
+        bot: sampleBots[0]!,
+        bots: sampleBots,
+        draft: '',
+        session: activeSession,
+        taskState: () => '已完成',
+        conversation: {
+          id: 'b1',
+          turns: [
+            {
+              id: 1,
+              task_id: 't1',
+              kind: 'chat',
+              prompt: '帮我让架构师复核这张截图',
+              reply: '已经完成复核，结论清晰。',
+              state: 'succeeded',
+              message: '已完成回复',
+              notices: ['我先请技术架构师看下截图重点。'],
+              created_at: '2026-11-24T11:00:00Z',
+              input_images: [
+                {
+                  id: 'img1',
+                  name: 'wireframe.png',
+                  mime_type: 'image/png',
+                  width: 640,
+                  height: 480,
+                  size: 20480,
+                },
+              ],
+              steps: [
+                {
+                  id: 1,
+                  task_id: 't1',
+                  type: 'step',
+                  message: '读取截图要点',
+                  time: '2026-11-24T11:00:02Z',
+                },
+              ],
+              exchanges: [
+                {
+                  id: 'ex1',
+                  seq: 1,
+                  from_bot_id: 'b1',
+                  to_bot_id: 'b2',
+                  to_bot_name: '技术架构',
+                  prompt: '这个接口并发安全吗？',
+                  reply: '按 Bot 串行队列保护，状态安全。',
+                  state: 'succeeded',
+                  created_at: '2026-11-24T11:00:05Z',
+                },
+              ],
+            },
+          ],
+        },
+      },
+      global: { stubs: { Teleport: true } },
+    })
+
+    expect(wrapper.find('.user-image-tile img').attributes('src')).toBe('/api/chat-images/img1')
+    expect(wrapper.find('.user-message-stack .user-image-grid').exists()).toBe(true)
+    expect(wrapper.find('.chat-bubble.prompt .user-image-grid').exists()).toBe(false)
+    expect(wrapper.find('.assistant-progress-list').text()).toContain('我先请技术架构师看下截图重点。')
+    expect(wrapper.find('.bot-exchanges').text()).toContain('技术架构')
+    expect(wrapper.find('.bot-exchanges').text()).toContain('按 Bot 串行队列保护，状态安全。')
+    expect(wrapper.text()).not.toContain('执行过程')
+    expect(wrapper.text()).not.toContain('已领取')
+    expect(wrapper.find('.assistant-message > header').exists()).toBe(false)
+    expect(wrapper.find('.assistant-message > strong').exists()).toBe(false)
+    expect(wrapper.find('.assistant-message > .bot-avatar').exists()).toBe(false)
+    expect(wrapper.findAll('.message-hover-actions').length).toBeGreaterThanOrEqual(2)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('emits BotTurnBody takeover actions cleanly without redundant stop buttons', async () => {
+    const running = mount(BotTurnBody, {
+      props: {
+        state: 'running',
+        progress: '正在与技术架构核对方案',
+        canTakeover: true,
+        loginMode: true,
+        controlsActive: true,
+      },
+    })
+
+    expect(running.find('.bot-live-status').text()).toContain('正在与技术架构核对方案')
+    expect(running.find('button.stop-task-btn').exists()).toBe(false)
+    await running.find('button.chat-login').trigger('click')
+    expect(running.emitted('takeover')).toHaveLength(1)
+
+    const waiting = mount(BotTurnBody, {
+      props: {
+        state: 'waiting_user',
+        fallbackNotice: '需要你接管完成验证',
+        canTakeover: true,
+        controlsActive: true,
+      },
+    })
+
+    expect(waiting.find('.takeover-card .chat-bubble.reply').text()).toBe('需要你接管完成验证')
+    await waiting.find('.takeover-card button').trigger('click')
+    expect(waiting.emitted('takeover')).toHaveLength(1)
+  })
+
+  it('turns send-button into stop when busy and empty, and switches back to send for interjection when draft has text', async () => {
+    setCsrfProvider(() => 'csrf-stop')
+    const fetchCalls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        fetchCalls.push(String(input))
+        return new Response(JSON.stringify({ id: 't-run', state: 'cancelled', version: 3 }), { status: 200 })
+      }),
+    )
+
+    const busyBot: Bot = {
+      ...sampleBots[0]!,
+      task: {
+        id: 't-run',
+        bot_id: 'b1',
+        goal: '分析报告',
+        kind: 'chat',
+        state: 'running',
+        version: 2,
+        run_id: 'r1',
+        message: '正在思考',
+        created_at: '2026-11-24T11:00:00Z',
+        updated_at: '2026-11-24T11:00:05Z',
+      },
+    }
+
+    const chatEmpty = mount(ChatPanel, {
+      props: {
+        bot: busyBot,
+        bots: sampleBots,
+        draft: '',
+        session: activeSession,
+        controlsActive: true,
+        taskState: () => '运行中',
+        conversation: { id: 'b1', turns: [] },
+      },
+      global: { stubs: { Teleport: true } },
+    })
+
+    const stopBtn = chatEmpty.find('button.send-button.is-stop')
+    expect(stopBtn.exists()).toBe(true)
+    expect(stopBtn.attributes('aria-label')).toBe('停止任务')
+    expect(chatEmpty.find('.working-banner button.stop-task-btn').exists()).toBe(false)
+    await stopBtn.trigger('click')
+    await flushPromises()
+    expect(fetchCalls.some((url) => url.includes('/api/tasks/t-run/cancel'))).toBe(true)
+    chatEmpty.unmount()
+
+    const chatInterject = mount(ChatPanel, {
+      props: {
+        bot: busyBot,
+        bots: sampleBots,
+        draft: '顺便看下附件',
+        session: activeSession,
+        controlsActive: true,
+        taskState: () => '运行中',
+        conversation: { id: 'b1', turns: [] },
+      },
+      global: { stubs: { Teleport: true } },
+    })
+
+    expect(chatInterject.find('button.send-button.is-stop').exists()).toBe(false)
+    const sendBtn = chatInterject.find('button.send-button')
+    expect(sendBtn.attributes('aria-label')).toBe('发送插话')
+    await chatInterject.find('form.chat-compose').trigger('submit')
+    expect(chatInterject.emitted('send')).toHaveLength(1)
+    chatInterject.unmount()
+
+    fetchCalls.length = 0
+    const runningGroup: ChatGroup = {
+      ...sampleGroup,
+      active_run: {
+        id: 'gr-1',
+        group_id: 'g1',
+        trigger_message_id: 1,
+        state: 'running',
+        current_round: 1,
+        max_rounds: 3,
+        bot_reply_count: 0,
+        created_at: '2026-11-24T11:00:00Z',
+        updated_at: '2026-11-24T11:00:02Z',
+      },
+    }
+    const runningGroupConv: GroupConversation = {
+      id: 'g1',
+      group: runningGroup,
+      messages: [],
+    }
+
+    const groupEmpty = mount(GroupChatPanel, {
+      props: {
+        group: runningGroup,
+        bots: sampleBots,
+        draft: '',
+        conversation: runningGroupConv,
+        session: activeSession,
+        controlsActive: true,
+        taskState: () => '运行中',
+      },
+      global: { stubs: { Teleport: true } },
+    })
+
+    const grpStopBtn = groupEmpty.find('button.send-button.is-stop')
+    expect(grpStopBtn.exists()).toBe(true)
+    await grpStopBtn.trigger('click')
+    await flushPromises()
+    expect(fetchCalls.some((url) => url.includes('/api/groups/g1/stop'))).toBe(true)
+    groupEmpty.unmount()
+
+    const groupInterject = mount(GroupChatPanel, {
+      props: {
+        group: runningGroup,
+        bots: sampleBots,
+        draft: '@技术架构 补充一句',
+        conversation: runningGroupConv,
+        session: activeSession,
+        controlsActive: true,
+        taskState: () => '运行中',
+      },
+      global: { stubs: { Teleport: true } },
+    })
+
+    expect(groupInterject.find('button.send-button.is-stop').exists()).toBe(false)
+    expect(groupInterject.find('button.send-button').attributes('aria-label')).toBe('发送群聊插话')
+    await groupInterject.find('form.chat-compose').trigger('submit')
+    expect(groupInterject.emitted('send')).toHaveLength(1)
+    groupInterject.unmount()
+  })
+})
+
+describe('Group chat components and BotSidebar integration', () => {
+  it('omits quick-bar/mention-button clutter and supports @mention autocomplete & sending in GroupChatPanel', async () => {
+    const conv: GroupConversation = {
+      id: 'g1',
+      group: sampleGroup,
+      messages: [
+        {
+          id: 10,
+          group_id: 'g1',
+          sender_type: 'bot',
+          sender_bot_id: 'b2',
+          round: 1,
+          body: '建议先完成回归检查。',
+          state: 'succeeded',
+          created_at: '2026-11-24T11:05:00Z',
+        },
+      ],
+    }
+
+    const wrapper = mount(GroupChatPanel, {
+      props: {
+        group: sampleGroup,
+        bots: sampleBots,
+        draft: '',
+        conversation: conv,
+        session: activeSession,
+        taskState: () => '已完成',
+      },
+      global: { stubs: { Teleport: true } },
+    })
+
+    expect(wrapper.find('.group-round-tag').exists()).toBe(false)
+    expect(wrapper.find('.group-quick-wrap').exists()).toBe(false)
+    expect(wrapper.find('.group-run-summary').exists()).toBe(false)
+    expect(wrapper.find('.group-quick-bar').exists()).toBe(false)
+    expect(wrapper.find('.group-pill-btn').exists()).toBe(false)
+    expect(wrapper.find('button[title="提及成员"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('第 1 轮')
+    expect(wrapper.text()).not.toContain('最多 3 轮')
+    expect(wrapper.find('textarea#group-chat-message').attributes('maxlength')).toBeUndefined()
+
+    const textarea = wrapper.find('textarea#group-chat-message')
+    ;(textarea.element as HTMLTextAreaElement).value = '@'
+    ;(textarea.element as HTMLTextAreaElement).setSelectionRange(1, 1)
+    await wrapper.setProps({ draft: '@' })
+    await textarea.trigger('input')
+    const option = wrapper
+      .findAll('.mention-popover button')
+      .find((btn) => btn.text().includes('技术架构'))
+    expect(option).toBeTruthy()
+    await option!.trigger('mousedown')
+
+    const drafts = wrapper.emitted('update:draft')
+    expect(drafts?.some((entry) => entry[0].includes('@技术架构'))).toBe(true)
+
+    await wrapper.setProps({ draft: `@技术架构 ${'长'.repeat(2500)}` })
+    expect(wrapper.find('.char-count').exists()).toBe(false)
+    await wrapper.find('form.chat-compose').trigger('submit')
+    const sent = wrapper.emitted('send')
+    expect(sent?.[0]?.[0]).toEqual({ mentions: ['b2'], imageIds: [], fileIds: [] })
+  })
+
+  it('renders group list and emits select-group / create-group from BotSidebar', async () => {
+    const noopMenu = vi.fn()
+    const wrapper = mount(BotSidebar, {
+      props: {
+        bots: sampleBots,
+        filteredBots: sampleBots,
+        activeBot: 'b1',
+        groups: [sampleGroup],
+        filteredGroups: [sampleGroup],
+        activeGroup: 'g1',
+        activeMode: 'group',
+        search: '',
+        isNarrow: false,
+        view: 'dashboard',
+        locking: false,
+        status: '已连接',
+        syncError: '',
+        updated: '12:00',
+        getMenuItems: () => [],
+        onMenuOpen: noopMenu,
+        onMenuKeyboard: noopMenu,
+        onMenuPressStart: noopMenu,
+        onMenuMove: noopMenu,
+        onMenuCancel: noopMenu,
+        onMenuClick: () => true,
+      },
+    })
+
+    expect(wrapper.find('.capacity-block').exists()).toBe(false)
+    expect(wrapper.find('.group-row').attributes('aria-current')).toBe('true')
+    expect(wrapper.find('.group-avatar-stack').exists()).toBe(true)
+
+    await wrapper.find('.group-row').trigger('click')
+    expect(wrapper.emitted('select-group')?.[0]).toEqual(['g1'])
+
+    await wrapper.find('button[aria-label="新建群聊"]').trigger('click')
+    expect(wrapper.emitted('create-group')).toHaveLength(1)
+  })
+
+  it('toggles group members cleanly in GroupFormDialog and emits actions from GroupInspector', async () => {
+    const dialogWrapper = mount(GroupFormDialog, {
+      props: {
+        bots: sampleBots,
+        editing: false,
+        saving: false,
+        error: '',
+        name: '联合评审',
+        topic: '验证前后端联调',
+        mode: 'discuss',
+        memberIds: ['b1', 'b2'],
+      },
+    })
+    expect(dialogWrapper.findAll('.group-member-option.selected')).toHaveLength(2)
+    expect(dialogWrapper.find('#group-rounds').exists()).toBe(false)
+
+    const inspector = mount(GroupInspector, {
+      props: {
+        group: sampleGroup,
+        bots: sampleBots,
+        selectedMemberId: 'b1',
+      },
+    })
+    await inspector.find('button').trigger('click')
+    expect(inspector.emitted('edit-group')).toHaveLength(1)
+  })
+
+  it('renders group run convergence summary and supports lightbox image reuse & group forward', async () => {
+    const convergedGroup: ChatGroup = {
+      ...sampleGroup,
+      last_run: {
+        id: 'run1',
+        group_id: 'g1',
+        trigger_message_id: 9,
+        state: 'completed',
+        current_round: 2,
+        max_rounds: 3,
+        bot_reply_count: 3,
+        created_at: '2026-11-24T12:00:00Z',
+        updated_at: '2026-11-24T12:01:00Z',
+      },
+    }
+    const conv: GroupConversation = {
+      id: 'g1',
+      group: convergedGroup,
+      messages: [
+        {
+          id: 9,
+          group_id: 'g1',
+          sender_type: 'user',
+          body: '讨论一下',
+          state: 'succeeded',
+          created_at: '2026-11-24T12:00:00Z',
+        },
+        {
+          id: 10,
+          group_id: 'g1',
+          sender_type: 'bot',
+          sender_bot_id: 'b1',
+          group_run_id: 'run1',
+          round: 2,
+          body: '结论已明确，讨论结束。',
+          state: 'succeeded',
+          created_at: '2026-11-24T12:01:00Z',
+        },
+      ],
+    }
+
+    const gPanel = mount(GroupChatPanel, {
+      props: {
+        group: convergedGroup,
+        bots: sampleBots,
+        draft: '',
+        conversation: conv,
+        session: activeSession,
+        taskState: () => '已完成',
+      },
+      global: { stubs: { Teleport: true } },
+    })
+    expect(gPanel.find('.group-run-summary').exists()).toBe(false)
+    expect(gPanel.find('.group-quick-wrap').exists()).toBe(false)
+    expect(gPanel.find('.assistant-message > header .bot-avatar').exists()).toBe(true)
+    expect(gPanel.find('.assistant-message > header strong').text()).toBe('产品策划')
+
+    const imgInfo = {
+      id: 'img-forward-1',
+      name: 'ui.png',
+      mime_type: 'image/png',
+      width: 320,
+      height: 180,
+      size: 4096,
+    }
+    const lb = mount(ImageLightbox, {
+      props: {
+        canReuse: true,
+        groups: [sampleGroup],
+        images: [{ src: '/api/chat-images/img-forward-1', name: 'ui.png', chatImage: imgInfo }],
+      },
+      global: { stubs: { Teleport: true } },
+    })
+
+    const reuseBtn = lb.findAll('button.lightbox-btn').find((b) => b.text().includes('引用到输入栏'))
+    expect(reuseBtn).toBeTruthy()
+    await reuseBtn!.trigger('click')
+    expect(lb.emitted('reuse')?.[0]).toEqual([imgInfo])
+
+    const fwdBtn = lb
+      .findAll('button.lightbox-btn')
+      .find((b) => b.text().includes('架构与产品评审组'))
+    expect(fwdBtn).toBeTruthy()
+    await fwdBtn!.trigger('click')
+    expect(lb.emitted('forward-group')?.[0]).toEqual([imgInfo, 'g1'])
+  })
+
+  it('collapses repeated timestamps within 30 minutes in GroupChatPanel', () => {
+    const conv: GroupConversation = {
+      id: 'g1',
+      group: sampleGroup,
+      messages: [
+        {
+          id: 1,
+          group_id: 'g1',
+          sender_type: 'user',
+          body: '第一条消息',
+          state: 'succeeded',
+          created_at: '2026-11-24T12:00:00Z',
+        },
+        {
+          id: 2,
+          group_id: 'g1',
+          sender_type: 'bot',
+          sender_bot_id: 'b1',
+          round: 1,
+          body: '十八分钟后回复',
+          state: 'succeeded',
+          created_at: '2026-11-24T12:18:10Z',
+        },
+        {
+          id: 3,
+          group_id: 'g1',
+          sender_type: 'bot',
+          sender_bot_id: 'b2',
+          round: 1,
+          body: '三十五分钟后补充',
+          state: 'succeeded',
+          created_at: '2026-11-24T12:55:00Z',
+        },
+      ],
+    }
+
+    const wrapper = mount(GroupChatPanel, {
+      props: {
+        group: sampleGroup,
+        bots: sampleBots,
+        draft: '',
+        conversation: conv,
+        session: activeSession,
+        taskState: () => '已完成',
+      },
+      global: { stubs: { Teleport: true } },
+    })
+
+    expect(wrapper.findAll('.message-time')).toHaveLength(2)
+    expect(wrapper.findAll('.assistant-message header time')).toHaveLength(0)
+  })
+
+  it('supports any-file attachment upload, button rename to 附件, and standalone user file chips', async () => {
+    setCsrfProvider(() => 'csrf-files')
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/chat-files?')) {
+        return new Response(
+          JSON.stringify({
+            id: 'file-pdf-1',
+            name: 'design-spec.pdf',
+            mime_type: 'application/pdf',
+            size: 2048,
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const chatWithFiles = mount(ChatPanel, {
+      props: {
+        bot: sampleBots[0]!,
+        bots: sampleBots,
+        draft: '',
+        session: activeSession,
+        taskState: () => '已完成',
+        conversation: {
+          id: 'b1',
+          turns: [
+            {
+              id: 101,
+              task_id: 't-file-1',
+              kind: 'chat',
+              prompt: '请帮我总结附件重点',
+              state: 'succeeded',
+              message: '已完成',
+              reply: '已阅览附件内容。',
+              created_at: '2026-11-24T12:00:00Z',
+              input_files: [
+                {
+                  id: 'f-existing',
+                  name: 'meeting-notes.md',
+                  mime_type: 'text/markdown',
+                  size: 1536,
+                },
+              ],
+            },
+          ],
+        },
+      },
+      global: { stubs: { Teleport: true } },
+    })
+
+    const attachBtn = chatWithFiles.find('.composer-tool-btn')
+    expect(attachBtn.text()).toContain('附件')
+    expect(attachBtn.text()).not.toContain('图片')
+    const fileInput = chatWithFiles.find('form.chat-compose input[type="file"]')
+    expect(fileInput.attributes('accept')).toBeUndefined()
+
+    // Attached files render outside .chat-bubble.prompt inside .user-message-stack
+    expect(chatWithFiles.findAll('.user-message-stack .user-file-chip')).toHaveLength(1)
+    expect(chatWithFiles.find('.user-file-chip').attributes('href')).toBe('/api/chat-files/f-existing')
+    expect(chatWithFiles.find('.chat-bubble.prompt').text()).not.toContain('meeting-notes.md')
+
+    // Trigger uploading a PDF via drop onto the chat pane
+    const pdfFile = new File(['%PDF-1.4\nhello'], 'design-spec.pdf', { type: 'application/pdf' })
+    await chatWithFiles.find('section').trigger('drop', {
+      dataTransfer: { files: [pdfFile], types: ['Files'] },
+    })
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenCalled()
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/chat-files?name=design-spec.pdf')
+    expect(chatWithFiles.find('.composer-file-chip .composer-file-name').text()).toBe('design-spec.pdf')
+
+    // Attachment-only send works
+    await chatWithFiles.find('form.chat-compose').trigger('submit')
+    expect(chatWithFiles.emitted('send')?.[0]?.[0]).toEqual({
+      imageIds: [],
+      fileIds: ['file-pdf-1'],
+    })
+    chatWithFiles.unmount()
+
+    const groupWithFiles = mount(GroupChatPanel, {
+      props: {
+        group: sampleGroup,
+        bots: sampleBots,
+        draft: '',
+        session: activeSession,
+        taskState: () => '已完成',
+        conversation: {
+          id: 'g1',
+          group: sampleGroup,
+          messages: [
+            {
+              id: 21,
+              group_id: 'g1',
+              sender_type: 'user',
+              body: '',
+              state: 'succeeded',
+              created_at: '2026-11-24T12:05:00Z',
+              input_files: [
+                {
+                  id: 'f-grp-1',
+                  name: 'roadmap.csv',
+                  mime_type: 'text/csv',
+                  size: 512,
+                },
+              ],
+            },
+          ],
+        },
+      },
+      global: { stubs: { Teleport: true } },
+    })
+
+    expect(groupWithFiles.find('.composer-tool-btn').text()).toContain('附件')
+    expect(groupWithFiles.find('form.chat-compose input[type="file"]').attributes('accept')).toBeUndefined()
+    expect(groupWithFiles.findAll('.user-message-stack .user-file-chip')).toHaveLength(1)
+    expect(groupWithFiles.find('.user-file-chip').text()).toContain('roadmap.csv')
+    expect(groupWithFiles.find('.chat-bubble.prompt').exists()).toBe(false)
+    groupWithFiles.unmount()
+  })
+})

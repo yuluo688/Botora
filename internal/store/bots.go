@@ -29,7 +29,7 @@ func (s *Store) CreateBot(key, name, role string, appearances ...BotAppearance) 
 	defer tx.Rollback()
 	var bot Bot
 	var savedName, savedRole, savedAppearance, actualAppearance string
-	err = tx.QueryRow(`SELECT b.id,b.name,b.role,r.name,r.role,r.appearance,b.appearance,b.pinned,b.archived FROM bot_requests r JOIN bots b ON b.id=r.bot_id WHERE r.request_id=?`, key).Scan(&bot.ID, &bot.Name, &bot.Role, &savedName, &savedRole, &savedAppearance, &actualAppearance, &bot.Pinned, &bot.Archived)
+	err = tx.QueryRow(`SELECT b.id,b.name,b.role,r.name,r.role,r.appearance,b.appearance,b.model_provider_id,b.model_id,b.pinned,b.archived FROM bot_requests r JOIN bots b ON b.id=r.bot_id WHERE r.request_id=?`, key).Scan(&bot.ID, &bot.Name, &bot.Role, &savedName, &savedRole, &savedAppearance, &actualAppearance, &bot.ModelProviderID, &bot.ModelID, &bot.Pinned, &bot.Archived)
 	if err == nil {
 		if savedName != name || savedRole != role || !sameAppearance(parseAppearance(savedAppearance), appearance) || bot.Archived {
 			return Bot{}, ErrConflict

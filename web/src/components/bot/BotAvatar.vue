@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import { TASK_MOTION_MAP } from '@/constants/taskStates'
+import { usePointerGaze } from '@/composables/usePointerGaze'
 import { creatureSVG, normalizeAppearance, resolveEyes } from '@/utils/avatarSvg'
 import type { BotAppearance, BotMotionState, TaskState } from '@/types'
 
@@ -23,6 +24,8 @@ const uniqueId = useId()
 const root = ref<HTMLSpanElement | null>(null)
 const offscreen = ref(false)
 const hidden = ref(typeof document !== 'undefined' ? document.hidden : false)
+
+usePointerGaze(root, () => !props.static && !offscreen.value && !hidden.value)
 
 const normalized = computed(() => normalizeAppearance(props.appearance))
 const motion = computed<BotMotionState>(() => {

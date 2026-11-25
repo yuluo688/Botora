@@ -58,20 +58,22 @@ const (
 )
 
 type Task struct {
-	ID       string `json:"id"`
-	BotID    string `json:"bot_id"`
-	Goal     string `json:"goal"`
-	State    string `json:"state"`
-	Version  int    `json:"version"`
-	RunID    string `json:"run_id,omitempty"`
-	Message  string `json:"message"`
-	Notice   string `json:"notice,omitempty"`
-	Created  string `json:"created_at"`
-	Updated  string `json:"updated_at"`
-	Site     string `json:"site,omitempty"`
-	Tabs     int    `json:"tabs,omitempty"`
-	Automate bool   `json:"automate,omitempty"`
-	Kind     string `json:"kind"`
+	ID           string            `json:"id"`
+	BotID        string            `json:"bot_id"`
+	Goal         string            `json:"goal"`
+	State        string            `json:"state"`
+	Version      int               `json:"version"`
+	RunID        string            `json:"run_id,omitempty"`
+	Message      string            `json:"message"`
+	Notice       string            `json:"notice,omitempty"`
+	PendingInput *UserInputPrompt  `json:"pending_input,omitempty"`
+	InputReceipt *UserInputReceipt `json:"input_receipt,omitempty"`
+	Created      string            `json:"created_at"`
+	Updated      string            `json:"updated_at"`
+	Site         string            `json:"site,omitempty"`
+	Tabs         int               `json:"tabs,omitempty"`
+	Automate     bool              `json:"automate,omitempty"`
+	Kind         string            `json:"kind"`
 }
 
 func (t Task) IsChat() bool {
@@ -81,16 +83,18 @@ func (t Task) IsChat() bool {
 func (t Task) IsChatOpen() bool { return t.Kind == KindChatBrowse && !t.Automate }
 
 type Bot struct {
-	ID          string        `json:"id"`
-	Name        string        `json:"name"`
-	Role        string        `json:"role"`
-	Task        *Task         `json:"task,omitempty"`
-	Queued      int           `json:"queued"`
-	Preview     string        `json:"preview,omitempty"`
-	LastMessage string        `json:"last_message_at,omitempty"`
-	Appearance  BotAppearance `json:"appearance"`
-	Pinned      bool          `json:"pinned"`
-	Archived    bool          `json:"archived,omitempty"`
+	ID              string        `json:"id"`
+	Name            string        `json:"name"`
+	Role            string        `json:"role"`
+	Task            *Task         `json:"task,omitempty"`
+	Queued          int           `json:"queued"`
+	Preview         string        `json:"preview,omitempty"`
+	LastMessage     string        `json:"last_message_at,omitempty"`
+	Appearance      BotAppearance `json:"appearance"`
+	ModelProviderID string        `json:"model_provider_id,omitempty"`
+	ModelID         string        `json:"model_id,omitempty"`
+	Pinned          bool          `json:"pinned"`
+	Archived        bool          `json:"archived,omitempty"`
 }
 
 type Event struct {

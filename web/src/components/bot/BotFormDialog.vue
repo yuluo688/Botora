@@ -1,19 +1,25 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
+import { buildModelSelectOptions } from '@/utils/settings'
 import AppearanceEditor from './AppearanceEditor.vue'
-import type { NormalizedBotAppearance } from '@/types'
+import type { ModelProvider, NormalizedBotAppearance } from '@/types'
 
 const props = withDefaults(
   defineProps<{
     editing: boolean
     saving: boolean
     error: string
+    providers?: ModelProvider[]
+    defaultModelLabel?: string
   }>(),
   {
     editing: false,
     saving: false,
     error: '',
+    providers: () => [],
+    defaultModelLabel: '',
   },
 )
 
@@ -25,6 +31,29 @@ const name = defineModel<string>('name', { required: true })
 const role = defineModel<string>('role', { required: true })
 const appearance = defineModel<NormalizedBotAppearance>('appearance', {
   required: true,
+})
+const modelProviderId = defineModel<string>('modelProviderId', { default: '' })
+const modelId = defineModel<string>('modelId', { default: '' })
+
+const modelOptions = computed(() =>
+  buildModelSelectOptions(props.providers, props.defaultModelLabel, '使用全局默认'),
+)
+
+const selectedModelKey = computed({
+  get: () =>
+    modelProviderId.value && modelId.value
+      ? `${modelProviderId.value}\0${modelId.value}`
+      : '',
+  set: (val: string) => {
+    if (!val) {
+      modelProviderId.value = ''
+      modelId.value = ''
+      return
+    }
+    const idx = val.indexOf('\0')
+    modelProviderId.value = idx >= 0 ? val.slice(0, idx) : ''
+    modelId.value = idx >= 0 ? val.slice(idx + 1) : ''
+  },
 })
 
 const dialog = ref<HTMLDialogElement | null>(null)
@@ -79,6 +108,17 @@ defineExpose({ showModal, close })
         required
       >
 
+      <template v-if="providers.length">
+        <label for="bot-model">使用模型</label>
+        <DarkSelect
+          id="bot-model"
+          v-model="selectedModelKey"
+          :options="modelOptions"
+          aria-label="使用模型"
+          :disabled="saving"
+        />
+      </template>
+
       <label for="bot-role">分工</label>
       <textarea
         id="bot-role"
@@ -88,7 +128,6 @@ defineExpose({ showModal, close })
         placeholder="例如：核对资料并附来源链接"
         :disabled="saving"
       />
-      <p class="muted small role-note">分工会发送给模型，请勿填写密钥。</p>
       <p v-if="error" role="alert" class="error">{{ error }}</p>
 
       <footer class="create-actions">

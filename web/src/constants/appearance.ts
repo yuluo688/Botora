@@ -238,8 +238,8 @@ export const BOT_SHAPES: ReadonlyArray<BotShapeDef> = [
 ]
 
 export const BOT_EFFECTS: ReadonlyArray<{ id: BotEffectId; name: string }> = [
-  { id: 'flat', name: '平面' },
-  { id: 'volume', name: '立体' },
+  { id: 'flat', name: '极简实色' },
+  { id: 'volume', name: '钛丝微光' },
 ]
 
 export const BOT_EYES: ReadonlyArray<{ id: BotEyeId; name: string }> = [

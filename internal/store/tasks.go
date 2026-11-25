@@ -7,11 +7,18 @@ import (
 	"strings"
 )
 
-const columns = `id,bot_id,goal,state,version,run_id,message,created_at,updated_at,site,tabs,automate,CASE WHEN manual_profile=1 THEN 'profile' WHEN EXISTS(SELECT 1 FROM work_patches WHERE task_id=tasks.id) THEN 'patch' WHEN EXISTS(SELECT 1 FROM lesson_sessions WHERE task_id=tasks.id) THEN 'lesson' WHEN (automate=1 OR client_request_id LIKE 'internal:desktop:%') AND EXISTS(SELECT 1 FROM desktop_notes WHERE task_id=tasks.id) THEN 'desktop' ELSE kind END,COALESCE((SELECT message FROM task_events WHERE task_id=tasks.id AND type='assistant_notice' ORDER BY id DESC LIMIT 1),'')`
+const columns = `id,bot_id,goal,state,version,run_id,message,created_at,updated_at,site,tabs,automate,CASE WHEN manual_profile=1 THEN 'profile' WHEN EXISTS(SELECT 1 FROM work_patches WHERE task_id=tasks.id) THEN 'patch' WHEN EXISTS(SELECT 1 FROM lesson_sessions WHERE task_id=tasks.id) THEN 'lesson' WHEN (automate=1 OR client_request_id LIKE 'internal:desktop:%') AND EXISTS(SELECT 1 FROM desktop_notes WHERE task_id=tasks.id) THEN 'desktop' ELSE kind END,COALESCE((SELECT message FROM task_events WHERE task_id=tasks.id AND type='assistant_notice' ORDER BY id DESC LIMIT 1),''),COALESCE((SELECT message FROM task_events WHERE task_id=tasks.id AND type='user_input_prompt' ORDER BY id DESC LIMIT 1),''),COALESCE((SELECT message FROM task_events WHERE task_id=tasks.id AND type='user_input_reply' ORDER BY id DESC LIMIT 1),'')`
 
 func scan(row interface{ Scan(...any) error }) (Task, error) {
 	var t Task
-	err := row.Scan(&t.ID, &t.BotID, &t.Goal, &t.State, &t.Version, &t.RunID, &t.Message, &t.Created, &t.Updated, &t.Site, &t.Tabs, &t.Automate, &t.Kind, &t.Notice)
+	var rawPrompt, rawReceipt string
+	err := row.Scan(&t.ID, &t.BotID, &t.Goal, &t.State, &t.Version, &t.RunID, &t.Message, &t.Created, &t.Updated, &t.Site, &t.Tabs, &t.Automate, &t.Kind, &t.Notice, &rawPrompt, &rawReceipt)
+	if t.State == "waiting_user" && rawPrompt != "" {
+		t.PendingInput = parseUserInputPrompt(rawPrompt)
+	}
+	if rawReceipt != "" {
+		t.InputReceipt = parseUserInputReceipt(rawReceipt)
+	}
 	return t, err
 }
 
@@ -40,14 +47,14 @@ func (s *Store) TaskCounts() (map[string]int, error) {
 func (s *Store) Bots() ([]Bot, error) {
 	bots := make([]Bot, 0, 4)
 	indexByID := make(map[string]int, 8)
-	rows, err := s.db.Query(`SELECT id,name,role,appearance,pinned FROM bots WHERE archived=0 ORDER BY pinned DESC,length(id),id`)
+	rows, err := s.db.Query(`SELECT id,name,role,appearance,model_provider_id,model_id,pinned FROM bots WHERE archived=0 ORDER BY pinned DESC,length(id),id`)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var b Bot
 		var appearance string
-		if err = rows.Scan(&b.ID, &b.Name, &b.Role, &appearance, &b.Pinned); err != nil {
+		if err = rows.Scan(&b.ID, &b.Name, &b.Role, &appearance, &b.ModelProviderID, &b.ModelID, &b.Pinned); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -111,7 +118,7 @@ func (s *Store) Bots() ([]Bot, error) {
 	}
 	queueRows.Close()
 
-	previewRows, err := s.db.Query(`SELECT c.bot_id,substr(m.body,1,100),m.created_at
+	previewRows, err := s.db.Query(`SELECT c.bot_id,CASE WHEN m.body<>'' THEN substr(m.body,1,100) WHEN EXISTS(SELECT 1 FROM chat_input_files WHERE task_id=m.task_id) THEN '[附件]' WHEN EXISTS(SELECT 1 FROM chat_input_images WHERE task_id=m.task_id) THEN '[图片]' ELSE '' END,m.created_at
 		FROM conversations c
 		JOIN bots b ON b.id=c.bot_id AND b.archived=0
 		JOIN chat_messages m ON m.id=(SELECT id FROM chat_messages WHERE conversation_id=c.id AND deleted=0 ORDER BY id DESC LIMIT 1)`)
@@ -160,6 +167,10 @@ func (s *Store) submit(key string, wanted Task) (Task, error) {
 }
 
 func submitTx(tx *sql.Tx, key string, wanted Task) (Task, error) {
+	return submitTaskCoreTx(tx, key, wanted, true)
+}
+
+func submitTaskCoreTx(tx *sql.Tx, key string, wanted Task, insertPrivateChat bool) (Task, error) {
 	t, err := scan(tx.QueryRow(`SELECT `+columns+` FROM tasks WHERE client_request_id=?`, key))
 	if err == nil {
 		if t.BotID != wanted.BotID || t.Goal != wanted.Goal || t.Site != wanted.Site || t.Tabs != wanted.Tabs || t.Kind != wanted.Kind || t.Automate != wanted.Automate {
@@ -175,7 +186,7 @@ func submitTx(tx *sql.Tx, key string, wanted Task) (Task, error) {
 		return t, err
 	}
 	t = wanted
-	t.ID, t.State, t.Version, t.Message, t.Created = ID(), "queued", 1, "已加入队列", now()
+	t.ID, t.State, t.Version, t.Message, t.Created = ID(), "queued", 1, "排队等待中", now()
 	t.Updated = t.Created
 	kind := t.Kind
 	if kind == KindProfile {
@@ -192,7 +203,7 @@ func submitTx(tx *sql.Tx, key string, wanted Task) (Task, error) {
 	if err = event(tx, t.ID, t.State, t.Message); err != nil {
 		return Task{}, err
 	}
-	if t.IsChat() {
+	if t.IsChat() && insertPrivateChat {
 		var thread string
 		if err = tx.QueryRow(`SELECT id FROM conversations WHERE bot_id=?`, t.BotID).Scan(&thread); err != nil {
 			return Task{}, err
@@ -235,15 +246,15 @@ func (s *Store) claim(ctx context.Context, filter string, args []any) (Task, err
 		return t, err
 	}
 	t.RunID = ID()
-	message := "已领取，正在准备浏览器标签页"
+	message := "正在准备浏览器页面"
 	if t.Kind == KindChatBrowse && t.Site == "" {
-		message = "已领取，正在查找公开网页"
+		message = "正在查找公开网页"
 	} else if t.Kind == KindChat {
-		message = "已领取，等待模型判断如何处理"
+		message = "正在思考"
 	} else if t.Kind == KindPatch {
-		message = "已领取，准备读取授权的工作区文件"
+		message = "正在读取工作区文件"
 	} else if t.Kind == KindDesktop {
-		message = "已领取，准备隔离编辑器任务"
+		message = "正在准备文本编辑器"
 	}
 	t, err = transition(tx, t, "running", message)
 	if err != nil {
@@ -282,9 +293,15 @@ func transition(tx *sql.Tx, t Task, state, message string) (Task, error) {
 		}
 		t.Notice = ""
 	}
+	if state != "waiting_user" {
+		t.PendingInput = nil
+	}
 	t.State, t.Message, t.Updated = state, message, now()
 	t.Version++
 	if _, err := tx.Exec(`UPDATE tasks SET state=?,message=?,updated_at=?,version=?,run_id=? WHERE id=?`, t.State, t.Message, t.Updated, t.Version, t.RunID, t.ID); err != nil {
+		return t, err
+	}
+	if _, err := tx.Exec(`UPDATE group_messages SET state=?,status_text=? WHERE task_id=?`, t.State, t.Message, t.ID); err != nil {
 		return t, err
 	}
 	return t, event(tx, t.ID, state, message)
@@ -323,6 +340,9 @@ func (s *Store) Recover() error {
 		if _, err = transition(tx, t, "interrupted", message); err != nil {
 			return err
 		}
+	}
+	if _, err := tx.Exec(`UPDATE group_runs SET state='stopped',pending_bots='[]',updated_at=? WHERE state='running'`, now()); err != nil {
+		return err
 	}
 	if err := recoverPublications(tx); err != nil {
 		return err

@@ -228,8 +228,8 @@ function splitEyeParts(
     }
     case 'natural':
     default: {
-      const l = `<rect x="30.8" y="${f1(y - 8.7)}" width="10.4" height="17.4" rx="5.2" fill="${white}"/>`
-      const r = `<rect x="58.8" y="${f1(y - 8.7)}" width="10.4" height="17.4" rx="5.2" fill="${white}"/>`
+      const l = `<rect x="32.2" y="${f1(y - 7.8)}" width="7.6" height="15.6" rx="3.8" fill="${white}"/>`
+      const r = `<rect x="60.2" y="${f1(y - 7.8)}" width="7.6" height="15.6" rx="3.8" fill="${white}"/>`
       return { left: l, right: r, leftShadow: fillShadow(l), rightShadow: fillShadow(r) }
     }
   }
@@ -317,42 +317,40 @@ export function creatureSVG(
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100" fill="none" aria-hidden="true" data-effect="${a.style}" data-eyes="${a.eyes}" data-follow-state="${a.followState}"><g data-part="body"${bodyTransform}>${body}<g data-part="gaze">${eyes}</g></g></svg>`
   }
 
-  const [gx, gy, gr] = shape.grad
-  const [sx, sy, srx, sry, srot] = shape.sheen
   const [sxC, syC, sRx, sRy] = shape.shadow
-  const [x1, y1, x2, y2, op0, op1] = shape.sideGrad
 
+  // G+ Titanium hairline precision style: subtle translucent glass interior tint,
+  // radial ambient mist behind body, and 1.55px bright-to-cool metallic gradient contour.
   const defs =
     `<defs>` +
-    `<radialGradient id="${id}" cx="${gx}" cy="${gy}" r="${gr}">` +
-    `<stop offset="0" stop-color="${color.hi}"/>` +
-    `<stop offset=".50" stop-color="${color.mid}"/>` +
-    `<stop offset="1" stop-color="${color.lo}"/>` +
+    `<radialGradient id="${id}" cx=".5" cy=".5" r=".5">` +
+    `<stop offset="0" stop-color="${color.hi}" stop-opacity=".22"/>` +
+    `<stop offset=".55" stop-color="${color.mid}" stop-opacity=".08"/>` +
+    `<stop offset="1" stop-color="${color.mid}" stop-opacity="0"/>` +
     `</radialGradient>` +
-    `<linearGradient id="${id}-sd" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}">` +
-    `<stop offset="0" stop-color="${color.side}" stop-opacity="${op0}"/>` +
-    `<stop offset=".55" stop-color="${color.side}" stop-opacity="${op1}"/>` +
-    `<stop offset="1" stop-color="${color.side}" stop-opacity="0"/>` +
+    `<linearGradient id="${id}-sd" x1="12%" y1="8%" x2="88%" y2="92%">` +
+    `<stop offset="0" stop-color="#F2F3EE" stop-opacity=".86"/>` +
+    `<stop offset=".52" stop-color="${color.rim}" stop-opacity=".68"/>` +
+    `<stop offset="1" stop-color="#6E737D" stop-opacity=".34"/>` +
     `</linearGradient>` +
-    `<radialGradient id="${id}-hl" cx=".5" cy=".5" r=".5">` +
-    `<stop offset="0" stop-color="#FFFFFF" stop-opacity=".22"/>` +
-    `<stop offset=".65" stop-color="#FFFFFF" stop-opacity=".07"/>` +
-    `<stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>` +
+    `<radialGradient id="${id}-hl" cx=".36" cy=".30" r=".72">` +
+    `<stop offset="0" stop-color="${color.hi}" stop-opacity=".09"/>` +
+    `<stop offset=".6" stop-color="${color.mid}" stop-opacity=".04"/>` +
+    `<stop offset="1" stop-color="${color.lo}" stop-opacity=".02"/>` +
     `</radialGradient>` +
     `<clipPath id="${id}-clip"><path d="${shape.path}"/></clipPath>` +
     `</defs>`
 
-  const dropShadow = `<ellipse data-part="shadow" cx="${sxC}" cy="${syC}" rx="${sRx}" ry="${sRy}" fill="#000000" fill-opacity=".28"/>`
-  const bodySurface = `<path data-part="surface" d="${shape.path}" fill="url(#${id})"/>`
-  const sideLayer = `<rect x="0" y="0" width="100" height="100" fill="url(#${id}-sd)"/>`
+  const dropShadow = `<ellipse data-part="shadow" cx="${sxC}" cy="${syC}" rx="${sRx}" ry="${sRy}" fill="#000000" fill-opacity=".18"/>`
+  const auraHalo = `<circle cx="50" cy="50" r="44" fill="url(#${id})"/>`
+  const bodySurface = `<path data-part="surface" d="${shape.path}" fill="url(#${id}-hl)" stroke="url(#${id}-sd)" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round"/>`
   const bevelLayer = shape.bevel
-    ? `<path d="${shape.bevel}" stroke="${color.hi}" stroke-opacity=".16" stroke-width="2.0" stroke-linecap="round"/>`
+    ? `<path d="${shape.bevel}" stroke="${color.hi}" stroke-opacity=".14" stroke-width="1.0" stroke-linecap="round"/>`
     : ''
-  const sheenLayer = `<ellipse cx="${sx}" cy="${sy}" rx="${srx}" ry="${sry}" transform="rotate(${srot} ${sx} ${sy})" fill="url(#${id}-hl)"/>`
-  const rimLayer = `<path d="${shape.rim}" stroke="${color.rim}" stroke-opacity=".20" stroke-width="3.0" stroke-linecap="round"/>`
-  const clipGroup = `<g clip-path="url(#${id}-clip)">${sideLayer}${bevelLayer}${sheenLayer}${rimLayer}</g>`
-  const eyes = projectEyes3D(expression, shape.eye, '#FFFFFF', '#13222E', true, '#07131F')
+  const rimLayer = `<path d="${shape.rim}" stroke="${color.rim}" stroke-opacity=".16" stroke-width="1.2" stroke-linecap="round"/>`
+  const clipGroup = bevelLayer || rimLayer ? `<g clip-path="url(#${id}-clip)">${bevelLayer}${rimLayer}</g>` : ''
+  const eyes = projectEyes3D(expression, shape.eye, '#F2F3EE', '#13222E', false)
   const bodyTransform = pose ? ` transform="${pose}"` : ''
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100" fill="none" aria-hidden="true" data-effect="${a.style}" data-eyes="${a.eyes}" data-follow-state="${a.followState}">${defs}${dropShadow}<g data-part="body"${bodyTransform}>${bodySurface}${clipGroup}<g data-part="gaze">${eyes}</g></g></svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100" fill="none" aria-hidden="true" data-effect="${a.style}" data-eyes="${a.eyes}" data-follow-state="${a.followState}">${defs}${dropShadow}${auraHalo}<g data-part="body"${bodyTransform}>${bodySurface}${clipGroup}<g data-part="gaze">${eyes}</g></g></svg>`
 }

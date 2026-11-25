@@ -23,13 +23,10 @@ func TestBotUIEndpointsRequireSessionAndCSRF(t *testing.T) {
 	if err = json.Unmarshal(login.Body.Bytes(), &session); err != nil {
 		t.Fatal(err)
 	}
-	for _, target := range []struct{ method, path, body string }{{"PATCH", "/api/bots/b1/ui", `{"pinned":true}`}, {"DELETE", "/api/bots/b1", ""}, {"POST", "/api/bots/b1/restore", "{}"}, {"DELETE", "/api/bots/b1/messages/no-task/user", ""}} {
+	for _, target := range []struct{ method, path, body string }{{"PATCH", "/api/bots/b1/ui", `{"pinned":true}`}, {"DELETE", "/api/bots/b1", ""}, {"DELETE", "/api/bots/b1/messages/no-task/user", ""}} {
 		if w := webCall(h, target.method, origin, target.path, target.body, cookie, ""); w.Code != 403 {
 			t.Fatal("mutation without CSRF", target.path, w.Code)
 		}
-	}
-	if w := webCall(h, "GET", origin, "/api/bots/removed", "", nil, ""); w.Code != 401 {
-		t.Fatal("removed bots leaked without auth", w.Code)
 	}
 	create := `{"name":"外观测试","role":"","client_request_id":"ui-create","appearance":{"color":"mint","shape":"flower","style":"flat","eyes":"wink","followState":false}}`
 	w := webCall(h, "POST", origin, "/api/bots", create, cookie, session.CSRF)
@@ -53,7 +50,10 @@ func TestBotUIEndpointsRequireSessionAndCSRF(t *testing.T) {
 	if w = webCall(h, "GET", origin, "/api/bots/"+b.ID+"/conversation", "", cookie, session.CSRF); w.Code != 404 {
 		t.Fatal("removed conversation still visible", w.Code)
 	}
-	if w = webCall(h, "POST", origin, "/api/bots/"+b.ID+"/restore", "{}", cookie, session.CSRF); w.Code != 200 {
-		t.Fatal("restore", w.Code)
+	if w = webCall(h, "GET", origin, "/api/bots/removed", "", cookie, session.CSRF); w.Code == 200 {
+		t.Fatal("recycle bin listing endpoint should be removed", w.Code)
+	}
+	if w = webCall(h, "POST", origin, "/api/bots/"+b.ID+"/restore", "{}", cookie, session.CSRF); w.Code == 200 {
+		t.Fatal("recycle bin restore endpoint should be removed", w.Code)
 	}
 }

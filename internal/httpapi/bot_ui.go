@@ -4,6 +4,7 @@ import (
 	"bothub/internal/store"
 	"errors"
 	"net/http"
+	"strings"
 )
 
 func (a *API) botUI(w http.ResponseWriter, r *http.Request, _ authInfo) {
@@ -11,17 +12,39 @@ func (a *API) botUI(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		return
 	}
 	var in struct {
-		Appearance *store.BotAppearance `json:"appearance"`
-		Pinned     *bool                `json:"pinned"`
+		Appearance      *store.BotAppearance `json:"appearance"`
+		Pinned          *bool                `json:"pinned"`
+		ModelProviderID *string              `json:"model_provider_id"`
+		ModelID         *string              `json:"model_id"`
 	}
-	if decode(w, r, &in) != nil || (in.Appearance == nil && in.Pinned == nil) || (in.Appearance != nil && !in.Appearance.Valid()) {
-		a.problem(w, r, 400, "invalid_request", "外观或置顶选项无效", nil)
+	if decode(w, r, &in) != nil || (in.Appearance == nil && in.Pinned == nil && in.ModelProviderID == nil && in.ModelID == nil) || (in.Appearance != nil && !in.Appearance.Valid()) {
+		a.problem(w, r, 400, "invalid_request", "外观、模型或置顶选项无效", nil)
 		return
 	}
-	b, err := a.db.UpdateBotUI(r.PathValue("bot"), in.Appearance, in.Pinned)
-	if err != nil {
-		a.chatError(w, r, err)
-		return
+	var b store.Bot
+	var err error
+	if in.Appearance != nil || in.Pinned != nil {
+		b, err = a.db.UpdateBotUI(r.PathValue("bot"), in.Appearance, in.Pinned)
+		if err != nil {
+			a.chatError(w, r, err)
+			return
+		}
+	}
+	if in.ModelProviderID != nil || in.ModelID != nil {
+		if in.ModelProviderID == nil || in.ModelID == nil {
+			a.problem(w, r, 400, "invalid_request", "提供商 ID 与模型 ID 须成对设置", nil)
+			return
+		}
+		p, m := strings.TrimSpace(*in.ModelProviderID), strings.TrimSpace(*in.ModelID)
+		if (p == "") != (m == "") || (p != "" && (!validText(p, 128) || !validText(m, 256))) {
+			a.problem(w, r, 400, "invalid_request", "模型标识格式无效", nil)
+			return
+		}
+		b, err = a.db.UpdateBotModel(r.PathValue("bot"), p, m)
+		if err != nil {
+			a.chatError(w, r, err)
+			return
+		}
 	}
 	jsonOut(w, 200, b)
 }
@@ -54,22 +77,6 @@ func (a *API) archiveBot(w http.ResponseWriter, r *http.Request, info authInfo) 
 		return
 	}
 	jsonOut(w, 200, b)
-}
-func (a *API) restoreBot(w http.ResponseWriter, r *http.Request, _ authInfo) {
-	b, err := a.db.ArchiveBot(r.PathValue("bot"), false)
-	if err != nil {
-		a.chatError(w, r, err)
-		return
-	}
-	jsonOut(w, 200, b)
-}
-func (a *API) archivedBots(w http.ResponseWriter, r *http.Request, _ authInfo) {
-	list, err := a.db.ArchivedBots()
-	if err != nil {
-		a.chatError(w, r, err)
-		return
-	}
-	jsonOut(w, 200, list)
 }
 func (a *API) deleteChatMessage(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	if !a.requireBot(w, r, r.PathValue("bot")) {

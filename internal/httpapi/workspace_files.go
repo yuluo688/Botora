@@ -6,6 +6,8 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"path"
+	"strings"
 
 	"bothub/internal/workspace"
 )
@@ -112,6 +114,41 @@ func (a *API) uploadWorkspaceFile(w http.ResponseWriter, r *http.Request, _ auth
 	jsonOut(w, 201, map[string]bool{"uploaded": true})
 }
 
+func (a *API) allWorkspaceFiles(w http.ResponseWriter, r *http.Request, _ authInfo) {
+	list, err := a.db.AllWorkspaceFiles()
+	if err != nil {
+		a.fail(w, r, err, "")
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	jsonOut(w, 200, list)
+}
+
+func (a *API) allUnifiedFiles(w http.ResponseWriter, r *http.Request, _ authInfo) {
+	list, err := a.db.AllUnifiedFiles()
+	if err != nil {
+		a.fail(w, r, err, "")
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	jsonOut(w, 200, list)
+}
+
+func inlineImageContentType(filename string) string {
+	switch strings.ToLower(path.Ext(strings.TrimSpace(filename))) {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".webp":
+		return "image/webp"
+	case ".gif":
+		return "image/gif"
+	default:
+		return ""
+	}
+}
+
 func (a *API) workspaceFiles(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	bot := r.PathValue("bot")
 	if !a.requireBot(w, r, bot) {
@@ -131,14 +168,24 @@ func (a *API) workspaceFileDownload(w http.ResponseWriter, r *http.Request, _ au
 	if !a.requireBot(w, r, bot) {
 		return
 	}
-	path := r.URL.Query().Get("path")
-	data, err := a.db.DownloadWorkspaceFile(bot, path)
+	filePath := r.URL.Query().Get("path")
+	data, err := a.db.DownloadWorkspaceFile(bot, filePath)
 	if err != nil {
 		a.problem(w, r, 404, "file_unavailable", "文件不可用、已变化或超过 8 MiB", nil)
 		return
 	}
+	fileName := workspace.FileName(filePath)
+	if r.URL.Query().Get("inline") == "1" {
+		if imgType := inlineImageContentType(fileName); imgType != "" {
+			w.Header().Set("Content-Type", imgType)
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Cache-Control", "private, no-store")
+			_, _ = w.Write(data)
+			return
+		}
+	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": workspace.FileName(path)}))
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": fileName}))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, no-store")
 	_, _ = w.Write(data)

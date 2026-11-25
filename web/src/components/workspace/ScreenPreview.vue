@@ -173,6 +173,7 @@ onBeforeUnmount(() => {
       <button
         v-if="workspace.restore_candidates.origins?.length"
         type="button"
+        class="workspace-restore-btn"
         :disabled="locked || !!task"
         @click="emit('restore', workspace.restore_candidates)"
       >

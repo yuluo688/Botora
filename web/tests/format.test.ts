@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   formatErrorMessage,
+  formatMessageDividerTime,
   formatTaskState,
   normalizeAttachments,
   releaseButtonLabel,
+  shouldShowMessageTime,
 } from '@/utils/format'
 import { extractHostname, isHttpUrl, isHttpsUrl } from '@/utils/url'
 
@@ -40,6 +42,20 @@ describe('format helpers', () => {
     expect(formatErrorMessage(new Error('network down'))).toBe('network down')
     expect(formatErrorMessage('plain error')).toBe('plain error')
     expect(formatErrorMessage(null, 'fallback')).toBe('fallback')
+  })
+
+  it('groups timestamps within 30 minutes and formats contextual day labels', () => {
+    expect(shouldShowMessageTime(undefined, '2026-11-24T12:00:00Z')).toBe(true)
+    expect(shouldShowMessageTime('2026-11-24T12:00:00Z', '2026-11-24T12:18:00Z')).toBe(false)
+    expect(shouldShowMessageTime('2026-11-24T12:00:00Z', '2026-11-24T12:35:00Z')).toBe(true)
+
+    const now = new Date(2026, 10, 24, 18, 0, 0)
+    const today = new Date(2026, 10, 24, 12, 5, 0).toISOString()
+    const yesterday = new Date(2026, 10, 23, 12, 5, 0).toISOString()
+    const earlier = new Date(2026, 9, 1, 12, 5, 0).toISOString()
+    expect(formatMessageDividerTime(today, now)).toMatch(/^今天 \d{2}:\d{2}$/)
+    expect(formatMessageDividerTime(yesterday, now)).toMatch(/^昨天 \d{2}:\d{2}$/)
+    expect(formatMessageDividerTime(earlier, now)).toMatch(/^10月1日 \d{2}:\d{2}$/)
   })
 })
 

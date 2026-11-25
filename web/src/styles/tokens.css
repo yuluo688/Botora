@@ -1,21 +1,35 @@
-/* Figma: BotHub compact dark palette and layout measurements. */
+/* OpenBot borderless dark craft + BotHub sage-lime identity (Figma V3 tokens). */
 :root {
-  font: 13px/1.6 Inter, "Segoe UI", "Microsoft YaHei", sans-serif;
+  font: 500 14px/1.6 Inter, "Segoe UI", "Microsoft YaHei", sans-serif;
   color: #f0f1ee;
   background: #151618;
   color-scheme: dark;
   --text: #f0f1ee;
-  --main: #151618;
+  --rail: #0e0f11;
   --sidebar: #111214;
+  --main: #151618;
   --surface: #1b1c1f;
+  --surface-elevated: #22252a;
+  --tile: #202226;
+  --tile-hover: #26292e;
   --line: #2b2d31;
+  --line-strong: #363940;
   --muted: #a2a6ad;
   --faint: #71767e;
-  --tile: #202226;
   --accent: #bedf9c;
   --accent-hover: #cce9b0;
   --accent-soft: #252f21;
+  --accent-soft-strong: #2b3826;
+  --accent-border: #526447;
+  --accent-ink: #172016;
+  --ok-soft: #1e3026;
+  --ok-text: #95d9ac;
+  --danger-soft: #382426;
+  --danger-text: #f1a5a5;
+  --warn-soft: #352c20;
+  --warn-text: #f1c882;
   --side-width: 216px;
   --thread-width: 760px;
-  --head-height: 60px;
+  --thread-gutter: 24px;
+  --head-height: 58px;
 }

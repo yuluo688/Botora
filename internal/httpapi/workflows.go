@@ -18,6 +18,7 @@ import (
 func (a *API) workflowRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/bots/{bot}/memory", a.auth(a.memory))
 	m.HandleFunc("PUT /api/bots/{bot}/memory", a.auth(a.memory))
+	m.HandleFunc("GET /api/routines", a.auth(a.allRoutines))
 	m.HandleFunc("GET /api/bots/{bot}/routines", a.auth(a.routines))
 	m.HandleFunc("POST /api/bots/{bot}/routines", a.auth(a.routines))
 	m.HandleFunc("PATCH /api/bots/{bot}/routines/{routine}", a.auth(a.routine))
@@ -159,6 +160,15 @@ func (a *API) memory(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		return
 	}
 	jsonOut(w, 200, map[string]string{"text": text})
+}
+
+func (a *API) allRoutines(w http.ResponseWriter, r *http.Request, _ authInfo) {
+	list, err := a.db.AllRoutines()
+	if err != nil {
+		a.fail(w, r, err, "")
+		return
+	}
+	jsonOut(w, 200, list)
 }
 
 func (a *API) routines(w http.ResponseWriter, r *http.Request, _ authInfo) {

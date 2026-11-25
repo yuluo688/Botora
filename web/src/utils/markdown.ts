@@ -7,7 +7,7 @@ export type MarkdownInline =
   | { type: 'link'; label: string; href: string }
 
 export type MarkdownBlock =
-  | { type: 'code'; code: string }
+  | { type: 'code'; code: string; lang?: string }
   | { type: 'heading'; level: 2 | 3 | 4 | 5 | 6; inlines: MarkdownInline[] }
   | { type: 'list'; ordered: boolean; items: MarkdownInline[][] }
   | { type: 'blockquote'; inlines: MarkdownInline[] }
@@ -66,6 +66,7 @@ export function parseMarkdown(text: string | undefined | null): MarkdownBlock[] 
     }
 
     if (line.startsWith('```')) {
+      const lang = line.slice(3).trim()
       const codeLines: string[] = []
       i += 1
       while (i < lines.length && !lines[i].startsWith('```')) {
@@ -73,7 +74,10 @@ export function parseMarkdown(text: string | undefined | null): MarkdownBlock[] 
         i += 1
       }
       i += 1
-      blocks.push({ type: 'code', code: codeLines.join('\n') })
+      const block: MarkdownBlock = lang
+        ? { type: 'code', code: codeLines.join('\n'), lang }
+        : { type: 'code', code: codeLines.join('\n') }
+      blocks.push(block)
       continue
     }
 

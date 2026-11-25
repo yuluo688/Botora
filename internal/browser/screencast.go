@@ -32,14 +32,14 @@ type Frame struct {
 }
 
 type Cast struct {
-	ctx     context.Context
-	cancel  context.CancelFunc
-	raw     chan rawFrame
-	acks    chan int64
-	sync    chan struct{}
-	Frames  chan *Frame
-	latest  atomic.Pointer[Frame]
-	done    chan struct{}
+	ctx    context.Context
+	cancel context.CancelFunc
+	raw    chan rawFrame
+	acks   chan int64
+	sync   chan struct{}
+	Frames chan *Frame
+	latest atomic.Pointer[Frame]
+	done   chan struct{}
 }
 
 func (c *Cast) Done() <-chan struct{} { return c.done }

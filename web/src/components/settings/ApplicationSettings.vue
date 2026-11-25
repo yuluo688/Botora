@@ -1,11 +1,41 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { changeAdminPassword, getAppSettings, saveAppSettings } from '@/api'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import {
+  changeAdminPassword,
+  getAppSettings,
+  saveAppSettings,
+  testModelProvider,
+} from '@/api'
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
+import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
 import { formatErrorMessage } from '@/utils/format'
-import { ApiError, type AppSettings, type ModelConfig, type SessionInfo } from '@/types'
+import {
+  analyzeEndpoint,
+  blankProvider,
+  cloneProvider,
+  CONTEXT_TOKEN_PRESETS,
+  extractProvidersFromSettings,
+  formatContextWindowHint,
+  formatReasoningEffortLabel,
+  isProvidersStateEqual,
+  makeProviderId,
+  normalizeProtocol,
+  REASONING_EFFORT_OPTIONS,
+} from '@/utils/settings'
+import {
+  ApiError,
+  type AppSettings,
+  type ModelProvider,
+  type ProbeProviderResponse,
+  type ReasoningEffort,
+  type SessionInfo,
+} from '@/types'
 
-defineProps<{
+type SettingsTab = 'model' | 'password'
+type ModelPage = 'list' | 'edit-provider'
+
+const props = defineProps<{
   session: SessionInfo
 }>()
 
@@ -16,148 +46,609 @@ const emit = defineEmits<{
 }>()
 
 const dialog = ref<HTMLDialogElement | null>(null)
-const form = ref<AppSettings | null>(null)
-const busy = ref(false)
-const error = ref('')
-const notice = ref('')
+const discardContinueBtn = ref<HTMLButtonElement | null>(null)
+const apiKeyInput = ref<HTMLInputElement | null>(null)
+const customModelInput = ref<HTMLInputElement | null>(null)
+
+const PROTOCOL_OPTIONS = [
+  { value: 'responses', label: 'OpenAI Responses' },
+  { value: 'chat_completions', label: 'OpenAI Chat Completions' },
+] as const
+
+const activeTab = ref<SettingsTab>('model')
+const modelPage = ref<ModelPage>('list')
+
+const savedSettings = ref<AppSettings | null>(null)
+const providers = ref<ModelProvider[]>([])
+const defaultProviderId = ref('')
+const defaultModelId = ref('')
+const useDefaultForUnspecified = ref(true)
+
+interface ProviderDraftSnapshot {
+  name: string
+  protocol: string
+  endpoint: string
+  apiKey: string
+  models: string[]
+  customModel: string
+  contextTokens: number
+  effort: ReasoningEffort
+}
+
+const editingIndex = ref(-1) // -1 means creating new provider
+const draftProvider = ref<ModelProvider>(blankProvider())
+const customModelDraft = ref('')
+const providerContextDraft = ref<number | ''>('')
+const providerEffortDraft = ref<ReasoningEffort>('')
+const draftBaseline = ref<ProviderDraftSnapshot | null>(null)
+const discoveredModels = ref<string[]>([])
+const probeBusy = ref(false)
+const probeResult = ref<ProbeProviderResponse | null>(null)
+const probeError = ref('')
+
+const loading = ref(false)
+const loadError = ref('')
+const modelBusy = ref(false)
+const modelError = ref('')
+const modelNotice = ref('')
+
+const passwordBusy = ref(false)
+const passwordError = ref('')
 const passwordNotice = ref('')
-const advanced = ref<HTMLDetailsElement | null>(null)
 const current = ref('')
 const next = ref('')
 const confirmPassword = ref('')
-const modelList = ref('')
+const showApiKey = ref(false)
+const showCurrentPassword = ref(false)
+const showNewPassword = ref(false)
+const showConfirmPassword = ref(false)
+const confirmDiscard = ref(false)
+const confirmDeleteProvider = ref(false)
 
-let disabledModel: ModelConfig | null = null
+let closeEmitted = false
 
-const blankModel = (): ModelConfig => ({
-  endpoint: '',
-  model: '',
-  models: [],
-  protocol: 'responses',
-  reasoning_effort: '',
-  api_key: '',
-  include_encrypted_reasoning: false,
-})
+function snapshotDraft(): ProviderDraftSnapshot {
+  return {
+    name: draftProvider.value.name.trim(),
+    protocol: normalizeProtocol(draftProvider.value.protocol),
+    endpoint: draftProvider.value.endpoint.trim(),
+    apiKey: (draftProvider.value.api_key ?? '').trim(),
+    models: draftProvider.value.models.map((m) => m.id),
+    customModel: customModelDraft.value.trim(),
+    contextTokens: normalizedContextTokens(),
+    effort: providerEffortDraft.value,
+  }
+}
 
-const modelOptions = computed(() =>
-  Array.from(
-    new Set(
-      modelList.value
-        .split('\n')
-        .map((s) => s.trim())
-        .filter(Boolean),
-    ),
-  ),
+function isDraftModified(): boolean {
+  const base = draftBaseline.value
+  if (!base) return false
+  const cur = snapshotDraft()
+  if (
+    cur.name !== base.name ||
+    cur.protocol !== base.protocol ||
+    cur.endpoint !== base.endpoint ||
+    cur.apiKey !== base.apiKey ||
+    cur.customModel !== base.customModel ||
+    cur.contextTokens !== base.contextTokens ||
+    cur.effort !== base.effort
+  ) {
+    return true
+  }
+  if (cur.models.length !== base.models.length) return true
+  return cur.models.some((id, idx) => id !== base.models[idx])
+}
+
+const anyBusy = computed(
+  () => loading.value || modelBusy.value || passwordBusy.value || probeBusy.value,
 )
 
-function handleModelToggle(event: Event): void {
-  if (!form.value) return
-  const enabled = (event.target as HTMLInputElement | null)?.checked ?? false
-  if (enabled) {
-    form.value.production_model = disabledModel ?? blankModel()
+const isModelDirty = computed(() => {
+  if (!savedSettings.value) return false
+  const listDirty = !isProvidersStateEqual(
+    providers.value,
+    defaultProviderId.value,
+    defaultModelId.value,
+    useDefaultForUnspecified.value,
+    savedSettings.value,
+  )
+  if (modelPage.value === 'edit-provider') {
+    return listDirty || isDraftModified()
+  }
+  return listDirty
+})
+
+const isPasswordDirty = computed(() =>
+  Boolean(current.value || next.value || confirmPassword.value),
+)
+
+const hasUnsavedChanges = computed(() => isModelDirty.value || isPasswordDirty.value)
+
+watch(hasUnsavedChanges, (dirty) => {
+  if (!dirty) confirmDiscard.value = false
+})
+
+const endpointAnalysis = computed(() =>
+  analyzeEndpoint(draftProvider.value.endpoint, draftProvider.value.protocol),
+)
+
+const hasSavedProviderKey = computed(() => {
+  if (editingIndex.value < 0) return false
+  const saved = savedSettings.value?.providers?.find(
+    (p) => p.id === draftProvider.value.id,
+  )
+  const hadKey = saved ? Boolean(saved.has_key) : Boolean(draftProvider.value.has_key)
+  if (!hadKey) return false
+  const prevEndpoint = (saved?.endpoint || draftProvider.value.endpoint).trim()
+  const entered = draftProvider.value.endpoint.trim()
+  return (
+    entered === prevEndpoint || endpointAnalysis.value.normalized === prevEndpoint
+  )
+})
+
+const mergedModelOptions = computed(() => {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const m of draftProvider.value.models) {
+    if (!seen.has(m.id)) {
+      seen.add(m.id)
+      out.push(m.id)
+    }
+  }
+  for (const id of discoveredModels.value) {
+    if (!seen.has(id)) {
+      seen.add(id)
+      out.push(id)
+    }
+  }
+  return out
+})
+
+const passwordLengthMet = computed(() => next.value.length >= props.session.password_minimum)
+
+const passwordMatchState = computed<'empty' | 'match' | 'mismatch'>(() => {
+  if (!confirmPassword.value) return 'empty'
+  return next.value === confirmPassword.value ? 'match' : 'mismatch'
+})
+
+function clearModelFeedback(): void {
+  modelError.value = ''
+  modelNotice.value = ''
+}
+
+function clearPasswordFeedback(): void {
+  passwordError.value = ''
+  passwordNotice.value = ''
+}
+
+function resetPasswordVisibility(): void {
+  showApiKey.value = false
+  showCurrentPassword.value = false
+  showNewPassword.value = false
+  showConfirmPassword.value = false
+}
+
+function emitCloseOnce(): void {
+  if (closeEmitted) return
+  closeEmitted = true
+  emit('close')
+}
+
+function handleNativeClose(): void {
+  emitCloseOnce()
+}
+
+function forceClose(): void {
+  confirmDiscard.value = false
+  confirmDeleteProvider.value = false
+  resetPasswordVisibility()
+  current.value = ''
+  next.value = ''
+  confirmPassword.value = ''
+  if (dialog.value?.open) {
+    dialog.value.close()
+    queueMicrotask(emitCloseOnce)
   } else {
-    disabledModel = form.value.production_model ?? null
-    form.value.production_model = null
+    dialog.value?.close?.()
+    emitCloseOnce()
   }
 }
 
-function handleProtocolChange(event: Event): void {
-  if (!form.value?.production_model) return
-  form.value.production_model.protocol =
-    ((event.target as HTMLSelectElement | null)?.value as ModelConfig['protocol']) ||
-    'responses'
-}
-
-function handleModelListInput(event: Event): void {
-  modelList.value = (event.target as HTMLTextAreaElement | null)?.value ?? ''
-  const model = form.value?.production_model
-  if (model && modelOptions.value.length && !modelOptions.value.includes(model.model)) {
-    model.model = modelOptions.value[0]
+function requestClose(): void {
+  if (anyBusy.value) return
+  if (hasUnsavedChanges.value) {
+    confirmDiscard.value = true
+    void nextTick(() => discardContinueBtn.value?.focus())
+    return
   }
-}
-
-function handleContextTokensInput(event: Event): void {
-  if (!form.value?.production_model) return
-  const input = event.target as HTMLInputElement | null
-  form.value.production_model.context_tokens = input?.valueAsNumber || 0
+  forceClose()
 }
 
 function handleCancel(event: Event): void {
-  if (busy.value) event.preventDefault()
+  event.preventDefault()
+  requestClose()
 }
 
-function handleAdvancedInvalid(): void {
-  if (advanced.value) advanced.value.open = true
-}
-
-async function run(action: () => Promise<void>): Promise<void> {
-  if (busy.value) return
-  busy.value = true
-  error.value = ''
-  notice.value = ''
-  passwordNotice.value = ''
-  try {
-    await action()
-  } catch (err) {
-    if (err instanceof ApiError && err.status === 401) emit('expired')
-    else error.value = formatErrorMessage(err)
-  } finally {
-    busy.value = false
+function handleDialogClick(event: MouseEvent): void {
+  if (event.target === dialog.value) {
+    requestClose()
   }
 }
 
 function receive(data: { settings: AppSettings; session: SessionInfo }): void {
-  form.value = data.settings
-  const model = form.value.production_model
-  modelList.value = (model?.models ?? []).join('\n')
-  disabledModel = null
+  savedSettings.value = data.settings
+  const extracted = extractProvidersFromSettings(data.settings)
+  providers.value = extracted
+  defaultProviderId.value =
+    data.settings.default_provider_id || (extracted[0]?.id ?? '')
+  defaultModelId.value =
+    data.settings.default_model_id ||
+    data.settings.production_model?.model ||
+    (extracted[0]?.models[0]?.id ?? '')
+  useDefaultForUnspecified.value = data.settings.use_default_for_unspecified ?? true
 }
 
-const load = (): void => {
-  void run(async () => receive(await getAppSettings()))
+async function load(): Promise<void> {
+  if (loading.value) return
+  loading.value = true
+  loadError.value = ''
+  try {
+    receive(await getAppSettings())
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) emit('expired')
+    else loadError.value = formatErrorMessage(err)
+  } finally {
+    loading.value = false
+  }
 }
 
-function save(): void {
-  void run(async () => {
-    if (!form.value) return
-    const model = form.value.production_model
-    const data = await saveAppSettings({
-      ...form.value,
-      production_model: model
-        ? {
-            ...model,
-            models: modelOptions.value,
-            context_tokens: model.context_tokens || 0,
-          }
-        : null,
+function openCreateProvider(): void {
+  clearModelFeedback()
+  probeError.value = ''
+  probeResult.value = null
+  discoveredModels.value = []
+  editingIndex.value = -1
+  draftProvider.value = {
+    ...blankProvider(),
+    id: makeProviderId(),
+  }
+  customModelDraft.value = ''
+  providerContextDraft.value = ''
+  providerEffortDraft.value = ''
+  showApiKey.value = false
+  draftBaseline.value = snapshotDraft()
+  modelPage.value = 'edit-provider'
+}
+
+function openEditProvider(idx: number): void {
+  const source = providers.value[idx]
+  if (!source) return
+  clearModelFeedback()
+  probeError.value = ''
+  probeResult.value = null
+  discoveredModels.value = []
+  editingIndex.value = idx
+  draftProvider.value = cloneProvider(source)
+  customModelDraft.value = ''
+  providerContextDraft.value = source.models[0]?.context_tokens || ''
+  providerEffortDraft.value = source.models[0]?.reasoning_effort || ''
+  showApiKey.value = false
+  draftBaseline.value = snapshotDraft()
+  modelPage.value = 'edit-provider'
+}
+
+function cancelProviderEdit(): void {
+  clearModelFeedback()
+  probeError.value = ''
+  probeResult.value = null
+  draftBaseline.value = null
+  modelPage.value = 'list'
+}
+
+function applySuggestedEndpoint(): void {
+  if (!endpointAnalysis.value.suggestedEndpoint) return
+  draftProvider.value.endpoint = endpointAnalysis.value.suggestedEndpoint
+  clearModelFeedback()
+}
+
+function normalizedContextTokens(): number {
+  return typeof providerContextDraft.value === 'number' &&
+    Number.isFinite(providerContextDraft.value) &&
+    providerContextDraft.value > 0
+    ? Math.trunc(providerContextDraft.value)
+    : 0
+}
+
+function isModelChecked(modelId: string): boolean {
+  return draftProvider.value.models.some((m) => m.id === modelId)
+}
+
+function toggleDraftModel(modelId: string): void {
+  const idx = draftProvider.value.models.findIndex((m) => m.id === modelId)
+  if (idx >= 0) {
+    draftProvider.value.models.splice(idx, 1)
+  } else {
+    draftProvider.value.models.push({
+      id: modelId,
+      context_tokens: normalizedContextTokens(),
+      reasoning_effort: providerEffortDraft.value || '',
     })
-    receive(data)
-    emit('session', data.session)
-    notice.value = '应用设置已保存。新领取的任务会使用新设置。'
-  })
+  }
+  clearModelFeedback()
 }
 
-function updatePassword(): void {
-  void run(async () => {
-    if (next.value !== confirmPassword.value) {
-      throw new Error('两次输入的密码不一致')
+function addCustomModel(): void {
+  const id = customModelDraft.value.trim()
+  if (!id) return
+  if (!isModelChecked(id)) {
+    draftProvider.value.models.push({
+      id,
+      context_tokens: normalizedContextTokens(),
+      reasoning_effort: providerEffortDraft.value || '',
+    })
+  }
+  customModelDraft.value = ''
+  clearModelFeedback()
+  void nextTick(() => customModelInput.value?.focus())
+}
+
+async function runProviderProbe(): Promise<void> {
+  if (probeBusy.value) return
+  probeError.value = ''
+  probeResult.value = null
+  clearModelFeedback()
+  const key = draftProvider.value.api_key?.trim() ?? ''
+  if (!key && !hasSavedProviderKey.value) {
+    probeError.value = '请先填写 API 密钥'
+    void nextTick(() => apiKeyInput.value?.focus())
+    return
+  }
+  probeBusy.value = true
+  try {
+    const res = await testModelProvider({
+      provider_id: editingIndex.value >= 0 ? draftProvider.value.id : '',
+      protocol: normalizeProtocol(draftProvider.value.protocol),
+      endpoint: draftProvider.value.endpoint.trim(),
+      api_key: key,
+    })
+    probeResult.value = res
+    draftProvider.value.endpoint = res.normalized_endpoint
+    discoveredModels.value = res.models
+    if (res.models.length > 0 && draftProvider.value.models.length === 0) {
+      draftProvider.value.models.push({
+        id: res.models[0],
+        context_tokens: normalizedContextTokens(),
+        reasoning_effort: providerEffortDraft.value || '',
+      })
     }
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) emit('expired')
+    else probeError.value = formatErrorMessage(err)
+  } finally {
+    probeBusy.value = false
+  }
+}
+
+async function persistSettings(
+  nextProviders: ModelProvider[],
+  nextDefaultProvider: string,
+  nextDefaultModel: string,
+  nextFallback: boolean,
+  noticeText: string,
+): Promise<boolean> {
+  if (!savedSettings.value) return false
+  modelBusy.value = true
+  clearModelFeedback()
+  try {
+    const res = await saveAppSettings({
+      ...savedSettings.value,
+      providers: nextProviders,
+      default_provider_id: nextDefaultProvider,
+      default_model_id: nextDefaultModel,
+      use_default_for_unspecified: nextFallback,
+    })
+    receive(res)
+    emit('session', res.session)
+    confirmDiscard.value = false
+    modelNotice.value = noticeText
+    return true
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) emit('expired')
+    else modelError.value = formatErrorMessage(err)
+    return false
+  } finally {
+    modelBusy.value = false
+  }
+}
+
+async function saveDraftProvider(): Promise<void> {
+  clearModelFeedback()
+  const pendingCustom = customModelDraft.value.trim()
+  if (pendingCustom && !isModelChecked(pendingCustom)) {
+    draftProvider.value.models.push({
+      id: pendingCustom,
+      context_tokens: normalizedContextTokens(),
+      reasoning_effort: providerEffortDraft.value || '',
+    })
+    customModelDraft.value = ''
+  }
+
+  const p = draftProvider.value
+  const name = p.name.trim() || (() => {
+    try {
+      return new URL(p.endpoint.trim()).hostname || '模型提供商'
+    } catch {
+      return ''
+    }
+  })()
+  if (!name) {
+    modelError.value = '请填写提供商名称或有效 API 地址'
+    return
+  }
+  if (p.models.length === 0) {
+    modelError.value = '请至少勾选或添加一个模型 ID'
+    return
+  }
+  const key = (p.api_key ?? '').trim()
+  if (!key && !hasSavedProviderKey.value) {
+    modelError.value = '请填写 API 密钥'
+    void nextTick(() => apiKeyInput.value?.focus())
+    return
+  }
+
+  const prepared: ModelProvider = {
+    id: p.id,
+    name,
+    protocol: normalizeProtocol(p.protocol),
+    endpoint: p.endpoint.trim(),
+    api_key: key,
+    models: p.models.map((m) => ({
+      id: m.id,
+      context_tokens: normalizedContextTokens() || m.context_tokens || 0,
+      reasoning_effort: providerEffortDraft.value || '',
+    })),
+  }
+
+  const nextList = providers.value.map(cloneProvider)
+  if (editingIndex.value >= 0 && editingIndex.value < nextList.length) {
+    nextList[editingIndex.value] = prepared
+  } else {
+    nextList.push(prepared)
+  }
+
+  let nextDefProv = defaultProviderId.value
+  let nextDefMod = defaultModelId.value
+  const defStillValid = nextList.some(
+    (prov) => prov.id === nextDefProv && prov.models.some((m) => m.id === nextDefMod),
+  )
+  if (!defStillValid) {
+    nextDefProv = prepared.id
+    nextDefMod = prepared.models[0].id
+  }
+
+  const ok = await persistSettings(
+    nextList,
+    nextDefProv,
+    nextDefMod,
+    useDefaultForUnspecified.value,
+    '提供商配置已保存',
+  )
+  if (ok) {
+    draftBaseline.value = null
+    modelPage.value = 'list'
+  }
+}
+
+async function confirmRemoveEditingProvider(): Promise<void> {
+  confirmDeleteProvider.value = false
+  if (editingIndex.value < 0) return
+  const removedId = draftProvider.value.id
+  const nextList = providers.value.filter((_, i) => i !== editingIndex.value)
+  let nextDefProv = defaultProviderId.value
+  let nextDefMod = defaultModelId.value
+  if (nextDefProv === removedId) {
+    nextDefProv = nextList[0]?.id ?? ''
+    nextDefMod = nextList[0]?.models[0]?.id ?? ''
+  }
+  const ok = await persistSettings(
+    nextList,
+    nextDefProv,
+    nextDefMod,
+    useDefaultForUnspecified.value,
+    '已删除提供商',
+  )
+  if (ok) {
+    draftBaseline.value = null
+    modelPage.value = 'list'
+  }
+}
+
+function setAsGlobalDefault(providerId: string, modelId: string): void {
+  defaultProviderId.value = providerId
+  defaultModelId.value = modelId
+  clearModelFeedback()
+}
+
+function removeModelFromList(providerIdx: number, modelId: string): void {
+  const list = providers.value
+  const p = list[providerIdx]
+  if (!p) return
+  if (p.models.length <= 1) {
+    providers.value = list.filter((_, i) => i !== providerIdx)
+    if (defaultProviderId.value === p.id) {
+      defaultProviderId.value = providers.value[0]?.id ?? ''
+      defaultModelId.value = providers.value[0]?.models[0]?.id ?? ''
+    }
+  } else {
+    p.models = p.models.filter((m) => m.id !== modelId)
+    if (defaultProviderId.value === p.id && defaultModelId.value === modelId) {
+      defaultModelId.value = p.models[0]?.id ?? ''
+    }
+  }
+  clearModelFeedback()
+}
+
+async function saveListChanges(): Promise<void> {
+  await persistSettings(
+    providers.value,
+    defaultProviderId.value,
+    defaultModelId.value,
+    useDefaultForUnspecified.value,
+    '已保存默认模型设置',
+  )
+}
+
+function resetListChanges(): void {
+  if (!savedSettings.value) return
+  clearModelFeedback()
+  receive({ settings: savedSettings.value, session: props.session })
+}
+
+async function updatePassword(): Promise<void> {
+  if (passwordBusy.value) return
+  clearPasswordFeedback()
+  if (next.value.length < props.session.password_minimum) {
+    passwordError.value = `新密码至少需要 ${props.session.password_minimum} 个字符`
+    return
+  }
+  if (next.value !== confirmPassword.value) {
+    passwordError.value = '两次输入的密码不一致'
+    return
+  }
+  passwordBusy.value = true
+  try {
     const updatedSession = await changeAdminPassword({
       current_password: current.value,
       new_password: next.value,
       confirm_password: confirmPassword.value,
     })
+    emit('session', updatedSession)
     current.value = ''
     next.value = ''
     confirmPassword.value = ''
-    emit('session', updatedSession)
-    passwordNotice.value = '密码已更新，其他会话已退出。'
-  })
+    resetPasswordVisibility()
+    confirmDiscard.value = false
+    passwordNotice.value = '管理员密码已更新。其他会话已失效。'
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) emit('expired')
+    else passwordError.value = formatErrorMessage(err)
+  } finally {
+    passwordBusy.value = false
+  }
+}
+
+function switchTab(tab: SettingsTab): void {
+  activeTab.value = tab
+  if (tab === 'model') {
+    draftBaseline.value = null
+    modelPage.value = 'list'
+  }
 }
 
 onMounted(() => {
   dialog.value?.showModal?.()
-  load()
+  dialog.value?.focus()
+  void load()
 })
 </script>
 
@@ -166,190 +657,560 @@ onMounted(() => {
     ref="dialog"
     class="bot-dialog app-settings"
     aria-labelledby="app-settings-title"
-    @close="emit('close')"
+    tabindex="-1"
+    @click="handleDialogClick"
     @cancel="handleCancel"
+    @close="handleNativeClose"
   >
-    <header class="section-header">
-      <h2 id="app-settings-title">应用设置</h2>
-      <button
-        type="button"
-        class="icon-button"
-        aria-label="关闭应用设置"
-        :disabled="busy"
-        @click="dialog?.close()"
-      >
-        <Icon name="close" />
-      </button>
-    </header>
-    <p v-if="!form && !error" class="muted">正在读取设置…</p>
-    <button v-if="!form && error" type="button" :disabled="busy" @click="load">
-      重新读取设置
-    </button>
-
-    <form v-if="form" class="bot-settings settings-model" autocomplete="off" @submit.prevent="save">
-      <h3>对话模型</h3>
-      <label class="settings-toggle">
-        <input
-          id="model-enabled"
-          type="checkbox"
-          :checked="!!form.production_model"
-          :disabled="busy"
-          @change="handleModelToggle"
+    <div class="app-settings-shell">
+      <div class="section-header">
+        <div class="app-settings-heading">
+          <h2 id="app-settings-title">应用设置</h2>
+          <span v-if="hasUnsavedChanges" class="badge settings-dirty-badge">未保存更改</span>
+        </div>
+        <button
+          type="button"
+          class="icon-button"
+          aria-label="关闭应用设置"
+          :disabled="anyBusy"
+          @click="requestClose"
         >
-        启用对话模型
-      </label>
-
-      <div v-if="form.production_model" class="bot-settings settings-fields">
-        <label for="model-protocol">API 协议</label>
-        <select
-          id="model-protocol"
-          :value="form.production_model.protocol || 'responses'"
-          :disabled="busy"
-          @change="handleProtocolChange"
-        >
-          <option value="responses">OpenAI Responses</option>
-          <option value="chat_completions">OpenAI 兼容 Chat Completions</option>
-        </select>
-
-        <label for="model-endpoint">API 地址</label>
-        <input
-          id="model-endpoint"
-          v-model="form.production_model.endpoint"
-          inputmode="url"
-          maxlength="2048"
-          placeholder="https://服务商地址/v1"
-          aria-describedby="model-endpoint-help"
-          :disabled="busy"
-          required
-        >
-        <p id="model-endpoint-help" class="muted small">
-          填写 /v1 基础地址或所选协议的完整地址。更换地址或协议需重新填写密钥；外部模型服务须用 HTTPS。
-        </p>
-
-        <template v-if="modelOptions.length">
-          <label for="model-select">当前模型</label>
-          <select id="model-select" v-model="form.production_model.model" :disabled="busy" required>
-            <option v-for="name in modelOptions" :key="name" :value="name">{{ name }}</option>
-          </select>
-        </template>
-        <template v-else>
-          <label for="model-name">模型 ID</label>
-          <input
-            id="model-name"
-            v-model.trim="form.production_model.model"
-            maxlength="256"
-            placeholder="服务商提供的模型名称"
-            :disabled="busy"
-            required
-          >
-        </template>
-
-        <label for="model-key">API Key</label>
-        <input
-          id="model-key"
-          v-model="form.production_model.api_key"
-          type="password"
-          maxlength="2048"
-          placeholder="已有密钥留空保留；更换地址需重填"
-          :disabled="busy"
-          autocomplete="new-password"
-        >
-
-        <details
-          ref="advanced"
-          class="settings-section model-advanced"
-          @invalid.capture="handleAdvancedInvalid"
-        >
-          <summary>更多模型选项</summary>
-          <label for="model-list">同一服务的模型 ID（每行一个）</label>
-          <textarea
-            id="model-list"
-            :value="modelList"
-            rows="3"
-            placeholder="留空则使用单模型"
-            :disabled="busy"
-            @input="handleModelListInput"
-          />
-          <label for="model-window">上下文窗口（可选）</label>
-          <input
-            id="model-window"
-            :value="form.production_model.context_tokens || ''"
-            type="number"
-            min="16384"
-            max="1048576"
-            step="1"
-            placeholder="不确定时留空"
-            :disabled="busy"
-            @input="handleContextTokensInput"
-          >
-          <label for="model-effort">思考程度</label>
-          <select id="model-effort" v-model="form.production_model.reasoning_effort" :disabled="busy">
-            <option value="">服务商默认</option>
-            <option value="none">关闭（none）</option>
-            <option value="minimal">最少（minimal）</option>
-            <option value="low">低（low）</option>
-            <option value="medium">中（medium）</option>
-            <option value="high">高（high）</option>
-            <option value="xhigh">超高（xhigh）</option>
-            <option value="max">最高（max）</option>
-          </select>
-          <p class="muted small">
-            是否支持各档位取决于服务商和模型；不支持时请改为默认或可用档位。
-          </p>
-          <label v-if="form.production_model.protocol !== 'chat_completions'" class="settings-toggle">
-            <input
-              v-model="form.production_model.include_encrypted_reasoning"
-              type="checkbox"
-              :disabled="busy"
-            >
-            包含加密推理（服务商要求时启用）
-          </label>
-        </details>
+          <Icon name="close" :size="14" />
+        </button>
       </div>
 
-      <p class="muted small">
-        仅支持文本和函数工具调用；密钥保存后不回显，模型切换在保存后生效。
-      </p>
-      <p v-if="notice" class="settings-notice" role="status">{{ notice }}</p>
-      <button id="save-app-settings" type="submit" class="accent" :disabled="busy">
-        {{ busy ? '正在处理…' : '保存应用设置' }}
-      </button>
-    </form>
+    <div v-if="confirmDiscard" class="settings-discard-bar" role="alert">
+      <span>有未保存的设置更改，确定放弃并关闭吗？</span>
+      <div class="settings-discard-actions">
+        <button ref="discardContinueBtn" type="button" @click="confirmDiscard = false">
+          继续编辑
+        </button>
+        <button type="button" class="danger-button" @click="forceClose">放弃更改</button>
+      </div>
+    </div>
 
-    <details class="settings-section password-settings">
-      <summary>管理员密码</summary>
-      <form class="bot-settings" @submit.prevent="updatePassword">
-        <label for="current-password">当前密码</label>
-        <input
-          id="current-password"
-          v-model="current"
-          type="password"
-          autocomplete="current-password"
-          required
-          :disabled="busy"
+    <div class="app-settings-body">
+      <nav class="app-settings-nav" aria-label="设置分类">
+        <button
+          type="button"
+          :aria-pressed="activeTab === 'model'"
+          @click="switchTab('model')"
         >
-        <label for="next-password">新密码（至少 {{ session.password_minimum }} 个字符）</label>
-        <input
-          id="next-password"
-          v-model="next"
-          type="password"
-          autocomplete="new-password"
-          required
-          :disabled="busy"
+          <Icon name="sparkle" :size="14" />
+          <span>模型配置</span>
+          <span class="settings-nav-meta" :class="{ active: providers.length > 0 }">
+            {{ providers.length ? `${providers.length} 家` : '未配置' }}
+          </span>
+        </button>
+        <button
+          type="button"
+          :aria-pressed="activeTab === 'password'"
+          @click="switchTab('password')"
         >
-        <label for="confirm-next-password">确认新密码</label>
-        <input
-          id="confirm-next-password"
-          v-model="confirmPassword"
-          type="password"
-          autocomplete="new-password"
-          required
-          :disabled="busy"
-        >
-        <button :disabled="busy">更新密码</button>
-      </form>
-      <p v-if="passwordNotice" class="settings-notice" role="status">{{ passwordNotice }}</p>
-    </details>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
+          <Icon name="lock" :size="14" />
+          <span>管理员密码</span>
+          <span v-if="isPasswordDirty" class="settings-nav-meta warn">待提交</span>
+        </button>
+        <p class="app-settings-nav-note">
+          <span class="dot online" /> 本地加密存储已启用
+        </p>
+      </nav>
+
+      <div class="app-settings-main">
+        <!-- 模型配置主面板 -->
+        <section v-show="activeTab === 'model'" class="app-settings-panel" aria-label="模型配置">
+          <div v-if="loading && !savedSettings" class="settings-state-card">
+            <p class="muted">正在读取模型配置…</p>
+          </div>
+
+          <div v-else-if="!savedSettings && loadError" class="settings-state-card">
+            <p class="error" role="alert">{{ loadError }}</p>
+            <button type="button" :disabled="loading" @click="load">
+              <Icon name="refresh" :size="13" /> 重新读取
+            </button>
+          </div>
+
+          <!-- 第一页 V3-07：模型列表首页 -->
+          <template v-else-if="modelPage === 'list'">
+            <div class="settings-panel-head">
+              <h3>模型列表</h3>
+              <button
+                id="add-provider-btn"
+                type="button"
+                class="accent settings-compact-btn"
+                :disabled="modelBusy"
+                @click="openCreateProvider"
+              >
+                <Icon name="plus" :size="12" /> 添加提供商
+              </button>
+            </div>
+
+            <div v-if="providers.length === 0" class="provider-empty-card">
+              <Icon name="sparkle" :size="20" class="muted" />
+              <p>尚未添加模型提供商</p>
+              <button
+                type="button"
+                class="accent settings-compact-btn"
+                @click="openCreateProvider"
+              >
+                <Icon name="plus" :size="12" /> 添加第一个提供商
+              </button>
+            </div>
+
+            <div v-else class="provider-list">
+              <div v-for="(p, pIdx) in providers" :key="p.id" class="provider-card">
+                <div class="provider-card-head">
+                  <div class="provider-card-title">
+                    <strong>{{ p.name || p.id }}</strong>
+                    <span class="provider-proto-tag">
+                      {{ normalizeProtocol(p.protocol) === 'chat_completions' ? 'Chat Completions' : 'Responses' }}
+                    </span>
+                  </div>
+                  <div class="provider-card-actions">
+                    <button
+                      type="button"
+                      class="text-button"
+                      :disabled="modelBusy"
+                      @click="openEditProvider(pIdx)"
+                    >
+                      编辑
+                    </button>
+                  </div>
+                </div>
+
+                <div class="provider-model-rows">
+                  <div
+                    v-for="m in p.models"
+                    :key="m.id"
+                    class="provider-model-row"
+                    :class="{ 'is-default': defaultProviderId === p.id && defaultModelId === m.id }"
+                  >
+                    <div class="provider-model-id">
+                      <span>{{ m.id }}</span>
+                      <span v-if="m.context_tokens" class="provider-ctx-tag">
+                        {{ formatContextWindowHint(m.context_tokens).replace(/^约\s*/, '').replace(/\s*tokens$/, '') }}
+                      </span>
+                      <span v-if="m.reasoning_effort" class="provider-ctx-tag">
+                        {{ formatReasoningEffortLabel(m.reasoning_effort) }}
+                      </span>
+                    </div>
+                    <div class="provider-model-ops">
+                      <span
+                        v-if="defaultProviderId === p.id && defaultModelId === m.id"
+                        class="badge provider-default-badge"
+                      >
+                        ✓ 全局默认
+                      </span>
+                      <button
+                        v-else
+                        type="button"
+                        class="text-button"
+                        :disabled="modelBusy"
+                        @click="setAsGlobalDefault(p.id, m.id)"
+                      >
+                        设为默认
+                      </button>
+                      <button
+                        type="button"
+                        class="icon-button"
+                        aria-label="删除此模型"
+                        :disabled="modelBusy"
+                        @click="removeModelFromList(pIdx, m.id)"
+                      >
+                        <Icon name="delete" :size="13" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="providers.length > 0" class="settings-toggle-card">
+              <div class="settings-toggle-copy">
+                <label for="fallback-default-switch" class="settings-toggle-title">
+                  未单独指定的 Bot 使用全局默认模型
+                </label>
+              </div>
+              <input
+                id="fallback-default-switch"
+                v-model="useDefaultForUnspecified"
+                type="checkbox"
+                role="switch"
+                class="settings-switch"
+                :disabled="modelBusy"
+                @change="clearModelFeedback"
+              >
+            </div>
+
+            <div class="settings-footer">
+              <div class="settings-footer-status">
+                <p v-if="modelError" class="error small" role="alert">{{ modelError }}</p>
+                <p v-else-if="modelNotice" class="settings-notice small" role="status">
+                  <Icon name="check" :size="13" /> {{ modelNotice }}
+                </p>
+              </div>
+              <div class="settings-footer-actions">
+                <button
+                  v-if="isModelDirty"
+                  type="button"
+                  :disabled="modelBusy"
+                  @click="resetListChanges"
+                >
+                  还原
+                </button>
+                <button
+                  id="save-app-settings"
+                  type="button"
+                  class="accent"
+                  :disabled="modelBusy || !isModelDirty"
+                  @click="saveListChanges"
+                >
+                  {{ modelBusy ? '保存中…' : '保存设置' }}
+                </button>
+              </div>
+            </div>
+          </template>
+
+          <!-- 第二页 V3-08：添加 / 编辑提供商子页 -->
+          <form v-else class="bot-settings settings-model" autocomplete="off" @submit.prevent="saveDraftProvider">
+            <div class="settings-subpage-head">
+              <button
+                type="button"
+                class="text-button settings-back-btn"
+                :disabled="anyBusy"
+                @click="cancelProviderEdit"
+              >
+                <Icon name="left" :size="13" /> 返回模型列表
+              </button>
+              <h3>{{ editingIndex >= 0 ? `编辑 · ${draftProvider.name || '提供商'}` : '添加提供商与模型' }}</h3>
+            </div>
+
+            <div class="settings-grid-2">
+              <div class="settings-field">
+                <label for="provider-name">提供商名称</label>
+                <input
+                  id="provider-name"
+                  v-model="draftProvider.name"
+                  maxlength="80"
+                  placeholder="如：OpenAI / 中转站"
+                  :disabled="anyBusy"
+                  @input="clearModelFeedback"
+                >
+              </div>
+
+              <div class="settings-field">
+                <label for="model-protocol">协议类型</label>
+                <DarkSelect
+                  id="model-protocol"
+                  v-model="draftProvider.protocol"
+                  :options="PROTOCOL_OPTIONS"
+                  aria-label="协议类型"
+                  :disabled="anyBusy"
+                  @change="clearModelFeedback"
+                />
+              </div>
+            </div>
+
+            <div class="settings-field">
+              <label for="model-endpoint">API 地址</label>
+              <input
+                id="model-endpoint"
+                v-model="draftProvider.endpoint"
+                inputmode="url"
+                maxlength="2048"
+                placeholder="https://api.example.com/v1"
+                :disabled="anyBusy"
+                required
+                @input="clearModelFeedback"
+              >
+              <div class="settings-field-help">
+                <p v-if="endpointAnalysis.status === 'protocol_mismatch'" class="settings-hint warn">
+                  <span>{{ endpointAnalysis.message }}</span>
+                  <button type="button" class="text-button settings-inline-action" @click="applySuggestedEndpoint">
+                    修正路径
+                  </button>
+                </p>
+                <p
+                  v-else-if="endpointAnalysis.status === 'invalid' || endpointAnalysis.status === 'unsupported_path'"
+                  class="settings-hint warn"
+                >
+                  {{ endpointAnalysis.message }}
+                </p>
+                <p v-else-if="endpointAnalysis.status === 'will_normalize'" class="settings-hint accent-hint">
+                  {{ endpointAnalysis.message }}
+                </p>
+              </div>
+            </div>
+
+            <div class="settings-field">
+              <div class="settings-label-row">
+                <label for="model-key">API 密钥</label>
+                <span class="settings-key-status" :data-tone="hasSavedProviderKey || draftProvider.api_key ? 'ok' : 'muted'">
+                  {{ draftProvider.api_key ? '将保存新密钥' : hasSavedProviderKey ? '已保存（留空保留）' : '必填' }}
+                </span>
+              </div>
+              <div class="provider-key-row">
+                <div class="input-with-action">
+                  <input
+                    id="model-key"
+                    ref="apiKeyInput"
+                    v-model="draftProvider.api_key"
+                    :type="showApiKey ? 'text' : 'password'"
+                    maxlength="2048"
+                    :placeholder="hasSavedProviderKey ? '已有密钥留空保留' : 'sk-...'"
+                    :disabled="anyBusy"
+                    autocomplete="new-password"
+                    @input="clearModelFeedback"
+                  >
+                  <button
+                    type="button"
+                    class="input-visibility-btn"
+                    :aria-label="showApiKey ? '隐藏密钥' : '显示密钥'"
+                    @click="showApiKey = !showApiKey"
+                  >
+                    {{ showApiKey ? '隐藏' : '显示' }}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  class="provider-probe-btn"
+                  :disabled="anyBusy || !draftProvider.endpoint.trim()"
+                  @click="runProviderProbe"
+                >
+                  {{ probeBusy ? '检测中…' : '测试并拉取模型' }}
+                </button>
+              </div>
+              <p v-if="probeError" class="error small">{{ probeError }}</p>
+              <p v-else-if="probeResult" class="settings-hint accent-hint">
+                连通成功 · {{ probeResult.latency_ms }}ms{{ probeResult.models.length ? ` · 发现 ${probeResult.models.length} 个模型` : '' }}
+              </p>
+            </div>
+
+            <div class="settings-field">
+              <div class="settings-label-row">
+                <label for="model-name">模型列表（已选 {{ draftProvider.models.length }} 个）</label>
+              </div>
+              <div v-if="mergedModelOptions.length" class="provider-check-grid">
+                <label v-for="id in mergedModelOptions" :key="id" class="provider-check-pill">
+                  <input
+                    type="checkbox"
+                    :checked="isModelChecked(id)"
+                    :disabled="anyBusy"
+                    @change="toggleDraftModel(id)"
+                  >
+                  <span>{{ id }}</span>
+                </label>
+              </div>
+              <div class="provider-add-model-row">
+                <input
+                  id="model-name"
+                  ref="customModelInput"
+                  v-model="customModelDraft"
+                  maxlength="256"
+                  placeholder="手动输入模型 ID，如 gpt-5.4 / deepseek-chat"
+                  :disabled="anyBusy"
+                  @keydown.enter.prevent="addCustomModel"
+                >
+                <button type="button" :disabled="anyBusy || !customModelDraft.trim()" @click="addCustomModel">
+                  <Icon name="plus" :size="12" /> 添加模型
+                </button>
+              </div>
+            </div>
+
+            <div class="settings-grid-2">
+              <div class="settings-field">
+                <label for="model-effort">思考程度（可选）</label>
+                <DarkSelect
+                  id="model-effort"
+                  v-model="providerEffortDraft"
+                  :options="REASONING_EFFORT_OPTIONS"
+                  aria-label="思考程度"
+                  :disabled="anyBusy"
+                  @change="clearModelFeedback"
+                />
+              </div>
+
+              <div class="settings-field">
+                <div class="settings-label-row">
+                  <label for="model-window">上下文窗口（可选）</label>
+                  <span class="muted small">{{ formatContextWindowHint(normalizedContextTokens()) }}</span>
+                </div>
+                <input
+                  id="model-window"
+                  v-model.number="providerContextDraft"
+                  type="number"
+                  min="16384"
+                  max="1048576"
+                  placeholder="默认 65536"
+                  :disabled="anyBusy"
+                >
+                <div class="context-presets">
+                  <button
+                    v-for="preset in CONTEXT_TOKEN_PRESETS"
+                    :key="preset.value"
+                    type="button"
+                    class="preset-chip"
+                    :aria-pressed="normalizedContextTokens() === preset.value"
+                    @click="providerContextDraft = preset.value"
+                  >
+                    {{ preset.label }}
+                  </button>
+                  <button
+                    v-if="normalizedContextTokens()"
+                    type="button"
+                    class="preset-chip quiet"
+                    @click="providerContextDraft = ''"
+                  >
+                    重置
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-footer">
+              <div class="settings-footer-status">
+                <p v-if="modelError" class="error small" role="alert">{{ modelError }}</p>
+              </div>
+              <div class="settings-footer-actions">
+                <button
+                  v-if="editingIndex >= 0"
+                  type="button"
+                  class="danger-button"
+                  :disabled="anyBusy"
+                  @click="confirmDeleteProvider = true"
+                >
+                  删除提供商
+                </button>
+                <button type="button" :disabled="anyBusy" @click="cancelProviderEdit">取消</button>
+                <button id="save-provider-btn" type="submit" class="accent" :disabled="anyBusy">
+                  {{ modelBusy ? '保存中…' : '保存并返回' }}
+                </button>
+              </div>
+            </div>
+          </form>
+        </section>
+
+        <!-- 管理员密码 -->
+        <section v-show="activeTab === 'password'" class="app-settings-panel" aria-label="管理员密码">
+          <div class="settings-panel-head">
+            <h3>管理员密码</h3>
+          </div>
+
+          <form class="bot-settings password-settings" autocomplete="off" @submit.prevent="updatePassword">
+            <div class="settings-fields">
+              <div class="settings-field">
+                <label for="current-password">当前密码</label>
+                <div class="input-with-action">
+                  <input
+                    id="current-password"
+                    v-model="current"
+                    :type="showCurrentPassword ? 'text' : 'password'"
+                    autocomplete="current-password"
+                    required
+                    :disabled="passwordBusy"
+                    @input="clearPasswordFeedback"
+                  >
+                  <button
+                    type="button"
+                    class="input-visibility-btn"
+                    @click="showCurrentPassword = !showCurrentPassword"
+                  >
+                    {{ showCurrentPassword ? '隐藏' : '显示' }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="settings-grid-2">
+                <div class="settings-field">
+                  <div class="settings-label-row">
+                    <label for="next-password">新密码</label>
+                    <span class="settings-key-status" :data-tone="passwordLengthMet ? 'ok' : 'muted'">
+                      {{ next ? (passwordLengthMet ? '长度符合' : `需 ≥ ${session.password_minimum} 位`) : `≥ ${session.password_minimum} 位` }}
+                    </span>
+                  </div>
+                  <div class="input-with-action">
+                    <input
+                      id="next-password"
+                      v-model="next"
+                      :type="showNewPassword ? 'text' : 'password'"
+                      autocomplete="new-password"
+                      required
+                      :disabled="passwordBusy"
+                      @input="clearPasswordFeedback"
+                    >
+                    <button
+                      type="button"
+                      class="input-visibility-btn"
+                      @click="showNewPassword = !showNewPassword"
+                    >
+                      {{ showNewPassword ? '隐藏' : '显示' }}
+                    </button>
+                  </div>
+                </div>
+
+                <div class="settings-field">
+                  <div class="settings-label-row">
+                    <label for="confirm-next-password">确认新密码</label>
+                    <span
+                      v-if="passwordMatchState !== 'empty'"
+                      class="settings-key-status"
+                      :data-tone="passwordMatchState === 'match' ? 'ok' : 'warn'"
+                    >
+                      {{ passwordMatchState === 'match' ? '一致' : '不一致' }}
+                    </span>
+                  </div>
+                  <div class="input-with-action">
+                    <input
+                      id="confirm-next-password"
+                      v-model="confirmPassword"
+                      :type="showConfirmPassword ? 'text' : 'password'"
+                      autocomplete="new-password"
+                      required
+                      :disabled="passwordBusy"
+                      @input="clearPasswordFeedback"
+                    >
+                    <button
+                      type="button"
+                      class="input-visibility-btn"
+                      @click="showConfirmPassword = !showConfirmPassword"
+                    >
+                      {{ showConfirmPassword ? '隐藏' : '显示' }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-footer">
+              <div class="settings-footer-status">
+                <p v-if="passwordError" class="error small" role="alert">{{ passwordError }}</p>
+                <p v-else-if="passwordNotice" class="settings-notice small" role="status">
+                  <Icon name="check" :size="13" /> {{ passwordNotice }}
+                </p>
+              </div>
+              <div class="settings-footer-actions">
+                <button
+                  type="submit"
+                  class="accent"
+                  :disabled="passwordBusy || !current || !next || !confirmPassword"
+                >
+                  {{ passwordBusy ? '更新中…' : '更新密码' }}
+                </button>
+              </div>
+            </div>
+          </form>
+        </section>
+      </div>
+    </div>
+    </div>
+
+    <ConfirmDialog
+      v-if="confirmDeleteProvider"
+      title="删除模型提供商"
+      :text="`确定删除「${draftProvider.name || '此提供商'}」及其模型列表吗？使用该提供商的 Bot 将切换为全局默认（如已启用）。`"
+      confirm="删除"
+      @confirm="confirmRemoveEditingProvider"
+      @close="confirmDeleteProvider = false"
+    />
   </dialog>
 </template>
