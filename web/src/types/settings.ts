@@ -120,3 +120,22 @@ export interface SettingsResponse {
   linux: boolean
   notice?: string
 }
+
+export interface WebsiteLogin {
+  id: string
+  name: string
+  bot_id: string
+  bot_name: string
+  bot_archived: boolean
+  login_url: string
+  revision: number
+}
+
+export interface WebsiteLoginPayload {
+  name: string
+  bot_id: string
+  login_url: string
+  username?: string
+  password?: string
+  revision?: number
+}

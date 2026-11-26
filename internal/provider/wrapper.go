@@ -126,6 +126,11 @@ func (w *budgetModel) Generate(ctx context.Context, msgs []*schema.Message, opts
 	if err != nil {
 		return nil, w.classifyError(reqCtx, err)
 	}
+	var usage *schema.TokenUsage
+	if out != nil && out.ResponseMeta != nil {
+		usage = out.ResponseMeta.Usage
+	}
+	w.config.recordUsage(ctx, usage)
 	if out == nil || (out.Content == "" && len(out.ToolCalls) == 0) {
 		return nil, errors.New("模型没有有效的文本或工具调用")
 	}

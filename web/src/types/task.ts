@@ -1,4 +1,5 @@
 import type { BotExchange, ChatImageInfo } from './chat'
+import type { TokenUsageTotals } from './tokenUsage'
 
 export type TaskState =
   | 'idle'
@@ -145,6 +146,7 @@ export interface TaskDetail extends Task {
   authorized_source_url?: string
   input_images?: ChatImageInfo[]
   exchanges?: BotExchange[]
+  token_usage?: TokenUsageTotals
 }
 
 export interface TaskActionResult extends Partial<Task> {

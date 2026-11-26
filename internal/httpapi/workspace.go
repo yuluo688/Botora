@@ -146,6 +146,15 @@ func (a *API) task(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	inputImages, _ := a.db.TaskInputImageInfos(id)
 	inputFiles, _ := a.db.TaskInputFileInfos(id)
 	exchanges, _ := a.db.BotExchanges(id)
+	usage, err := a.db.TaskTokenUsage(r.Context(), id)
+	if err != nil {
+		a.fail(w, r, err, id)
+		return
+	}
+	var tokenUsage *store.TokenUsageTotals
+	if usage.Responses > 0 {
+		tokenUsage = &usage
+	}
 	jsonOut(w, 200, struct {
 		store.Task
 		Events           []store.Event             `json:"recent_events"`
@@ -165,7 +174,8 @@ func (a *API) task(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		InputImages      []store.ChatImageInfo     `json:"input_images,omitempty"`
 		InputFiles       []store.ChatInputFileInfo `json:"input_files,omitempty"`
 		Exchanges        []store.BotExchange       `json:"exchanges,omitempty"`
-	}{t, e, actions, parent, child, patch, browse.URL, browse.Evidence, screenshot, reply, lesson, len(lesson) == 0 && a.tasks.CanTeach(id), noteSHA, authorizedRead, authorizedSource, inputImages, inputFiles, exchanges})
+		TokenUsage       *store.TokenUsageTotals   `json:"token_usage,omitempty"`
+	}{t, e, actions, parent, child, patch, browse.URL, browse.Evidence, screenshot, reply, lesson, len(lesson) == 0 && a.tasks.CanTeach(id), noteSHA, authorizedRead, authorizedSource, inputImages, inputFiles, exchanges, tokenUsage})
 }
 
 func (a *API) action(kind string) authenticated {

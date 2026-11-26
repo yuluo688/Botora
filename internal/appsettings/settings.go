@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"bothub/internal/store"
 )
@@ -236,12 +237,13 @@ func (s Settings) Public() Settings {
 }
 
 type Vault struct {
-	db   *store.Store
-	path string
+	db    *store.Store
+	path  string
+	keyMu *sync.Mutex
 }
 
 func NewVault(db *store.Store, dir string) Vault {
-	return Vault{db: db, path: filepath.Join(dir, ".application-key")}
+	return Vault{db: db, path: filepath.Join(dir, ".application-key"), keyMu: &sync.Mutex{}}
 }
 
 func (v Vault) Load() (Settings, bool, error) {
@@ -309,8 +311,9 @@ func (v Vault) Save(s Settings, revokeX bool) error {
 	return v.db.SaveAppSettings(base64.StdEncoding.EncodeToString(sealed), revokeX)
 }
 
-// Called by the serialized settings writer; the data directory has one owner.
 func (v Vault) cipher(create bool) (cipher.AEAD, error) {
+	v.keyMu.Lock()
+	defer v.keyMu.Unlock()
 	var key [32]byte
 	defer clear(key[:])
 	if create {

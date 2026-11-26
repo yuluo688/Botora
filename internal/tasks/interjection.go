@@ -103,7 +103,7 @@ func (s *Service) replyInterjection(t store.Task, parentID, parentGoal string, m
 		conversation.Runtime = s.interjectionRuntime(t.BotID, parentID, parentGoal)
 		conversation.RuntimeAfterGoal = true
 		var reply string
-		reply, err = agent.RunChat(provider.WithContextBudget(ctx), m, conversation, t.Goal)
+		reply, err = agent.RunChat(provider.WithContextBudget(s.withTokenUsage(ctx, t.ID, t.BotID)), m, conversation, t.Goal)
 		if err == nil && strings.TrimSpace(reply) != "" {
 			if _, finishErr := s.db.CompleteChat(t.ID, t.Version, reply); finishErr == nil {
 				return

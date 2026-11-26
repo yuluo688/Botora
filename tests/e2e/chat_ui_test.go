@@ -53,7 +53,7 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 		case <-r.Context().Done():
 			return
 		}
-		fmt.Fprint(w, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"手机面板测试回复"}]}]}`)
+		fmt.Fprint(w, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"手机面板测试回复"}]}],"usage":{"input_tokens":12345,"output_tokens":321,"total_tokens":12666}}`)
 	}))
 	defer upstream.Close()
 	dir := t.TempDir()
@@ -223,6 +223,27 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 		t.Fatalf("mobile layout or persisted reply incorrect (fit=%v, reply=%q)", noOverflow, reply)
 	}
 	capture("bothub-chat-mobile.png")
+	run(chromedp.Click(`.mobile-nav [aria-label="Token 用量"]`), chromedp.WaitVisible(`.token-usage-totals`),
+		pollJS(`document.querySelector('.token-usage-totals').textContent.includes('12,666') && document.querySelector('.token-usage-name')?.textContent.includes('写作 Bot')`),
+		chromedp.Click(chromedp.Search(`//section[contains(@class,'token-usage-breakdown')]//button[contains(.,'按模型')]`)),
+		pollJS(`document.querySelector('.token-usage-name')?.textContent.includes('ui-test') &&
+			document.querySelector('.mobile-nav [aria-label="Token 用量"]').getAttribute('aria-current') === 'page' &&
+			document.querySelector('.token-usage-body').scrollWidth <= document.querySelector('.token-usage-body').clientWidth &&
+			document.querySelector('.mobile-nav').scrollWidth <= document.querySelector('.mobile-nav').clientWidth`))
+	run(chromedp.Click(chromedp.Search(`//div[@aria-label='统计时间']/button[normalize-space(.)='今日']`)),
+		pollJS(`document.querySelector('[aria-label="统计时间"] button[aria-pressed="true"]').textContent.trim() === '今日' &&
+			document.querySelector('.token-usage-totals')?.textContent.includes('12,666') &&
+			!document.querySelector('.token-usage').getAnimations({subtree:true}).some(a => a.playState === 'running')`))
+	capture("bothub-token-usage-mobile.png")
+	run(chromedp.Click(`.token-usage [aria-label="返回对话"]`), chromedp.WaitVisible(`.chat-bubble.reply p`),
+		setDeviceMetrics(1280, 800, false), chromedp.Click(`.global-rail [aria-label="Token 用量"]`),
+		pollJS(`document.querySelector('.token-usage-totals')?.textContent.includes('12,666') &&
+			document.querySelector('.global-rail [aria-current="page"]')?.getAttribute('aria-label') === 'Token 用量' &&
+			!document.querySelector('.global-rail').getAnimations({subtree:true}).some(a => a.playState === 'running') &&
+			document.querySelector('.token-usage-body').scrollWidth <= document.querySelector('.token-usage-body').clientWidth`))
+	capture("bothub-token-usage-desktop.png")
+	run(chromedp.Click(`.global-rail [aria-label="对话"]`), setDeviceMetrics(390, 844, true),
+		chromedp.WaitVisible(`.chat-bubble.reply p`))
 	run(chromedp.Click(`.header-inspector`), chromedp.WaitVisible(`.bot-screen`),
 		chromedp.Click(`[data-tab="files"]`), chromedp.WaitVisible(`.workspace-files`),
 		pollJS(`document.querySelector('[data-tab="files"]').getAttribute('aria-pressed') === 'true' && document.querySelector('.bot-screen').getClientRects().length === 0`),

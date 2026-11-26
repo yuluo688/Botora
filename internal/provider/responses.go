@@ -21,6 +21,8 @@ type Config struct {
 	Model                     string        `json:"model"`
 	Protocol                  string        `json:"protocol"`
 	APIKey                    string        `json:"-"`
+	ProviderID                string        `json:"-"`
+	ProviderName              string        `json:"-"`
 	Timeout                   time.Duration `json:"-"`
 	IncludeEncryptedReasoning bool          `json:"include_encrypted_reasoning"`
 	ContextTokens             int           `json:"context_tokens,omitempty"`
@@ -212,18 +214,17 @@ func (r *Responses) Generate(ctx context.Context, msgs []*schema.Message, opts .
 	var response struct {
 		Status string
 		Output []json.RawMessage
-		Usage  *struct {
-			Input  int `json:"input_tokens"`
-			Output int `json:"output_tokens"`
-			Total  int `json:"total_tokens"`
-		}
+		Usage  json.RawMessage
 	}
-	if json.Unmarshal(data, &response) != nil || response.Status != "completed" || len(response.Output) == 0 {
+	decodeErr := json.Unmarshal(data, &response)
+	usage := decodeOpenAIUsage(response.Usage)
+	r.config.recordUsage(ctx, usage)
+	if decodeErr != nil || response.Status != "completed" || len(response.Output) == 0 {
 		return nil, errors.New("Responses 输出非法或未完成")
 	}
 	out := schema.AssistantMessage("", nil)
-	if response.Usage != nil {
-		out.ResponseMeta = &schema.ResponseMeta{Usage: &schema.TokenUsage{PromptTokens: response.Usage.Input, CompletionTokens: response.Usage.Output, TotalTokens: response.Usage.Total}}
+	if usage != nil {
+		out.ResponseMeta = &schema.ResponseMeta{Usage: usage}
 	}
 	seen := map[string]bool{}
 	for _, raw := range response.Output {

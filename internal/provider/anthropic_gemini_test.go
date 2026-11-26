@@ -116,7 +116,7 @@ func TestAnthropicToolLoopBudgetAndProbe(t *testing.T) {
 						"name":  "echo_tool",
 						"input": map[string]string{"text": "hi"},
 					}},
-					"usage": map[string]int{"input_tokens": 12, "output_tokens": 8},
+					"usage": map[string]int{"input_tokens": 12, "output_tokens": 8, "cache_read_input_tokens": 15, "cache_creation_input_tokens": 5},
 				})
 				return
 			}
@@ -168,12 +168,24 @@ func TestAnthropicToolLoopBudgetAndProbe(t *testing.T) {
 			return "got:" + in.Text, nil
 		},
 	}
-	out, err := agent.Execute(WithContextBudget(t.Context()), cm, []tool.BaseTool{echo}, "Use echo_tool with hi", 4)
+	var calls, input, output, total int
+	ctx := WithUsageRecorder(WithContextBudget(t.Context()), func(_ UsageSource, usage *schema.TokenUsage) {
+		calls++
+		if usage != nil {
+			input += usage.PromptTokens
+			output += usage.CompletionTokens
+			total += usage.TotalTokens
+		}
+	})
+	out, err := agent.Execute(ctx, cm, []tool.BaseTool{echo}, "Use echo_tool with hi", 4)
 	if err != nil {
 		t.Fatalf("agent.Execute anthropic failed: %v", err)
 	}
 	if !strings.Contains(out, "ECHO:hi") {
 		t.Fatalf("unexpected anthropic reply: %q", out)
+	}
+	if calls != 2 || input != 52 || output != 13 || total != 65 {
+		t.Fatalf("Anthropic usage including cache: calls=%d input=%d output=%d total=%d", calls, input, output, total)
 	}
 
 	emptyBound, err := cm.WithTools(nil)
@@ -281,7 +293,7 @@ func TestGeminiToolLoopBudgetAndProbe(t *testing.T) {
 						"parts": []map[string]any{{"text": "GEMINI:hi"}},
 					},
 				}},
-				"usageMetadata": map[string]int{"promptTokenCount": 20, "candidatesTokenCount": 6, "totalTokenCount": 26},
+				"usageMetadata": map[string]int{"promptTokenCount": 20, "candidatesTokenCount": 6, "thoughtsTokenCount": 4, "totalTokenCount": 30},
 			})
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -322,12 +334,24 @@ func TestGeminiToolLoopBudgetAndProbe(t *testing.T) {
 			return "got:" + in.Text, nil
 		},
 	}
-	out, err := agent.Execute(WithContextBudget(t.Context()), cm, []tool.BaseTool{echo}, "Use echo_tool with hi", 4)
+	var calls, input, output, total int
+	ctx := WithUsageRecorder(WithContextBudget(t.Context()), func(_ UsageSource, usage *schema.TokenUsage) {
+		calls++
+		if usage != nil {
+			input += usage.PromptTokens
+			output += usage.CompletionTokens
+			total += usage.TotalTokens
+		}
+	})
+	out, err := agent.Execute(ctx, cm, []tool.BaseTool{echo}, "Use echo_tool with hi", 4)
 	if err != nil {
 		t.Fatalf("agent.Execute gemini failed: %v", err)
 	}
 	if !strings.Contains(out, "GEMINI:hi") {
 		t.Fatalf("unexpected gemini reply: %q", out)
+	}
+	if calls != 2 || input != 30 || output != 15 || total != 45 {
+		t.Fatalf("Gemini usage including thinking: calls=%d input=%d output=%d total=%d", calls, input, output, total)
 	}
 
 	emptyBound, err := cm.WithTools(nil)

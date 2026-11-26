@@ -1,6 +1,12 @@
 import { TASK_STATE_LABELS } from '@/constants/taskStates'
 import type { AttachmentInfo, ChatTurn, Task } from '@/types'
 
+const countFormatter = new Intl.NumberFormat('zh-CN')
+
+export function formatCount(value: number): string {
+  return countFormatter.format(value)
+}
+
 export function formatTaskState(task?: { kind?: string; state?: string } | null): string {
   if (!task) return TASK_STATE_LABELS.idle
   if (task.kind === 'chat' && task.state === 'succeeded') return '已回复'

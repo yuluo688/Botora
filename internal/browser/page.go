@@ -24,20 +24,21 @@ type State struct {
 }
 
 type Page struct {
-	ctx             context.Context
-	close           func()
-	cast            atomic.Pointer[Cast]
-	nav             atomic.Uint64
-	view            atomic.Uint64
-	stream          chan struct{}
-	width, height   int
-	manual          atomic.Pointer[ManualState]
-	httpStatus      atomic.Int64
-	responseMu      sync.Mutex
-	responseSeq     uint64
-	responseErrors  []workspaceResponseError
-	responseMethods map[network.RequestID]string
-	native          bool
+	ctx                 context.Context
+	close               func()
+	cast                atomic.Pointer[Cast]
+	nav                 atomic.Uint64
+	view                atomic.Uint64
+	stream              chan struct{}
+	width, height       int
+	manual              atomic.Pointer[ManualState]
+	httpStatus          atomic.Int64
+	responseMu          sync.Mutex
+	responseSeq         uint64
+	responseErrors      []workspaceResponseError
+	responseMethods     map[network.RequestID]string
+	native              bool
+	workspaceScriptUsed atomic.Bool
 }
 
 func (g *Group) NewTab(ctx context.Context) (*Page, error) {

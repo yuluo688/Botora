@@ -530,6 +530,7 @@ func (p *Page) PointerWorkspace(ctx context.Context, action string, x, y, endX, 
 
 // EvaluateWorkspace executes a JavaScript expression in the current page.
 func (p *Page) EvaluateWorkspace(ctx context.Context, expression string) (any, error) {
+	p.workspaceScriptUsed.Store(true)
 	return pageRun(ctx, p, 10*time.Second, chromedp.Evaluate[any](expression, chromedp.EvalAwaitPromise, chromedp.EvalAsValue))
 }
 

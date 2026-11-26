@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import ScreenshotAttachment from '@/components/chat/ScreenshotAttachment.vue'
 import Icon from '@/components/common/Icon.vue'
-import { formatTaskState, releaseButtonLabel } from '@/utils/format'
+import { formatCount, formatTaskState, releaseButtonLabel } from '@/utils/format'
 import { isHttpsUrl } from '@/utils/url'
 import LessonReplay from './LessonReplay.vue'
 import TaskTools from './TaskTools.vue'
@@ -94,6 +94,21 @@ const reversedEvents = computed(() =>
             取消任务
           </button>
         </footer>
+      </section>
+
+      <section v-if="task.token_usage" class="panel diagnostics">
+        <h2>Token 用量</h2>
+        <p v-if="task.token_usage.reported_responses" class="muted">
+          输入 {{ formatCount(task.token_usage.input_tokens) }} ·
+          输出 {{ formatCount(task.token_usage.output_tokens) }} ·
+          合计 {{ formatCount(task.token_usage.total_tokens) }}
+        </p>
+        <p class="muted small">
+          {{ formatCount(task.token_usage.responses) }} 次模型响应
+          <template v-if="task.token_usage.responses > task.token_usage.reported_responses">
+            · {{ formatCount(task.token_usage.responses - task.token_usage.reported_responses) }} 次未返回用量
+          </template>
+        </p>
       </section>
 
       <section v-if="task.reply" class="panel diagnostics">

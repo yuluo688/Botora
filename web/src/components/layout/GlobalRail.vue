@@ -3,7 +3,7 @@ import Icon from '@/components/common/Icon.vue'
 import type { SessionInfo } from '@/types'
 
 defineProps<{
-  globalPage: 'chat' | 'routines' | 'files'
+  globalPage: 'chat' | 'routines' | 'files' | 'usage'
   activeMode?: 'bot' | 'group'
   view: 'dashboard' | 'detail' | 'control'
   session: SessionInfo
@@ -13,6 +13,7 @@ const emit = defineEmits<{
   chat: []
   routines: []
   files: []
+  usage: []
   settings: []
   logout: []
 }>()
@@ -55,6 +56,18 @@ const emit = defineEmits<{
       @click="emit('files')"
     >
       <Icon name="folder" />
+    </button>
+    <button
+      class="rail-button"
+      :class="{ active: globalPage === 'usage' }"
+      :aria-current="globalPage === 'usage' ? 'page' : undefined"
+      type="button"
+      title="Token 用量"
+      aria-label="Token 用量"
+      :disabled="view === 'control'"
+      @click="emit('usage')"
+    >
+      <Icon name="grid" />
     </button>
     <div class="rail-bottom">
       <button

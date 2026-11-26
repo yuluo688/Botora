@@ -27,6 +27,7 @@ import (
 type ApplicationSettings struct {
 	mu                sync.Mutex
 	vault             appsettings.Vault
+	websiteVault      *appsettings.WebsiteVault
 	db                *store.Store
 	skills            *skill.Store
 	origin, dir       string
@@ -93,6 +94,7 @@ func NewApplicationSettings(db *store.Store, dir, origin string, initial appsett
 		return nil, tasks.Options{}, fmt.Errorf("初始化 Skill 存储目录失败：%w", err)
 	}
 	a := &ApplicationSettings{db: db, vault: appsettings.NewVault(db, dir), skills: skills, origin: origin, dir: dir, profiles: profiles}
+	a.websiteVault = a.vault.WebsiteVault()
 	saved, exists, err := a.vault.Load()
 	if err != nil {
 		return nil, tasks.Options{}, fmt.Errorf("读取本机应用设置失败：%w", err)
@@ -122,7 +124,7 @@ func (a *ApplicationSettings) activate(s appsettings.Settings, hook *GitHubHook)
 	a.hook.Store(hook)
 }
 
-func configuredModel(m *appsettings.Model) (model.ToolCallingChatModel, error) {
+func configuredModel(m *appsettings.Model, providerID, providerName string) (model.ToolCallingChatModel, error) {
 	if m == nil {
 		return nil, nil
 	}
@@ -133,7 +135,9 @@ func configuredModel(m *appsettings.Model) (model.ToolCallingChatModel, error) {
 	if protocol == "" {
 		protocol = "responses"
 	}
-	cfg := provider.Config{Endpoint: m.Endpoint, Model: m.Name, Protocol: protocol, APIKey: m.Key, IncludeEncryptedReasoning: m.Reason, ContextTokens: m.ContextTokens, ReasoningEffort: m.Effort}
+	cfg := provider.Config{Endpoint: m.Endpoint, Model: m.Name, Protocol: protocol, APIKey: m.Key,
+		ProviderID: providerID, ProviderName: providerName, IncludeEncryptedReasoning: m.Reason,
+		ContextTokens: m.ContextTokens, ReasoningEffort: m.Effort}
 	switch protocol {
 	case "chat_completions":
 		return provider.NewChatCompletions(cfg)
@@ -148,10 +152,18 @@ func configuredModel(m *appsettings.Model) (model.ToolCallingChatModel, error) {
 
 func (a *ApplicationSettings) options(s appsettings.Settings) (tasks.Options, *GitHubHook, error) {
 	var opt tasks.Options
+	opt.WebsiteVault = a.websiteVault
 	var err error
 	s.SyncModels()
 	opt.DefaultFallbackDisabled = !s.UseDefaultEnabled()
-	if opt.ProductionModel, err = configuredModel(s.Model); err != nil {
+	var defaultProviderName string
+	for _, p := range s.Providers {
+		if p.ID == s.DefaultProvider {
+			defaultProviderName = p.Name
+			break
+		}
+	}
+	if opt.ProductionModel, err = configuredModel(s.Model, s.DefaultProvider, defaultProviderName); err != nil {
 		return opt, nil, fmt.Errorf("对话模型：%w", err)
 	}
 	if len(s.Providers) > 0 {
@@ -169,7 +181,7 @@ func (a *ApplicationSettings) options(s appsettings.Settings) (tasks.Options, *G
 					Effort:        pm.Effort,
 					Key:           p.Key,
 					ContextTokens: pm.ContextTokens,
-				})
+				}, p.ID, p.Name)
 				if err != nil {
 					label := p.Name
 					if label == "" {
@@ -181,7 +193,7 @@ func (a *ApplicationSettings) options(s appsettings.Settings) (tasks.Options, *G
 			}
 		}
 	}
-	if opt.FixtureModel, err = configuredModel(s.Diagnostic); err != nil {
+	if opt.FixtureModel, err = configuredModel(s.Diagnostic, "", "诊断模型"); err != nil {
 		return opt, nil, fmt.Errorf("诊断模型：%w", err)
 	}
 	if s.GitHubLogin {

@@ -7,11 +7,13 @@ defineProps<{
   view: 'dashboard' | 'detail' | 'control'
   currentBot?: Bot
   session: SessionInfo
+  usageOpen?: boolean
 }>()
 
 const emit = defineEmits<{
   'update:mobilePane': [pane: 'list' | 'chat' | 'inspector']
   inspector: []
+  usage: []
   settings: []
 }>()
 </script>
@@ -28,7 +30,7 @@ const emit = defineEmits<{
     </button>
     <button
       type="button"
-      :aria-current="mobilePane === 'chat' ? 'page' : undefined"
+      :aria-current="mobilePane === 'chat' && !usageOpen ? 'page' : undefined"
       @click="emit('update:mobilePane', 'chat')"
     >
       <Icon name="chat" :size="19" />对话
@@ -40,6 +42,15 @@ const emit = defineEmits<{
       @click="emit('inspector')"
     >
       <Icon name="screen" :size="19" />{{ view === 'control' ? '接管画面' : '工作区' }}
+    </button>
+    <button
+      type="button"
+      aria-label="Token 用量"
+      :aria-current="usageOpen ? 'page' : undefined"
+      :disabled="view === 'control'"
+      @click="emit('usage')"
+    >
+      <Icon name="grid" :size="19" />用量
     </button>
     <button
       v-if="session.settings"

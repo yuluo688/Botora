@@ -47,6 +47,7 @@ import GroupFormDialog from '@/components/group/GroupFormDialog.vue'
 import GroupInspector from '@/components/group/GroupInspector.vue'
 import GlobalFilesView from '@/components/global/GlobalFilesView.vue'
 import GlobalRoutinesView from '@/components/global/GlobalRoutinesView.vue'
+import TokenUsageView from '@/components/global/TokenUsageView.vue'
 import BotSidebar from '@/components/layout/BotSidebar.vue'
 import GlobalRail from '@/components/layout/GlobalRail.vue'
 import MobileNav from '@/components/layout/MobileNav.vue'
@@ -134,7 +135,7 @@ const groupInspectorView = ref<'overview' | 'member'>('overview')
 const groupInspectorMemberId = ref('')
 const manageMounted = ref(false)
 const fullWorkspace = ref(false)
-const globalPage = ref<'chat' | 'routines' | 'files'>('chat')
+const globalPage = ref<'chat' | 'routines' | 'files' | 'usage'>('chat')
 const manageSection = ref<'profile' | 'preferences' | 'routines'>('profile')
 
 const drafts = ref<Record<string, string>>({})
@@ -553,6 +554,12 @@ async function removeGroup(): Promise<void> {
   } finally {
     groupDeleteBusy.value = false
   }
+}
+
+function openTokenUsage(): void {
+  globalPage.value = 'usage'
+  fullWorkspace.value = false
+  mobilePane.value = 'chat'
 }
 
 function openWorkspace(tab: InspectorTabId): void {
@@ -1412,6 +1419,7 @@ onBeforeUnmount(() => {
       @chat="globalPage = 'chat'; fullWorkspace = false; mobilePane = 'chat'"
       @routines="globalPage = 'routines'; fullWorkspace = false"
       @files="globalPage = 'files'; fullWorkspace = false"
+      @usage="openTokenUsage"
       @settings="appSettings = true"
       @logout="logout"
     />
@@ -1465,6 +1473,10 @@ onBeforeUnmount(() => {
       <GlobalFilesView
         v-else-if="globalPage === 'files'"
         @back="globalPage = 'chat'; mobilePane = 'list'"
+      />
+      <TokenUsageView
+        v-else-if="globalPage === 'usage'"
+        @back="globalPage = 'chat'; mobilePane = 'chat'"
       />
       <template v-else>
       <header class="chat-head">
@@ -2024,14 +2036,17 @@ onBeforeUnmount(() => {
       :view="view"
       :current-bot="currentBot"
       :session="auth"
+      :usage-open="globalPage === 'usage'"
       @update:mobile-pane="globalPage = 'chat'; mobilePane = $event"
       @inspector="globalPage = 'chat'; sidebarOpen = true; mobilePane = 'inspector'"
+      @usage="openTokenUsage"
       @settings="appSettings = true"
     />
 
     <ApplicationSettings
       v-if="appSettings && auth.settings"
       :session="auth"
+      :bots="bots"
       @close="appSettings = false; void loadModelProviders()"
       @session="updateSession"
       @expired="signedOut"

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"unsafe"
 
@@ -191,54 +192,81 @@ func findWindowByHWND(raw string) (WindowInfo, error) {
 	return win, nil
 }
 
+var (
+	enumWindowsMu     sync.Mutex
+	enumWindowsCtx    context.Context
+	enumWindowsFG     uintptr
+	enumWindowsNeedle string
+	enumWindowsIncMin bool
+	enumWindowsOut    []WindowInfo
+	// EnumWindows invokes the callback synchronously on the calling thread;
+	// keep one package-level callback so repeated calls never exhaust the
+	// global 2000-slot Windows Go callback table.
+	enumWindowsCB = syscall.NewCallback(enumWindowsCallbackProc)
+)
+
+func enumWindowsCallbackProc(hwnd, _ uintptr) uintptr {
+	if enumWindowsCtx != nil && enumWindowsCtx.Err() != nil {
+		return 0
+	}
+	if r, _, _ := procIsWindowVisible.Call(hwnd); r == 0 {
+		return 1
+	}
+	idx := int32(gwlExStyle)
+	exStyle, _, _ := procGetWindowLongW.Call(hwnd, uintptr(idx))
+	title := strings.TrimSpace(readWindowText(hwnd))
+	if title == "" {
+		return 1
+	}
+	if (exStyle&wsExToolWindow) != 0 && enumWindowsNeedle == "" {
+		return 1
+	}
+	win, ok := inspectWindow(hwnd, enumWindowsFG)
+	if !ok {
+		return 1
+	}
+	if win.ClassName == "Progman" || win.ClassName == "Windows.UI.Core.CoreWindow" {
+		if enumWindowsNeedle == "" {
+			return 1
+		}
+	}
+	if !win.Minimized && (win.Width <= 1 || win.Height <= 1) {
+		return 1
+	}
+	if win.Minimized && !enumWindowsIncMin {
+		return 1
+	}
+	if enumWindowsNeedle != "" {
+		if !strings.Contains(strings.ToLower(win.Title), enumWindowsNeedle) &&
+			!strings.Contains(strings.ToLower(win.ProcessName), enumWindowsNeedle) &&
+			!strings.Contains(strings.ToLower(win.HWND), enumWindowsNeedle) {
+			return 1
+		}
+	}
+	enumWindowsOut = append(enumWindowsOut, win)
+	return 1
+}
+
 func listWindowsPlatform(ctx context.Context, filter string, includeMinimized bool) ([]WindowInfo, error) {
 	EnsureDPIAwareness()
 	fg, _, _ := procGetForegroundWindow.Call()
 	needle := strings.ToLower(strings.TrimSpace(filter))
-	var out []WindowInfo
 
-	cb := syscall.NewCallback(func(hwnd, lParam uintptr) uintptr {
-		if ctx.Err() != nil {
-			return 0
-		}
-		if r, _, _ := procIsWindowVisible.Call(hwnd); r == 0 {
-			return 1
-		}
-		idx := int32(gwlExStyle)
-		exStyle, _, _ := procGetWindowLongW.Call(hwnd, uintptr(idx))
-		title := strings.TrimSpace(readWindowText(hwnd))
-		if title == "" {
-			return 1
-		}
-		if (exStyle&wsExToolWindow) != 0 && needle == "" {
-			return 1
-		}
-		win, ok := inspectWindow(hwnd, fg)
-		if !ok {
-			return 1
-		}
-		if win.ClassName == "Progman" || win.ClassName == "Windows.UI.Core.CoreWindow" {
-			if needle == "" {
-				return 1
-			}
-		}
-		if !win.Minimized && (win.Width <= 1 || win.Height <= 1) {
-			return 1
-		}
-		if win.Minimized && !includeMinimized {
-			return 1
-		}
-		if needle != "" {
-			if !strings.Contains(strings.ToLower(win.Title), needle) &&
-				!strings.Contains(strings.ToLower(win.ProcessName), needle) &&
-				!strings.Contains(strings.ToLower(win.HWND), needle) {
-				return 1
-			}
-		}
-		out = append(out, win)
-		return 1
-	})
-	_, _, _ = procEnumWindows.Call(cb, 0)
+	enumWindowsMu.Lock()
+	enumWindowsCtx = ctx
+	enumWindowsFG = fg
+	enumWindowsNeedle = needle
+	enumWindowsIncMin = includeMinimized
+	enumWindowsOut = nil
+	defer func() {
+		enumWindowsCtx = nil
+		enumWindowsOut = nil
+		enumWindowsNeedle = ""
+		enumWindowsMu.Unlock()
+	}()
+	_, _, _ = procEnumWindows.Call(enumWindowsCB, 0)
+	out := enumWindowsOut
+
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

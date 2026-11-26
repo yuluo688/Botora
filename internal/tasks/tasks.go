@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"bothub/internal/agent"
+	"bothub/internal/appsettings"
 	"bothub/internal/browser"
 	"bothub/internal/desktop"
 	"bothub/internal/host"
@@ -46,6 +47,7 @@ type Options struct {
 	Profiles                *browser.Profiles
 	LoginProfiles           *browser.Profiles
 	WorkspaceProfiles       *browser.Profiles
+	WebsiteVault            *appsettings.WebsiteVault
 	LoginURL                string
 	LoginReadURL            string
 	LoginReadSelector       string
@@ -406,7 +408,7 @@ func (s *Service) claimNextAvailable() bool {
 		return false
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	r := &run{t: t, opt: s.opt.Load(), ctx: ctx, cancel: cancel, gen: 1, wake: make(chan struct{}, 1), closed: make(chan struct{})}
+	r := &run{t: t, opt: s.opt.Load(), ctx: s.withTokenUsage(ctx, t.ID, t.BotID), cancel: cancel, gen: 1, wake: make(chan struct{}, 1), closed: make(chan struct{})}
 	s.active[t.ID] = r
 	s.wg.Add(1)
 	s.mu.Unlock()

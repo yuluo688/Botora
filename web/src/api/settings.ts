@@ -6,6 +6,8 @@ import type {
   SettingsResponse,
   SkillItem,
   TestMCPServerResponse,
+  WebsiteLogin,
+  WebsiteLoginPayload,
 } from '@/types'
 import { apiRequest } from './client'
 
@@ -37,4 +39,17 @@ export function saveSkill(id: string, payload: SkillItem): Promise<SkillItem> {
 
 export function deleteSkill(id: string): Promise<{ deleted: boolean }> {
   return apiRequest<{ deleted: boolean }>(`/skills/${encodeURIComponent(id)}`, 'DELETE')
+}
+
+export function listWebsiteLogins(): Promise<WebsiteLogin[]> {
+  return apiRequest<WebsiteLogin[]>('/settings/password-vault')
+}
+
+export function saveWebsiteLogin(payload: WebsiteLoginPayload, id?: string): Promise<WebsiteLogin> {
+  const path = id ? `/settings/password-vault/${encodeURIComponent(id)}` : '/settings/password-vault'
+  return apiRequest<WebsiteLogin>(path, id ? 'PUT' : 'POST', payload)
+}
+
+export function deleteWebsiteLogin(id: string, revision: number): Promise<null> {
+  return apiRequest<null>(`/settings/password-vault/${encodeURIComponent(id)}`, 'DELETE', { revision })
 }

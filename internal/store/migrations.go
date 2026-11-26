@@ -56,12 +56,14 @@ PRAGMA user_version=20;`); err != nil {
 	return rows.Err()
 }
 
+const schemaVersion = 26
+
 func initDB(db *sql.DB, dir string) error {
 	var preVersion int
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&preVersion); err != nil {
 		return err
 	}
-	if preVersion > 24 {
+	if preVersion > schemaVersion {
 		return errors.New("数据库 schema 比当前程序更新")
 	}
 	if preVersion == 19 {
@@ -78,7 +80,7 @@ func initDB(db *sql.DB, dir string) error {
 	if err := tx.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version > 24 {
+	if version > schemaVersion {
 		return errors.New("数据库 schema 比当前程序更新")
 	}
 	if version == 0 {
@@ -438,6 +440,44 @@ PRAGMA user_version=22;`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`PRAGMA user_version=24;`); err != nil {
+			return err
+		}
+	}
+	if version < 25 {
+		if _, err := tx.Exec(`
+CREATE TABLE IF NOT EXISTS model_token_usage(
+ id INTEGER PRIMARY KEY,
+ task_id TEXT NOT NULL REFERENCES tasks(id),
+ bot_id TEXT NOT NULL REFERENCES bots(id),
+ provider_id TEXT NOT NULL,
+ provider_name TEXT NOT NULL,
+ protocol TEXT NOT NULL,
+ model_id TEXT NOT NULL,
+ input_tokens INTEGER NOT NULL CHECK(input_tokens>=0),
+ output_tokens INTEGER NOT NULL CHECK(output_tokens>=0),
+ total_tokens INTEGER NOT NULL CHECK(total_tokens>=0),
+ reported INTEGER NOT NULL CHECK(reported IN (0,1)),
+ recorded_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS model_token_usage_time ON model_token_usage(recorded_at);
+CREATE INDEX IF NOT EXISTS model_token_usage_task ON model_token_usage(task_id);
+PRAGMA user_version=25;`); err != nil {
+			return err
+		}
+	}
+	if version < 26 {
+		if _, err := tx.Exec(`
+CREATE TABLE IF NOT EXISTS website_logins(
+ id TEXT PRIMARY KEY,
+ name TEXT NOT NULL,
+ bot_id TEXT NOT NULL REFERENCES bots(id),
+ login_url TEXT NOT NULL,
+ origin TEXT NOT NULL,
+ ciphertext BLOB NOT NULL,
+ revision INTEGER NOT NULL CHECK(revision>0),
+ UNIQUE(bot_id,login_url)
+);
+PRAGMA user_version=26;`); err != nil {
 			return err
 		}
 	}

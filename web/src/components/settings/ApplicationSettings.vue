@@ -28,6 +28,7 @@ import {
 import {
   ApiError,
   type AppSettings,
+  type Bot,
   type MCPServer,
   type ModelProvider,
   type ProbeProviderResponse,
@@ -35,14 +36,16 @@ import {
   type SessionInfo,
 } from '@/types'
 import MCPSettingsTab from './MCPSettingsTab.vue'
+import PasswordVaultTab from './PasswordVaultTab.vue'
 import SkillSettingsTab from './SkillSettingsTab.vue'
 
-type SettingsTab = 'model' | 'mcp' | 'skills' | 'password'
+type SettingsTab = 'model' | 'mcp' | 'skills' | 'password' | 'vault'
 type ModelPage = 'list' | 'edit-provider'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   session: SessionInfo
-}>()
+  bots?: Bot[]
+}>(), { bots: () => [] })
 
 const emit = defineEmits<{
   close: []
@@ -70,6 +73,9 @@ const providers = ref<ModelProvider[]>([])
 const mcpServers = ref<MCPServer[]>([])
 const skillCount = ref<number | null>(null)
 const skillsTabVisited = ref(false)
+const vaultTabVisited = ref(false)
+const vaultDirty = ref(false)
+const vaultBusy = ref(false)
 const mcpDirty = ref(false)
 const skillDirty = ref(false)
 const mcpBusy = ref(false)
@@ -155,7 +161,7 @@ function isDraftModified(): boolean {
 }
 
 const anyBusy = computed(
-  () => loading.value || modelBusy.value || mcpBusy.value || passwordBusy.value || probeBusy.value,
+  () => loading.value || modelBusy.value || mcpBusy.value || passwordBusy.value || probeBusy.value || vaultBusy.value,
 )
 
 const isModelDirty = computed(() => {
@@ -178,7 +184,7 @@ const isPasswordDirty = computed(() =>
 )
 
 const hasUnsavedChanges = computed(
-  () => isModelDirty.value || isPasswordDirty.value || mcpDirty.value || skillDirty.value,
+  () => isModelDirty.value || isPasswordDirty.value || mcpDirty.value || skillDirty.value || vaultDirty.value,
 )
 
 watch(hasUnsavedChanges, (dirty) => {
@@ -683,6 +689,7 @@ async function updatePassword(): Promise<void> {
 
 function switchTab(tab: SettingsTab): void {
   activeTab.value = tab
+  if (tab === 'vault') vaultTabVisited.value = true
   if (tab === 'skills') {
     skillsTabVisited.value = true
   }
@@ -779,6 +786,11 @@ onMounted(() => {
           <Icon name="lock" :size="14" />
           <span>管理员密码</span>
           <span v-if="isPasswordDirty" class="settings-nav-meta warn">待提交</span>
+        </button>
+        <button type="button" :aria-pressed="activeTab === 'vault'" @click="switchTab('vault')">
+          <Icon name="lock" :size="14" />
+          <span>密码库</span>
+          <span v-if="vaultDirty" class="settings-nav-meta warn">待保存</span>
         </button>
         <p class="app-settings-nav-note">
           <span class="dot online" /> 本地加密存储已启用
@@ -1185,6 +1197,16 @@ onMounted(() => {
             v-if="skillsTabVisited"
             @loaded="skillCount = $event"
             @dirty-change="skillDirty = $event"
+          />
+        </section>
+
+        <section v-show="activeTab === 'vault'" class="app-settings-panel" aria-label="密码库">
+          <PasswordVaultTab
+            v-if="vaultTabVisited"
+            :bots="bots"
+            @dirty-change="vaultDirty = $event"
+            @busy-change="vaultBusy = $event"
+            @expired="emit('expired')"
           />
         </section>
 

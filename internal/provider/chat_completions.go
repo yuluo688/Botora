@@ -165,13 +165,12 @@ func (c *ChatCompletions) Generate(ctx context.Context, msgs []*schema.Message, 
 				} `json:"tool_calls"`
 			}
 		}
-		Usage *struct {
-			Prompt     int `json:"prompt_tokens"`
-			Completion int `json:"completion_tokens"`
-			Total      int `json:"total_tokens"`
-		}
+		Usage json.RawMessage
 	}
-	if json.Unmarshal(data, &result) != nil || len(result.Choices) != 1 || result.Choices[0].Message.Role != "assistant" {
+	decodeErr := json.Unmarshal(data, &result)
+	usage := decodeOpenAIUsage(result.Usage)
+	c.config.recordUsage(ctx, usage)
+	if decodeErr != nil || len(result.Choices) != 1 || result.Choices[0].Message.Role != "assistant" {
 		return nil, errors.New("Chat Completions 输出非法")
 	}
 	choice := result.Choices[0]
@@ -194,8 +193,8 @@ func (c *ChatCompletions) Generate(ctx context.Context, msgs []*schema.Message, 
 	if out.Content == "" && len(out.ToolCalls) == 0 {
 		return nil, errors.New("模型没有有效的文本或工具调用")
 	}
-	if result.Usage != nil {
-		out.ResponseMeta = &schema.ResponseMeta{Usage: &schema.TokenUsage{PromptTokens: result.Usage.Prompt, CompletionTokens: result.Usage.Completion, TotalTokens: result.Usage.Total}}
+	if usage != nil {
+		out.ResponseMeta = &schema.ResponseMeta{Usage: usage}
 	}
 	return out, nil
 }

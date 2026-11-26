@@ -124,41 +124,57 @@ func getCursorPosition() (int, int) {
 	return int(pt.X), int(pt.Y)
 }
 
+var (
+	enumDisplaysMu   sync.Mutex
+	enumDisplaysList []DisplayInfo
+	// EnumDisplayMonitors invokes the callback synchronously on the calling
+	// thread. Allocate a single package-level callback because Windows Go
+	// callback slots are fixed at 2000 and never freed.
+	enumDisplayCB = syscall.NewCallback(enumDisplayCallbackProc)
+)
+
+func enumDisplayCallbackProc(hMonitor, _ uintptr, _ *winRect, _ uintptr) uintptr {
+	var mi monitorInfoExW
+	mi.cbSize = uint32(unsafe.Sizeof(mi))
+	r1, _, _ := procGetMonitorInfoW.Call(hMonitor, uintptr(unsafe.Pointer(&mi)))
+	if r1 == 0 {
+		return 1
+	}
+	scale := 1.0
+	if procGetDpiForMonitor.Find() == nil {
+		var dpiX, dpiY uint32
+		hr, _, _ := procGetDpiForMonitor.Call(hMonitor, mdtEffectiveDPI, uintptr(unsafe.Pointer(&dpiX)), uintptr(unsafe.Pointer(&dpiY)))
+		if hr == 0 && dpiX >= 96 {
+			scale = round2(float64(dpiX) / 96.0)
+		}
+	}
+	enumDisplaysList = append(enumDisplaysList, DisplayInfo{
+		Index:      len(enumDisplaysList),
+		Name:       windows.UTF16ToString(mi.szDevice[:]),
+		Primary:    (mi.dwFlags & monitorInfoPrimary) != 0,
+		X:          int(mi.rcMonitor.Left),
+		Y:          int(mi.rcMonitor.Top),
+		Width:      int(mi.rcMonitor.Right - mi.rcMonitor.Left),
+		Height:     int(mi.rcMonitor.Bottom - mi.rcMonitor.Top),
+		WorkX:      int(mi.rcWork.Left),
+		WorkY:      int(mi.rcWork.Top),
+		WorkWidth:  int(mi.rcWork.Right - mi.rcWork.Left),
+		WorkHeight: int(mi.rcWork.Bottom - mi.rcWork.Top),
+		Scale:      scale,
+	})
+	return 1
+}
+
 func enumDisplays() ([]DisplayInfo, error) {
 	EnsureDPIAwareness()
-	var displays []DisplayInfo
-	cb := syscall.NewCallback(func(hMonitor, hdcMonitor uintptr, lprcMonitor *winRect, dwData uintptr) uintptr {
-		var mi monitorInfoExW
-		mi.cbSize = uint32(unsafe.Sizeof(mi))
-		r1, _, _ := procGetMonitorInfoW.Call(hMonitor, uintptr(unsafe.Pointer(&mi)))
-		if r1 == 0 {
-			return 1
-		}
-		scale := 1.0
-		if procGetDpiForMonitor.Find() == nil {
-			var dpiX, dpiY uint32
-			hr, _, _ := procGetDpiForMonitor.Call(hMonitor, mdtEffectiveDPI, uintptr(unsafe.Pointer(&dpiX)), uintptr(unsafe.Pointer(&dpiY)))
-			if hr == 0 && dpiX >= 96 {
-				scale = round2(float64(dpiX) / 96.0)
-			}
-		}
-		displays = append(displays, DisplayInfo{
-			Index:      len(displays),
-			Name:       windows.UTF16ToString(mi.szDevice[:]),
-			Primary:    (mi.dwFlags & monitorInfoPrimary) != 0,
-			X:          int(mi.rcMonitor.Left),
-			Y:          int(mi.rcMonitor.Top),
-			Width:      int(mi.rcMonitor.Right - mi.rcMonitor.Left),
-			Height:     int(mi.rcMonitor.Bottom - mi.rcMonitor.Top),
-			WorkX:      int(mi.rcWork.Left),
-			WorkY:      int(mi.rcWork.Top),
-			WorkWidth:  int(mi.rcWork.Right - mi.rcWork.Left),
-			WorkHeight: int(mi.rcWork.Bottom - mi.rcWork.Top),
-			Scale:      scale,
-		})
-		return 1
-	})
-	r1, _, err := procEnumDisplayMonitors.Call(0, 0, cb, 0)
+	enumDisplaysMu.Lock()
+	enumDisplaysList = nil
+	defer func() {
+		enumDisplaysList = nil
+		enumDisplaysMu.Unlock()
+	}()
+	r1, _, err := procEnumDisplayMonitors.Call(0, 0, enumDisplayCB, 0)
+	displays := enumDisplaysList
 	if r1 == 0 && len(displays) == 0 {
 		if err != nil && !errors.Is(err, windows.ERROR_SUCCESS) {
 			return nil, err
