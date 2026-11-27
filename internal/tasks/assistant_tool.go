@@ -3,12 +3,48 @@ package tasks
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/cloudwego/eino/components/tool"
 	toolutils "github.com/cloudwego/eino/components/tool/utils"
 	"github.com/cloudwego/eino/schema"
 )
+
+var errTaskWaiting = errors.New("任务正在等待用户。可继续读取和核对，修改操作请等待用户回应")
+
+func (a *assistantRun) toolReady(ctx context.Context, gen uint64, name string) error {
+	a.s.mu.Lock()
+	defer a.s.mu.Unlock()
+	if a.r.gen != gen || ctx.Err() != nil {
+		return errFenced
+	}
+	if a.r.t.State == "running" {
+		return nil
+	}
+	if a.r.t.State != "waiting_user" || a.r.t.PendingInput == nil {
+		return errFenced
+	}
+	// While an input or approval is pending, read-only work can continue
+	// without granting the pending action or using a manually controlled page.
+	switch name {
+	case "get_host_status", "host_list", "host_glob", "host_grep", "host_read",
+		"list_workspace_files", "read_workspace_text", "read_older_conversation", "search_conversation",
+		"list_collaborator_bots", "inspect_browser_workspace", "list_browser_tabs", "see_browser_workspace",
+		"get_delegated_task":
+		return nil
+	default:
+		return errTaskWaiting
+	}
+}
+
+func toolWaitResult(err error) (string, error) {
+	if !errors.Is(err, errTaskWaiting) {
+		return "", err
+	}
+	data, marshalErr := json.Marshal(map[string]string{"error": err.Error()})
+	return string(data), marshalErr
+}
 
 type gatedTypedTool[In any] struct {
 	run      *assistantRun
@@ -26,11 +62,8 @@ func (t *gatedTypedTool[In]) InvokableRun(ctx context.Context, raw string, _ ...
 	a := t.run
 	a.r.gate.Lock()
 	defer a.r.gate.Unlock()
-	a.s.mu.Lock()
-	current := a.r.gen == t.gen && a.r.t.State == "running" && ctx.Err() == nil
-	a.s.mu.Unlock()
-	if !current {
-		return "", errFenced
+	if err := a.toolReady(ctx, t.gen, t.info.Name); err != nil {
+		return toolWaitResult(err)
 	}
 	a.calls++
 

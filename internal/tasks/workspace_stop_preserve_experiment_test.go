@@ -81,7 +81,6 @@ func TestExperimentalObservationOnlyToolsPreserveHumanTakeover(t *testing.T) {
 	a.r.ctx, a.r.cancel = context.WithCancel(ctx)
 	a.r.wake = make(chan struct{}, 1)
 	a.r.opt = &Options{WorkspaceProfiles: profiles, Grace: time.Minute}
-	a.interactive = true
 	defer a.close()
 	if _, err := a.openWorkspace(ctx, map[string]string{"target": fixture.URL}); err != nil {
 		t.Fatal(err)
@@ -173,7 +172,6 @@ func TestExperimentalStopRetainsFencedWorkspace(t *testing.T) {
 	a.r.ctx, a.r.cancel = context.WithCancel(ctx)
 	a.r.wake = make(chan struct{}, 1)
 	a.r.opt = &Options{WorkspaceProfiles: profiles, Grace: time.Minute}
-	a.interactive = true
 	if _, err := a.openWorkspace(ctx, map[string]string{"target": fixture.URL}); err != nil {
 		t.Fatal(err)
 	}

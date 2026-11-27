@@ -251,7 +251,8 @@ func (s *Store) AddRoutineForTask(r Routine, taskID string, version int, at time
 	defer tx.Rollback()
 	var botID string
 	err = tx.QueryRow(`SELECT t.bot_id FROM tasks t JOIN bots b ON t.bot_id=b.id
-WHERE t.id=? AND t.version=? AND t.state='running' AND t.kind='chat' AND t.client_request_id NOT LIKE 'internal:%' AND b.archived=0`, taskID, version).Scan(&botID)
+		WHERE t.id=? AND t.version=? AND t.state='running' AND t.kind='chat'
+			AND t.client_request_id NOT LIKE 'internal:github:%' AND b.archived=0`, taskID, version).Scan(&botID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && r.BotID != "" && r.BotID != botID) {
 		return r, ErrConflict
 	}

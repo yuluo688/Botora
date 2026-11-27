@@ -142,11 +142,8 @@ func (a *assistantRun) userInputTool(gen uint64) tool.BaseTool {
 		Run: func(ctx context.Context, raw string) (string, error) {
 			a.r.gate.Lock()
 			defer a.r.gate.Unlock()
-			a.s.mu.Lock()
-			current := a.r.gen == gen && a.r.t.State == "running" && ctx.Err() == nil
-			a.s.mu.Unlock()
-			if !current {
-				return "", errFenced
+			if err := a.toolReady(ctx, gen, "request_user_input"); err != nil {
+				return toolWaitResult(err)
 			}
 			var payload map[string]any
 			if len(raw) > 64<<10 || json.Unmarshal([]byte(raw), &payload) != nil || payload == nil {
@@ -192,13 +189,14 @@ func (a *assistantRun) userInputTool(gen uint64) tool.BaseTool {
 				a.s.mu.Unlock()
 				return "", errFenced
 			}
-			updated, err := a.s.db.RequestUserInput(a.r.t.ID, a.r.t.Version, prompt)
+			updated, err := a.s.db.RequestAssistantInput(a.r.t.ID, a.r.t.Version, prompt, a.checkpoint())
 			if err != nil {
 				a.s.mu.Unlock()
 				b, _ := json.Marshal(map[string]string{"error": err.Error()})
 				return string(b), nil
 			}
 			a.r.t = updated
+			a.r.checkpointSaved = true
 			select {
 			case a.r.wake <- struct{}{}:
 			default:
@@ -244,41 +242,54 @@ func formatSubmissionRuntime(prompt store.UserInputPrompt, sub store.UserInputSu
 }
 
 func (s *Service) SubmitTaskInput(taskID string, version int, sub store.UserInputSubmission) (store.Task, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.active[taskID]
+	if r == nil {
+		updated, prompt, receipt, err := s.db.ResumeAssistantInput(taskID, version, sub)
+		if err == nil {
+			runtimeText, secrets := formatSubmissionRuntime(prompt, sub, receipt)
+			if s.resumedInputs == nil {
+				s.resumedInputs = make(map[string]resumedInput)
+			}
+			s.resumedInputs[taskID] = resumedInput{text: runtimeText, secrets: secrets}
+		}
+		return updated, err
+	}
 	updated, prompt, receipt, err := s.db.SubmitUserInput(taskID, version, sub)
 	if err != nil {
 		return updated, err
 	}
 	runtimeText, secrets := formatSubmissionRuntime(prompt, sub, receipt)
-	s.mu.Lock()
-	if r := s.active[taskID]; r != nil {
-		if r.pendingHostApproval != nil && r.pendingHostApproval.PromptID == strings.TrimSpace(sub.PromptID) {
-			pending := r.pendingHostApproval
-			r.pendingHostApproval = nil
-			if !sub.Skipped && slices.Contains(sub.SelectedOptions, "approve_category") && pending.Category != "" {
-				if r.approvedHostCategories == nil {
-					r.approvedHostCategories = make(map[string]bool)
-				}
-				r.approvedHostCategories[pending.Category] = true
-				runtimeText = fmt.Sprintf("用户已批准本任务内放行此类操作（%s，当前触发：%s）。请立即用完全相同的参数重新调用对应工具执行该操作，然后根据真实返回结果答复用户。", pending.Category, pending.Summary)
-			} else if !sub.Skipped && slices.Contains(sub.SelectedOptions, "approve") {
-				if r.approvedHostKeys == nil {
-					r.approvedHostKeys = make(map[string]bool)
-				}
-				r.approvedHostKeys[pending.Key] = true
-				runtimeText = fmt.Sprintf("用户已批准执行这一次高危宿主机操作（%s）。请立即用完全相同的参数重新调用对应工具执行该操作（不要改动命令、路径、内容或工作目录），然后根据真实返回结果答复用户。", pending.Summary)
-			} else {
-				runtimeText = fmt.Sprintf("用户已拒绝执行高危宿主机操作（%s）。严禁再次尝试执行该操作；请告知用户操作已取消，或询问是否改用更安全的方案。", pending.Summary)
+	if r.pendingHostApproval != nil && r.pendingHostApproval.PromptID == strings.TrimSpace(sub.PromptID) {
+		pending := r.pendingHostApproval
+		r.pendingHostApproval = nil
+		if !sub.Skipped && slices.Contains(sub.SelectedOptions, "approve_category") && pending.Category != "" {
+			if r.approvedHostCategories == nil {
+				r.approvedHostCategories = make(map[string]bool)
 			}
-		}
-		r.t = updated
-		r.pendingInputResult = runtimeText
-		r.pendingInputSecrets = slices.Clone(secrets)
-		r.gen++
-		select {
-		case r.wake <- struct{}{}:
-		default:
+			r.approvedHostCategories[pending.Category] = true
+			runtimeText = fmt.Sprintf("用户已批准本任务内放行此类操作（%s，当前触发：%s）。请立即用完全相同的参数重新调用对应工具执行该操作，然后根据真实返回结果答复用户。", pending.Category, pending.Summary)
+		} else if !sub.Skipped && slices.Contains(sub.SelectedOptions, "approve") {
+			if r.approvedHostKeys == nil {
+				r.approvedHostKeys = make(map[string]bool)
+			}
+			r.approvedHostKeys[pending.Key] = true
+			runtimeText = fmt.Sprintf("用户已批准执行这一次高危宿主机操作（%s）。请立即用完全相同的参数重新调用对应工具执行该操作（不要改动命令、路径、内容或工作目录），然后根据真实返回结果答复用户。", pending.Summary)
+		} else {
+			runtimeText = fmt.Sprintf("用户已拒绝执行高危宿主机操作（%s）。严禁再次尝试执行该操作；请告知用户操作已取消，或询问是否改用更安全的方案。", pending.Summary)
 		}
 	}
-	s.mu.Unlock()
+	r.t = updated
+	r.pendingInputResult = runtimeText
+	r.pendingInputSecrets = slices.Clone(secrets)
+	r.gen++
+	if r.stepCancel != nil {
+		r.stepCancel()
+	}
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
 	return updated, nil
 }

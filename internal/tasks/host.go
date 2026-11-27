@@ -78,7 +78,7 @@ func (a *assistantRun) requiresHostConfirmation(isBotHubData bool) bool {
 }
 
 func (a *assistantRun) appendHostTools(gen uint64, out []tool.BaseTool) []tool.BaseTool {
-	if a.restricted || a.loginDelivery != "" || a.hostControl == store.HostControlOff {
+	if a.loginView.URL != "" || a.loginDelivery != "" || a.hostControl == store.HostControlOff {
 		return out
 	}
 	return append(out,
@@ -319,6 +319,18 @@ func (a *assistantRun) consumeHostApproval(key, allowCategory string) bool {
 	} else if allowCategory != "" && a.r.approvedHostCategories != nil && a.r.approvedHostCategories[allowCategory] {
 		ok = true
 	}
+	if !ok && a.r.resumedApproval != nil {
+		checkpoint := a.r.resumedApproval
+		switch checkpoint.Decision {
+		case "approve":
+			ok = checkpoint.ApprovalHash == approvalFingerprint(key)
+			if ok {
+				a.r.resumedApproval = nil
+			}
+		case "approve_category":
+			ok = allowCategory != "" && checkpoint.Category == allowCategory
+		}
+	}
 	a.s.mu.Unlock()
 	if ok {
 		a.inputRuntime = ""
@@ -356,12 +368,15 @@ func (a *assistantRun) requestHostConfirmation(ctx context.Context, key, allowCa
 		a.s.mu.Unlock()
 		return nil, errFenced
 	}
-	updated, err := a.s.db.RequestUserInput(a.r.t.ID, a.r.t.Version, prompt)
+	checkpoint := a.checkpoint()
+	checkpoint.ApprovalHash, checkpoint.Category = approvalFingerprint(key), allowCategory
+	updated, err := a.s.db.RequestAssistantInput(a.r.t.ID, a.r.t.Version, prompt, checkpoint)
 	if err != nil {
 		a.s.mu.Unlock()
 		return nil, err
 	}
 	a.r.t = updated
+	a.r.checkpointSaved = true
 	a.r.pendingHostApproval = &hostApproval{
 		PromptID: prompt.PromptID,
 		Key:      key,
@@ -372,11 +387,7 @@ func (a *assistantRun) requestHostConfirmation(ctx context.Context, key, allowCa
 	case a.r.wake <- struct{}{}:
 	default:
 	}
-	cancelStep := a.r.stepCancel
 	a.s.mu.Unlock()
-	if cancelStep != nil {
-		cancelStep()
-	}
 	return map[string]any{
 		"waiting_for_user_confirmation": true,
 		"prompt_id":                     prompt.PromptID,

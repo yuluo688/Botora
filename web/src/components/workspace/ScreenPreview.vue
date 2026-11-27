@@ -213,7 +213,7 @@ onBeforeUnmount(() => {
               live
                 ? '接管后可见当前页面'
                 : saved
-                  ? '接管时重新打开并核对'
+                  ? '在 Bot 浏览器中重新打开并核对'
                   : workspace?.login_read_url ||
                       ['profile', 'desktop'].includes(task?.kind ?? '') ||
                       task?.state === 'manual'

@@ -307,6 +307,18 @@ func transition(tx *sql.Tx, t Task, state, message string) (Task, error) {
 	if _, err := tx.Exec(`UPDATE group_messages SET state=?,status_text=? WHERE task_id=?`, t.State, t.Message, t.ID); err != nil {
 		return t, err
 	}
+	if state == "succeeded" || state == "failed" || state == "cancelled" || state == "interrupted" {
+		exchangeState := "failed"
+		if state == "succeeded" {
+			exchangeState = "succeeded"
+		}
+		if _, err := tx.Exec(`UPDATE bot_exchanges SET state=? WHERE delegated_task_id=?`, exchangeState, t.ID); err != nil {
+			return t, err
+		}
+		if _, err := tx.Exec(`DELETE FROM assistant_checkpoints WHERE task_id=?`, t.ID); err != nil {
+			return t, err
+		}
+	}
 	return t, event(tx, t.ID, state, message)
 }
 
@@ -334,6 +346,24 @@ func (s *Store) Recover() error {
 	}
 	rows.Close()
 	for _, t := range interrupted {
+		if t.Kind == KindChat && (t.State == "waiting_user" || t.State == "manual" || t.State == "pausing") {
+			checkpoint, _, err := loadAssistantCheckpoint(tx, t.ID)
+			if err != nil {
+				return err
+			}
+			if t.PendingInput != nil && checkpoint.PromptID == t.PendingInput.PromptID {
+				continue
+			}
+			if checkpoint.AwaitBrowser {
+				if err := saveAssistantCheckpoint(tx, t.ID, checkpoint, true); err != nil {
+					return err
+				}
+				if _, err := transition(tx, t, "queued", "浏览器连接已断开，任务已排队核对页面状态并继续"); err != nil {
+					return err
+				}
+				continue
+			}
+		}
 		message := "浏览器现场已丢失，最后动作可能未确认；未自动重放"
 		if t.Kind == KindChat || t.Kind == KindPatch {
 			message = "服务重启，未完成的模型回复未自动重试"
@@ -344,7 +374,9 @@ func (s *Store) Recover() error {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`UPDATE group_runs SET state='stopped',pending_bots='[]',updated_at=? WHERE state='running'`, now()); err != nil {
+	if _, err := tx.Exec(`UPDATE group_runs SET state='stopped',pending_bots='[]',updated_at=? WHERE state='running'
+		AND NOT EXISTS(SELECT 1 FROM group_task_links l JOIN tasks t ON t.id=l.task_id
+			WHERE l.group_run_id=group_runs.id AND t.state IN ('queued','waiting_user'))`, now()); err != nil {
 		return err
 	}
 	if err := recoverPublications(tx); err != nil {

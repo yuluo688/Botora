@@ -48,7 +48,7 @@ async function test(): Promise<void> {
   <section class="panel diagnostics lesson-replay">
     <h2>已保存的公开浏览示教</h2>
     <p class="muted note">
-      复跑使用独立的公开浏览会话，不调用模型；链接不可见或页面与记录不符即停止。
+      复跑使用该 Bot 的工作区浏览器，直接按记录操作。页面或链接不符时停止。
     </p>
     <ol>
       <li v-for="(step, index) in task.lesson" :key="index" class="digest">

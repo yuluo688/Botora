@@ -78,7 +78,6 @@ func TestAssistantToolsRejectUnobservedTargetAndLateGeneration(t *testing.T) {
 func TestInteractiveAssistantUsesOneBrowserToolFamily(t *testing.T) {
 	a := newTestAssistant(t)
 	a.s.browser = new(browser.Manager)
-	a.interactive = true
 	a.r.opt.WorkspaceProfiles = new(browser.Profiles)
 	names := map[string]bool{}
 	for _, base := range a.tools(1) {
@@ -103,7 +102,6 @@ func TestInteractiveAssistantUsesOneBrowserToolFamily(t *testing.T) {
 func TestWorkspaceResumeRequiresFreshObservation(t *testing.T) {
 	a := newTestAssistant(t)
 	a.s.browser = new(browser.Manager)
-	a.interactive = true
 	a.r.opt.WorkspaceProfiles = new(browser.Profiles)
 	a.workspaceNeedsInspection = true
 	tools := map[string]tool.InvokableTool{}
@@ -170,7 +168,6 @@ func TestAssistantVerifiesItemAndInvalidatesStaleEvidence(t *testing.T) {
 
 func TestScopedLoginTargetRequiresApprovedDirectory(t *testing.T) {
 	a := newTestAssistant(t)
-	a.interactive = true
 	a.r.opt.LoginURL = "https://example.org/account-access"
 	a.r.opt.LoginProfiles = new(browser.Profiles)
 	a.r.opt.LoginReadPath = "/reports/"
@@ -189,10 +186,10 @@ func TestScopedLoginTargetRequiresApprovedDirectory(t *testing.T) {
 			t.Errorf("unexpected scope for %s", tc.address)
 		}
 	}
-	a.restricted = true
+	a.isGroup = true
 	site, _ := sites.PublicWeb("https://example.org/reports/article")
 	if a.scopedLoginTarget(site) {
-		t.Fatal("restricted tasks cannot request login")
+		t.Fatal("private read consent must not put its result in group history")
 	}
 }
 

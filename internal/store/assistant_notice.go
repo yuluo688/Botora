@@ -16,6 +16,15 @@ func ValidAssistantNotice(text string) bool {
 // RecordAssistantNotice stores the model's own wording, separately from machine
 // state and diagnostic events. Waiting and its notice commit atomically.
 func (s *Store) RecordAssistantNotice(id string, version int, text string, waiting bool) (Task, error) {
+	return s.recordAssistantNotice(id, version, text, waiting, nil)
+}
+
+func (s *Store) RecordBrowserHelp(id string, version int, text string, checkpoint AssistantCheckpoint) (Task, error) {
+	checkpoint.AwaitBrowser = true
+	return s.recordAssistantNotice(id, version, text, true, &checkpoint)
+}
+
+func (s *Store) recordAssistantNotice(id string, version int, text string, waiting bool, checkpoint *AssistantCheckpoint) (Task, error) {
 	if !ValidAssistantNotice(text) {
 		return Task{}, ErrConflict
 	}
@@ -36,6 +45,11 @@ func (s *Store) RecordAssistantNotice(id string, version int, text string, waiti
 	}
 	t.Notice = text
 	if waiting {
+		if checkpoint != nil {
+			if err := saveAssistantCheckpoint(tx, id, *checkpoint, false); err != nil {
+				return t, err
+			}
+		}
 		t, err = transition(tx, t, "waiting_user", "")
 		if err != nil {
 			return t, err

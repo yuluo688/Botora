@@ -816,7 +816,7 @@ function handleGroupDraftChange(value: string): void {
 async function sendMessage(
   bot: string,
   retry = false,
-  media: string[] | { imageIds?: string[]; fileIds?: string[] } = [],
+  media: string[] | { imageIds?: string[]; fileIds?: string[]; newTask?: boolean } = [],
   resendText?: string,
 ): Promise<void> {
   const previous = submissions.value[bot]
@@ -847,6 +847,7 @@ async function sendMessage(
           client_request_id: crypto.randomUUID(),
           ...(effectiveImages.length ? { image_ids: effectiveImages } : {}),
           ...(effectiveFiles.length ? { file_ids: effectiveFiles } : {}),
+          ...(resendText !== undefined || (!Array.isArray(media) && media.newTask) ? { new_task: true } : {}),
         }
 
   submissions.value[bot] = {
@@ -1993,6 +1994,7 @@ onBeforeUnmount(() => {
           :is-narrow="isNarrow"
           @back="closeTaskDetail"
           @retry="message = ''; sync()"
+          @refresh="sync"
           @action="action($event)"
           @task="openTask"
         />

@@ -25,6 +25,7 @@ func (a *assistantRun) openWorkspace(ctx context.Context, args map[string]string
 		target = site.URL
 	}
 	a.publicOpenAttempted = true
+	a.workspaceObserved = false
 	if a.group != nil {
 		for _, tab := range a.tabs {
 			tab.Close()
@@ -497,13 +498,11 @@ func (a *assistantRun) requestWorkspaceHelp(ctx context.Context, reason, message
 	if a.workspaceObservation == "" || a.workspaceGeneration != a.r.gen {
 		return nil, errors.New("请先调用 inspect_browser_workspace 重新观察当前页面，再说明实际需要人工处理的原因")
 	}
-	if verificationReason(reason) {
-		if !a.verification.failed && !a.verification.unavailable && a.verification.requiredInput == "" {
-			return nil, errors.New("所有验证都应先调用 try_browser_verification 自动尝试；核对已有信息后，确认失败、无法识别或仍缺少外部信息时再请求协助")
-		}
+	if verificationReason(reason) && !a.verification.failed && !a.verification.unavailable && a.verification.requiredInput == "" {
+		return nil, errors.New("所有验证都应先调用 try_browser_verification 自动尝试；核对已有信息后，确认失败、无法识别或仍缺少外部信息时再请求协助")
 	}
 	if err := a.publishNotice(ctx, message, true); err != nil {
 		return nil, err
 	}
-	return map[string]any{"waiting_for_human": true, "human_has_control": false, "resumes_on_user_message": true, "reason": reason, "message": message}, nil
+	return map[string]any{"waiting_for_human": true, "human_has_control": false, "resumes_on_user_message": !a.isGroup, "reason": reason, "message": message}, nil
 }

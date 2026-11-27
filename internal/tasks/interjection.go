@@ -31,12 +31,12 @@ func (s *Service) SubmitMessageWithMedia(bot, owner, key, text string, imageIDs,
 			if r.t.BotID != bot || r.t.Kind != store.KindChat || (r.t.State != "running" && r.t.State != "manual" && r.t.State != "waiting_user") {
 				continue
 			}
-			interactive, err := s.db.IsInteractiveChat(r.t.ID)
+			canInterject, err := s.db.CanInterjectChat(r.t.ID)
 			if err != nil {
 				s.mu.Unlock()
 				return store.Task{}, err
 			}
-			if !interactive || (r.t.State != "running" && (!r.workspaceWeb || r.pendingHostApproval != nil || r.t.PendingInput != nil)) {
+			if !canInterject || (r.t.State != "running" && (!r.workspaceWeb || r.pendingHostApproval != nil || r.t.PendingInput != nil)) {
 				continue
 			}
 			// waiting_user is a request for help, not proof that the user has

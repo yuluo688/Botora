@@ -28,6 +28,7 @@ export interface ChatInputFileInfo {
 export interface BotExchange {
   id: string
   parent_task_id?: string
+  child_task_id?: string
   seq: number
   from_bot_id: string
   to_bot_id: string
@@ -79,6 +80,7 @@ export interface MessageSubmissionRequest {
   client_request_id: string
   image_ids?: string[]
   file_ids?: string[]
+  new_task?: boolean
 }
 
 export interface MessageSubmissionState {

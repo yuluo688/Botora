@@ -36,7 +36,7 @@ func TestAssistantMCPConfirmationAndSkillExecution(t *testing.T) {
 	mcpTS := httptest.NewServer(mcpserver.NewStreamableHTTPServer(srv))
 	defer mcpTS.Close()
 
-	runScenario := func(t *testing.T, skipConfirm bool) {
+	runScenario := func(t *testing.T, origin string, skipConfirm bool) {
 		t.Helper()
 		mcpCalls.Store(0)
 		var turnCalls atomic.Int32
@@ -91,6 +91,16 @@ func TestAssistantMCPConfirmationAndSkillExecution(t *testing.T) {
 						"type":    "message",
 						"role":    "assistant",
 						"content": []any{map[string]string{"type": "output_text", "text": "SKILL_AND_MCP_OK:PONG:prod"}},
+					}},
+				})
+				return
+			}
+			if last.Type == "function_call_output" && strings.Contains(last.Output, "waiting_for_user_confirmation") {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"status": "completed",
+					"output": []any{map[string]any{
+						"type": "message", "role": "assistant",
+						"content": []any{map[string]string{"type": "output_text", "text": "等待确认"}},
 					}},
 				})
 				return
@@ -160,16 +170,53 @@ func TestAssistantMCPConfirmationAndSkillExecution(t *testing.T) {
 		defer svc.Close()
 
 		reqID := "mcp-skill-" + strings.ReplaceAll(t.Name(), "/", "-")
-		task, err := svc.SubmitMessage("b1", reqID, "按 ops-check 巡检 prod", true, "")
-		if err != nil {
-			t.Fatal(err)
+		const goal = "按 ops-check 巡检 prod"
+		var taskID string
+		switch origin {
+		case "group":
+			second, err := db.CreateBot("group-reviewer", "复核助手", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			group, err := db.CreateGroup("mcp-group", "巡检", "", "mention", 1, []string{"b1", second.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, _, err := db.SubmitGroupMessage(group.ID, "", reqID, goal, []string{"b1"}, nil, true); err != nil {
+				t.Fatal(err)
+			}
+			conversation, err := db.GroupConversation(group.ID, 0)
+			if err != nil || len(conversation.Messages) != 2 || conversation.Messages[1].SenderBotID != "b1" {
+				t.Fatalf("group did not dispatch to b1: %+v, %v", conversation, err)
+			}
+			taskID = conversation.Messages[1].TaskID
+		case "routine":
+			now := time.Now()
+			item, err := db.AddRoutineWithDelay(store.Routine{BotID: "b1", Name: "巡检", Goal: goal, Schedule: store.ScheduleOnce}, now, 30)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.FireAvailableRoutines(time.Unix(item.Next, 0), true, false); err != nil {
+				t.Fatal(err)
+			}
+			items, err := db.Routines("b1")
+			if err != nil || len(items) != 1 || items[0].Last == "" {
+				t.Fatalf("routine did not dispatch: %v, %v", items, err)
+			}
+			taskID = items[0].Last
+		default:
+			task, err := svc.SubmitMessage("b1", reqID, goal, true, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			taskID = task.ID
 		}
 
 		if !skipConfirm {
 			var waiting store.Task
 			deadline := time.Now().Add(8 * time.Second)
 			for time.Now().Before(deadline) {
-				cur, err := db.Task(task.ID)
+				cur, err := db.Task(taskID)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -188,7 +235,7 @@ func TestAssistantMCPConfirmationAndSkillExecution(t *testing.T) {
 			if mcpCalls.Load() != 0 {
 				t.Fatalf("MCP tool ran before user approval")
 			}
-			if _, err := svc.SubmitTaskInput(task.ID, waiting.Version, store.UserInputSubmission{
+			if _, err := svc.SubmitTaskInput(taskID, waiting.Version, store.UserInputSubmission{
 				PromptID:        waiting.PendingInput.PromptID,
 				SelectedOptions: []string{"approve"},
 			}); err != nil {
@@ -199,7 +246,7 @@ func TestAssistantMCPConfirmationAndSkillExecution(t *testing.T) {
 		var finalTask store.Task
 		deadline := time.Now().Add(8 * time.Second)
 		for time.Now().Before(deadline) {
-			cur, err := db.Task(task.ID)
+			cur, err := db.Task(taskID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -212,13 +259,9 @@ func TestAssistantMCPConfirmationAndSkillExecution(t *testing.T) {
 		if finalTask.State != "succeeded" {
 			t.Fatalf("unexpected final task: state=%s msg=%q", finalTask.State, finalTask.Message)
 		}
-		conv, err := db.Conversation("b1", 0)
-		if err != nil || len(conv.Turns) == 0 {
-			t.Fatalf("missing conversation turns: err=%v conv=%+v", err, conv)
-		}
-		reply := conv.Turns[len(conv.Turns)-1].Reply
-		if !strings.Contains(reply, "SKILL_AND_MCP_OK:PONG:prod") {
-			t.Fatalf("unexpected reply: %q", reply)
+		reply, err := db.ChatReply(taskID)
+		if err != nil || !strings.Contains(reply, "SKILL_AND_MCP_OK:PONG:prod") {
+			t.Fatalf("unexpected reply: %q, %v", reply, err)
 		}
 		if mcpCalls.Load() != 1 {
 			t.Fatalf("expected 1 MCP tool execution, got %d", mcpCalls.Load())
@@ -226,9 +269,15 @@ func TestAssistantMCPConfirmationAndSkillExecution(t *testing.T) {
 	}
 
 	t.Run("requires_confirmation", func(t *testing.T) {
-		runScenario(t, false)
+		runScenario(t, "chat", false)
 	})
 	t.Run("skip_confirmation", func(t *testing.T) {
-		runScenario(t, true)
+		runScenario(t, "chat", true)
+	})
+	t.Run("group", func(t *testing.T) {
+		runScenario(t, "group", false)
+	})
+	t.Run("routine", func(t *testing.T) {
+		runScenario(t, "routine", false)
 	})
 }

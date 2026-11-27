@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"bothub/internal/botid"
+	"bothub/internal/browser"
 	"bothub/internal/sites"
 	"bothub/internal/skill"
 	"bothub/internal/store"
@@ -217,6 +218,7 @@ func (a *API) submitMessage(w http.ResponseWriter, r *http.Request, info authInf
 		Site     string   `json:"site"`
 		ImageIDs []string `json:"image_ids"`
 		FileIDs  []string `json:"file_ids"`
+		NewTask  bool     `json:"new_task"`
 	}
 	if decodeLimit(w, r, &in, 1<<20) != nil {
 		a.problem(w, r, 400, "invalid_request", "消息格式无效", nil)
@@ -228,20 +230,22 @@ func (a *API) submitMessage(w http.ResponseWriter, r *http.Request, info authInf
 		return
 	}
 	if in.Site != "" {
-		a.problem(w, r, 400, "site_field_removed", "请把公开网址直接写进消息，不再使用 site 字段", nil)
+		a.problem(w, r, 400, "site_field_removed", "请把网址直接写进消息", nil)
 		return
 	}
 	modelEnabled := a.tasks.ChatEnabledForBot(bot)
 	var directURL string
 	if !modelEnabled && a.tasks.ChatOpenEnabled() && len(in.ImageIDs) == 0 && len(in.FileIDs) == 0 {
 		// A standalone literal URL is explicit navigation, not natural-language dispatch.
-		if site, ok := sites.PublicWeb(in.Text); ok && !sites.IsAccessPage("", site.URL) {
+		if a.tasks.WorkspaceBrowsingEnabled() {
+			directURL, _ = browser.WorkspaceMessageURL(in.Text)
+		} else if site, ok := sites.PublicWeb(in.Text); ok && !sites.IsAccessPage("", site.URL) {
 			directURL = site.URL
 		}
 	}
 	var t store.Task
 	var err error
-	if a.tasks != nil {
+	if a.tasks != nil && !in.NewTask {
 		t, err = a.tasks.SubmitMessageWithMedia(bot, info.owner, in.Key, in.Text, in.ImageIDs, in.FileIDs, modelEnabled, directURL)
 	} else {
 		t, err = a.db.SubmitMessageWithMedia(bot, info.owner, in.Key, in.Text, in.ImageIDs, in.FileIDs, modelEnabled, directURL)

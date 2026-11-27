@@ -722,6 +722,7 @@ watch(
                 :bot-id="msg.sender_bot_id"
                 :task-id="msg.task_id"
                 :attachments="msg.attachments ?? (msg.attachment ? [msg.attachment] : [])"
+                @task="emit('task', $event)"
                 @takeover="msg.sender_bot_id && msg.task_id && emit('takeover-bot', msg.sender_bot_id, msg.task_id)"
               />
             </div>

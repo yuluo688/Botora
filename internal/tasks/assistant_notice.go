@@ -50,11 +50,20 @@ func (a *assistantRun) publishNotice(ctx context.Context, message string, waitin
 	if ctx.Err() != nil || a.r.ctx.Err() != nil || a.r.t.State != "running" {
 		return errFenced
 	}
-	t, err := a.s.db.RecordAssistantNotice(a.r.t.ID, a.r.t.Version, message, waiting)
+	var t store.Task
+	var err error
+	if waiting && a.r.workspaceWeb {
+		t, err = a.s.db.RecordBrowserHelp(a.r.t.ID, a.r.t.Version, message, a.checkpoint())
+	} else {
+		t, err = a.s.db.RecordAssistantNotice(a.r.t.ID, a.r.t.Version, message, waiting)
+	}
 	if err != nil {
 		return err
 	}
 	a.r.t = t
+	if waiting && a.r.workspaceWeb {
+		a.r.browserCheckpoint = true
+	}
 	a.lastEventUnix.Store(time.Now().Unix())
 	if waiting {
 		select {

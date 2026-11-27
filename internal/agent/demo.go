@@ -61,6 +61,10 @@ func Execute(ctx context.Context, m model.ToolCallingChatModel, tools []tool.Bas
 }
 
 func execute(ctx context.Context, m model.ToolCallingChatModel, tools []tool.BaseTool, messages []adk.Message, iterations int, instruction string, handlers ...adk.ChatModelAgentMiddleware) (string, error) {
+	return executeSegment(ctx, m, tools, messages, iterations, instruction, nil, handlers...)
+}
+
+func executeSegment(ctx context.Context, m model.ToolCallingChatModel, tools []tool.BaseTool, messages []adk.Message, iterations int, instruction string, progress *AssistantProgress, handlers ...adk.ChatModelAgentMiddleware) (string, error) {
 	a, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
 		Name: "bothub", Description: "BotHub 单任务执行器", Model: m, MaxIterations: iterations,
 		Instruction: instruction,
@@ -74,6 +78,9 @@ func execute(ctx context.Context, m model.ToolCallingChatModel, tools []tool.Bas
 	onStepText, _ := ctx.Value(stepTextContextKey{}).(func(string))
 	var result string
 	var failure error
+	var call adk.Message
+	var results []adk.Message
+	var pending map[string]bool
 	for event, ok := it.Next(); ok; event, ok = it.Next() {
 		if event.Err != nil {
 			failure = event.Err
@@ -92,6 +99,28 @@ func execute(ctx context.Context, m model.ToolCallingChatModel, tools []tool.Bas
 				result = msg.Content
 			} else if onStepText != nil && strings.TrimSpace(msg.Content) != "" && !hasToolCallNamed(msg.ToolCalls, "report_task_progress") {
 				onStepText(msg.Content)
+			}
+		}
+		if progress == nil || event.AgentName != "bothub" {
+			continue
+		}
+		switch msg.Role {
+		case schema.Assistant:
+			call, results = msg, nil
+			pending = make(map[string]bool, len(msg.ToolCalls))
+			for _, tc := range msg.ToolCalls {
+				pending[tc.ID] = true
+			}
+		case schema.Tool:
+			if call == nil || !pending[msg.ToolCallID] {
+				continue
+			}
+			delete(pending, msg.ToolCallID)
+			results = append(results, msg)
+			if len(pending) == 0 && len(results) == len(call.ToolCalls) {
+				progress.exchanges = append(progress.exchanges, call)
+				progress.exchanges = append(progress.exchanges, results...)
+				call, results = nil, nil
 			}
 		}
 	}

@@ -18,7 +18,7 @@ import {
   normalizeAttachments,
   shouldShowMessageTime,
 } from '@/utils/format'
-import { isHttpsUrl } from '@/utils/url'
+import { isHttpUrl, isHttpsUrl } from '@/utils/url'
 import { formatFileSize, getFileBadgeInfo } from '@/utils/fileTypes'
 import {
   buildDisplayNotices,
@@ -80,7 +80,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   task: [target: { id: string; bot_id: string }]
-  send: [payload: { imageIds: string[]; fileIds: string[] }]
+  send: [payload: { imageIds: string[]; fileIds: string[]; newTask?: boolean }]
   'retry-send': []
   'abandon-send': []
   settings: []
@@ -414,27 +414,28 @@ watch(
   },
 )
 
-function send(): void {
-  const hasText = Boolean(text.value.trim())
-  const imageIds = uploadedImageIds.value
-  const fileIds = uploadedFileIds.value
-  if (
-    (!hasText && imageIds.length === 0 && fileIds.length === 0) ||
-    hasUploadingImage.value ||
-    hasFailedImage.value ||
-    !canSend.value ||
-    !props.conversation ||
-    props.submission?.busy ||
-    props.submission?.error
-  ) {
-    return
-  }
+const canSubmitDraft = computed(() =>
+  Boolean(text.value.trim() || uploadedImageIds.value.length || uploadedFileIds.value.length) &&
+  !hasUploadingImage.value &&
+  !hasFailedImage.value &&
+  canSend.value &&
+  Boolean(props.conversation) &&
+  !props.submission?.busy &&
+  !props.submission?.error,
+)
+
+function send(newTask = false): void {
+  if (!canSubmitDraft.value) return
   if (quote.value) {
     const body = `「${quote.value.text}」\n${text.value.trim()}`
     text.value = body
     quote.value = null
   }
-  emit('send', { imageIds, fileIds })
+  emit('send', {
+    imageIds: uploadedImageIds.value,
+    fileIds: uploadedFileIds.value,
+    ...(newTask ? { newTask: true } : {}),
+  })
 }
 
 function handleFileSelect(event: Event): void {
@@ -509,7 +510,7 @@ async function loadOlder(): Promise<void> {
         <p v-if="!conversation" class="muted">正在同步对话…</p>
         <div v-else-if="!turns.length" class="chat-empty">
           <BotAvatar :id="bot.id" :appearance="bot.appearance" :state="bot.task?.state" />
-          <h2>{{ session.chat ? bot.name : urlOnly ? '打开公开网页' : '配置对话模型' }}</h2>
+          <h2>{{ session.chat ? bot.name : urlOnly ? '打开网页' : '配置对话模型' }}</h2>
         </div>
 
         <button
@@ -646,6 +647,7 @@ async function loadOlder(): Promise<void> {
               :bot-id="bot.id"
               :task-id="turn.task_id"
               :attachments="normalizeAttachments(turn)"
+              @task="emit('task', $event)"
               @takeover="workspace?.task && emit('takeover', workspace.task)"
             />
             <div
@@ -724,14 +726,14 @@ async function loadOlder(): Promise<void> {
 
           <div
             v-if="
-              isHttpsUrl(turn.browse_artifact_url) ||
+              isHttpUrl(turn.browse_artifact_url) ||
               (turn.kind === 'patch' && turn.state === 'succeeded') ||
               turn.kind === 'desktop'
             "
             class="chat-artifact"
           >
             <a
-              v-if="isHttpsUrl(turn.browse_artifact_url)"
+              v-if="isHttpUrl(turn.browse_artifact_url)"
               :href="turn.browse_artifact_url"
               target="_blank"
               rel="noreferrer"
@@ -811,7 +813,7 @@ async function loadOlder(): Promise<void> {
         </button>
 
         <div v-if="!session.chat" class="model-offline">
-          <span><Icon name="sliders" :size="15" />{{ urlOnly ? '仅支持发送单个公开网址（HTTPS）' : '尚未配置对话模型' }}</span>
+          <span><Icon name="sliders" :size="15" />{{ urlOnly ? '发送单个网址，在 Bot 浏览器中打开' : '尚未配置对话模型' }}</span>
           <button
             v-if="session.settings"
             type="button"
@@ -834,7 +836,7 @@ async function loadOlder(): Promise<void> {
           消息已提交，正在同步到对话…
         </p>
 
-        <form class="chat-compose" @submit.prevent="send">
+        <form class="chat-compose" @submit.prevent="send()">
           <div v-if="quote" class="quote-strip">
             <Icon name="quote" :size="14" />
             <span class="sr-only">{{ quote.role === 'user' ? '引用你的消息' : '引用 Bot 回复' }}</span>
@@ -857,7 +859,7 @@ async function loadOlder(): Promise<void> {
               v-model="text"
               rows="1"
               :disabled="!canSend"
-              :placeholder="urlOnly ? '粘贴公开 HTTPS 网址…' : botBusy ? '补充要求…' : '发送消息…'"
+              :placeholder="urlOnly ? '粘贴 HTTP 或 HTTPS 网址…' : botBusy ? '补充要求…' : '发送消息…'"
               aria-describedby="composer-help"
               @keydown.enter="onEnter"
               @paste="composerImages.onPaste"
@@ -884,6 +886,17 @@ async function loadOlder(): Promise<void> {
               <Icon name="attachment" :size="15" />
             </button>
             <button
+              v-if="session.chat && botBusy"
+              type="button"
+              class="composer-tool-btn"
+              title="将当前消息作为独立任务排队"
+              aria-label="发送为独立任务"
+              :disabled="!canSubmitDraft"
+              @click="send(true)"
+            >
+              <Icon name="plus" :size="15" />
+            </button>
+            <button
               :type="isStopMode ? 'button' : 'submit'"
               class="send-button"
               :class="{ 'is-stop': isStopMode }"
@@ -906,15 +919,7 @@ async function loadOlder(): Promise<void> {
               :disabled="
                 isStopMode
                   ? Boolean(stoppingTask || !controlsActive)
-                  : Boolean(
-                      submission?.busy ||
-                        submission?.error ||
-                        !canSend ||
-                        !conversation ||
-                        hasUploadingImage ||
-                        hasFailedImage ||
-                        (!text.trim() && uploadedImageIds.length === 0 && uploadedFileIds.length === 0),
-                    )
+                    : !canSubmitDraft
               "
               @click="isStopMode && stopActiveTask(activeTaskForStop)"
             >

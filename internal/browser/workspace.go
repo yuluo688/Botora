@@ -79,6 +79,15 @@ func workspaceAddress(address string) (string, bool) {
 	return u.String(), true
 }
 
+// WorkspaceMessageURL accepts a standalone address pasted into the chat box.
+func WorkspaceMessageURL(text string) (string, bool) {
+	text = strings.TrimSpace(text)
+	if strings.ContainsFunc(text, unicode.IsSpace) {
+		return "", false
+	}
+	return workspaceAddress(text)
+}
+
 func isTransientWorkspaceNavError(code string) bool {
 	switch code {
 	case "net::ERR_CONNECTION_CLOSED",

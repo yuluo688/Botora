@@ -102,6 +102,7 @@ type Service struct {
 	modelActive   atomic.Int64
 	desktopActive atomic.Int64
 	bg            *host.BgManager
+	resumedInputs map[string]resumedInput
 	wakeDispatch  chan struct{}
 	wakePublish   chan struct{}
 }
@@ -136,11 +137,16 @@ type run struct {
 	lesson                 *lessonRecording
 	editor                 *desktop.Session
 	profile                *browser.ProfileSession
-	login                  *taskLogin // temporary login for just this claimed run
-	savedRevision          string     // nonempty only for an idle workspace; no task row
-	pendingInputResult     string     // in-memory user-input submission delivered only to active run
-	pendingInputSecrets    []string   // password fields redacted from notices
+	login                  *taskLogin        // temporary login for just this claimed run
+	savedRevision          string            // nonempty only for an idle workspace; no task row
+	savedPageIDs           map[string]string // maps current browser tab IDs to saved checkpoint IDs
+	pendingInputResult     string            // in-memory user-input submission delivered only to active run
+	pendingInputSecrets    []string          // password fields redacted from notices
 	pendingHostApproval    *hostApproval
+	checkpointSaved        bool
+	browserCheckpoint      bool
+	resumedInput           resumedInput
+	resumedApproval        *store.AssistantCheckpoint
 	approvedHostKeys       map[string]bool
 	approvedHostCategories map[string]bool
 	hostScreenActive       bool
@@ -361,7 +367,17 @@ func (s *Service) modelForBotLocked(opt *Options, botID string) model.ToolCallin
 	return opt.ModelForBot("", "")
 }
 
-func (s *Service) ChatOpenEnabled() bool { return s != nil && s.browser != nil }
+func (s *Service) WorkspaceBrowsingEnabled() bool {
+	if s == nil {
+		return false
+	}
+	opt := s.opt.Load()
+	return opt != nil && opt.WorkspaceProfiles != nil
+}
+
+func (s *Service) ChatOpenEnabled() bool {
+	return s != nil && (s.WorkspaceBrowsingEnabled() || s.browser != nil)
+}
 
 func (s *Service) BrowserReady(id string) bool {
 	s.mu.Lock()
@@ -409,6 +425,8 @@ func (s *Service) claimNextAvailable() bool {
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	r := &run{t: t, opt: s.opt.Load(), ctx: s.withTokenUsage(ctx, t.ID, t.BotID), cancel: cancel, gen: 1, wake: make(chan struct{}, 1), closed: make(chan struct{})}
+	r.resumedInput = s.resumedInputs[t.ID]
+	delete(s.resumedInputs, t.ID)
 	s.active[t.ID] = r
 	s.wg.Add(1)
 	s.mu.Unlock()
@@ -458,7 +476,8 @@ func (s *Service) play(r *run, task store.Task) {
 		s.mu.Unlock()
 		s.triggerDispatch()
 	}()
-	if task.Kind != store.KindChat && task.Kind != store.KindPatch && task.Kind != store.KindDesktop {
+	workspaceHandlesBrowser := r.opt.WorkspaceProfiles != nil && (task.Kind == store.KindChatBrowse || task.Kind == store.KindLesson)
+	if task.Kind != store.KindChat && task.Kind != store.KindPatch && task.Kind != store.KindDesktop && !workspaceHandlesBrowser {
 		s.incBrowser()
 		defer s.decBrowser()
 	}
@@ -582,6 +601,10 @@ func (s *Service) play(r *run, task store.Task) {
 }
 
 func (s *Service) interruptOnExit(r *run) {
+	if (r.checkpointSaved && r.t.State == "waiting_user" && r.t.PendingInput != nil) ||
+		(r.browserCheckpoint && (r.t.State == "waiting_user" || r.t.State == "manual" || r.t.State == "pausing")) {
+		return
+	}
 	if r.t.State != "cancelled" && r.t.State != "interrupted" {
 		message := "服务停止；浏览器现场无法恢复，未重放"
 		if r.t.Kind == store.KindChat || r.t.Kind == store.KindPatch {
@@ -646,11 +669,12 @@ func (s *Service) Cancel(id string, version int) (store.Task, error) {
 		if err != nil {
 			return t, err
 		}
-		if t.State != "queued" && t.State != "interrupted" {
+		if t.State != "queued" && t.State != "interrupted" && (t.State != "waiting_user" || t.PendingInput == nil) {
 			return t, store.ErrConflict
 		}
 		cancelled, err := s.db.Transition(id, version, "cancelled", "任务已取消")
 		if err == nil {
+			delete(s.resumedInputs, id)
 			_ = s.db.AdvanceGroupRun(id, false)
 		}
 		return cancelled, err

@@ -57,6 +57,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   takeover: []
+  task: [target: { id: string; bot_id: string }]
 }>()
 
 const hasVisibleReply = computed(() => Boolean(props.reply?.trim()) && !props.replyDeleted)
@@ -158,7 +159,7 @@ function exchangeStateLabel(state: string): string {
             static
           />
           <span>
-            向 <strong>{{ ex.to_bot_name || findBot(ex.to_bot_id)?.name || ex.to_bot_id }}</strong> 协作提问
+            向 <strong>{{ ex.to_bot_name || findBot(ex.to_bot_id)?.name || ex.to_bot_id }}</strong>{{ ex.child_task_id ? ' 委派任务' : ' 协作提问' }}
           </span>
           <span class="badge" :data-state="ex.state">
             {{ exchangeStateLabel(ex.state) }}
@@ -166,6 +167,14 @@ function exchangeStateLabel(state: string): string {
         </div>
         <p class="bot-exchange-prompt">{{ ex.prompt }}</p>
         <p v-if="ex.reply" class="bot-exchange-reply">{{ ex.reply }}</p>
+        <button
+          v-if="ex.child_task_id"
+          type="button"
+          class="text-button"
+          @click="emit('task', { id: ex.child_task_id, bot_id: ex.to_bot_id })"
+        >
+          查看委派任务
+        </button>
       </div>
     </div>
 

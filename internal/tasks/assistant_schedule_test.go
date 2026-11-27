@@ -19,17 +19,13 @@ const reminderRequestText = "创建一个定时任务，30秒后提醒我任务�
 type scheduleModel struct{}
 
 func (m scheduleModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
-	var present bool
+	var schedule, host bool
 	for _, tool := range tools {
-		if tool.Name == scheduleToolName {
-			present = true
-		}
-		if strings.HasPrefix(tool.Name, "host_") || tool.Name == "get_host_status" {
-			return nil, fmt.Errorf("native scheduling exposed host tool %s", tool.Name)
-		}
+		schedule = schedule || tool.Name == scheduleToolName
+		host = host || tool.Name == "host_exec"
 	}
-	if !present {
-		return nil, errors.New("missing Botora schedule tool")
+	if !schedule || !host {
+		return nil, errors.New("schedule request did not retain the configured tools")
 	}
 	return m, nil
 }

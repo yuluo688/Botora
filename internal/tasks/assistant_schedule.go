@@ -27,8 +27,7 @@ type scheduleInput struct {
 	Site            string `json:"site,omitempty" jsonschema_description:"兼容旧的固定公开网页流程。新任务直接在 goal 保留用户提供的网址，无需填写此字段。"`
 }
 
-// Withhold host controls for clear scheduling requests so the model cannot
-// replace a native reminder with a background process or OS timer.
+// Route standalone schedule requests into a new task when a Bot is busy.
 const reminderDuration = `[0-9零一二两三四五六七八九十百半]+[ \t]*(秒钟?|分钟?|小时|天|周)`
 const reminderTime = `(` + reminderDuration + `[ \t]*(之|以)?后|过[ \t]*` + reminderDuration +
 	`|稍后|每[天周日]|工作日|今[天早晚]|明[天早晚]|后天|下周|上午|下午)`

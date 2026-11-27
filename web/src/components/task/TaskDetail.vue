@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import ScreenshotAttachment from '@/components/chat/ScreenshotAttachment.vue'
+import UserInputCard from '@/components/chat/UserInputCard.vue'
 import Icon from '@/components/common/Icon.vue'
 import { formatFileSize, getFileBadgeInfo } from '@/utils/fileTypes'
 import { formatCount, formatTaskState, releaseButtonLabel } from '@/utils/format'
-import { isHttpsUrl } from '@/utils/url'
+import { isHttpUrl, isHttpsUrl } from '@/utils/url'
 import LessonReplay from './LessonReplay.vue'
 import TaskTools from './TaskTools.vue'
 import type { Bot, SessionInfo, Task, TaskDetail } from '@/types'
@@ -28,6 +29,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   back: []
   retry: []
+  refresh: []
   action: [kind: 'takeover' | 'release' | 'cancel']
   task: [target: Partial<Task> & { id: string }]
 }>()
@@ -105,6 +107,17 @@ function attachmentUrl(task: TaskDetail, position: number): string {
         </footer>
       </section>
 
+      <UserInputCard
+        v-if="(task.state === 'waiting_user' && task.pending_input) || task.input_receipt"
+        :key="`${task.id}:${task.pending_input?.prompt_id || task.input_receipt?.prompt_id || ''}`"
+        :task-id="task.id"
+        :task-version="task.version"
+        :prompt="task.state === 'waiting_user' ? task.pending_input : null"
+        :receipt="task.input_receipt"
+        :disabled="locking"
+        @submitted="emit('refresh')"
+      />
+
       <section v-if="task.token_usage" class="panel diagnostics">
         <h2>Token 用量</h2>
         <dl v-if="task.token_usage.reported_responses" class="task-usage">
@@ -153,7 +166,7 @@ function attachmentUrl(task: TaskDetail, position: number): string {
         </div>
       </section>
 
-      <section v-if="isHttpsUrl(task.browse_artifact_url)" class="panel diagnostics">
+      <section v-if="isHttpUrl(task.browse_artifact_url)" class="panel diagnostics">
         <h2>{{ task.browse_evidence ? '网页摘录' : '页面打开记录' }}</h2>
         <a
           class="digest"

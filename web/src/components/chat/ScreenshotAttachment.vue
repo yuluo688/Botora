@@ -76,7 +76,7 @@ const lightboxItems = computed<LightboxImageItem[]>(() => [
             : screenshot.workspace
               ? '持久浏览器，画面可能包含登录信息'
               : landscape
-                ? '匿名浏览'
+                ? '历史公开网页截图'
                 : '旧版竖屏截图'
         }}
       </p>

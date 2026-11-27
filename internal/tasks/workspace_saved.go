@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"time"
 
 	"bothub/internal/browser"
@@ -137,6 +138,10 @@ func (s *Service) TakeoverSavedWorkspace(ctx context.Context, bot, revision, own
 		s.mu.Unlock()
 		return "", err
 	}
+	if s.opt.Load().WorkspaceProfiles != nil && s.idleBrowsers[bot] != nil {
+		s.mu.Unlock()
+		return "", store.ErrConflict
+	}
 	s.incBrowser()
 	controlCtx, cancel := context.WithCancel(s.ctx)
 	r := &run{t: store.Task{BotID: bot, State: "opening"}, opt: s.opt.Load(), ctx: controlCtx, cancel: cancel,
@@ -150,7 +155,31 @@ func (s *Service) TakeoverSavedWorkspace(ctx context.Context, bot, revision, own
 	// still opening, however, must release the reservation and close all tabs.
 	stop := context.AfterFunc(ctx, cancel)
 	setup, stopSetup := context.WithTimeout(r.ctx, 55*time.Second)
-	group, pages, err := s.reopenWorkspace(setup, saved, r.opt.LoginURL)
+	var group *browser.Group
+	var pages []controlPage
+	var session *browser.ProfileSession
+	var pageIDs map[string]string
+	selected := saved.Selected
+	if profiles := r.opt.WorkspaceProfiles; profiles != nil {
+		addresses := make([]string, len(saved.Pages))
+		for i, p := range saved.Pages {
+			addresses[i] = p.URL
+		}
+		var tabs []browser.WorkspaceTab
+		session, tabs, err = profiles.ReopenSavedWorkspace(setup, bot, addresses, slices.IndexFunc(saved.Pages, func(p store.BrowserPage) bool { return p.ID == saved.Selected }))
+		if err == nil {
+			pageIDs = make(map[string]string, len(tabs))
+			for i, tab := range tabs {
+				pageIDs[tab.ID] = saved.Pages[i].ID
+				pages = append(pages, controlPage{WorkspacePage: WorkspacePage{ID: tab.ID, Title: tab.Title, URL: tab.URL, InteractiveWeb: true, SharedBrowser: true}, page: tab.Page})
+				if session.Page == tab.Page {
+					selected = tab.ID
+				}
+			}
+		}
+	} else {
+		group, pages, err = s.reopenWorkspace(setup, saved, r.opt.LoginURL)
+	}
 	if err == nil {
 		err = setup.Err()
 	}
@@ -159,10 +188,13 @@ func (s *Service) TakeoverSavedWorkspace(ctx context.Context, bot, revision, own
 	s.mu.Lock()
 	if err != nil || !requestAlive || r.ctx.Err() != nil || s.lease != l {
 		s.mu.Unlock()
-		s.closeSavedWorkspace(l, group, pages)
+		s.closeSavedWorkspace(l, session, group, pages)
 		return "", ErrWorkspaceUnavailable
 	}
-	r.pages, r.focus, r.assistantWeb = pages, saved.Selected, true
+	r.pages, r.focus, r.assistantWeb = pages, selected, true
+	if session != nil {
+		r.workspaceSession, r.workspaceWeb, r.page, r.savedPageIDs = session, true, session.Page, pageIDs
+	}
 	r.t.State = "manual"
 	l.expires = time.Now().Add(r.opt.Grace)
 	s.expire(l)
@@ -170,7 +202,7 @@ func (s *Service) TakeoverSavedWorkspace(ctx context.Context, bot, revision, own
 	s.mu.Unlock()
 	go func() {
 		<-r.ctx.Done()
-		s.closeSavedWorkspace(l, group, pages)
+		s.closeSavedWorkspace(l, session, group, pages)
 	}()
 	return token, nil
 }
@@ -197,7 +229,7 @@ func (s *Service) reopenWorkspace(ctx context.Context, saved store.BrowserWorksp
 	return g, pages, nil
 }
 
-func (s *Service) closeSavedWorkspace(l *lease, group *browser.Group, pages []controlPage) {
+func (s *Service) closeSavedWorkspace(l *lease, session *browser.ProfileSession, group *browser.Group, pages []controlPage) {
 	defer s.wg.Done()
 	r := l.r
 	r.cancel()
@@ -211,6 +243,9 @@ func (s *Service) closeSavedWorkspace(l *lease, group *browser.Group, pages []co
 	// attempt capture cleanup. Close targets under the same gate before reuse.
 	s.mu.Unlock()
 	l.closeManual()
+	if session != nil {
+		_ = session.Finish()
+	}
 	for _, p := range pages {
 		p.page.Close()
 	}

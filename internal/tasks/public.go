@@ -19,6 +19,11 @@ func newAnonymousPage(ctx context.Context, group *browser.Group, site sites.Site
 	return group.NewPublicPage(ctx, site)
 }
 
+type browserSitePage interface {
+	lessonPage
+	WaitScrollLayout(context.Context, bool) error
+}
+
 func (s *Service) browse(r *run, task store.Task) {
 	fail := func(message string) {
 		s.mu.Lock()
@@ -30,17 +35,18 @@ func (s *Service) browse(r *run, task store.Task) {
 		}
 	}
 	openOnly := task.IsChatOpen()
-	m := r.opt.ProductionModel
+	m := s.modelForBotLocked(r.opt, task.BotID)
+	useWorkspace := r.opt.WorkspaceProfiles != nil
 	var history agent.Conversation
 	var expected string
 	var lesson []store.LessonStep
 	lessonOnly := task.Kind == store.KindLesson
-	if s.browser == nil {
+	if s.browser == nil && !useWorkspace {
 		fail("当前实例没有可用的浏览器")
 		return
 	}
 	site, ok := sites.PublicWeb(task.Site)
-	if !ok || task.Tabs != 1 {
+	if (!ok && (!openOnly || !useWorkspace)) || task.Tabs != 1 {
 		fail("这项旧任务没有固定的公开入口；历史记录保留，请从聊天重新派单")
 		return
 	}
@@ -64,28 +70,58 @@ func (s *Service) browse(r *run, task store.Task) {
 			}
 		}
 	}
-	g, err := s.browser.NewWebGroup(r.ctx, site)
-	if err != nil {
-		fail("无法创建浏览器会话")
-		return
-	}
-	defer g.Close()
-	p, tab, err := newAnonymousPage(r.ctx, g, site, r.opt.LoginURL)
-	if err != nil {
-		fail("无法为公开网站启用浏览器访问限制")
-		return
-	}
-	defer func() {
-		s.mu.Lock()
-		if s.lease != nil && s.lease.r == r {
-			s.revoke()
+	var p *browser.Page
+	var tab browserSitePage
+	var legacy *browser.PublicPage
+	var initial browser.PublicView
+	var err error
+	var session *browser.ProfileSession
+	if useWorkspace {
+		owner := &assistantRun{s: s, r: r}
+		defer owner.close()
+		if err := s.openTaskWorkspace(r, task, owner); err != nil {
+			fail(fmt.Sprintf("无法在 Bot 工作区打开网页：%v", err))
+			return
 		}
-		s.mu.Unlock()
-		r.gate.Lock()
-		defer r.gate.Unlock()
-		p.Close()
-	}()
-	initial, err := tab.Open(r.ctx, site.URL)
+		session = owner.workspaceSession
+		if openOnly {
+			s.completeWorkspaceOpen(r, session, fail)
+			return
+		}
+		p = session.Page
+		workspace := workspaceSite{session, site}
+		tab = workspace
+		if len(lesson) != 0 {
+			initial, err = workspace.ResetLesson(r.ctx)
+		} else {
+			initial, err = workspace.waitForPage(r.ctx)
+		}
+	} else {
+		var g *browser.Group
+		g, err = s.browser.NewWebGroup(r.ctx, site)
+		if err != nil {
+			fail("无法创建浏览器会话")
+			return
+		}
+		defer g.Close()
+		p, legacy, err = newAnonymousPage(r.ctx, g, site, r.opt.LoginURL)
+		if err != nil {
+			fail("无法为公开网站启用浏览器访问限制")
+			return
+		}
+		defer func() {
+			s.mu.Lock()
+			if s.lease != nil && s.lease.r == r {
+				s.revoke()
+			}
+			s.mu.Unlock()
+			r.gate.Lock()
+			defer r.gate.Unlock()
+			p.Close()
+		}()
+		tab = legacy
+		initial, err = tab.Open(r.ctx, site.URL)
+	}
 	if err != nil {
 		s.mu.Lock()
 		_ = s.record(r, "browse_error", fmt.Sprintf("%s · %v", site.URL, err))
@@ -121,13 +157,22 @@ func (s *Service) browse(r *run, task store.Task) {
 		return
 	}
 	r.page = p
-	if task.Kind == store.KindChatBrowse && expected == "" {
-		r.webURL, r.webPage = initial.URL, tab
+	if session != nil {
+		id := store.ID()
+		r.workspaceSession, r.workspaceWeb, r.assistantWeb = session, true, true
+		r.pages = []controlPage{{WorkspacePage: WorkspacePage{ID: id, Title: initial.Title, URL: initial.URL, InteractiveWeb: true, SharedBrowser: true}, page: p}}
+		r.focus = id
+	} else if task.Kind == store.KindChatBrowse && expected == "" {
+		r.webURL, r.webPage = initial.URL, legacy
 	}
 	if lessonOnly && initial.URL == site.URL {
 		r.public = tab
 	}
-	_ = s.record(r, "public_ready", "已打开公开页面 · "+initial.URL)
+	opened := "已打开公开页面"
+	if session != nil {
+		opened = "已在 Bot 工作区浏览器打开页面"
+	}
+	_ = s.record(r, "public_ready", opened+" · "+initial.URL)
 	if lessonOnly {
 		if err := s.change(r, "waiting_user", "公开浏览示教已就绪；接管后开始记录步骤"); err != nil {
 			s.mu.Unlock()

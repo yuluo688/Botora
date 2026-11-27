@@ -160,6 +160,11 @@ func (s *Service) TakeoverBot(bot, id string, version int, owner string) (store.
 		s.mu.Unlock()
 		return t, "", store.ErrConflict
 	}
+	if r.t.PendingInput != nil {
+		t := r.t
+		s.mu.Unlock()
+		return t, "", store.ErrConflict
+	}
 	if r.t.State == "running" {
 		if err := s.change(r, "pausing", "已封住新的自动动作，正在移交"); err != nil {
 			t := r.t
@@ -202,10 +207,10 @@ func (s *Service) TakeoverBot(bot, id string, version int, owner string) (store.
 			message = "电脑桌面由你接管；操作完成后请交还 Bot"
 		} else if r.login != nil || r.t.Kind == store.KindProfile {
 			message = "人工登录会话；模型不读取画面或输入，断线保持暂停"
-		} else if r.workspaceWeb {
-			message = "Bot 已暂停；你正在操作同一浏览器页面，交还后继续"
 		} else if r.t.Kind == store.KindLesson {
 			message = "人工示教；需明确开启记录，断线丢弃未保存步骤"
+		} else if r.workspaceWeb {
+			message = "Bot 已暂停；你正在操作同一浏览器页面，交还后继续"
 		} else if r.t.Kind == store.KindChatBrowse || r.assistantWeb {
 			message = "Bot 已暂停；你可在独立浏览器中操作，交还后 Bot 回到已核对的公开页面"
 		}
@@ -468,9 +473,15 @@ func (s *Service) selectControlPageLocked(c *Control, seq uint64, id string) err
 		return ErrControl
 	}
 	if r.savedRevision != "" && r.savedRevision != liveWorkspaceRevision {
-		if err := s.db.SelectBrowserPage(r.t.BotID, r.savedRevision, p.ID); err != nil {
-			s.revoke()
-			return ErrControl
+		id := p.ID
+		if r.savedPageIDs != nil {
+			id = r.savedPageIDs[p.ID]
+		}
+		if id != "" {
+			if err := s.db.SelectBrowserPage(r.t.BotID, r.savedRevision, id); err != nil {
+				s.revoke()
+				return ErrControl
+			}
 		}
 	}
 	r.focus = p.ID
@@ -761,6 +772,23 @@ func (s *Service) releaseBot(bot, id string, version int, owner string, authoriz
 		}
 		return r.t, err
 	}
+	if r.t.Kind == store.KindLesson {
+		defer s.mu.Unlock()
+		if r.t.State != "pausing" || r.ctx.Err() != nil {
+			return r.t, store.ErrConflict
+		}
+		steps, err := s.db.Lesson(r.t.ID)
+		if err != nil {
+			r.cancel()
+			return r.t, err
+		}
+		if len(steps) == 0 {
+			err = s.change(r, "cancelled", "示教已结束，没有保存步骤")
+		} else {
+			err = s.change(r, "succeeded", "示教已保存，可单独试跑")
+		}
+		return r.t, err
+	}
 	if r.workspaceWeb {
 		selected, ok := findPage(livePages(r), r.focus)
 		s.mu.Unlock()
@@ -805,23 +833,6 @@ func (s *Service) releaseBot(bot, id string, version int, owner string, authoriz
 			return r.t, err
 		}
 		err = s.change(r, "running", "人工已交还；已重新核对所选公开页面 · "+view.URL)
-		return r.t, err
-	}
-	if r.t.Kind == store.KindLesson {
-		defer s.mu.Unlock()
-		if r.t.State != "pausing" || r.ctx.Err() != nil {
-			return r.t, store.ErrConflict
-		}
-		steps, err := s.db.Lesson(r.t.ID)
-		if err != nil {
-			r.cancel()
-			return r.t, err
-		}
-		if len(steps) == 0 {
-			err = s.change(r, "cancelled", "示教已结束，没有保存步骤")
-		} else {
-			err = s.change(r, "succeeded", "示教已保存，可单独试跑或安排每日复跑")
-		}
 		return r.t, err
 	}
 	if r.t.Kind == store.KindChatBrowse {

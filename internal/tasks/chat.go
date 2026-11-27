@@ -1,12 +1,13 @@
 package tasks
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
+	"maps"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -17,6 +18,8 @@ import (
 	"bothub/internal/provider"
 	"bothub/internal/sites"
 	"bothub/internal/store"
+	"bothub/internal/workspace"
+	"github.com/cloudwego/eino/adk"
 )
 
 func toAgentImages(imgs []store.ChatImage) []agent.ImageInput {
@@ -249,26 +252,49 @@ func (s *Service) chat(r *run, task store.Task) {
 		}()
 	}
 	var botMCPIDs, botSkillIDs []string
+	var botRole string
 	hostControl := store.HostControlStandard
 	chatModel := r.opt.ProductionModel
 	if b, botErr := s.db.Bot(task.BotID); botErr == nil {
 		chatModel = r.opt.ModelForBot(b.ModelProviderID, b.ModelID)
 		botMCPIDs, botSkillIDs = b.MCPServers, b.Skills
 		hostControl = store.NormalizeHostControl(b.HostControl)
+		botRole = b.Role
 	}
 	if chatModel == nil {
 		fail("对话模型未配置，未执行；请先在「应用设置」中配置模型或为该 Bot 指定模型")
 		return
 	}
 	window := modelWindow(chatModel)
+	scheduled, webhook, err := s.db.ChatTriggers(task.ID)
+	if err != nil {
+		fail("无法读取任务来源，未调用模型")
+		return
+	}
+	if webhook {
+		// A signed push can request an event summary. It carries no instruction
+		// from a workspace user to use their configured action tools or history.
+		reply, err := agent.RunChat(provider.WithContextBudget(r.ctx), chatModel, agent.Conversation{Role: botRole}, task.Goal)
+		a := &assistantRun{s: s, r: r}
+		s.finishAssistantGeneration(a, 1, reply, err)
+		return
+	}
 	inputBudget := window - provider.OutputReserve(window)
 	historyBudget := max(0, min(192<<10, inputBudget*2/3, inputBudget-(9<<10))-len(task.Goal))
 	var history agent.Conversation
 	var olderBefore int64
-	var err error
+	ancestors, err := s.db.DelegationAncestors(task.ID)
+	if err != nil {
+		fail("无法读取 Bot 委派关系，未调用模型")
+		return
+	}
+	delegated := len(ancestors) > 0
 	promptGoal := task.Goal
 	if isGroup {
 		history, promptGoal, err = s.groupChatContext(task, historyBudget)
+	} else if delegated {
+		history.Role = botRole
+		history.Runtime = "这是已授权的跨 Bot 委派。执行当前委派目标，将事实和产物交付给原任务。"
 	} else {
 		history, olderBefore, err = s.chatContext(task, historyBudget)
 		if strings.TrimSpace(promptGoal) == "" && (len(history.CurrentImages) > 0 || len(history.CurrentFiles) > 0) {
@@ -279,17 +305,8 @@ func (s *Service) chat(r *run, task store.Task) {
 		fail("无法读取对话上下文，未调用模型")
 		return
 	}
-	restricted, err := s.db.ChatToolsRestricted(task.ID)
-	if err != nil {
-		fail("无法读取任务权限，未调用模型")
-		return
-	}
-	interactive, err := s.db.IsInteractiveChat(task.ID)
-	if err != nil {
-		fail("无法读取任务来源，未调用模型")
-		return
-	}
-	a := &assistantRun{s: s, r: r, runID: task.RunID, goal: promptGoal, allowed: make(map[string]sites.Site), restricted: restricted, interactive: interactive, isGroup: isGroup,
+	a := &assistantRun{s: s, r: r, runID: task.RunID, goal: promptGoal, allowed: make(map[string]sites.Site), isGroup: isGroup, isDelegated: delegated,
+		botChain:      append(ancestors, task.BotID),
 		historyBudget: min(32<<10, max(1024, inputBudget/12)),
 		botMCPIDs:     botMCPIDs,
 		botSkillIDs:   botSkillIDs,
@@ -303,7 +320,7 @@ func (s *Service) chat(r *run, task store.Task) {
 	for _, turn := range history.Turns {
 		a.rememberNoticeSecrets(turn.Prompt)
 	}
-	if interactive && !restricted && r.opt.WorkspaceProfiles != nil {
+	if r.opt.WorkspaceProfiles != nil {
 		s.mu.Lock()
 		var closed *browser.ProfileSession
 		if session := s.takeIdleWorkspaceLocked(task.BotID); session != nil {
@@ -330,18 +347,39 @@ func (s *Service) chat(r *run, task store.Task) {
 	}
 	defer a.close()
 	a.initExtensions(r.ctx)
-	if olderBefore > 0 && interactive && !restricted {
+	if olderBefore > 0 && !scheduled {
 		var incomplete bool
 		history.Summary, incomplete = s.summarizeChat(provider.WithContextBudget(r.ctx), task, chatModel, olderBefore)
 		if incomplete && r.ctx.Err() == nil {
 			a.event("history_partial", "较早对话未能全部整理；原文仍可查阅")
 		}
 	}
-	if restricted {
-		history.Runtime = "当前是 Botora 定时任务。请现在执行这条任务说明，根据实际结果在本对话交付。"
+	if scheduled {
+		history.Runtime = "当前是 Botora 定时任务。现在执行任务说明，按实际结果在本对话交付。需要用户信息、操作确认或接管时，使用对应工具保留上文，等待条件满足后继续。\n" + history.Runtime
+	}
+	checkpoint, resuming, err := s.db.AssistantCheckpoint(task.ID)
+	if err != nil {
+		fail("无法读取任务的恢复记录")
+		return
+	}
+	if resuming {
+		a.restoredActions = checkpoint.Actions
+		a.actions = maps.Clone(checkpoint.Actions)
+		r.resumedApproval = &checkpoint
+		a.inputRuntime = history.Runtime + "\n" + resumeInstructions(checkpoint, task.InputReceipt, r.resumedInput)
+		for _, secret := range r.resumedInput.secrets {
+			a.noticeSecrets[secret] = struct{}{}
+		}
+		r.resumedInput = resumedInput{}
+		history.RuntimeAfterGoal, history.Runtime = !isGroup, a.inputRuntime
+		if a.workspaceSession != nil {
+			a.workspaceNeedsInspection = true
+			history.Runtime += "\n浏览器可用，请先调用 inspect_browser_workspace。"
+		}
 	}
 	lastWorkspaceHandbacks := 0
 	initialGenerationSeen := false
+	var progress agent.AssistantProgress
 	for {
 		s.mu.Lock()
 		if r.ctx.Err() != nil {
@@ -379,6 +417,12 @@ func (s *Service) chat(r *run, task store.Task) {
 				timer.Stop()
 			}
 			if lost {
+				if r.ctx.Err() != nil {
+					s.mu.Lock()
+					s.interruptOnExit(r)
+					s.mu.Unlock()
+					return
+				}
 				if login == nil {
 					s.mu.Lock()
 					changed := r.workspaceWeb && r.page != nil && r.page.Done() != pageDone
@@ -415,29 +459,18 @@ func (s *Service) chat(r *run, task store.Task) {
 			// No old coordinates, link IDs or stale evidence survive handover.
 			a.resetObservation()
 			a.calls = 0
-			a.screenshot = nil
-			a.attachment = nil
-			a.extraAttachments = nil
 			a.savedPages = store.BrowserWorkspace{}
 			a.blocked = ""
 			if r.login != nil && r.login.view.URL != "" {
+				progress = agent.AssistantProgress{}
 				a.loginView = r.login.view
 				r.login.view = browser.PublicView{}
 				a.gateError = ""
 				a.noteText = ""
+				a.screenshot = nil
+				a.attachment = nil
+				a.extraAttachments = nil
 				conversation.Runtime = "管理员已授权本任务读取指定页面。本次仅可读已核对的指定正文，交付需核对原文摘录。"
-			} else if r.pendingInputResult != "" {
-				for _, sec := range r.pendingInputSecrets {
-					a.rememberNoticeSecrets(sec)
-				}
-				a.inputRuntime = r.pendingInputResult
-				r.pendingInputResult = ""
-				r.pendingInputSecrets = nil
-				conversation.RuntimeAfterGoal = true
-				conversation.Runtime = a.inputRuntime
-			} else if a.inputRuntime != "" {
-				conversation.RuntimeAfterGoal = true
-				conversation.Runtime = a.inputRuntime
 			} else if r.hostResumeHandback {
 				r.hostResumeHandback = false
 				conversation.RuntimeAfterGoal = true
@@ -447,16 +480,34 @@ func (s *Service) chat(r *run, task store.Task) {
 					conversation.Runtime += " 若仍需操作 Bot 浏览器，也请先调用 inspect_browser_workspace。"
 				}
 			} else if r.workspaceWeb {
-				a.workspaceNeedsInspection = true
 				conversation.RuntimeAfterGoal = true
 				a.workspaceResumeHandback = r.workspaceHandbacks > lastWorkspaceHandbacks
-				if a.workspaceResumeHandback {
-					a.verification = workspaceVerification{}
-				}
 				conversation.Runtime = workspaceResumeRuntime(r.workspaceHandbacks, a.workspaceResumeHandback)
-				lastWorkspaceHandbacks = r.workspaceHandbacks
 			} else if r.page != nil {
 				conversation.Runtime = "人工已交还浏览器；之前的网页观察已失效。inspect_public_page 可重新读取人工最后选中的页面。"
+			}
+			if a.loginView.URL == "" {
+				if r.pendingInputResult != "" {
+					for _, secret := range r.pendingInputSecrets {
+						a.noticeSecrets[secret] = struct{}{}
+					}
+					a.inputRuntime = r.pendingInputResult
+					r.pendingInputResult = ""
+					r.pendingInputSecrets = nil
+				}
+				if a.inputRuntime != "" && !strings.Contains(conversation.Runtime, a.inputRuntime) {
+					conversation.Runtime += "\n" + a.inputRuntime
+					conversation.RuntimeAfterGoal = true
+				}
+			}
+			if r.workspaceWeb && r.workspaceHandbacks > lastWorkspaceHandbacks {
+				a.workspaceResumeHandback = true
+				a.verification = workspaceVerification{}
+				lastWorkspaceHandbacks = r.workspaceHandbacks
+			}
+			if r.workspaceWeb {
+				a.workspaceNeedsInspection = true
+				conversation.Runtime += "\n浏览器先前的观察已经失效。继续操作前请先调用 inspect_browser_workspace。"
 			}
 		}
 		if prompts, err := s.db.InterjectionPrompts(task.ID); err == nil && len(prompts) > 0 {
@@ -502,29 +553,30 @@ func (s *Service) chat(r *run, task store.Task) {
 		turnTools := a.tools(gen)
 		turnHandlers := a.skillHandlers(ctx, chatModel, turnTools, gen == 1)
 		runCtx := provider.WithContextBudget(ctx)
-		if !restricted && a.loginView.URL == "" {
+		if a.loginView.URL == "" {
 			runCtx = agent.WithStepTextCallback(runCtx, func(text string) {
 				a.publishStepText(ctx, text)
 			})
 		}
 		stopHeartbeat := a.startWaitHeartbeat(ctx)
-		reply, err := agent.RunAssistant(runCtx, chatModel, conversation, promptGoal, turnTools, turnHandlers...)
+		reply, err := agent.RunAssistantWithProgress(runCtx, chatModel, conversation, promptGoal, turnTools, &progress, turnHandlers...)
 		stopHeartbeat()
 		// A model may answer an explicit request to visit a supplied URL from
 		// memory without making any tool calls. Give it one bounded opportunity
 		// to actually do the work; never retry after any tool call or handover.
 		r.gate.Lock()
 		s.mu.Lock()
-		retryVisit := err == nil && ctx.Err() == nil && gen == 1 && gen == r.gen && r.t.State == "running" && s.browser != nil && a.calls == 0 && explicitVisit(promptGoal)
+		browserAvailable := r.opt.WorkspaceProfiles != nil || s.browser != nil
+		retryVisit := err == nil && ctx.Err() == nil && gen == 1 && gen == r.gen && r.t.State == "running" && browserAvailable && a.calls == 0 && explicitVisit(promptGoal)
 		s.mu.Unlock()
 		r.gate.Unlock()
 		if retryVisit {
 			a.event("action_retry", "模型未执行网页访问，正在重新尝试")
 			conversation.Runtime = "用户明确要求访问所给网址。上一次回答未调用工具，不是网页观察；请实际调用 open_public_page 并核对，再调用 deliver_public_result；无法访问时调用 report_blocked。不要凭记忆声称已访问。"
-			if interactive && !restricted && r.opt.WorkspaceProfiles != nil {
+			if r.opt.WorkspaceProfiles != nil {
 				conversation.Runtime = "用户明确要求访问所给网址。上一次回答未调用工具，不是网页观察；请实际调用 open_browser_workspace 并观察页面，无法访问时调用 report_blocked。不要凭记忆声称已访问。"
 			}
-			reply, err = agent.RunAssistant(runCtx, chatModel, conversation, promptGoal, turnTools, turnHandlers...)
+			reply, err = agent.RunAssistantWithProgress(runCtx, chatModel, conversation, promptGoal, turnTools, &progress, turnHandlers...)
 			r.gate.Lock()
 			s.mu.Lock()
 			if err == nil && ctx.Err() == nil && gen == r.gen && r.t.State == "running" && !a.publicOpenAttempted && a.blocked == "" {
@@ -621,26 +673,15 @@ func extensionForImageMIME(mimeType string) string {
 }
 
 func (a *assistantRun) stageCurrentTaskInputs(task store.Task, isGroup, hasImages, hasFiles bool) string {
-	if a.hostControl == store.HostControlOff || a.restricted || (!hasImages && !hasFiles) {
-		return ""
-	}
-	ws := a.botWorkspaceDir()
-	if ws == "" {
+	if !isGroup && !hasImages && !hasFiles {
 		return ""
 	}
 	var imgs []store.ChatImage
 	var files []store.ChatInputFile
 	if isGroup {
-		if info, err := a.s.db.GroupTaskContext(task, 0); err == nil && len(info.History) > 0 {
-			last := info.History[len(info.History)-1]
-			if last.ID == info.Run.TriggerMessageID {
-				if hasImages {
-					imgs, _ = a.s.db.GroupMessageImages(last.ID)
-				}
-				if hasFiles {
-					files, _ = a.s.db.GroupMessageFiles(last.ID)
-				}
-			}
+		if info, err := a.s.db.GroupTaskContext(task, 0); err == nil && info.Run.TriggerMessageID > 0 {
+			imgs, _ = a.s.db.GroupMessageImages(info.Run.TriggerMessageID)
+			files, _ = a.s.db.GroupMessageFiles(info.Run.TriggerMessageID)
 		}
 	} else {
 		if hasImages {
@@ -657,10 +698,14 @@ func (a *assistantRun) stageCurrentTaskInputs(task store.Task, isGroup, hasImage
 	if len(prefix) > 8 {
 		prefix = prefix[:8]
 	}
-	dir := filepath.Join(ws, "inputs", prefix)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	db, bot := a.s.db, task.BotID
+	if err := db.CreateWorkspaceDirectory(bot, "", "inputs"); err != nil && !errors.Is(err, workspace.ErrFileExists) {
 		return ""
 	}
+	if err := db.CreateWorkspaceDirectory(bot, "inputs", prefix); err != nil && !errors.Is(err, workspace.ErrFileExists) {
+		return ""
+	}
+	dir := "inputs/" + prefix + "/"
 	used := map[string]bool{}
 	writeUnique := func(rawName, ext string, idx int, data []byte) string {
 		name := safeStagedInputName(rawName, ext, idx)
@@ -671,8 +716,15 @@ func (a *assistantRun) stageCurrentTaskInputs(task store.Task, isGroup, hasImage
 			candidate = fmt.Sprintf("%s-%d%s", stem, n, sfx)
 		}
 		used[strings.ToLower(candidate)] = true
-		dst := filepath.Join(dir, candidate)
-		if err := os.WriteFile(dst, data, 0o600); err != nil {
+		dst := dir + candidate
+		err := db.UploadWorkspaceFile(bot, dst, data)
+		if errors.Is(err, workspace.ErrFileExists) {
+			previous, openErr := db.DownloadWorkspaceFile(bot, dst)
+			if openErr == nil && bytes.Equal(previous, data) {
+				return dst
+			}
+		}
+		if err != nil {
 			return ""
 		}
 		return dst
@@ -694,7 +746,7 @@ func (a *assistantRun) stageCurrentTaskInputs(task store.Task, isGroup, hasImage
 	if len(paths) == 0 {
 		return ""
 	}
-	return "本轮用户上传的原始文件已保存至工作区，可直接用宿主机工具读取处理：\n- " + strings.Join(paths, "\n- ")
+	return "本轮上传的原始文件已保存到以下工作区相对路径。可用 read_workspace_text 分段读取文本，或用已配置的处理工具访问原始文件。\n- " + strings.Join(paths, "\n- ")
 }
 
 // Caller holds Service.mu; a generation can restart due to an interjection
@@ -760,9 +812,6 @@ func (s *Service) finishAssistantGeneration(a *assistantRun, gen uint64, reply s
 	if strings.TrimSpace(reply) == "" && blocked == "" {
 		blocked = "模型未返回有效回复"
 	}
-	if chars := []rune(reply); len(chars) > 6000 {
-		reply = string(chars[:6000]) + "…"
-	}
 	var snapshot *store.BrowserWorkspace
 	shot := a.screenshot
 	attachment := a.attachment
@@ -779,14 +828,14 @@ func (s *Service) finishAssistantGeneration(a *assistantRun, gen uint64, reply s
 	if blocked == "" && a.loginView.URL == "" && a.publicOpenAttempted && a.receipt.URL == "" && shot == nil && a.workspaceSession == nil {
 		blocked = "网页操作未完成核对，未生成浏览回执"
 	}
-	if blocked == "" && a.workspaceSession != nil && !a.workspaceObserved {
+	if blocked == "" && a.publicOpenAttempted && a.workspaceSession != nil && !a.workspaceObserved {
 		blocked = "浏览器已打开，但未能读取页面；无法确认任务完成"
 	}
 	if blocked != "" {
 		attachment = nil
 		extras = nil
 	}
-	if blocked == "" && !a.restricted {
+	if blocked == "" {
 		switch {
 		case a.receipt.URL != "":
 			snapshot = saveablePages(r, a.receipt.URL)
@@ -835,6 +884,8 @@ func (s *Service) completeChat(r *run, reply string) {
 func modelFailure(err error, fallback string) string {
 	var status provider.HTTPError
 	switch {
+	case errors.Is(err, adk.ErrExceedMaxIterations):
+		return "已达到本次任务的模型执行上限。请查看已有进度后继续。"
 	case errors.As(err, &status):
 		return fmt.Sprintf("模型接口返回 HTTP %d；未自动重试", status.Status)
 	case errors.Is(err, context.DeadlineExceeded):

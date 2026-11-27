@@ -33,7 +33,7 @@ type mcpSession struct {
 }
 
 func (a *assistantRun) initExtensions(ctx context.Context) {
-	if a.restricted || !a.interactive || a.loginView.URL != "" || len(a.botMCPIDs) == 0 || len(a.r.opt.MCPServers) == 0 {
+	if a.loginView.URL != "" || len(a.botMCPIDs) == 0 || len(a.r.opt.MCPServers) == 0 {
 		return
 	}
 	for _, srv := range a.r.opt.MCPServers {
@@ -62,7 +62,7 @@ func (a *assistantRun) closeExtensions() {
 }
 
 func (a *assistantRun) appendMCPTools(gen uint64, out []tool.BaseTool) []tool.BaseTool {
-	if a.restricted || !a.interactive || a.loginView.URL != "" || len(a.mcpConns) == 0 {
+	if a.loginView.URL != "" || len(a.mcpConns) == 0 {
 		return out
 	}
 	usedNames := make(map[string]bool, len(out)+16)
@@ -128,12 +128,9 @@ func (t *guardedMCPTool) Info(_ context.Context) (*schema.ToolInfo, error) {
 func (t *guardedMCPTool) InvokableRun(ctx context.Context, argumentsInJSON string, opts ...tool.Option) (string, error) {
 	a := t.run
 	a.r.gate.Lock()
-	a.s.mu.Lock()
-	current := a.r.gen == t.gen && a.r.t.State == "running" && ctx.Err() == nil
-	a.s.mu.Unlock()
-	if !current {
+	if err := a.toolReady(ctx, t.gen, t.info.Name); err != nil {
 		a.r.gate.Unlock()
-		return "", errFenced
+		return toolWaitResult(err)
 	}
 	if !t.server.SkipConfirmation {
 		sum := sha256.Sum256([]byte(t.info.Name + "\x00" + argumentsInJSON))
@@ -175,7 +172,7 @@ func (t *guardedMCPTool) InvokableRun(ctx context.Context, argumentsInJSON strin
 }
 
 func (a *assistantRun) skillHandlers(ctx context.Context, chatModel model.ToolCallingChatModel, tools []tool.BaseTool, notify bool) []adk.ChatModelAgentMiddleware {
-	if a.restricted || !a.interactive || a.loginView.URL != "" || len(a.botSkillIDs) == 0 {
+	if a.loginView.URL != "" || len(a.botSkillIDs) == 0 {
 		return nil
 	}
 	skillStore := a.r.opt.Skills

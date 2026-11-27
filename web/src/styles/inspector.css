@@ -563,7 +563,7 @@
 }
 
 .inspector:not(.expanded-workspace .inspector) .manage-body .panel {
-  padding: 16px;
+  padding: 16px 0;
 }
 
 /* Task detail */

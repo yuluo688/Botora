@@ -871,6 +871,9 @@ func (s *Store) AdvanceGroupRun(taskID string, endRequested bool) error {
 		Scan(&taskState, &senderBotID, &replyBody); err != nil {
 		return err
 	}
+	if taskState == "queued" || taskState == "running" || taskState == "waiting_user" || taskState == "manual" || taskState == "pausing" {
+		return nil
+	}
 
 	ts := now()
 	if taskState == "cancelled" || taskState == "interrupted" {

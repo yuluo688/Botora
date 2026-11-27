@@ -26,13 +26,13 @@ type taskLogin struct {
 func (a *assistantRun) loginScope() (sites.Site, bool) {
 	opt := a.r.opt
 	site, ok := sites.LoginRead(opt.LoginURL, opt.LoginReadURL)
-	return site, ok && a.interactive && !a.restricted && opt.LoginProfiles != nil && sites.LoginReadSelector(opt.LoginReadSelector)
+	return site, ok && !a.isGroup && !a.isDelegated && opt.LoginProfiles != nil && sites.LoginReadSelector(opt.LoginReadSelector)
 }
 
 func (a *assistantRun) scopedLoginTarget(dest sites.Site) bool {
 	opt := a.r.opt
 	site, ok := sites.LoginRead(opt.LoginURL, dest.URL)
-	return ok && site == dest && a.interactive && !a.restricted && opt.LoginProfiles != nil && opt.LoginReadURL == "" && sites.LoginReadSelector(opt.LoginReadSelector) && sites.InLoginReadPrefix(dest, opt.LoginReadPath)
+	return ok && site == dest && !a.isGroup && !a.isDelegated && opt.LoginProfiles != nil && opt.LoginReadURL == "" && sites.LoginReadSelector(opt.LoginReadSelector) && sites.InLoginReadPrefix(dest, opt.LoginReadPath)
 }
 
 func (a *assistantRun) requestLogin(ctx context.Context, _ map[string]string) (any, error) {

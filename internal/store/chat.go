@@ -258,15 +258,16 @@ func (s *Store) FinishAssistant(id string, version int, reply string, receipt Br
 	return t, s.commitTaskAndEvents(tx)
 }
 
-func (s *Store) ChatToolsRestricted(id string) (bool, error) {
-	var restricted bool
-	err := s.db.QueryRow(`SELECT client_request_id LIKE 'internal:routine:%' FROM tasks WHERE id=?`, id).Scan(&restricted)
-	return restricted, err
+func (s *Store) ChatTriggers(id string) (scheduled, webhook bool, err error) {
+	err = s.db.QueryRow(`SELECT client_request_id LIKE 'internal:routine:%',client_request_id LIKE 'internal:github:%'
+		FROM tasks WHERE id=?`, id).Scan(&scheduled, &webhook)
+	return
 }
 
-func (s *Store) IsInteractiveChat(id string) (bool, error) {
+func (s *Store) CanInterjectChat(id string) (bool, error) {
 	var ok bool
-	err := s.db.QueryRow(`SELECT client_request_id NOT LIKE 'internal:%' FROM tasks WHERE id=? AND kind='chat'`, id).Scan(&ok)
+	err := s.db.QueryRow(`SELECT kind='chat' AND (client_request_id NOT LIKE 'internal:%' OR client_request_id LIKE 'internal:routine:%' OR client_request_id LIKE 'internal:delegate:%')
+		FROM tasks WHERE id=?`, id).Scan(&ok)
 	return ok, err
 }
 
@@ -399,7 +400,8 @@ func appendChatReply(tx *sql.Tx, id, reply string) error {
 	} else if n != 1 {
 		return sql.ErrNoRows
 	}
-	return nil
+	_, err = tx.Exec(`UPDATE bot_exchanges SET reply=? WHERE delegated_task_id=?`, reply, id)
+	return err
 }
 
 func (s *Store) Conversation(botID string, before int64) (Conversation, error) {

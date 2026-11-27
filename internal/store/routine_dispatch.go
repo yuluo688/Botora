@@ -12,8 +12,8 @@ func (s *Store) FireRoutines(at time.Time, browse bool) error {
 	return s.FireAvailableRoutines(at, true, browse)
 }
 
-// Commit the schedule advance and its task together. Repeating routines skip
-// stale ticks and never queue behind their own unfinished run.
+// Commit the schedule advance with its task. Coalesce missed occurrences into
+// one run, while keeping recurring runs from overlapping.
 func (s *Store) FireAvailableRoutines(at time.Time, chat, browse bool) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -31,21 +31,20 @@ func (s *Store) FireAvailableRoutines(at time.Time, chat, browse bool) error {
 		if !reminder && !chat {
 			continue
 		}
+		if !reminder && (r.Site != "" || r.Lesson != "") && !browse {
+			continue
+		}
 		once := r.Schedule == ScheduleOnce
 		var taskID string
-		if once || at.Unix()-r.Next <= 90 {
-			key := "internal:routine:" + r.ID + ":" + time.Unix(r.Next, 0).UTC().Format(time.RFC3339)
-			if reminder {
-				taskID, err = deliverRoutineReminder(tx, r, key)
-			} else if (r.Site == "" && r.Lesson == "") || browse {
-				taskID, err = enqueueRoutine(tx, r, key)
-			}
-			if err != nil {
-				return err
-			}
+		key := "internal:routine:" + r.ID + ":" + time.Unix(r.Next, 0).UTC().Format(time.RFC3339)
+		if reminder {
+			taskID, err = deliverRoutineReminder(tx, r, key)
+		} else {
+			taskID, err = enqueueRoutine(tx, r, key)
 		}
-		// Keep an overdue once job pending until it can actually run, including
-		// during an interruption or after a restart with unavailable capabilities.
+		if err != nil {
+			return err
+		}
 		if once && taskID == "" {
 			continue
 		}

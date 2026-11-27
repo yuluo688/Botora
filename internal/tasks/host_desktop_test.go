@@ -110,11 +110,6 @@ func TestHostControlModesExposeToolsAndBypassRules(t *testing.T) {
 		}
 	}
 
-	stdRun.restricted = true
-	if got := desktopToolNames(t, stdRun); len(got) != 0 {
-		t.Fatalf("restricted run must not expose host tools, got %v", got)
-	}
-	stdRun.restricted = false
 	stdRun.loginDelivery = "auth"
 	if got := desktopToolNames(t, stdRun); len(got) != 0 {
 		t.Fatalf("login read run must not expose host tools, got %v", got)
@@ -452,10 +447,10 @@ func TestStageCurrentTaskInputsSavesImagesAndFilesForHostControl(t *testing.T) {
 		t.Fatalf("staged image mismatch: err=%v len=%d", err, len(gotBytes))
 	}
 
-	// Host control off should not stage files.
+	// Workspace access is available independently of host control.
 	a.hostControl = store.HostControlOff
-	if got := a.stageCurrentTaskInputs(submitted, false, true, true); got != "" {
-		t.Fatalf("expected empty note when host_control=off, got %q", got)
+	if got := a.stageCurrentTaskInputs(submitted, false, true, true); got != note {
+		t.Fatalf("expected the same workspace paths when host_control=off, got %q", got)
 	}
 }
 

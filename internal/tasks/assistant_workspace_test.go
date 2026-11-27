@@ -41,7 +41,7 @@ func TestWorkspaceNavigationFailureReachesBotAsFacts(t *testing.T) {
 	}
 	defer profiles.Close()
 	a.s.browser = manager
-	a.r.opt.WorkspaceProfiles, a.interactive = profiles, true
+	a.r.opt.WorkspaceProfiles = profiles
 	for _, base := range a.tools(a.r.gen) {
 		info, err := base.Info(t.Context())
 		if err != nil {
@@ -307,7 +307,6 @@ func testSharedWorkspaceTakeoverAndReturn(t *testing.T, direct bool) {
 	if _, err := a.selectWorkspaceTab(ctx, map[string]string{"id": popupID}); err != nil {
 		t.Fatal(err)
 	}
-	a.interactive = true
 	var oldTool tool.InvokableTool
 	for _, base := range a.tools(a.r.gen) {
 		info, err := base.Info(ctx)

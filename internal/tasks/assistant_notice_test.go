@@ -81,7 +81,6 @@ func (m *stepTextMockModel) Generate(_ context.Context, _ []*schema.Message, _ .
 func TestIntermediateStepTextForwardsPreWorkReplyWithoutDuplicatesOrSecrets(t *testing.T) {
 	a := newTestAssistant(t)
 	a.goal = "密码: synthetic-pass-713 把图片打包"
-	a.interactive = true
 	mock := &stepTextMockModel{}
 	runCtx := agent.WithStepTextCallback(t.Context(), func(text string) {
 		a.publishStepText(t.Context(), text)

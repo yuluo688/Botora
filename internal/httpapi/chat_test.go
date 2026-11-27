@@ -107,9 +107,12 @@ func TestChatThroughHTTPQueueAndResponses(t *testing.T) {
 			"request_host_takeover":  true,
 			"attach_text_file":       true,
 			"list_workspace_files":   true,
+			"read_workspace_text":    true,
 			"attach_workspace_file":  true,
 			"list_collaborator_bots": true,
 			"ask_other_bot":          true,
+			"delegate_to_bot":        true,
+			"get_delegated_task":     true,
 			"report_blocked":         true,
 		}
 		validTools := len(in.Tools) == len(expectedTools)
@@ -241,14 +244,9 @@ func TestChatThroughHTTPQueueAndResponses(t *testing.T) {
 	if len(seen) != 3 {
 		t.Fatal("not all three independent Bots reached the model", seen)
 	}
-	// Enqueue follow-up turns behind b1's active task via store so same-Bot FIFO
-	// queuing is tested deterministically without triggering live interjection.
-	if _, err := db.SubmitMessage("b1", "next", "续问", true, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.SubmitMessage("b1", "later", "稍后排队", true, ""); err != nil {
-		t.Fatal(err)
-	}
+	// Independent messages use the normal worker queue even while b1 is active.
+	call(handler, "POST", route, `{"text":"续问","client_request_id":"next","new_task":true}`, true, csrf, 202, nil)
+	call(handler, "POST", route, `{"text":"稍后排队","client_request_id":"later","new_task":true}`, true, csrf, 202, nil)
 	const create = `{"name":"第四个 Bot","role":"独立工作","client_request_id":"fourth-bot"}`
 	var fourth, same store.Bot
 	call(handler, "POST", "/api/bots", create, false, "", 401, nil)

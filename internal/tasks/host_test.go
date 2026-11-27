@@ -33,7 +33,6 @@ func testToolsMap(t *testing.T, a *assistantRun) map[string]tool.InvokableTool {
 
 func TestAssistantHostToolsScopeAndDirectExecution(t *testing.T) {
 	a := newTestAssistant(t)
-	a.interactive = true
 
 	tools := testToolsMap(t, a)
 	for _, name := range []string{"get_host_status", "host_list", "host_glob", "host_grep", "host_read", "host_write", "host_edit", "host_exec"} {
@@ -42,14 +41,7 @@ func TestAssistantHostToolsScopeAndDirectExecution(t *testing.T) {
 		}
 	}
 
-	// Restricted or authorized-read tasks must not expose host tools.
-	a.restricted = true
-	for name := range testToolsMap(t, a) {
-		if strings.HasPrefix(name, "host_") || name == "get_host_status" || name == "request_host_takeover" {
-			t.Fatalf("restricted task exposed host tool %s", name)
-		}
-	}
-	a.restricted = false
+	// The consent to read a private page is scoped to that operation.
 	a.loginView.URL = "https://example.org/doc"
 	for _, base := range a.tools(1) {
 		info, _ := base.Info(t.Context())
@@ -307,7 +299,6 @@ func TestHighRiskHostCommandConfirmationApproveAndDeny(t *testing.T) {
 
 func TestSensitiveHostWriteTriggersConfirmationAndTamperedApprovalIsRejected(t *testing.T) {
 	a := newTestAssistant(t)
-	a.interactive = true
 	a.r.wake = make(chan struct{}, 1)
 	tools := testToolsMap(t, a)
 
@@ -345,7 +336,6 @@ func TestSensitiveHostWriteTriggersConfirmationAndTamperedApprovalIsRejected(t *
 
 func TestTaskScopedCategoryApprovalAllowsSameCategoryOnly(t *testing.T) {
 	a := newTestAssistant(t)
-	a.interactive = true
 	a.r.wake = make(chan struct{}, 1)
 	a.s.active = map[string]*run{a.r.t.ID: a.r}
 

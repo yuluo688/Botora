@@ -1,15 +1,21 @@
 package tasks
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/jpeg"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"bothub/internal/browser"
+	"bothub/internal/platform"
 	"bothub/internal/store"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -23,12 +29,11 @@ func (m scheduledReportModel) WithTools(tools []*schema.ToolInfo) (model.ToolCal
 	available := map[string]bool{}
 	for _, info := range tools {
 		available[info.Name] = true
-		if strings.HasPrefix(info.Name, "host_") || info.Name == scheduleToolName || info.Name == "ask_other_bot" {
-			return nil, fmt.Errorf("scheduled task exposed %s", info.Name)
-		}
 	}
-	if !available["read_workspace_text"] || !available["attach_text_file"] {
-		return nil, errors.New("scheduled task is missing workspace and delivery tools")
+	for _, name := range []string{"read_workspace_text", "attach_text_file", "host_exec", "request_user_input", scheduleToolName} {
+		if !available[name] {
+			return nil, fmt.Errorf("scheduled task is missing %s", name)
+		}
 	}
 	return m, nil
 }
@@ -128,28 +133,152 @@ func TestScheduledPromptReadsWorkspaceAndDeliversReport(t *testing.T) {
 	}
 }
 
-func TestScheduledToolsUseAnonymousPublicBrowser(t *testing.T) {
+func TestScheduledToolsUseWorkspaceBrowser(t *testing.T) {
 	a := newTestAssistant(t)
-	a.restricted, a.interactive = true, true
 	a.s.browser = new(browser.Manager)
-	a.r.opt.WorkspaceProfiles = new(browser.Profiles)
+	profiles, err := browser.NewDirectWorkspaceProfiles(t.Context(), t.TempDir(), "", "unused", a.s.browser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer profiles.Close()
+	a.r.opt.WorkspaceProfiles = profiles
 	a.r.opt.LoginProfiles = new(browser.Profiles)
 	a.r.opt.LoginURL = "https://example.org/login"
 	a.r.opt.LoginReadURL = "https://example.org/public"
 	a.r.opt.LoginReadSelector = "main"
 	tools := testToolsMap(t, a)
-	for _, name := range []string{"search_public_web", "open_public_page", "inspect_public_page", "scroll_public_page", "deliver_public_result"} {
+	for _, name := range []string{"search_public_web", "open_browser_workspace", "inspect_browser_workspace", "scroll_browser_workspace", "capture_browser_workspace", "request_browser_takeover", "request_user_input", "evaluate_browser_workspace", "type_browser_workspace", "host_exec", scheduleToolName} {
 		if tools[name] == nil {
 			t.Fatalf("scheduled task missing %s", name)
 		}
 	}
-	for _, name := range []string{"open_browser_workspace", "request_human_login", "list_saved_public_pages", "request_user_input", scheduleToolName} {
+	for _, name := range []string{"open_public_page", "inspect_public_page", "capture_public_screenshot", "request_human_login", "list_saved_public_pages", savedLoginTool} {
 		if tools[name] != nil {
 			t.Fatalf("scheduled task exposed %s", name)
 		}
 	}
-	if result, err := tools["open_public_page"].InvokableRun(t.Context(), `{"target":"https://127.0.0.1/"}`); err != nil || !strings.Contains(result, "只可打开") || a.group != nil {
-		t.Fatal("scheduled browser accepted a private target", result, err)
+	if result, err := tools["open_browser_workspace"].InvokableRun(t.Context(), `{"target":"file:///secret"}`); err != nil || !strings.Contains(result, "HTTP 或 HTTPS") || a.group != nil {
+		t.Fatal("scheduled browser accepted a non-web target", result, err)
+	}
+}
+
+type scheduledWorkspaceModel struct{ address string }
+
+func (m scheduledWorkspaceModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	available := map[string]bool{}
+	for _, info := range tools {
+		available[info.Name] = true
+	}
+	if !available["open_browser_workspace"] || !available["capture_browser_workspace"] || available["open_public_page"] {
+		return nil, errors.New("scheduled browser tools are not routed to the Bot workspace")
+	}
+	return m, nil
+}
+
+func (m scheduledWorkspaceModel) Stream(ctx context.Context, messages []*schema.Message, options ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	result, err := m.Generate(ctx, messages, options...)
+	if err != nil {
+		return nil, err
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{result}), nil
+}
+
+func (m scheduledWorkspaceModel) Generate(_ context.Context, messages []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+	var replies []string
+	for _, message := range messages {
+		if message.Role == schema.Tool {
+			replies = append(replies, message.Content)
+		}
+	}
+	var call schema.FunctionCall
+	switch len(replies) {
+	case 0:
+		call = schema.FunctionCall{Name: "open_browser_workspace", Arguments: fmt.Sprintf(`{"target":%q}`, m.address)}
+	case 1:
+		if !strings.Contains(replies[0], "scheduled workspace fixture") {
+			return nil, fmt.Errorf("workspace page was not observed: %s", replies[0])
+		}
+		call = schema.FunctionCall{Name: "capture_browser_workspace", Arguments: `{}`}
+	default:
+		if !strings.Contains(replies[1], `"captured":true`) {
+			return nil, fmt.Errorf("workspace screenshot was not attached: %s", replies[1])
+		}
+		return schema.AssistantMessage("已附上浏览器截图。", nil), nil
+	}
+	return schema.AssistantMessage("", []schema.ToolCall{{ID: fmt.Sprintf("workspace-%d", len(replies)), Type: "function", Function: call}}), nil
+}
+
+func TestScheduledWorkspaceBrowserDeliversScreenshot(t *testing.T) {
+	if os.Getenv("BOTHUB_E2E") != "1" {
+		t.Skip("requires Chromium")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	exe, err := platform.BrowserPath(os.Getenv("BOTHUB_BROWSER_EXECUTABLE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><title>scheduled workspace fixture</title><main>scheduled workspace fixture</main>`)
+	}))
+	defer page.Close()
+	dir := t.TempDir()
+	db, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.EnsureBotWorkspace("b1"); err != nil {
+		t.Fatal(err)
+	}
+	manager := browser.New(ctx, exe, "unused", time.Second)
+	defer manager.Close()
+	profiles, err := browser.NewDirectWorkspaceProfiles(ctx, dir, exe, "unused", manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer profiles.Close()
+	now := time.Now()
+	routine, err := db.AddRoutineWithDelay(store.Routine{BotID: "b1", Name: "网页截图", Goal: "打开 " + page.URL + " 并附上截图", Schedule: store.ScheduleOnce}, now, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := New(ctx, db, manager, Options{ProductionModel: scheduledWorkspaceModel{page.URL}, WorkspaceProfiles: profiles})
+	defer service.Close()
+	if err := db.FireAvailableRoutines(time.Unix(routine.Next, 0), true, true); err != nil {
+		t.Fatal(err)
+	}
+	items, err := db.Routines("b1")
+	if err != nil || len(items) != 1 || items[0].Last == "" {
+		t.Fatal("scheduled work was not queued", items, err)
+	}
+	id := items[0].Last
+	for {
+		changed := db.EventSignal()
+		task, err := db.Task(id)
+		if err != nil || task.State == "failed" || task.State == "interrupted" {
+			t.Fatal("scheduled workspace browsing failed", task, err)
+		}
+		if task.State == "succeeded" {
+			break
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			t.Fatal("scheduled browser did not finish", task)
+		}
+	}
+	info, err := db.ScreenshotInfo(id)
+	if err != nil || info == nil || !info.Workspace || !strings.HasPrefix(info.URL, page.URL) {
+		t.Fatal("missing workspace screenshot record", info, err)
+	}
+	data, err := db.ScreenshotJPEG("b1", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := jpeg.DecodeConfig(bytes.NewReader(data)); err != nil {
+		t.Fatal("saved workspace screenshot is not a JPEG", err)
 	}
 }
 

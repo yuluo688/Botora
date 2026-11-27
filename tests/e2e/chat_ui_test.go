@@ -121,7 +121,7 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 		chromedp.WaitVisible(`#add-provider-btn`),
 		pollJS(`document.title === 'Botora' && !/诊断|预设公开网站|X 发布|GitHub|工作区工具|隔离编辑器/.test(document.querySelector('.app-settings').textContent)`))
 	run(chromedp.Click(`[aria-label="关闭应用设置"]`), chromedp.WaitVisible(`#chat-message`),
-		pollJS(`!document.querySelector('#chat-message').disabled && document.querySelector('.model-offline').textContent.includes('公开网址')`))
+		pollJS(`!document.querySelector('#chat-message').disabled && document.querySelector('.model-offline').textContent.includes('在 Bot 浏览器中打开')`))
 	run(pollJS(`!document.querySelector('.app-settings')`), chromedp.Click(`.mobile-nav button[aria-label="应用设置"]`), chromedp.WaitVisible(`#add-provider-btn`))
 	run(
 		chromedp.Click(`#add-provider-btn`),
@@ -151,9 +151,13 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 		chromedp.Click(`[aria-label="返回 Bot 列表"]`), chromedp.Click(chromedp.Search(`//button[contains(@class,'bot-row') and contains(.,'写作 Bot')]`)),
 		pollJS(`document.querySelector('#chat-title')?.textContent.includes('写作 Bot') && document.querySelector('#chat-message').value === ''`))
 	run(chromedp.SendKeys(`#chat-message`, "手机窄屏的合成任务 https://example.org/"),
+		pollJS(`document.querySelector('#chat-message').value.startsWith('手机窄屏的合成任务') && document.querySelector('.send-button').type === 'submit' && !document.querySelector('.send-button').disabled`),
 		evalVoid(`window.realFetch = window.fetch; window.sentRequests = []; window.fetch = async (...args) => { if (String(args[0]).endsWith('/bots/b2/messages') && args[1]?.method === 'POST') { window.sentRequests.push(JSON.parse(args[1].body)); const response = await window.realFetch(...args); if (window.sentRequests.length === 1) throw new Error('模拟响应丢失'); return response } return window.realFetch(...args) }`),
-		chromedp.Click(`.send-button`), pollJS(`document.querySelector('.send-error')?.textContent.includes('消息可能已经提交')`),
-		chromedp.SetValue(`#chat-message`, "随后写下的新草稿"), pollJS(`document.querySelector('.send-button').disabled && document.querySelector('.send-error').textContent.includes('手机窄屏的合成任务')`),
+		chromedp.Click(`.send-button`))
+	run(pollJS(`document.querySelector('.send-error')?.textContent.includes('消息可能已经提交')`))
+	run(evalVoid(`const composer = document.querySelector('#chat-message'); composer.value = '随后写下的新草稿'; composer.dispatchEvent(new Event('input', { bubbles: true }));`),
+		pollJS(`document.querySelector('.send-button').disabled && document.querySelector('.send-error').textContent.includes('手机窄屏的合成任务')`))
+	run(
 		chromedp.Click(`.send-error button[aria-label="放弃确认"]`),
 		chromedp.WaitVisible(`dialog.confirm-dialog[open]`),
 		pollJS(`document.querySelector('dialog.confirm-dialog').textContent.includes('重复执行')`),
@@ -177,6 +181,20 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 		t.Fatalf("ambiguous response retry must create exactly one turn: %+v %v", thread, err)
 	}
 	t.Log("real mobile UI retried the original request after a lost response; one task, newer draft retained")
+	const queuedControlFits = `(() => {
+		const row = document.querySelector('.composer-toolbar');
+		const queue = row?.querySelector('[aria-label="发送为独立任务"]');
+		const send = row?.querySelector('.send-button');
+		if (!queue?.getClientRects().length || queue.disabled || !send?.getClientRects().length) return false;
+		const q = queue.getBoundingClientRect(), s = send.getBoundingClientRect(), r = row.getBoundingClientRect();
+		return q.width >= 20 && q.left >= r.left && q.right <= s.left && s.right <= r.right + 1 &&
+			document.documentElement.scrollWidth <= document.documentElement.clientWidth;
+	})()`
+	run(pollJS(queuedControlFits))
+	capture("bothub-independent-task-mobile.png")
+	run(setDeviceMetrics(1280, 800, false), pollJS(queuedControlFits))
+	capture("bothub-independent-task-desktop.png")
+	run(setDeviceMetrics(390, 844, true), pollJS(queuedControlFits))
 	openEditMessage := func() {
 		t.Helper()
 		run(
@@ -194,6 +212,7 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 	run(
 		evalVoid(`window.fetch = async (...args) => { if (String(args[0]).endsWith('/bots/b2/messages') && args[1]?.method === 'POST') { window.editedRequest = JSON.parse(args[1].body); throw new Error('模拟离线') } return window.realFetch(...args) }`),
 		chromedp.SetValue(`.edit-message-dialog textarea`, "修改后的原消息"),
+		evalVoid(`document.querySelector('.edit-message-dialog textarea').dispatchEvent(new Event('input', { bubbles: true }))`),
 		chromedp.Click(`.edit-message-dialog footer button[type="submit"]`),
 		chromedp.WaitVisible(`.send-error`),
 		pollJS(`window.editedRequest?.text === '修改后的原消息' && document.querySelector('#chat-message').value === '随后写下的新草稿'`),

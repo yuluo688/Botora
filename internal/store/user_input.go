@@ -210,6 +210,14 @@ func buildRedactedReceipt(prompt UserInputPrompt, sub UserInputSubmission) (User
 }
 
 func (s *Store) RequestUserInput(id string, version int, prompt UserInputPrompt) (Task, error) {
+	return s.requestUserInput(id, version, prompt, nil)
+}
+
+func (s *Store) RequestAssistantInput(id string, version int, prompt UserInputPrompt, checkpoint AssistantCheckpoint) (Task, error) {
+	return s.requestUserInput(id, version, prompt, &checkpoint)
+}
+
+func (s *Store) requestUserInput(id string, version int, prompt UserInputPrompt, checkpoint *AssistantCheckpoint) (Task, error) {
 	if !NormalizeAndValidateUserInputPrompt(&prompt) {
 		return Task{}, ErrConflict
 	}
@@ -236,6 +244,12 @@ func (s *Store) RequestUserInput(id string, version int, prompt UserInputPrompt)
 	if t.Kind != KindChat || t.State != "running" || t.Version != version {
 		return t, ErrConflict
 	}
+	if checkpoint != nil {
+		checkpoint.PromptID = prompt.PromptID
+		if err := saveAssistantCheckpoint(tx, id, *checkpoint, false); err != nil {
+			return t, err
+		}
+	}
 	if err := event(tx, id, assistantNoticeEvent, noticeText); err != nil {
 		return t, err
 	}
@@ -252,6 +266,14 @@ func (s *Store) RequestUserInput(id string, version int, prompt UserInputPrompt)
 }
 
 func (s *Store) SubmitUserInput(id string, version int, sub UserInputSubmission) (Task, UserInputPrompt, UserInputReceipt, error) {
+	return s.submitUserInput(id, version, sub, false)
+}
+
+func (s *Store) ResumeAssistantInput(id string, version int, sub UserInputSubmission) (Task, UserInputPrompt, UserInputReceipt, error) {
+	return s.submitUserInput(id, version, sub, true)
+}
+
+func (s *Store) submitUserInput(id string, version int, sub UserInputSubmission, resume bool) (Task, UserInputPrompt, UserInputReceipt, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return Task{}, UserInputPrompt{}, UserInputReceipt{}, err
@@ -269,6 +291,23 @@ func (s *Store) SubmitUserInput(id string, version int, sub UserInputSubmission)
 	if err != nil {
 		return t, UserInputPrompt{}, UserInputReceipt{}, err
 	}
+	nextState := "running"
+	if resume {
+		checkpoint, _, err := loadAssistantCheckpoint(tx, id)
+		if err != nil {
+			return t, UserInputPrompt{}, UserInputReceipt{}, err
+		}
+		if checkpoint.PromptID != prompt.PromptID {
+			return t, UserInputPrompt{}, UserInputReceipt{}, ErrConflict
+		}
+		if !sub.Skipped && len(sub.SelectedOptions) == 1 {
+			checkpoint.Decision = sub.SelectedOptions[0]
+		}
+		if err := saveAssistantCheckpoint(tx, id, checkpoint, true); err != nil {
+			return t, UserInputPrompt{}, UserInputReceipt{}, err
+		}
+		nextState = "queued"
+	}
 	encodedReceipt, err := json.Marshal(receipt)
 	if err != nil {
 		return t, UserInputPrompt{}, UserInputReceipt{}, err
@@ -283,7 +322,7 @@ func (s *Store) SubmitUserInput(id string, version int, sub UserInputSubmission)
 	if sub.Skipped {
 		stepMsg = "已跳过输入请求，继续任务"
 	}
-	t, err = transition(tx, t, "running", stepMsg)
+	t, err = transition(tx, t, nextState, stepMsg)
 	if err != nil {
 		return t, UserInputPrompt{}, UserInputReceipt{}, err
 	}

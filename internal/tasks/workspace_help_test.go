@@ -16,7 +16,6 @@ func TestWorkspaceHelpReportsSpecificReasonWithoutCredentials(t *testing.T) {
 				a := newTestAssistant(t)
 				a.s.browser = new(browser.Manager)
 				a.r.opt.WorkspaceProfiles = new(browser.Profiles)
-				a.interactive = true
 				a.workspaceSession = new(browser.ProfileSession)
 				a.workspaceObservation, a.workspaceGeneration = "current-page", a.r.gen
 				a.r.t.Goal = "登录密码 synthetic-sensitive-pass"

@@ -56,7 +56,7 @@ PRAGMA user_version=20;`); err != nil {
 	return rows.Err()
 }
 
-const schemaVersion = 27
+const schemaVersion = 28
 
 func initDB(db *sql.DB, dir string) error {
 	var preVersion int
@@ -495,6 +495,23 @@ PRAGMA user_version=26;`); err != nil {
 		if _, err := tx.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS routine_request_key ON routines(request_key) WHERE request_key<>'';
 CREATE INDEX IF NOT EXISTS routine_due ON routines(next_at, id) WHERE enabled=1;
 PRAGMA user_version=27;`); err != nil {
+			return err
+		}
+	}
+	if version < 28 {
+		if err := ensureColumns(tx, []columnDef{
+			{"bot_exchanges", "delegated_task_id", "TEXT REFERENCES tasks(id)"},
+		}); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS bot_exchanges_delegate
+	ON bot_exchanges(delegated_task_id) WHERE delegated_task_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS assistant_checkpoints(
+ task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+ data TEXT NOT NULL,
+ resume INTEGER NOT NULL DEFAULT 0 CHECK(resume IN (0,1))
+);
+PRAGMA user_version=28;`); err != nil {
 			return err
 		}
 	}
