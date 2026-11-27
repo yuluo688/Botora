@@ -45,6 +45,7 @@ type Options struct {
 	Models                  map[string]model.ToolCallingChatModel
 	DefaultFallbackDisabled bool
 	MCPServers              []mcp.ServerConfig
+	MCPCatalog              MCPCatalog
 	Skills                  *skill.Store
 	X                       XPublisher
 	Profiles                *browser.Profiles
@@ -60,6 +61,18 @@ type Options struct {
 	Desktop                 *desktop.Runner
 	WorkspaceIdleTTL        time.Duration
 	WorkspaceIdleMax        int
+}
+
+type MCPCatalog interface {
+	MCPServers() []mcp.ServerConfig
+	InstallMCP(context.Context, store.Task, mcp.ServerConfig) error
+}
+
+func (o *Options) mcpServers() []mcp.ServerConfig {
+	if o.MCPCatalog != nil {
+		return o.MCPCatalog.MCPServers()
+	}
+	return o.MCPServers
 }
 
 func ModelKey(providerID, modelID string) string {
@@ -119,6 +132,7 @@ type hostApproval struct {
 	Key      string
 	Category string
 	Summary  string
+	NonHost  bool
 }
 
 type run struct {
@@ -156,6 +170,7 @@ type run struct {
 	resumedApproval        *store.AssistantCheckpoint
 	approvedHostKeys       map[string]bool
 	approvedHostCategories map[string]bool
+	deniedActionKeys       map[string]bool
 	hostScreenActive       bool
 	hostResumeHandback     bool
 	closed                 chan struct{}

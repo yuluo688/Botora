@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -58,15 +59,15 @@ type ToolSummary struct {
 // ConnectedServer holds an initialized MCP client and its discovered Eino tools.
 type ConnectedServer struct {
 	Config ServerConfig
-	client *mcpclient.Client
 	Tools  []tool.BaseTool
+	close  func()
 }
 
 // Close closes the underlying MCP transport and releases subprocesses or HTTP streams.
 func (c *ConnectedServer) Close() {
-	if c != nil && c.client != nil {
-		_ = c.client.Close()
-		c.client = nil
+	if c != nil && c.close != nil {
+		c.close()
+		c.close = nil
 	}
 }
 
@@ -158,37 +159,39 @@ func sanitizeKeyValues(in map[string]string, badKeyChars string, rejectHeaderNew
 
 // Connect establishes and initializes an MCP client session and loads its Eino tools.
 func Connect(ctx context.Context, cfg ServerConfig) (*ConnectedServer, error) {
+	return connect(ctx, cfg, connectTimeout)
+}
+
+// ConnectForInstall allows a cold package launch more time to initialize.
+func ConnectForInstall(ctx context.Context, cfg ServerConfig) (*ConnectedServer, error) {
+	if cfg.Transport == TransportStdio {
+		return connect(ctx, cfg, 90*time.Second)
+	}
+	return Connect(ctx, cfg)
+}
+
+func connect(ctx context.Context, cfg ServerConfig, timeout time.Duration) (*ConnectedServer, error) {
 	if err := NormalizeAndValidate(&cfg); err != nil {
 		return nil, err
 	}
-	connCtx, cancel := context.WithTimeout(ctx, connectTimeout)
+	connCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if err := connCtx.Err(); err != nil {
+		return nil, err
+	}
 
 	var cli *mcpclient.Client
 	var err error
+	closeClient := func() { _ = cli.Close() }
 	switch cfg.Transport {
 	case TransportStdio:
-		envList := buildSubprocessEnv(cfg.Env)
-		cli, err = mcpclient.NewStdioMCPClientWithOptions(
-			cfg.Command,
-			envList,
-			cfg.Args,
-			transport.WithCommandFunc(func(cmdCtx context.Context, command string, env []string, args []string) (*exec.Cmd, error) {
-				// Spawn MCP command with background lifecycle so closing the parent
-				// task ctx cleanly triggers client.Close() instead of mid-flight SIGKILL.
-				_ = cmdCtx
-				cmd := exec.Command(command, args...)
-				cmd.Env = env
-				configureSubprocess(cmd)
-				return cmd, nil
-			}),
-		)
+		cli, closeClient, err = startStdio(cfg)
 		if err != nil {
 			return nil, fmt.Errorf("启动 MCP Stdio 进程失败: %w", err)
 		}
 	case TransportSSE:
 		var opts []transport.ClientOption
-		opts = append(opts, transport.WithHTTPClient(newMCPHTTPClient()))
+		opts = append(opts, transport.WithHTTPClient(newMCPHTTPClient(cfg.URL)))
 		if len(cfg.Headers) > 0 {
 			opts = append(opts, transport.WithHeaders(cfg.Headers))
 		}
@@ -197,12 +200,12 @@ func Connect(ctx context.Context, cfg ServerConfig) (*ConnectedServer, error) {
 			return nil, fmt.Errorf("创建 MCP SSE 客户端失败: %w", err)
 		}
 		if err := cli.Start(connCtx); err != nil {
-			_ = cli.Close()
+			closeClient()
 			return nil, fmt.Errorf("连接 MCP SSE 服务失败: %w", err)
 		}
 	case TransportStreamableHTTP:
 		opts := []transport.StreamableHTTPCOption{
-			transport.WithHTTPBasicClient(newMCPHTTPClient()),
+			transport.WithHTTPBasicClient(newMCPHTTPClient(cfg.URL)),
 			transport.WithHTTPTimeout(30 * time.Second),
 		}
 		if len(cfg.Headers) > 0 {
@@ -213,7 +216,7 @@ func Connect(ctx context.Context, cfg ServerConfig) (*ConnectedServer, error) {
 			return nil, fmt.Errorf("创建 MCP Streamable HTTP 客户端失败: %w", err)
 		}
 		if err := cli.Start(connCtx); err != nil {
-			_ = cli.Close()
+			closeClient()
 			return nil, fmt.Errorf("连接 MCP Streamable HTTP 服务失败: %w", err)
 		}
 	}
@@ -225,7 +228,7 @@ func Connect(ctx context.Context, cfg ServerConfig) (*ConnectedServer, error) {
 		Version: "1.0.0",
 	}
 	if _, err := cli.Initialize(connCtx, initReq); err != nil {
-		_ = cli.Close()
+		closeClient()
 		return nil, fmt.Errorf("MCP 握手初始化失败: %w", err)
 	}
 
@@ -235,14 +238,41 @@ func Connect(ctx context.Context, cfg ServerConfig) (*ConnectedServer, error) {
 		ToolCallResultHandler: clipMCPToolResult,
 	})
 	if err != nil {
-		_ = cli.Close()
+		closeClient()
 		return nil, fmt.Errorf("获取 MCP 工具列表失败: %w", err)
 	}
 
 	return &ConnectedServer{
 		Config: cfg,
-		client: cli,
 		Tools:  tools,
+		close:  closeClient,
+	}, nil
+}
+
+func startStdio(cfg ServerConfig) (*mcpclient.Client, func(), error) {
+	processCtx, stopProcess := context.WithCancel(context.Background())
+	cli, err := mcpclient.NewStdioMCPClientWithOptions(
+		cfg.Command, buildSubprocessEnv(cfg.Env), cfg.Args,
+		transport.WithCommandFunc(func(_ context.Context, command string, env []string, args []string) (*exec.Cmd, error) {
+			cmd := exec.CommandContext(processCtx, command, args...)
+			cmd.Env = env
+			configureSubprocess(cmd)
+			return cmd, nil
+		}),
+	)
+	if err != nil {
+		stopProcess()
+		return nil, nil, err
+	}
+	if stderr, ok := mcpclient.GetStderr(cli); ok {
+		go func() { _, _ = io.Copy(io.Discard, stderr) }()
+	}
+	return cli, func() {
+		// Give stdio servers a chance to exit on EOF, then stop the process.
+		timer := time.AfterFunc(2*time.Second, stopProcess)
+		defer timer.Stop()
+		defer stopProcess()
+		_ = cli.Close()
 	}, nil
 }
 
@@ -359,10 +389,24 @@ func buildSubprocessEnv(overrides map[string]string) []string {
 	return out
 }
 
-func newMCPHTTPClient() *http.Client {
-	tr := http.DefaultTransport.(*http.Transport).Clone()
+type mcpHTTPTransport struct {
+	origin *url.URL
+	base   *http.Transport
+}
+
+func (t mcpHTTPTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != t.origin.Scheme || req.URL.Host != t.origin.Host || req.URL.User != nil {
+		return nil, errors.New("MCP 请求地址与配置的服务源不一致")
+	}
+	return t.base.RoundTrip(req)
+}
+
+func (t mcpHTTPTransport) CloseIdleConnections() { t.base.CloseIdleConnections() }
+
+func newMCPHTTPClient(address string) *http.Client {
+	origin, _ := url.Parse(address) // already validated by NormalizeAndValidate
 	return &http.Client{
-		Transport: tr,
+		Transport: mcpHTTPTransport{origin: origin, base: http.DefaultTransport.(*http.Transport).Clone()},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

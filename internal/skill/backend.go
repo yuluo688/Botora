@@ -207,11 +207,16 @@ func (s *Store) readItemUnlocked(id string) (Item, error) {
 	if err != nil {
 		return Item{}, err
 	}
+	if info, err := os.Lstat(dir); err != nil {
+		return Item{}, err
+	} else if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return Item{}, errors.New("Skill 目录无效")
+	}
 	info, err := os.Lstat(file)
 	if err != nil {
 		return Item{}, err
 	}
-	if info.Mode()&os.ModeSymlink != 0 || info.IsDir() || info.Size() > maxSkillContentBytes*2 {
+	if !info.Mode().IsRegular() || info.Size() > MaxMarkdownBytes {
 		return Item{}, errors.New("Skill 文件无效")
 	}
 	rawBytes, err := os.ReadFile(file)
@@ -246,6 +251,30 @@ func (s *Store) readItemUnlocked(id string) (Item, error) {
 
 // SaveItem creates or overwrites <data_dir>/skills/<id>/SKILL.md.
 func (s *Store) SaveItem(in Item) (Item, error) {
+	in, err := normalizeItem(in)
+	if err != nil {
+		return Item{}, err
+	}
+	dir, file, err := s.skillFilePath(in.ID)
+	if err != nil {
+		return Item{}, err
+	}
+	data, err := renderItem(in)
+	if err != nil {
+		return Item{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return Item{}, err
+	}
+	if err := os.WriteFile(file, data, 0644); err != nil {
+		return Item{}, err
+	}
+	return s.readItemUnlocked(in.ID)
+}
+
+func normalizeItem(in Item) (Item, error) {
 	in.ID = strings.TrimSpace(in.ID)
 	in.Name = strings.TrimSpace(in.Name)
 	if in.ID == "" && ValidID(in.Name) {
@@ -254,9 +283,8 @@ func (s *Store) SaveItem(in Item) (Item, error) {
 	if in.Name == "" {
 		in.Name = in.ID
 	}
-	dir, file, err := s.skillFilePath(in.ID)
-	if err != nil {
-		return Item{}, err
+	if !ValidID(in.ID) {
+		return Item{}, errors.New("Skill ID 仅允许字母、数字、点、下划线和连字符，长度 1-64")
 	}
 	if in.Name == "" || utf8.RuneCountInString(in.Name) > 80 || strings.ContainsFunc(in.Name, unicode.IsControl) {
 		return Item{}, errors.New("Skill 名称无效")
@@ -274,13 +302,21 @@ func (s *Store) SaveItem(in Item) (Item, error) {
 	if len(in.Content) > maxSkillContentBytes || strings.ContainsRune(in.Content, 0) {
 		return Item{}, errors.New("Skill 正文过长或包含非法字符")
 	}
+	in.Agent, in.Model = strings.TrimSpace(in.Agent), strings.TrimSpace(in.Model)
+	in.Content = strings.TrimLeft(strings.ReplaceAll(in.Content, "\r\n", "\n"), "\n")
+	if in.Content != "" && !strings.HasSuffix(in.Content, "\n") {
+		in.Content += "\n"
+	}
+	return in, nil
+}
 
+func renderItem(in Item) ([]byte, error) {
 	doc := frontMatterDoc{
 		Name:        in.Name,
 		Description: in.Description,
 		Context:     in.Context,
-		Agent:       strings.TrimSpace(in.Agent),
-		Model:       strings.TrimSpace(in.Model),
+		Agent:       in.Agent,
+		Model:       in.Model,
 	}
 	if !in.Enabled {
 		disabled := false
@@ -288,27 +324,14 @@ func (s *Store) SaveItem(in Item) (Item, error) {
 	}
 	fmBytes, err := yaml.Marshal(&doc)
 	if err != nil {
-		return Item{}, err
+		return nil, err
 	}
-	body := strings.ReplaceAll(in.Content, "\r\n", "\n")
 	var out strings.Builder
 	out.WriteString("---\n")
 	out.Write(fmBytes)
 	out.WriteString("---\n\n")
-	out.WriteString(strings.TrimLeft(body, "\n"))
-	if !strings.HasSuffix(out.String(), "\n") {
-		out.WriteByte('\n')
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return Item{}, err
-	}
-	if err := os.WriteFile(file, []byte(out.String()), 0644); err != nil {
-		return Item{}, err
-	}
-	return s.readItemUnlocked(in.ID)
+	out.WriteString(in.Content)
+	return []byte(out.String()), nil
 }
 
 // DeleteItem deletes <data_dir>/skills/<id>.
@@ -334,8 +357,10 @@ func parseSkillMarkdown(raw string) (frontMatterDoc, string, error) {
 	idx := strings.Index(rest, "\n---\n")
 	endCut := "\n---\n"
 	if idx < 0 {
-		idx = strings.Index(rest, "\n---")
-		endCut = "\n---"
+		if strings.HasSuffix(rest, "\n---") {
+			endCut = "\n---"
+			idx = len(rest) - len(endCut)
+		}
 	}
 	if idx < 0 {
 		return frontMatterDoc{}, "", errors.New("SKILL.md frontmatter 缺少结束分隔符 ---")

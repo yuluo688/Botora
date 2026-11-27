@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"bothub/internal/agent"
 	"bothub/internal/mcp"
 	"bothub/internal/skill"
 	"github.com/cloudwego/eino/adk"
@@ -33,10 +34,10 @@ type mcpSession struct {
 }
 
 func (a *assistantRun) initExtensions(ctx context.Context) {
-	if a.loginView.URL != "" || len(a.botMCPIDs) == 0 || len(a.r.opt.MCPServers) == 0 {
+	if a.loginView.URL != "" || len(a.botMCPIDs) == 0 {
 		return
 	}
-	for _, srv := range a.r.opt.MCPServers {
+	for _, srv := range a.r.opt.mcpServers() {
 		if !srv.Enabled || !slices.Contains(a.botMCPIDs, srv.ID) {
 			continue
 		}
@@ -59,6 +60,26 @@ func (a *assistantRun) closeExtensions() {
 		}
 	}
 	a.mcpConns = nil
+}
+
+func (a *assistantRun) runAssistantTurn(ctx context.Context, gen uint64, conversation agent.Conversation, goal string, progress *agent.AssistantProgress) (string, error) {
+	notify := gen == 1
+	chatModel := a.botModel()
+	for {
+		tools := a.tools(gen)
+		handlers := a.skillHandlers(ctx, chatModel, tools, notify)
+		if a.loginView.URL == "" && (a.r.opt.MCPCatalog != nil || a.r.opt.Skills != nil) {
+			handlers = append(handlers, &refreshExtensions{run: a})
+		}
+		reply, err := agent.RunAssistantWithProgress(ctx, chatModel, conversation, goal, tools, progress, handlers...)
+		a.extensionsChanged.Store(false)
+		if !errors.Is(err, errExtensionsChanged) || ctx.Err() != nil {
+			return reply, err
+		}
+		// The install receipt is already in progress. Rebuild the tool list
+		// and Skill middleware before asking the model what to do next.
+		notify = false
+	}
 }
 
 func (a *assistantRun) appendMCPTools(gen uint64, out []tool.BaseTool) []tool.BaseTool {
@@ -135,7 +156,7 @@ func (t *guardedMCPTool) InvokableRun(ctx context.Context, argumentsInJSON strin
 	if !t.server.SkipConfirmation {
 		sum := sha256.Sum256([]byte(t.info.Name + "\x00" + argumentsInJSON))
 		approvalKey := "mcp:" + t.server.ID + ":" + hex.EncodeToString(sum[:12])
-		approvalCategory := "MCP · " + t.server.Name
+		approvalCategory := "MCP · " + t.server.ID
 		if !a.consumeHostApproval(approvalKey, approvalCategory) {
 			summary := fmt.Sprintf("%s / %s", t.server.Name, t.origName)
 			desc := fmt.Sprintf("即将调用 MCP 服务「%s」工具 `%s`。\n参数：%s", t.server.Name, t.origName, clipHostNotice(strings.TrimSpace(argumentsInJSON), 300))
@@ -171,17 +192,26 @@ func (t *guardedMCPTool) InvokableRun(ctx context.Context, argumentsInJSON strin
 	return out, nil
 }
 
+func (a *assistantRun) skillStore() *skill.Store {
+	if a == nil {
+		return nil
+	}
+	if a.r != nil && a.r.opt != nil && a.r.opt.Skills != nil {
+		return a.r.opt.Skills
+	}
+	if a.s != nil && a.s.db != nil && a.s.db.DataDir() != "" {
+		if st, err := skill.NewStore(a.s.db.DataDir()); err == nil {
+			return st
+		}
+	}
+	return nil
+}
+
 func (a *assistantRun) skillHandlers(ctx context.Context, chatModel model.ToolCallingChatModel, tools []tool.BaseTool, notify bool) []adk.ChatModelAgentMiddleware {
 	if a.loginView.URL != "" || len(a.botSkillIDs) == 0 {
 		return nil
 	}
-	skillStore := a.r.opt.Skills
-	if skillStore == nil && a.s != nil && a.s.db != nil && a.s.db.DataDir() != "" {
-		st, err := skill.NewStore(a.s.db.DataDir())
-		if err == nil {
-			skillStore = st
-		}
-	}
+	skillStore := a.skillStore()
 	if skillStore == nil {
 		return nil
 	}

@@ -550,8 +550,6 @@ func (s *Service) chat(r *run, task store.Task) {
 			}
 			conversation.Runtime = warnBuf.String()
 		}
-		turnTools := a.tools(gen)
-		turnHandlers := a.skillHandlers(ctx, chatModel, turnTools, gen == 1)
 		runCtx := provider.WithContextBudget(ctx)
 		if a.loginView.URL == "" {
 			runCtx = agent.WithStepTextCallback(runCtx, func(text string) {
@@ -559,7 +557,7 @@ func (s *Service) chat(r *run, task store.Task) {
 			})
 		}
 		stopHeartbeat := a.startWaitHeartbeat(ctx)
-		reply, err := agent.RunAssistantWithProgress(runCtx, chatModel, conversation, promptGoal, turnTools, &progress, turnHandlers...)
+		reply, err := a.runAssistantTurn(runCtx, gen, conversation, promptGoal, &progress)
 		stopHeartbeat()
 		// A model may answer an explicit request to visit a supplied URL from
 		// memory without making any tool calls. Give it one bounded opportunity
@@ -576,7 +574,7 @@ func (s *Service) chat(r *run, task store.Task) {
 			if r.opt.WorkspaceProfiles != nil {
 				conversation.Runtime = "用户明确要求访问所给网址。上一次回答未调用工具，不是网页观察；请实际调用 open_browser_workspace 并观察页面，无法访问时调用 report_blocked。不要凭记忆声称已访问。"
 			}
-			reply, err = agent.RunAssistantWithProgress(runCtx, chatModel, conversation, promptGoal, turnTools, &progress, turnHandlers...)
+			reply, err = a.runAssistantTurn(runCtx, gen, conversation, promptGoal, &progress)
 			r.gate.Lock()
 			s.mu.Lock()
 			if err == nil && ctx.Err() == nil && gen == r.gen && r.t.State == "running" && !a.publicOpenAttempted && a.blocked == "" {

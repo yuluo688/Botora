@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -207,12 +208,7 @@ func (a *ApplicationSettings) options(s appsettings.Settings) (tasks.Options, *G
 		opt.Workspace = a.dir
 	}
 	opt.Skills = a.skills
-	for _, srv := range s.MCPServers {
-		if !srv.Enabled {
-			continue
-		}
-		opt.MCPServers = append(opt.MCPServers, toMCPServerConfig(srv))
-	}
+	opt.MCPCatalog = a
 	if s.XAccount != "" {
 		if len(s.XToken) > 2048 {
 			return opt, nil, errors.New("X 访问令牌过长")
@@ -429,6 +425,42 @@ func toMCPServerConfig(srv appsettings.MCPServer) mcp.ServerConfig {
 		Headers:          srv.Headers,
 		SkipConfirmation: srv.SkipConfirmation,
 	}
+}
+
+func (a *ApplicationSettings) MCPServers() []mcp.ServerConfig {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	servers := make([]mcp.ServerConfig, 0, len(a.current.MCPServers))
+	for _, srv := range a.current.MCPServers {
+		servers = append(servers, toMCPServerConfig(srv))
+	}
+	return servers
+}
+
+func (a *ApplicationSettings) InstallMCP(ctx context.Context, task store.Task, cfg mcp.ServerConfig) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if slices.ContainsFunc(a.current.MCPServers, func(srv appsettings.MCPServer) bool { return srv.ID == cfg.ID }) {
+		return errors.New("MCP 服务 ID 已存在，请使用已注册的服务或换一个 ID")
+	}
+	if len(a.current.MCPServers) >= 64 {
+		return errors.New("MCP 服务已达 64 个，请先移除一个再安装")
+	}
+	next := a.current
+	next.MCPServers = append(slices.Clone(next.MCPServers), appsettings.MCPServer{
+		ID: cfg.ID, Name: cfg.Name, Enabled: true, Transport: cfg.Transport,
+		Command: cfg.Command, Args: cfg.Args, Env: cfg.Env, URL: cfg.URL, Headers: cfg.Headers,
+	})
+	next.Providers = slices.Clone(next.Providers)
+	next.Revision++
+	if err := a.vault.SaveMCPInstallation(ctx, next, task, cfg.ID); err != nil {
+		if errors.Is(err, store.ErrExtensionIDInUse) {
+			return err
+		}
+		return errors.New("无法保存 MCP 服务及当前 Bot 的绑定")
+	}
+	a.current = next
+	return nil
 }
 
 func mergeRedactedSecrets(next, old map[string]string) map[string]string {

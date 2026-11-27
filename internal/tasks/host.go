@@ -339,8 +339,22 @@ func (a *assistantRun) consumeHostApproval(key, allowCategory string) bool {
 }
 
 func (a *assistantRun) requestHostConfirmation(ctx context.Context, key, allowCategory, title, description, summary string) (any, error) {
+	return a.requestConfirmation(ctx, key, allowCategory, title, description, summary, false)
+}
+
+func (a *assistantRun) requestActionConfirmation(ctx context.Context, key, title, description, summary string) (any, error) {
+	return a.requestConfirmation(ctx, key, "", title, description, summary, true)
+}
+
+func (a *assistantRun) requestConfirmation(ctx context.Context, key, allowCategory, title, description, summary string, nonHost bool) (any, error) {
+	approveDesc := "仅允许执行这一次上述完全一致的操作"
+	denyDesc := "取消此次操作，不执行任何高危动作"
+	if nonHost {
+		approveDesc = "仅允许执行这一次上述操作"
+		denyDesc = "取消此次操作"
+	}
 	options := []store.UserInputOption{
-		{ID: "approve", Label: "允许这一次", Description: "仅允许执行这一次上述完全一致的操作"},
+		{ID: "approve", Label: "允许这一次", Description: approveDesc},
 	}
 	if allowCategory != "" {
 		options = append(options, store.UserInputOption{
@@ -352,7 +366,7 @@ func (a *assistantRun) requestHostConfirmation(ctx context.Context, key, allowCa
 	options = append(options, store.UserInputOption{
 		ID:          "deny",
 		Label:       "拒绝执行",
-		Description: "取消此次操作，不执行任何高危动作",
+		Description: denyDesc,
 	})
 	prompt := store.UserInputPrompt{
 		PromptID:    store.ID(),
@@ -361,7 +375,7 @@ func (a *assistantRun) requestHostConfirmation(ctx context.Context, key, allowCa
 		Options:     options,
 	}
 	if !store.NormalizeAndValidateUserInputPrompt(&prompt) {
-		return nil, errors.New("无法生成高危操作确认卡片")
+		return nil, errors.New("无法生成操作确认卡片")
 	}
 	a.s.mu.Lock()
 	if ctx.Err() != nil || a.r.ctx.Err() != nil || a.r.t.State != "running" {
@@ -382,6 +396,7 @@ func (a *assistantRun) requestHostConfirmation(ctx context.Context, key, allowCa
 		Key:      key,
 		Category: allowCategory,
 		Summary:  summary,
+		NonHost:  nonHost,
 	}
 	select {
 	case a.r.wake <- struct{}{}:

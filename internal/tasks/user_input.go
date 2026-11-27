@@ -275,9 +275,21 @@ func (s *Service) SubmitTaskInput(taskID string, version int, sub store.UserInpu
 				r.approvedHostKeys = make(map[string]bool)
 			}
 			r.approvedHostKeys[pending.Key] = true
-			runtimeText = fmt.Sprintf("用户已批准执行这一次高危宿主机操作（%s）。请立即用完全相同的参数重新调用对应工具执行该操作（不要改动命令、路径、内容或工作目录），然后根据真实返回结果答复用户。", pending.Summary)
+			if pending.NonHost {
+				runtimeText = fmt.Sprintf("用户已批准执行这一次操作（%s）。请立即用完全相同的参数重新调用对应工具执行该操作，然后根据真实返回结果答复用户。", pending.Summary)
+			} else {
+				runtimeText = fmt.Sprintf("用户已批准执行这一次高危宿主机操作（%s）。请立即用完全相同的参数重新调用对应工具执行该操作（不要改动命令、路径、内容或工作目录），然后根据真实返回结果答复用户。", pending.Summary)
+			}
 		} else {
-			runtimeText = fmt.Sprintf("用户已拒绝执行高危宿主机操作（%s）。严禁再次尝试执行该操作；请告知用户操作已取消，或询问是否改用更安全的方案。", pending.Summary)
+			if pending.NonHost {
+				if r.deniedActionKeys == nil {
+					r.deniedActionKeys = make(map[string]bool)
+				}
+				r.deniedActionKeys[pending.Key] = true
+				runtimeText = fmt.Sprintf("用户已拒绝执行操作（%s）。严禁再次尝试执行该操作；请告知用户操作已取消。", pending.Summary)
+			} else {
+				runtimeText = fmt.Sprintf("用户已拒绝执行高危宿主机操作（%s）。严禁再次尝试执行该操作；请告知用户操作已取消，或询问是否改用更安全的方案。", pending.Summary)
+			}
 		}
 	}
 	r.t = updated

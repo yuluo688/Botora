@@ -3,6 +3,7 @@
 package appsettings
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -291,6 +292,22 @@ func redactStringMap(in map[string]string) (map[string]string, bool) {
 }
 
 func (v Vault) Save(s Settings, revokeX bool) error {
+	sealed, err := v.seal(s)
+	if err != nil {
+		return err
+	}
+	return v.db.SaveAppSettings(sealed, revokeX)
+}
+
+func (v Vault) SaveMCPInstallation(ctx context.Context, s Settings, task store.Task, id string) error {
+	sealed, err := v.seal(s)
+	if err != nil {
+		return err
+	}
+	return v.db.SaveAppSettingsWithBotMCP(ctx, task, id, sealed)
+}
+
+func (v Vault) seal(s Settings) (string, error) {
 	for i := range s.Providers {
 		s.Providers[i].HasKey = false
 	}
@@ -300,15 +317,15 @@ func (v Vault) Save(s Settings, revokeX bool) error {
 	}
 	gcm, err := v.cipher(true)
 	if err != nil {
-		return err
+		return "", err
 	}
 	data, err := json.Marshal(s)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer clear(data)
 	sealed := gcm.Seal(nil, nil, data, []byte("bothub/application_v1"))
-	return v.db.SaveAppSettings(base64.StdEncoding.EncodeToString(sealed), revokeX)
+	return base64.StdEncoding.EncodeToString(sealed), nil
 }
 
 func (v Vault) cipher(create bool) (cipher.AEAD, error) {

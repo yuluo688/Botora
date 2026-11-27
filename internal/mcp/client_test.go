@@ -2,7 +2,9 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -10,6 +12,41 @@ import (
 	mcpproto "github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 )
+
+func TestInstallConnectStdio(t *testing.T) {
+	const childMode = "TEST_BOTORA_STDIO_MCP"
+	if os.Getenv(childMode) == "serve" {
+		// A launcher may emit more diagnostic output than fits in a pipe.
+		_, _ = fmt.Fprint(os.Stderr, strings.Repeat(".", 128<<10))
+		srv := server.NewMCPServer("stdio-install-test", "1")
+		srv.AddTool(mcpproto.NewTool("ping"), func(context.Context, mcpproto.CallToolRequest) (*mcpproto.CallToolResult, error) {
+			return mcpproto.NewToolResultText("pong over stdio"), nil
+		})
+		if err := server.ServeStdio(srv); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := ConnectForInstall(t.Context(), ServerConfig{
+		ID: "stdio-install", Name: "Stdio fixture", Enabled: true, Transport: TransportStdio,
+		Command: executable, Args: []string{"-test.run=^TestInstallConnectStdio$"}, Env: map[string]string{childMode: "serve"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if len(conn.Tools) != 1 {
+		t.Fatalf("discovered %d tools, want 1", len(conn.Tools))
+	}
+	out, err := conn.Tools[0].(tool.InvokableTool).InvokableRun(t.Context(), `{}`)
+	if err != nil || !strings.Contains(out, "pong over stdio") {
+		t.Fatalf("stdio output = %q, %v", out, err)
+	}
+}
 
 func TestValidateServerConfigAndSafeNames(t *testing.T) {
 	if err := NormalizeAndValidate(&ServerConfig{

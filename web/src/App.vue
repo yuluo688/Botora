@@ -307,6 +307,10 @@ const control = reactive(
 )
 
 const currentBot = computed(() => bots.value.find((b) => b.id === activeBot.value))
+watch(
+  () => JSON.stringify([currentBot.value?.mcp_servers ?? [], currentBot.value?.skills ?? []]),
+  () => { void loadModelProviders() },
+)
 const currentGroup = computed(() => groups.value.find((g) => g.id === activeGroup.value))
 const currentGroupMembers = computed(() => {
   const g = currentGroup.value
