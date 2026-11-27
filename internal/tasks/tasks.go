@@ -12,15 +12,15 @@ import (
 	"sync/atomic"
 	"time"
 
-	"bothub/internal/agent"
-	"bothub/internal/appsettings"
-	"bothub/internal/browser"
-	"bothub/internal/desktop"
-	"bothub/internal/host"
-	"bothub/internal/mcp"
-	"bothub/internal/skill"
-	"bothub/internal/store"
-	"bothub/internal/xpost"
+	"botora/internal/agent"
+	"botora/internal/appsettings"
+	"botora/internal/browser"
+	"botora/internal/desktop"
+	"botora/internal/host"
+	"botora/internal/mcp"
+	"botora/internal/skill"
+	"botora/internal/store"
+	"botora/internal/xpost"
 	"github.com/cloudwego/eino/components/model"
 )
 
@@ -36,6 +36,13 @@ type Busy struct{ BotID string }
 
 func (b Busy) Error() string { return "接管名额已被 " + b.BotID + " 占用" }
 
+// ModelChoice describes an available provider/model pair without secrets.
+type ModelChoice struct {
+	ProviderID   string `json:"model_provider_id"`
+	ProviderName string `json:"provider_name,omitempty"`
+	ModelID      string `json:"model_id"`
+}
+
 type Options struct {
 	Interval                time.Duration
 	Target                  int
@@ -43,6 +50,9 @@ type Options struct {
 	FixtureModel            model.ToolCallingChatModel
 	ProductionModel         model.ToolCallingChatModel
 	Models                  map[string]model.ToolCallingChatModel
+	ModelCatalog            []ModelChoice
+	DefaultProviderID       string
+	DefaultModelID          string
 	DefaultFallbackDisabled bool
 	MCPServers              []mcp.ServerConfig
 	MCPCatalog              MCPCatalog

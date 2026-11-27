@@ -11,17 +11,17 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"bothub/internal/appsettings"
-	"bothub/internal/browser"
-	"bothub/internal/desktop"
-	"bothub/internal/fixture"
-	"bothub/internal/mcp"
-	"bothub/internal/provider"
-	"bothub/internal/sites"
-	"bothub/internal/skill"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
-	"bothub/internal/xpost"
+	"botora/internal/appsettings"
+	"botora/internal/browser"
+	"botora/internal/desktop"
+	"botora/internal/fixture"
+	"botora/internal/mcp"
+	"botora/internal/provider"
+	"botora/internal/sites"
+	"botora/internal/skill"
+	"botora/internal/store"
+	"botora/internal/tasks"
+	"botora/internal/xpost"
 	"github.com/cloudwego/eino/components/model"
 )
 
@@ -169,6 +169,8 @@ func (a *ApplicationSettings) options(s appsettings.Settings) (tasks.Options, *G
 	}
 	if len(s.Providers) > 0 {
 		opt.Models = make(map[string]model.ToolCallingChatModel)
+		opt.DefaultProviderID = s.DefaultProvider
+		opt.DefaultModelID = s.DefaultModel
 		for _, p := range s.Providers {
 			proto := strings.TrimSpace(p.Protocol)
 			if proto == "" {
@@ -191,6 +193,11 @@ func (a *ApplicationSettings) options(s appsettings.Settings) (tasks.Options, *G
 					return opt, nil, fmt.Errorf("提供商 %s：%w", label, err)
 				}
 				opt.Models[tasks.ModelKey(p.ID, pm.ID)] = compiled
+				opt.ModelCatalog = append(opt.ModelCatalog, tasks.ModelChoice{
+					ProviderID:   p.ID,
+					ProviderName: p.Name,
+					ModelID:      pm.ID,
+				})
 			}
 		}
 	}

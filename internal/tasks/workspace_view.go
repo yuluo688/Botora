@@ -4,10 +4,10 @@ import (
 	"database/sql"
 	"errors"
 
-	"bothub/internal/browser"
-	"bothub/internal/desktop"
-	"bothub/internal/host"
-	"bothub/internal/store"
+	"botora/internal/browser"
+	"botora/internal/desktop"
+	"botora/internal/host"
+	"botora/internal/store"
 )
 
 // Workspace shows the active run or the saved public pages of an idle Bot.

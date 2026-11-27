@@ -21,23 +21,23 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/appsettings"
-	"bothub/internal/browser"
-	"bothub/internal/fixture"
-	"bothub/internal/httpapi"
-	"bothub/internal/platform"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/appsettings"
+	"botora/internal/browser"
+	"botora/internal/fixture"
+	"botora/internal/httpapi"
+	"botora/internal/platform"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/chromedp/chromedp"
 )
 
 func TestHostControlWaitHeartbeatAndImageResizeE2E(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
-		t.Skip("set BOTHUB_E2E=1 and build Vue to test host control wait heartbeat and image resize in Chromium")
+	if os.Getenv("BOTORA_E2E") != "1" {
+		t.Skip("set BOTORA_E2E=1 and build Vue to test host control wait heartbeat and image resize in Chromium")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	exe, err := platform.BrowserPath(os.Getenv("BOTHUB_BROWSER_EXECUTABLE"))
+	exe, err := platform.BrowserPath(os.Getenv("BOTORA_BROWSER_EXECUTABLE"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,12 +387,12 @@ func TestHostControlWaitHeartbeatAndImageResizeE2E(t *testing.T) {
 }
 
 func TestHostControlFullCapabilitiesE2E(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
-		t.Skip("set BOTHUB_E2E=1 and build Vue to test full host control capabilities in Chromium")
+	if os.Getenv("BOTORA_E2E") != "1" {
+		t.Skip("set BOTORA_E2E=1 and build Vue to test full host control capabilities in Chromium")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	exe, err := platform.BrowserPath(os.Getenv("BOTHUB_BROWSER_EXECUTABLE"))
+	exe, err := platform.BrowserPath(os.Getenv("BOTORA_BROWSER_EXECUTABLE"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -679,6 +679,7 @@ func TestHostControlFullCapabilitiesE2E(t *testing.T) {
 	// Phase 2: Switch host_control -> off via BotManagePanel & verify zero host tools exposed.
 	phase.Store(2)
 	step("phase 2 switch host_control=off in BotManagePanel",
+		chromedp.Click(`.header-inspector[aria-expanded="false"]`),
 		chromedp.Click(`.inspector-tabs button[data-tab="manage"]`),
 		chromedp.WaitVisible(`.bot-profile button.dark-select-trigger[aria-label="电脑控制权限"]`),
 		chromedp.Click(`.bot-profile button.dark-select-trigger[aria-label="电脑控制权限"]`),

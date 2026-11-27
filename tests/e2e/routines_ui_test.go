@@ -12,17 +12,17 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/httpapi"
-	"bothub/internal/platform"
-	"bothub/internal/provider"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/httpapi"
+	"botora/internal/platform"
+	"botora/internal/provider"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/chromedp/chromedp"
 )
 
 func TestBotCreatesReminderThroughChatUI(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
-		t.Skip("set BOTHUB_E2E=1 and build Vue to test routine reminders in Chromium")
+	if os.Getenv("BOTORA_E2E") != "1" {
+		t.Skip("set BOTORA_E2E=1 and build Vue to test routine reminders in Chromium")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
@@ -79,7 +79,7 @@ func TestBotCreatesReminderThroughChatUI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exe, err := platform.BrowserPath(os.Getenv("BOTHUB_BROWSER_EXECUTABLE"))
+	exe, err := platform.BrowserPath(os.Getenv("BOTORA_BROWSER_EXECUTABLE"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestBotCreatesReminderThroughChatUI(t *testing.T) {
 	}
 	capture := func(name string) {
 		t.Helper()
-		if dir := os.Getenv("BOTHUB_UI_SCREENSHOT_DIR"); dir != "" {
+		if dir := os.Getenv("BOTORA_UI_SCREENSHOT_DIR"); dir != "" {
 			png, err := chromedp.Run(panel, chromedp.CaptureScreenshot())
 			if err != nil {
 				t.Fatal(err)

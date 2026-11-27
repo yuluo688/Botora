@@ -9,9 +9,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"bothub/internal/platform"
-	"bothub/internal/provider"
-	"bothub/internal/sites"
+	"botora/internal/platform"
+	"botora/internal/provider"
+	"botora/internal/sites"
 	"github.com/cloudwego/eino/components/model"
 )
 
@@ -97,7 +97,7 @@ func Load(path string) (Config, error) {
 	}
 	host, _, err := net.SplitHostPort(c.Listen)
 	if err != nil || !net.ParseIP(host).IsLoopback() {
-		return c, errors.New("BotHub 只允许监听回环 IP；远程访问请配置 HTTPS 反代")
+		return c, errors.New("Botora 只允许监听回环 IP；远程访问请配置 HTTPS 反代")
 	}
 	u, err := url.Parse(c.PublicOrigin)
 	if err != nil || u.Host == "" || u.User != nil || c.PublicOrigin != u.Scheme+"://"+u.Host {

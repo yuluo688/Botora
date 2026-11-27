@@ -17,12 +17,12 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/httpapi"
-	"bothub/internal/platform"
-	"bothub/internal/provider"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/browser"
+	"botora/internal/httpapi"
+	"botora/internal/platform"
+	"botora/internal/provider"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/chromedp/cdproto/cdp"
 	cdpinput "github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/network"
@@ -30,8 +30,8 @@ import (
 )
 
 func TestMobileWorkspaceBehindHTTPSProxy(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
-		t.Skip("set BOTHUB_E2E=1 and build Vue to test HTTPS/WSS with Chromium")
+	if os.Getenv("BOTORA_E2E") != "1" {
+		t.Skip("set BOTORA_E2E=1 and build Vue to test HTTPS/WSS with Chromium")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Second)
 	defer cancel()
@@ -160,7 +160,7 @@ document.body.style.background = '#26be5e';
 	if err != nil {
 		t.Fatal(err)
 	}
-	exe, err := platform.BrowserPath(os.Getenv("BOTHUB_BROWSER_EXECUTABLE"))
+	exe, err := platform.BrowserPath(os.Getenv("BOTORA_BROWSER_EXECUTABLE"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ document.body.style.background = '#26be5e';
 	}
 	capture := func(name string) {
 		t.Helper()
-		if dir := os.Getenv("BOTHUB_UI_SCREENSHOT_DIR"); dir != "" {
+		if dir := os.Getenv("BOTORA_UI_SCREENSHOT_DIR"); dir != "" {
 			png, err := chromedp.Run(panel, chromedp.CaptureScreenshot())
 			if err != nil {
 				t.Fatal(err)
@@ -341,7 +341,7 @@ document.body.style.background = '#26be5e';
 	}
 	run(chromedp.Click(`.browser-buttons button[aria-label="后退"]`), pollJS(`document.querySelector('.browser-address input')?.value.endsWith('/manual-result?origin=manual')`),
 		chromedp.Click(`.browser-buttons button[aria-label="前进"]`), pollJS(`document.querySelector('.browser-address input')?.value === `+fmt.Sprintf("%q", otherPage)))
-	capture("bothub-mobile-takeover.png")
+	capture("botora-mobile-takeover.png")
 	id, version := work.Task.ID, work.Task.Version
 	// Drop the actual TLS connection, not just the displayed canvas.
 	if err := first.Close(); err != nil {
@@ -373,7 +373,7 @@ document.body.style.background = '#26be5e';
 		}
 	}
 	paused()
-	capture("bothub-mobile-disconnected.png")
+	capture("botora-mobile-disconnected.png")
 	t.Log("390 px Chromium via loopback HTTPS proxy: setup + Secure session, WSS frame, TLS connection dropped; server recorded disconnect and task stayed paused (model calls: 3)")
 	run(chromedp.Click(`.reconnect-button`), chromedp.WaitVisible(`.viewer canvas`))
 	if second := stream(); first == second {

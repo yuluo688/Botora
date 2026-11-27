@@ -1,153 +1,311 @@
-# BotHub · 自托管 Bot 对话工作区
+<div align="center">
 
-这是 BotHub 的 **1.0.0-dev 开发构建**，不是 v1.0 正式版。界面已按 Figma 精致紧凑版重做：深色工作台、48px 导航、216px Bot 侧栏、60px 顶栏；工作区保留「画面／文件／管理」。浏览器接管可铺满窗口，返回对话仍保持人工控制。新建或编辑 Bot 可独立选择 10 种颜色、6 种形状、平面／立体效果和 16 种眼神，外观与置顶保存到数据库。Bot 与消息支持右键、键盘菜单，手机使用底部操作面板。
+<img src="web/src/assets/botora-logo.png" width="96" alt="Botora Logo" />
 
-每 Bot 各有持久对话、队列和工作区；新实例从一个通用助手开始，最多可建 32 个 Bot，最多同时执行 3 项任务。删除 Bot 会移至「已删除的 Bot」，保留文件与历史并暂停例程；可以从侧栏底部恢复。删除消息会同时从后续模型上下文和摘要中排除，历史执行记录仍保留。工作中的 Bot 需先结束任务并交还浏览器。完整 Linux 桌面执行器与正式验收尚未完成。
+<h1>Botora</h1>
 
-本次实现、构建与实际浏览器验收见 [UI 重做记录](docs/reports/ui-redesign-20261122.md)。
+<p><strong>自托管的多 Bot AI 协作、持久浏览器人工接管与宿主机可控执行工作台</strong></p>
 
-正式版目标见 [项目方案](docs/specs/bothub-product-plan.md)。开发构建的部署、限制和验收见 [v1 开发手册](docs/guides/v1-dev.md)，工作区参考见 [OpenBot 源码对照](docs/specs/github-agent-review.md)，历史变化见 [变更记录](CHANGELOG.md)。
+<p>
+  <img src="https://img.shields.io/badge/Go-1.27.4-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.27.4" />
+  <img src="https://img.shields.io/badge/Vue-3.5%20%7C%20TS%206-4FC08D?style=flat-square&logo=vue.js&logoColor=white" alt="Vue 3.5 | TypeScript 6" />
+  <img src="https://img.shields.io/badge/SQLite-Zero--CGO-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite Zero-CGO" />
+  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-475569?style=flat-square" alt="Windows | Linux" />
+</p>
 
-## 开始使用
+<p>
+  <a href="#核心特性">核心特性</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#部署与反向代理">生产部署</a> ·
+  <a href="#技术架构">技术架构</a> ·
+  <a href="#cli-与数据维护">CLI 与维护</a> ·
+  <a href="#安全模型">安全模型</a> ·
+  <a href="#开发指南">开发指南</a> ·
+  <a href="CHANGELOG.md">变更记录</a>
+</p>
 
-把包完整解压。默认只在本机监听 `8792`，数据保存在解压目录下的 `./data/v1-dev`。不要让多个实例共享 SQLite。
+</div>
 
-**Windows：双击解压包里的 `start-v1-dev.cmd`。** 启动器打开 **http://127.0.0.1:8792**；若未自动打开，可直接访问该地址。**Linux：**在解压目录运行 `./bothub serve -config deploy/bothub.v1-dev.example.json`，然后打开同一地址。保持服务运行，不需要复制或编辑配置文件。
+Botora 是一款开箱即用的自托管 AI 工作台。后端采用 **Go + 纯 Go SQLite + Eino** 智能体运行时，前端基于 **Vue 3 + TypeScript** 原生构建并内嵌至单个二进制文件中，无需额外数据库或组件库依赖，即可在桌面端与移动端浏览器提供多 Bot 对话、多 Bot 群聊、实时浏览器接管、宿主机安全操控、文件工作区及自动化定时例程。
 
-如果已有 `8792` 实例要保留，从**新包解压目录**运行 `./bothub serve -config deploy/bothub.local-trial.example.json`（Windows PowerShell 把 `./bothub` 换成 `./bothub.exe`），打开 **http://127.0.0.1:8794**。此配置使用 `./data/local-trial`，不读取旧库；先确认 `8794` 空闲，不要同时运行另一份 `8794` 手机试用配置。
+---
 
-首次打开网页，在欢迎页创建并确认管理员密码（本机至少 8 字符），随后自动登录。已设置过密码的实例仍用原密码登录。以后可在「应用设置 → 管理员密码」修改，旧会话会撤销。
+## 核心特性
 
-在「应用设置 → 对话模型」选择 Responses 或 OpenAI 兼容 Chat Completions 协议，填写服务商地址和 API Key。同一服务可按行保存多个模型 ID，选择当前模型和思考程度后保存；当前模型为所有 Bot 共用，切换对新领取的任务生效。思考档位是否可用取决于服务商，留空则不发送参数；Responses 使用 `reasoning.effort`，Chat Completions 使用 `reasoning_effort`，不兼容时不会自动切换协议或降级。填写 `/v1` 基础地址会补上所选协议路径，也可填完整端点。支持文本、函数工具调用，以及视觉查看时的 JPEG 图片输入；图像能力取决于所选模型和服务商，并非所有兼容服务都已验收。外部服务须用 HTTPS，仅本机回环 IP（如 `127.0.0.1`）可用 HTTP。保存后不用重启，密钥不会回显；实际端点不变时留空可保留密钥，换地址或协议须重填。备份整个数据目录时须一并保护 SQLite 和 `.application-key`。
+### 多 Bot 工作台与 V2 个性化形象
 
-从左侧主导航打开「Token 用量」，手机端入口在底栏。可查看所选时间范围的输入、输出和合计 Token，按 Bot 或服务商和模型查看明细。任务详情显示本次任务收集到的用量，包括工具循环、历史摘要等多次模型调用。用量从启用统计后的模型响应开始记录，缺少用量数据的响应会单独标记。
+- **独立隔离，并行调度**：新实例从 1 个通用助手开始，每个 Bot 拥有独立的对话历史、待办队列、工作区目录与 Chromium 资料；按 Bot 串行排队、跨 Bot 并行执行。
+- **V2 粘土风形象系统**：支持 **18 种粘土色 × 12 种 3D 造型 × 2 种材质风格（极简实色 / 钛丝微光）× 16 种眼神表情**，内置工作状态动效、置顶排序与归档恢复（移除 Bot 时保留历史与文件并暂停例程，可随时从侧栏恢复）。
+- **记忆管理与智能编排**：近期对话原文直达模型，超出预算自动整理摘要并支持检索历史原文；每 Bot 支持独立维护或清空「长期偏好」（≤ 1200 字符），删除消息会从后续上下文与摘要中排除。支持在对话中让 Bot 直接创建、调整或移除其他 Bot 与群聊。
 
-在对话里可让当前 Bot 安装 MCP 或创建 Skill。MCP 支持 Streamable HTTP、SSE 和 Stdio，可提供端点地址或启动配置。Stdio 需要开启该 Bot 的宿主机控制，并在宿主机备好配置所需的运行时。Skill 可用对话中的内容创建，也可从工作区文件、聊天附件或公开 HTTPS 链接导入单个 `SKILL.md`，包括 GitHub 文件链接。确认安装后，扩展会绑定到发起安装的 Bot，在当前任务生效，服务重启后也会保留。可到「应用设置」查看扩展，并在 Bot 的管理页调整绑定。
+### 多协议模型路由与用量统计
 
-在「应用设置 → 密码库」新增凭据，填写网站的实际登录页、登录账号和密码，再选一个授权 Bot。该 Bot 执行需要登录的浏览器任务时，可以向匹配登录页的同源 POST 表单提交凭据。每个任务在同一登录页最多尝试一次，随后由 Bot 观察登录结果。跨站表单、无法识别的定制表单和网站要求的额外验证可通过人工接管处理。
+- **四大原生协议**：在「应用设置 → 模型配置」支持配置多组服务商，原生适配 **OpenAI Responses**、**OpenAI Chat Completions**、**Anthropic Messages**（`/v1/messages`）与 **Google Gemini**（`generateContent`）。
+- **灵活的模型与推理控制**：支持模型在线探测、上下文窗口配置、思考档位设置（`reasoning.effort` / `reasoning_effort` / Anthropic thinking）、全局默认模型、**按 Bot 独立覆写模型**及对话内快捷切换。
+- **Token 用量看板**：内置全局「Token 用量」统计（今日 / 近 7 天 / 近 30 天 / 全部，按 Bot 或服务商模型聚合）以及单次任务明细。
 
-账号和密码加密保存在本地，密码库的界面和模型工具均只返回条目信息或操作结果。授权登录页会接收凭据，应选择信任的网站。删除条目会撤销后续自动登录授权。已登录的会话可在网站退出。宿主机和能够执行本地命令的扩展属于部署者信任边界的一部分。
+### 多 Bot 群聊与协作
 
-通用助手直接接收消息，不用选站。「打开 Bilibili」「去微博找一条帖子」或「总结 https://www.chinadaily.com.cn/」都进入同一队列。交互式模型使用该 Bot 的持久浏览器观察、点击、输入和滚动；搜索候选不是已核对网页。页面内容不可信。已有账号密码或验证码可直接用于正常登录；所有验证类型均由 AI 先检查并尝试可用方式，不按类型直接转人工。未配置模型时的单网址打开仍使用旧的隔离只读路径。
+- **群聊协作（2–16 名成员）**：支持「自由讨论（`discuss`）」与「`@` 点名（`mention`）」两种协作模式，可设置最大轮次并随时暂停、继续或主动结束讨论。
+- **单聊跨 Bot 协作**：单聊中可通过只读咨询（`ask_other_bot`）向其他 Bot 请教，或通过任务委派（`delegate_to_bot`）派发排队子任务并汇总结果。
 
-**接管整个 Bot：** 选中 Bot，在右栏「Bot 工作区」接管浏览器。桌面端默认展开大画面，可使用标签栏、地址栏和前进后退；选择「返回聊天（不交还）」可一边保留人工控制一边查看对话，选择「展开浏览器」可回到大画面。交互式任务中，用户和 Bot 操作同一页面；接管期间 Bot 暂停，交还后重新观察并继续。任务结束后，只要浏览器仍驻留，也可接管同一页面。旧的已保存公开页面复查仍使用原有隔离流程。
+### 持久浏览器工作区与人工接管
 
-Bot 请求接管时，对话中显示接管卡片。登录时接管后可展开账号密码输入卡片：先点击页面对应输入框，再分别发送；这些内容不作为聊天消息保存，不会自动提交登录。输入会经过 BotHub 服务并进入当前网页；请核对站点，交还后的 Bot 可能看到页面内容或使用登录状态。
+- **持久会话状态**：每 Bot 拥有独立 Chromium 资料目录（`bots/<Bot ID>/browser-workspace`），Cookie 与 `localStorage` 跨任务与重启持久保留；支持多标签页管理及受控根地址恢复候选。
+- **完整页面操作与交付**：支持控件点击与坐标交互、JS 求值、视觉识图、**1440 × 810 桌面横屏视口截图**与整页滚动截图，以及将浏览器下载文件（≤ 8 MiB）附带回原对话。
+- **CDP 实时人工接管**：在右侧「画面」栏即可接管当前同一浏览器页面，支持铺满窗口、**保留人工控制返回聊天**、本地保存当前画面截图，以及不落库的账号密码安全输入卡片。
+- **检查点断点恢复**：支持各类网页验证的自动优先检查，并在需要人工介入或补充信息时保存检查点，恢复或重启后继续执行。
 
-任务中的进度、验证限制、缺少信息和接管请求由 Bot 根据实际工具结果用自己的话说明。前端原样显示 Bot 发布的内容，不根据原因码拼接提示；程序保留状态、动作与诊断事实。模型没有发布说明时，只显示当前状态，不生成冒充 Bot 的预设话术。恢复任务会清除旧的待回复提示，已识别的密码、验证码和手机号不能被提示复述。提示由当前任务的模型通过同一工具循环产生，计入该任务正常的模型调用。
+### 宿主机控制与分级审批
 
-交互式聊天任务运行、等待帮助或人工接管期间可继续发消息：Bot 会单独回复，并将消息交给原任务判断是否调整目标。运行时插话会取消当前模型步骤并重新观察；已经发出的网页操作可能已生效。等待帮助不代表你已接管：在尚未接管的持久浏览器任务中补充信息，会唤醒原任务并重新检查页面，无需先接管再交还。实际接管后，浏览器操作仍需等人工交还，包括断线后保持的暂停状态。接管空闲页面时也可聊天，但如需 Bot 操作，须交还后重新提出要求。
+- **三级权限策略**：每个 Bot 可独立配置 **标准控制**（`standard`，默认）、**完整自由控制**（`full`）或 **关闭**（`off`）。
+- **系统与桌面操控**：涵盖宿主机状态查看、文件检索与读写编辑、PowerShell / `sh` 命令执行（最长 300 秒）与后台进程管理，以及桌面截图、键鼠、窗口管理、剪贴板、应用启动与远程桌面接管。
+- **风险分级交互确认**：标准模式下，高危命令、系统/凭据/`Botora` 数据目录写入、桌面 GUI、进程终止以及受网页/外部 MCP 内容污染后的命令，均弹出含详细预览的交互确认卡片（支持「允许这一次」与非极危类别「本任务内同类放行」）。
 
-若你已主动为当前任务提供目标站点的账号密码或验证码，Bot 可用于正常登录并核对结果，不会在回复中复述凭据；聊天内容仍按普通消息保存并发送给已配置的模型，建议优先使用接管画面的账号输入卡片。所有验证均先由 AI 检查，包括文字数字、算式、点选、旋转、拼图、滑块、复选框、音频的可用替代方式，以及短信、邮箱、动态码、扫码或设备确认。页面可完成的验证通过正常点击、拖动或输入尝试，最多两轮、每轮最多八次输入，再核对结果；已有代码直接使用，只有缺少浏览器外的信息或设备确认且没有可用方式时请求必要信息，无需为了提供验证码而接管浏览器。仍失败或视觉模型不可用时提供手动处理选项，并显示具体原因。
+### 扩展生态、定时任务、文件与密码库
 
-**截图回到原对话：** 明确要求截图时，Bot 可截取当前持久浏览器视口并附上 **1440 × 810 桌面横屏 JPEG**；页面需仍然打开，模型需正确调用截图工具。截图可能包含登录后的页面信息。
+| 能力 | 说明 |
+| --- | --- |
+| **MCP 与 Skill 扩展** | 支持接入 `Streamable HTTP`、`SSE` 与 `Stdio` 类型的 MCP 服务（Stdio 需宿主机控制与对应运行时）；支持对话创建或从工作区、附件及公开 HTTPS（含 GitHub）导入 `SKILL.md`，支持按 Bot 独立绑定。 |
+| **定时任务（Routines）** | 支持 **一次性（`once`）**、**固定间隔（`interval`）**、**每日（`daily`）** 与 **每周（`weekly`）** 触发，覆盖普通 Bot 任务与提醒（`reminder`），可在 Bot 面板与全局「定时任务」视图统一启停管理。 |
+| **文件工作区与全局视图** | 每 Bot 独立 `workspace/`（单文件 ≤ 8 MiB，支持 ≤ 32 KiB `.txt`/`.md` 带冲突检测的在线编辑与副本保存）；全局「文件」视图支持按 Bot 与类型筛选、瀑布流/列表切换与图片灯箱。 |
+| **多媒体附件收发** | 聊天支持输入最多 **4 张图片**（PNG/JPEG/WebP，单张 ≤ 4 MiB）与 **8 个文件**（单文件 ≤ 8 MiB）；Bot 回复可附带生成文本（≤ 32 KiB）、浏览器下载或工作区文件（每轮最多 4 个、合计 ≤ 8 MiB）。 |
+| **本地加密密码库** | 「应用设置 → 密码库」支持管理**网站登录凭据**（同源 POST 表单自动代填，不向模型暴露密码明文）与自定义**个人资料**字段，由本地 `.application-key` 与 SQLite 加密保存。 |
 
-也可要求整页截图：浏览器捕获滚动区域并作为 JPEG 附件保存，超大页面或超过 8 MiB 的图片可能失败。每轮仍只能附一张截图。
+---
 
-截图可能包含登录、验证或其他敏感页面内容，应谨慎保存和分享。服务运行期间空闲页面尽量保留；浏览器名额不足时会关闭空闲页面。服务重启后不会自动访问网站，可在工作区确认后重新打开符合条件的标签候选。
+## 快速开始
 
-人工接管浏览器时也可点击「保存截图」将当前已显示的画面下载到本机，无须等待模型；操作前会提示画面可能含敏感信息。这只下载当前接管帧，不会发送给模型，也不会自动附到对话。
+### 运行前置条件
 
-接管进行中的任务时也可直接选择「取消任务」并确认；任务不会继续，已完成的网页操作不会撤销，当前页面可能关闭，未保存的网页内容可能丢失。取消不会把本机截图交付到对话，也不代表任务成功。
+- 运行环境需安装支持沙箱的 **Chrome、Edge 或 Chromium**。
+- **必须以普通用户身份运行**（Botora 不会以 `--no-sandbox` 禁用浏览器沙箱；Ubuntu 24.04 如遇启动问题，请确认系统 user namespace / AppArmor 支持）。
 
-**浏览器数据持久化：** Bot 持久浏览器使用独立的 `数据目录/bots/<Bot ID>/browser-workspace` Chromium 资料目录，不同 Bot 不共享。浏览器正常关闭后，网站设置的持久 Cookie、localStorage 等资料可在下次打开该 Bot 浏览器时继续使用，服务重启也不会主动清空。网站仍可能让登录过期；会话 Cookie、打开的标签页、未提交表单和页面实时状态不保证恢复。匿名公开浏览使用独立临时环境，不共享这份登录资料。备份或迁移时须先停止服务并保护整个数据目录；其中可能包含可用登录状态，不要公开或复制给不可信的人。
+### 方式一：从源码构建并运行
 
-持久浏览器提供页面 JavaScript 和坐标鼠标操作工具。JavaScript 可读取或修改当前网页及登录状态；网页内容不可信，启用模型浏览时应避免使用不可信的网站或账号，并谨慎处理包含隐私的页面。
-
-持久浏览器可发现网站打开的新标签或弹出窗口；Bot 可以列出、切换、关闭并重新观察。人工接管期间打开的新标签会出现在接管画面中，用户可切换或关闭标签（关闭前会确认，最后一个标签不能关闭）；关闭当前标签会切到另一个页面，交还后 Bot 继续使用最后选择的页面。关闭标签可能丢失未保存内容。标签标题和地址是网页提供的不可信信息，展示地址去除查询参数和片段。恢复候选仅包含当时就在 HTTP(S) 站点根地址且没有查询参数或片段的标签；其他页面仅计数、不保存地址。用户确认后重新访问根地址，可能发生跳转或网站操作，不恢复历史、表单、滚动或页面状态。候选为尽力记录的快照，异常退出时可能不是最新状态；已有浏览器资料不会清空。
-
-视觉查看工具使用当前配置的对话模型分析浏览器视口截图，需要模型和所选协议接口支持图片输入。调用时会把当前画面（可能包含登录、个人信息）发送给模型服务商；截图不会作为对话附件保存。所有网页验证先通过受限的画面分析、已有信息与正常页面操作尝试，不修改验证脚本、令牌、网络响应或浏览器安全保护；无法可靠识别、模型不支持图片或两轮未通过时提供人工处理选项。当前视觉接口不提供通用音频识别，也不会自行读取未连接的手机、邮箱或验证器，缺少的信息不能猜测。
-
-交互式 Bot 的持久浏览器使用服务器本机网络，可访问 HTTP、HTTPS、本机与内网服务；这与旧版隔离公开浏览不同。能访问 BotHub 的用户和恶意网页若诱导模型操作浏览器，可能影响内网服务或本机管理接口。请限制 BotHub 登录和网络访问，不要将其直接暴露到不可信网络。
-
-出于安全考虑，Bot 暂不支持选择服务器文件上传到网页；文件工作区的上传是将文件保存到 BotHub，并不是发送给网站。网站触发的下载保存到 `数据目录/bots/<Bot ID>/browser-downloads`。Bot 可按本次浏览器会话中由 Chromium 确认完成的下载 ID，将最多 8 MiB 的一个普通文件复制为本轮对话附件；文件可能包含敏感信息，打开前请核对来源。附件需登录后访问，原下载文件不删除。Chromium 未报告最终路径、下载未完成或浏览器重启前的旧下载不能通过此方式交付；不会接受任意服务器路径。
-
-也可要求 Bot 把生成的内容作为 `.txt` 或 `.md` 文件附在对话中；文本文件限 32 KiB。模型生成的文本或浏览器下载文件最多先添加一个，之后可继续添加工作区文件；所有文件附件共用每轮最多 4 个、总计 8 MiB 的限制。生成文本不读取服务器路径，内容需自行核对；任务失败或取消时不交付。
-
-**文件工作区：** 右侧「工作区 → 文件」可浏览、下载、上传文件及新建目录，范围是当前 Bot 的 `数据目录/bots/<Bot ID>/workspace`；单文件上限 8 MiB。可查看不超过 32 KiB 的 UTF-8 `.txt`、`.md` 文件并将编辑结果另存为同目录的新文件，不覆盖原件或已有文件；保存前会检查原文件内容版本，但不能锁定其他程序在版本检查之后的并发修改，浏览器文本框也可能标准化换行。新目录创建在当前已有目录下，每次创建一层，同名文件或目录不会被覆盖。上传及保存副本不覆盖同名文件；文件系统必须支持同目录硬链接，否则会失败。异常中断可能留下隐藏的 `.bothub-upload-` 临时文件。也可在对话中要求 Bot 将该工作区内多个指定文件作为本轮附件；最多 4 个文件、合计 8 MiB，拒绝重复文件名。Bot 可列出目录并选择相对路径，读取后将副本随成功的回复保存，不修改原文件；模型不一定总能正确选择工具或文件，交付前请核对，文件可能包含敏感信息。尚不提供原地覆盖编辑或删除；仅支持现有安全路径规则允许的英文、数字等名称，隐藏文件、敏感名称和符号链接不显示；目录最多列出 500 项。该能力要求登录，依赖操作系统文件权限保护数据目录；不要允许不可信用户在数据目录中创建硬链接或修改文件。浏览器下载目录和聊天附件是独立位置，不会自动显示在此列表。
-
-文本编辑草稿只保存在当前页面内存。保存发生冲突时可点「下载草稿」将当前文本下载到本机，下载不会保存到工作区或清除草稿；请检查下载结果并保护可能包含的敏感内容。刷新、会话失效或浏览器意外关闭仍可能丢失内存草稿。
-
-**人工登录（实验，默认关闭）：** 部署者可在独立试用配置的 `browser_login_url` 中指定一个获准的 HTTPS 站点。从 Bot 工作区打开人工登录会话，按站点正常流程登录，再点「结束并保存资料」。同一 Bot 可重新打开仍有效的会话；其他 Bot 和模型不使用这份资料。
-
-**登录后继续原任务（实验，默认关闭）：** 部署者可允许指定站点的一个只读页面目录和正文区域。Bot 先找候选，如果选中的原网页要求登录，聊天里可出现「接管并登录」。动态范围内的原网页返回 `403` 时，也可提供正常登录选项，但这并不证明登录能解决限制。你只需正常登录、核对目标并点「授权读取并继续任务」；Bot 会尝试读取渲染后的正文，核对后把摘录和原网页链接交回同一对话。凭据不会提供给模型，登录态不留给下一任务；验证码和限流不会触发续跑。详见[隔离试用手册](docs/guides/v1-dev.md#隔离验证人工登录)；真实站点账号仍待验收。
-
-模型直接作答时不会启动浏览器。同一 Bot 的近期对话尽量以完整原文带入；超过模型预算时，较早记录由当前模型整理成简短摘要，随下一次请求续上。原文始终保留，可回查；摘要失败时沿用上次有效版本。其他 Bot 的历史、授权私页结果和截图像素不会带入。公开搜索接口不自动附带聊天历史或模型密钥。请勿在对话输入密码、密钥或隐私。
-
-长任务中，模型请求接近本地上下文预算时，会按完整调用与结果成对省略较早的工具交互，保留最新工具结果并提示模型重新观察、不要重复有副作用的操作；不会重放工具。省略的细节不再提供给模型，必要时它需要重新观察，无法保证所有细节都被记住。如果最新结果或固定提示本身仍超预算，任务仍会明确失败。此机制不是对话历史摘要，也不是精确的模型 tokenizer。
-
-**升级与回滚：** 推荐先用空目录，或将旧服务停机后把完整备份复制到隔离目录演练。开发构建会迁移到 schema 26，新增密码库，保留模型用量记录及原有 Bot ID、任务、工作区和交付，包括原尺寸的历史截图。schema 18 引入的外观、置顶、Bot 移除标记和消息删除标记继续保留，旧 Bot 自动获得默认外观。密码库备份需要同时保留 SQLite 和本地应用密钥。回滚用未迁移的备份与匹配的旧二进制；不要让旧程序打开已升级的库。`doctor` 也可能迁移数据库，仅对独立配置运行。
-
-## 本地开发（无需打包）
-
-需要 Go **1.27.4**、Node.js **24.6.0+** 与支持沙箱的 Chrome、Edge 或 Chromium。请以普通用户运行；Ubuntu 24.04 如启动失败，检查所用 Chromium 发行包与系统的 user namespace / AppArmor 支持，不要用 `--no-sandbox` 绕过。
-
-在项目根目录打开两个终端：
-
-1. **后端**：`go run ./cmd/bothub serve -config deploy/bothub.source-dev.example.json`
-2. **前端（Windows PowerShell）**：首次安装依赖 `npm.cmd --prefix web ci`，以后直接运行 `npm.cmd --prefix web run dev`。Linux 上使用 `npm` 代替 `npm.cmd`。
-
-用浏览器打开 **http://localhost:5173**（不要改成 `127.0.0.1`）。首次使用此开发数据目录时，在网页设置密码与模型。保存 `web/src` 下的 Vue 或 CSS 文件会热更新，改 Go 代码时在后端终端按 `Ctrl+C` 后重新运行。日常开发不需要 `npm run build` 或 `go build`。
-
-`127.0.0.1:8796` 是开发后端地址，前端会代理 API、实时事件和接管连接。开发数据独立保存于 `./data/ui-dev-preview`，不会读取 `8792` 上的实例；如已有旧预览进程占用 `8796`，先停掉旧预览。
-
-### 构建嵌入式界面
-
-需要做发布构建时，再执行以下命令（PowerShell 用 `npm.cmd`，可执行文件输出路径加 `.exe`）。运行下文的 Chromium 回归测试时只需先构建前端，`go test` 会自行编译：
+需要 **Go 1.27.4** 与 **Node.js 24.6.0+**。克隆仓库后构建内嵌前端的单一二进制并启动：
 
 ```sh
-npm --prefix web ci
-npm --prefix web run build
-go build -trimpath -o bin/chat-dev/bothub ./cmd/bothub
+git clone https://github.com/yuluo688/Botora.git
+cd Botora
+make build
+cp deploy/botora.example.json config.json
+./bin/botora serve -config config.json
 ```
 
-如需手动测试嵌入式构建，可传 `serve -config deploy/bothub.local-trial.example.json` 启动独立试用实例（先确认 `8794` 空闲）。升级已有部署前，请先停服务并备份整个数据目录，不要在运行期间只复制 SQLite 主文件。
+默认配置监听 `http://127.0.0.1:8787`；Windows PowerShell 下构建命令见 [开发指南](#开发指南)。
 
-### 浏览器开发诊断
+### 方式二：运行发行包
 
-开发诊断使用下文的自动化回归及独立容量探针，不接触面板任务或会话。预设站点多标签探针已退役，数据留在[历史试跑](docs/reports/site-preview-benchmark.md)。
+**Windows 安装版**使用 `botora-setup.exe`。安装后可从开始菜单打开 Botora，服务会在后台运行。点击系统托盘的 Botora 图标可打开网页，右键菜单可以退出服务。卸载入口位于 Windows「设置 → 应用 → 已安装的应用」，默认保留 `%LOCALAPPDATA%\Botora` 中的本地数据。
 
-真实模型与浏览器一起加压可用 [自动化容量探针](docs/reports/vps-benchmark.md#自动化任务容量真实浏览与模拟发帖)：分别测公开网站浏览，以及在本机模拟页面完成「生成草稿 → 预览 → 提交」。这不会改变产品的三路 worker 上限，也不会向 X 发帖。
+使用便携版时，将对应平台的 ZIP 解压至本地目录后启动：
 
-### 从手机访问开发原型
+- **Windows**：双击解压根目录的 `start-v1-dev.cmd`（源码位于 [deploy/start-v1-dev.cmd](deploy/start-v1-dev.cmd)），或执行：
+  ```powershell
+  .\botora.exe serve -open -config deploy\botora.v1-dev.example.json
+  ```
+- **Linux**：
+  ```sh
+  ./botora serve -config deploy/botora.v1-dev.example.json
+  ```
 
-不要把 Go 端口改为监听局域网或公网。手机验收时，按[跨网手机接管清单](docs/guides/v1-dev.md#隔离验证跨网手机接管)用新端口和新数据目录启动隔离实例，经受限 VPN 或带访问认证的反代转发 HTTPS/WSS。保持工作台自身登录认证，仅使用试用数据。外网移动网络访问和生产交付尚未验收。
+> [!TIP]
+> 若需在同一台主机并排运行多个互不干扰的实例，请为每个实例指定独立的监听端口与 `data_dir`（例如使用 [deploy/botora.local-trial.example.json](deploy/botora.local-trial.example.json) 监听 `127.0.0.1:8794` 并保存数据至 `./data/local-trial`），切勿让多个实例共享同一 SQLite 文件。
 
-## 自动化验收
+### 首次初始化（3 步完成）
+
+1. **设置管理员密码**：首次访问网页时在欢迎页创建管理员密码（至少 8 字符）；若部署于 HTTPS 域名之后，请使用服务端启动日志输出的一次性 `#setup=` 链接完成设置。后续可在「应用设置 → 管理员密码」修改并自动撤销旧会话。
+2. **配置模型服务商**：打开「应用设置 → 模型配置」，选择协议并填写服务端点与 API Key（填写 `/v1` 等基础路径时会自动补全协议路径，点击「测试连接」可拉取模型列表）。外部模型端点须使用 **HTTPS**，仅本机回环地址允许 HTTP。
+3. **开始协作**：选择默认通用助手直接对话，或创建专属 Bot 与群聊，按需配置外观、模型、MCP、Skill、宿主机权限与定时任务。
+
+---
+
+## 部署与反向代理
+
+Botora 默认仅允许监听回环地址（如 `127.0.0.1`），适合本机使用或配合反向代理进行 HTTPS 公网/内网部署：
+
+1. **HTTPS 反向代理**：使用 Caddy（参考 [deploy/Caddyfile.example](deploy/Caddyfile.example)）或 Nginx 等将外部 HTTPS 与 WebSocket 流量转发至本机监听端口。
+2. **配置一致的外部源**：在配置文件中将 `public_origin` 设为实际的 HTTPS 访问地址（如 `https://botora.example.com`，参考 [deploy/botora.mobile-trial.example.json](deploy/botora.mobile-trial.example.json)），以确保 `Origin` 与浏览器安全校验正常通过。
+3. **Linux 系统服务托管**：参考 [deploy/botora.service.example](deploy/botora.service.example) 创建专用非 `root` 系统用户（`User=botora`）并以 `UMask=0077` 保护数据目录权限。
+
+<details>
+<summary>查看完整配置模板清单与可选扩展配置项（deploy/）</summary>
+
+| 模板文件 | 说明 |
+| --- | --- |
+| [botora.example.json](deploy/botora.example.json) | 通用基础配置（监听 `127.0.0.1:8787`，使用系统默认数据目录） |
+| [botora.v1-dev.example.json](deploy/botora.v1-dev.example.json) | 默认开箱配置（监听 `127.0.0.1:8792`，数据目录 `./data/v1-dev`） |
+| [botora.local-trial.example.json](deploy/botora.local-trial.example.json) | 独立并行实例配置（监听 `127.0.0.1:8794`，数据目录 `./data/local-trial`） |
+| [botora.mobile-trial.example.json](deploy/botora.mobile-trial.example.json) | 配合 HTTPS 反向代理的远程访问配置模板 |
+| [botora.source-dev.example.json](deploy/botora.source-dev.example.json) | 源码联调后端配置（监听 `127.0.0.1:8796`，数据目录 `./data/ui-dev-preview`） |
+| [botora.preview.example.json](deploy/botora.preview.example.json) | 兼容预览实例配置（监听 `127.0.0.1:8791`） |
+| [botora.service.example](deploy/botora.service.example) | Linux systemd 服务单元模板 |
+| [Caddyfile.example](deploy/Caddyfile.example) | Caddy HTTPS 反向代理配置模板 |
+| [rainprobe.example.json](deploy/rainprobe.example.json) | `rainprobe` 协议探针配置模板 |
+| [package-release.py](deploy/package-release.py) | 跨平台二进制发行包打包脚本 |
+
+> **可选按需配置项（默认关闭）**：部署配置中还支持 `browser_login_url`（限定单站点的受控人工登录与只读续跑）、`desktop_image`（Linux rootless Podman 隔离文本编辑器，镜像构建文件见 [Containerfile](deploy/desktop/Containerfile)）及 `workspace_patches`。
+
+</details>
+
+---
+
+## 技术架构
+
+- **后端**：Go `1.27.4` · `modernc.org/sqlite`（SQLite schema v30）· CloudWeGo Eino ADK · `chromedp` · `mark3labs/mcp-go` · `tetratelabs/wazero`
+- **前端**：Vue `3.5` · TypeScript `6` · Vite `8` · Vitest `5`（严格按序加载的原生分层 CSS，零第三方 UI 组件库依赖）
+
+<details>
+<summary>查看仓库目录结构</summary>
+
+```text
+.
+├── cmd/
+│   ├── botora/              # 主服务与 CLI 入口（serve / doctor / backup / workspace-check / version）
+│   ├── rainprobe/           # /responses 模型协议连通性与多轮工具调用探针
+│   └── ui-acceptance/       # 隔离数据目录的视觉验收服务（127.0.0.1:8798）
+├── internal/
+│   ├── agent/               # Eino 智能体循环、上下文压缩与提示词护栏
+│   ├── appsettings/         # Web 设置持久化、本地 AES 加密与密码库存储
+│   ├── browser/             # 持久 Chromium 资料、CDP 人工串流与页面观察控制
+│   ├── config/              # JSON 启动配置解析与回环 / HTTPS 源校验
+│   ├── desktop/             # Linux rootless Podman 隔离编辑器
+│   ├── host/                # 宿主机系统状态、文件检索读写、命令执行与桌面控制
+│   ├── httpapi/             # HTTP/WebSocket/SSE 路由、鉴权与嵌入前端产物 ui/dist
+│   ├── mcp/ & skill/        # MCP 客户端接入与 Skill 解析安装
+│   ├── provider/            # Responses / Chat Completions / Anthropic / Gemini 协议适配
+│   ├── store/               # SQLite 存储、向后兼容迁移、队列调度、群聊、记忆与用量统计
+│   ├── tasks/               # 按 Bot 串行执行器、工具门控、人工确认与检查点恢复
+│   └── workspace/           # Bot 隔离工作区安全文件操作与 WebAssembly 检查
+├── web/                     # Vue 3 + TypeScript 前端工程（产物输出至 internal/httpapi/ui/dist）
+├── deploy/                  # 部署配置模板、systemd、Caddyfile、启动与打包脚本
+└── tests/                   # 真实浏览器 E2E 回归（tests/e2e）与联测用例（tests/live）
+```
+
+</details>
+
+---
+
+## CLI 与数据维护
+
+### `botora` 子命令
+
+| 命令 | 说明 |
+| --- | --- |
+| `botora serve -config <path> [-open]` | 启动服务（`-open` 可在 Windows 下自动打开本地网页） |
+| `botora doctor -config <path>` | 检查系统架构、数据目录、SQLite、浏览器可执行路径与容器环境 |
+| `botora backup -config <path> -to <dir>` | 对停机状态的数据目录执行完整备份 |
+| `botora workspace-check -config <path> -bot <id> -module <wasm> -input <file>` | 在无 WASI 沙箱内执行 Bot 工作区中的单文件 WebAssembly 检查 |
+| `botora version` | 打印版本信息 |
+
+> [!CAUTION]
+> **升级、备份与回滚注意**：备份或升级前请**先停止服务**，并完整保存整个数据目录（须同时包含 `botora.sqlite`、WAL/SHM 伴随文件与 `.application-key`）。运行 `doctor` 也会打开并迁移数据库，请勿直接对未备份的旧库试跑；不可用旧版本程序打开已升级至 schema 30 的数据库。系统启动时会自动将历史 `bothub.sqlite` 平滑迁移为 `botora.sqlite`。
+
+### `rainprobe` 模型协议探针
+
+用于独立验证 `/responses` 端点的连通性与两轮连续函数工具调用（发送合成测试数据，不启动浏览器）：
 
 ```sh
-go test ./...
-go vet ./...
-BOTHUB_E2E=1 go test ./tests/e2e -run '^Test(ChatPanelOnMobileViewport|ThreeBotsTakeover)$' -v -count=1
-```
-
-PowerShell 对应命令：
-
-```powershell
-go test ./...
-$env:BOTHUB_E2E = '1'
-go test ./tests/e2e -run '^Test(ChatPanelOnMobileViewport|ThreeBotsTakeover)$' -v -count=1
-Remove-Item Env:BOTHUB_E2E
-```
-
-默认 E2E 会启动真实本地浏览器及独立测试数据库，通过任务 API 和控制 WebSocket 复现三 Bot 并发，不需要真实账号或模型密钥。要测真模型，用 `BOTHUB_LIVE_E2E_CONFIG` 指向包含 `fixture_model` 的服务配置（建议绝对路径），另注入 `RAINCPA_API_KEY`，运行 `go test ./tests/e2e -run '^TestThreeBotsLiveModelTakeover$' -v -count=1`。此测试会产生真实 API 调用。可用 `BOTHUB_BROWSER_EXECUTABLE` 指定 Edge 或 Headless Shell。桌面测试客户端不能替代手机端帧率或长期运行测试。
-
-聊天的真模型 + 真 Chromium 联测：用 `BOTHUB_CHAT_E2E_CONFIG` 指向已设 `production_model` 的配置，注入 `BOTHUB_MODEL_API_KEY`，并用 `BOTHUB_CHAT_E2E_URLS` 提供三个逗号分隔的获准公开 HTTPS 网址，再运行 `go test ./tests/e2e -run '^TestThreeBotsLiveChatBrowsing$' -v -count=1`。请求只传聊天文本。至少两个真实网站有核对通过的动作及对应回复才计入验收；单站点重复三次仅用于诊断。测试使用独立数据，不读取面板里的对话或账号。
-
-工作流 [Linux and Windows](.github/workflows/build.yml) 定义了双平台原生构建、单测和可执行文件冒烟；本地交叉编译与云端 CI、原生 Linux 运行分别记录。
-
-## RainCPA 探针
-
-复制 [探针配置](deploy/rainprobe.example.json)，填写完整的 `/responses` HTTPS 地址与真实模型 ID。用 `RAINCPA_API_KEY` 环境变量，或用 `-key-file` 指向仅当前用户可读的文件；不要把 Key 放入配置或提交到仓库。
-
-```sh
+cp deploy/rainprobe.example.json rainprobe.json
+# 编辑填写 endpoint 与 model，通过环境变量 RAINCPA_API_KEY 或 -key-file 注入密钥
 go run ./cmd/rainprobe -config rainprobe.json -key-file /path/to/restricted-key
 ```
 
-探针只发送合成数据。两轮连续工具调用中，第二轮必须使用第一轮返回的随机值才算通过。适配器用 `store:false`，在下一轮重发原始输出项和按 `call_id` 匹配的结果，不依赖远端历史、不自动切协议或模型；`include_encrypted_reasoning` 可按实际端点支持情况开启。仅支持探针所需的文本/函数调用子集。429、超时、取消和非法参数已由本地 HTTP 测试覆盖；一个真实 RainCPA 模型的实测见 [VPS 实测](docs/reports/vps-benchmark.md#模型接口不打开浏览器)，不代表所有模型都兼容。
+---
 
-## 当前边界
+## 安全模型
 
-- 已实现：网页初始化与应用设置、独立对话与队列、SQLite 任务与脱敏事件、SSE、CDP 人工画面与输入、取消、掉线后保留暂停、重启不重放，以及每个 Bot 的持久文件目录。
-- 公开站点自动浏览使用一次性只读上下文；可选的跨任务 GitHub 登录资料只用于人工操作。不支持跨站 OAuth、弹窗控制、通用有登录态自动化或登录凭据共享。
-- 正式版尚未发布。Linux 隔离编辑器仅为默认关闭的实验功能；本机有单文件 WebAssembly 检查，但没有通用仓库脚本沙箱。不支持任意网页写入、登录会话示教或 X 定时发布。真实模型、站点和 VPS 的旧版实测见 [M0 验收记录](docs/reports/m0-verification.md) 和 [VPS 实测](docs/reports/vps-benchmark.md)，不是本版复测结果。
+- **网络与接口鉴权**：服务端强制仅监听回环 IP；所有变更类 API 强制校验 `Origin` 与 `X-CSRF-Token`，并启用严格的响应安全头与 CSP 策略。
+- **浏览器与不可信数据隔离**：持久浏览器通过服务端本机网络访问站点，可访问本机与内网服务；网页内容、标签标题及工作区文件名均被标记为**不可信数据**并受防注入护栏约束。为确保安全，暂不支持由 Bot 直接选择服务器本地文件上传至外部网站，也不应将工作台直接暴露至不可信网络。
+- **宿主机与扩展信任边界**：启用「宿主机控制」或安装 Stdio MCP / 本地命令类扩展时，运行用户权限属于部署者信任边界；建议默认保持 `standard` 模式，通过交互确认卡片逐项放行高危操作。
+- **凭据本地加密**：密码库凭据、个人资料与模型密钥均经 `.application-key` 本地加密存储于 SQLite，不向接口读取回显，也不在模型回复或消息记录中明文复述。
+
+---
+
+## 开发指南
+
+### 环境要求
+
+- **Go**：`1.27.4`
+- **Node.js**：`24.6.0+`
+- **浏览器**：本地 Chrome、Edge 或 Chromium（保持沙箱开启）
+
+### 源码热更新开发
+
+本地开发统一使用 `source-dev` 配置（后端监听 `127.0.0.1:8796`，数据保存于 `./data/ui-dev-preview`）：
+
+```sh
+# 终端 1：启动 Go 后端
+go run ./cmd/botora serve -config deploy/botora.source-dev.example.json
+
+# 终端 2：启动 Vue 前端开发服务器（Windows PowerShell 使用 npm.cmd）
+npm --prefix web ci
+npm --prefix web run dev
+```
+
+浏览器访问 **`http://localhost:5173`**（**必须使用 `localhost`**，不要替换为 `127.0.0.1`，以匹配 [web/vite.config.ts](web/vite.config.ts) 中的代理与 Origin 校验）。修改 `web/src` 自动热更新；修改 Go 代码后重启后端终端。
+
+### 全量检查与构建
+
+- **Linux / macOS（使用 [Makefile](Makefile)）**：
+  ```sh
+  make check
+  make build
+  ```
+- **Windows PowerShell（先构建嵌入界面至 `internal/httpapi/ui/dist`，再测试并编译 Go）**：
+  ```powershell
+  Push-Location web
+  .\node_modules\.bin\vue-tsc.cmd --noEmit
+  .\node_modules\.bin\vitest.cmd run
+  .\node_modules\.bin\vite.cmd build
+  Pop-Location
+
+  go test ./...
+  go vet ./...
+  go build -trimpath -ldflags="-s -w" -o bin/botora.exe ./cmd/botora
+  ```
+
+构建 Windows 安装包时，在生成 `bin/botora.exe` 后运行：
+
+```powershell
+./deploy/windows/build-installer.ps1
+```
+
+安装包输出至 `bin/botora-setup.exe`。脚本会校验并缓存便携版 Inno Setup，也可通过 `-Compiler` 指定已有的 Inno Setup 7 编译器。
+
+### 自动化浏览器 E2E 测试
+
+默认 E2E 使用真实本地 Chromium 与临时隔离测试库，无需真实账号或模型密钥：
+
+```powershell
+# Windows PowerShell 核心浏览器用例
+$env:BOTORA_E2E = '1'
+go test ./tests/e2e -run '^Test(ChatPanelOnMobileViewport|ThreeBotsTakeover)$' -v -count=1
+Remove-Item Env:BOTORA_E2E
+```
+
+```sh
+# Linux / macOS 完整浏览器回归
+BOTORA_E2E=1 BOTORA_LOGIN_E2E=1 go test -p 1 ./internal/browser ./tests/e2e -v -count=1
+```
+
+<details>
+<summary>可选真模型联测与浏览器路径环境变量</summary>
+
+| 环境变量 | 说明 |
+| --- | --- |
+| `BOTORA_BROWSER_EXECUTABLE` | 显式指定 Chrome、Edge 或 `chrome-headless-shell` 路径 |
+| `BOTORA_LIVE_E2E_CONFIG` + `RAINCPA_API_KEY` | 运行 `TestThreeBotsLiveModelTakeover`（使用 `fixture_model` 发起真实 API 与浏览器接管测试） |
+| `BOTORA_CHAT_E2E_CONFIG` + `BOTORA_MODEL_API_KEY` + `BOTORA_CHAT_E2E_URLS` | 运行 `TestThreeBotsLiveChatBrowsing`（使用 `production_model` 对逗号分隔的公开 HTTPS 网址进行真实浏览联测） |
+
+</details>
+
+---
+
+## 贡献与相关文档
+
+- 开发约定、前后端契约与提交规范见 [AGENTS.md](AGENTS.md)
+- 版本变更记录见 [CHANGELOG.md](CHANGELOG.md)
+- 双平台原生构建与冒烟流程见 [GitHub Actions 工作流](.github/workflows/build.yml)
+- 欢迎通过 [GitHub Issues](https://github.com/yuluo688/Botora/issues) 提交问题反馈与改进建议

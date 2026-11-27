@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/agent"
-	"bothub/internal/browser"
-	"bothub/internal/store"
+	"botora/internal/agent"
+	"botora/internal/browser"
+	"botora/internal/store"
 	"github.com/cloudwego/eino/components/tool"
 )
 
@@ -40,7 +40,7 @@ func experimentObservationTools(ctx context.Context, all []tool.BaseTool) (map[s
 }
 
 func TestExperimentalObservationOnlyToolsPreserveHumanTakeover(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -69,9 +69,9 @@ func TestExperimentalObservationOnlyToolsPreserveHumanTakeover(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "bots", "b1"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	manager := browser.New(ctx, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Minute)
+	manager := browser.New(ctx, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", time.Minute)
 	defer manager.Close()
-	profiles, err := browser.NewDirectWorkspaceProfiles(ctx, dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", manager)
+	profiles, err := browser.NewDirectWorkspaceProfiles(ctx, dir, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", manager)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func experimentRetainAfterStop(a *assistantRun) error {
 }
 
 func TestExperimentalStopRetainsFencedWorkspace(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -158,9 +158,9 @@ func TestExperimentalStopRetainsFencedWorkspace(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "bots", "b1"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	manager := browser.New(ctx, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Minute)
+	manager := browser.New(ctx, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", time.Minute)
 	defer manager.Close()
-	profiles, err := browser.NewDirectWorkspaceProfiles(ctx, dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", manager)
+	profiles, err := browser.NewDirectWorkspaceProfiles(ctx, dir, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", manager)
 	if err != nil {
 		t.Fatal(err)
 	}

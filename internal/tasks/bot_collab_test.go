@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"bothub/internal/store"
+	"botora/internal/store"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )

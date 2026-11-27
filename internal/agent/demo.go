@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"bothub/internal/browser"
+	"botora/internal/browser"
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
@@ -66,7 +66,7 @@ func execute(ctx context.Context, m model.ToolCallingChatModel, tools []tool.Bas
 
 func executeSegment(ctx context.Context, m model.ToolCallingChatModel, tools []tool.BaseTool, messages []adk.Message, iterations int, instruction string, progress *AssistantProgress, handlers ...adk.ChatModelAgentMiddleware) (string, error) {
 	a, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
-		Name: "bothub", Description: "BotHub 单任务执行器", Model: m, MaxIterations: iterations,
+		Name: "botora", Description: "Botora 单任务执行器", Model: m, MaxIterations: iterations,
 		Instruction: instruction,
 		ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: tools, ExecuteSequentially: true}},
 		Handlers:    handlers,
@@ -101,7 +101,7 @@ func executeSegment(ctx context.Context, m model.ToolCallingChatModel, tools []t
 				onStepText(msg.Content)
 			}
 		}
-		if progress == nil || event.AgentName != "bothub" {
+		if progress == nil || event.AgentName != "botora" {
 			continue
 		}
 		switch msg.Role {

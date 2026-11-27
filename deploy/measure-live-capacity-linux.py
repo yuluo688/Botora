@@ -35,13 +35,13 @@ def host_oom():
 
 
 def run_tier(args, key, mode, jobs):
-    unit = f"bothub-capacity-{os.getpid()}-{mode}-{jobs}"
+    unit = f"botora-capacity-{os.getpid()}-{mode}-{jobs}"
     home = str(args.work / "home")
-    env = dict(HOME=home, TMPDIR=home, BOTHUB_CAPACITY_CONFIG=str(args.work / "config.json"),
-               BOTHUB_BROWSER_EXECUTABLE=str(args.work / "chromium"),
-               BOTHUB_CAPACITY_MODE=mode, BOTHUB_CAPACITY_JOBS=str(jobs))
+    env = dict(HOME=home, TMPDIR=home, BOTORA_CAPACITY_CONFIG=str(args.work / "config.json"),
+               BOTORA_BROWSER_EXECUTABLE=str(args.work / "chromium"),
+               BOTORA_CAPACITY_MODE=mode, BOTORA_CAPACITY_JOBS=str(jobs))
     if mode == "public":
-        env["BOTHUB_CAPACITY_URL"] = args.url
+        env["BOTORA_CAPACITY_URL"] = args.url
     cmd = ["systemd-run", f"--unit={unit}", "--wait", "--pipe", "--collect", "--quiet",
            "-p", f"User={args.user}", "-p", "MemoryAccounting=yes", "-p", "CPUAccounting=yes",
            "-p", "TasksAccounting=yes", "-p", f"MemoryMax={MEMORY_LIMIT}", "-p", "MemorySwapMax=0",

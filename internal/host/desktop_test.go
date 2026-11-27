@@ -55,7 +55,7 @@ func TestFileManageOpsAndSensitivity(t *testing.T) {
 		t.Fatal("deleting Bot workspace root must be rejected")
 	}
 
-	// Sensitive read detection protects BotHub internal state and credentials.
+	// Sensitive read detection protects Botora internal state and credentials.
 	if sens, _ := IsSensitiveReadPath(dataDir, ws, filepath.Join(dataDir, ".application-key")); !sens {
 		t.Fatal(".application-key must be marked sensitive read")
 	}
@@ -70,7 +70,7 @@ func TestProcessesAndSelfProtection(t *testing.T) {
 		t.Fatalf("ListProcesses failed: len=%d err=%v", len(procs), err)
 	}
 	if _, err := KillProcess(t.Context(), os.Getpid(), "", true); err == nil {
-		t.Fatal("must refuse to kill BotHub itself")
+		t.Fatal("must refuse to kill Botora itself")
 	}
 	if _, err := KillProcess(t.Context(), 4, "", true); err == nil {
 		t.Fatal("must refuse to kill core system PID <= 4")

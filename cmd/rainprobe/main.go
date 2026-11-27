@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"bothub/internal/provider"
+	"botora/internal/provider"
 )
 
 func main() {

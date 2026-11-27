@@ -588,10 +588,10 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     const link = document.createElement('a')
     link.href = `data:image/jpeg;base64,${image}`
     link.download = desktop
-      ? 'bothub-host-screen.jpg'
+      ? 'botora-host-screen.jpg'
       : browser
-        ? 'bothub-browser-screen.jpg'
-        : 'bothub-public-page.jpg'
+        ? 'botora-browser-screen.jpg'
+        : 'botora-public-page.jpg'
     link.click()
   }
 

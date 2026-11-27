@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"bothub/internal/sites"
+	"botora/internal/sites"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/fetch"
 	"github.com/chromedp/cdproto/network"
@@ -238,7 +238,7 @@ func (a *assetClient) get(ctx context.Context, load *assetLoad, asset sites.Site
 	if err != nil {
 		return nil, nil
 	}
-	req.Header.Set("User-Agent", "BotHub/1.0 (Public read-only browser)")
+	req.Header.Set("User-Agent", "Botora/1.0 (Public read-only browser)")
 	req.Header.Set("Accept", strings.Join(spec.types, ", "))
 	if authorized != nil && (asset.Name != host || !authorized.addCookies(req)) {
 		return nil, nil

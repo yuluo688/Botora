@@ -12,7 +12,7 @@ import (
 )
 
 func TestDirectWorkspaceCanOpenLocalHTTP(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium")
 	}
 	dir := t.TempDir()
@@ -28,9 +28,9 @@ func TestDirectWorkspaceCanOpenLocalHTTP(t *testing.T) {
 		fmt.Fprint(w, `<title>local fixture</title><p>local page</p><input id="entry" value="old"><input id="upload" type="file"><div style="height:1900px">long page</div>`)
 	}))
 	defer site.Close()
-	manager := New(t.Context(), os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Second)
+	manager := New(t.Context(), os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", time.Second)
 	defer manager.Close()
-	profiles, err := NewDirectWorkspaceProfiles(t.Context(), dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", manager)
+	profiles, err := NewDirectWorkspaceProfiles(t.Context(), dir, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", manager)
 	if err != nil {
 		t.Fatal(err)
 	}

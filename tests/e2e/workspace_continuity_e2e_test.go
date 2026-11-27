@@ -20,20 +20,20 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/appsettings"
-	"bothub/internal/browser"
-	"bothub/internal/httpapi"
-	"bothub/internal/platform"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/appsettings"
+	"botora/internal/browser"
+	"botora/internal/httpapi"
+	"botora/internal/platform"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/chromedp/chromedp"
 )
 
 func TestWorkspaceDeliveryContinuesAcrossModelSwitchAndRestart(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
-		t.Skip("set BOTHUB_E2E=1 to verify workspace continuity with Chromium and local fixtures")
+	if os.Getenv("BOTORA_E2E") != "1" {
+		t.Skip("set BOTORA_E2E=1 to verify workspace continuity with Chromium and local fixtures")
 	}
-	exe, err := platform.BrowserPath(os.Getenv("BOTHUB_BROWSER_EXECUTABLE"))
+	exe, err := platform.BrowserPath(os.Getenv("BOTORA_BROWSER_EXECUTABLE"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func TestWorkspaceDeliveryContinuesAcrossModelSwitchAndRestart(t *testing.T) {
 			if item.Type == "function_call" || item.Type == "function_call_output" {
 				t.Error("old tool execution state was replayed into a new task")
 			}
-			if i >= 2 && item.Role == "assistant" && strings.HasPrefix(item.Content, "[BotHub 任务记录") &&
+			if i >= 2 && item.Role == "assistant" && strings.HasPrefix(item.Content, "[Botora 任务记录") &&
 				strings.Contains(item.Content, page) && strings.Contains(item.Content, evidence) {
 				u, a := req.Input[i-2], req.Input[i-1]
 				sawReceipt = u.Role == "user" && u.Content == first && a.Role == "assistant" && a.Content == reply
@@ -413,7 +413,7 @@ func TestWorkspaceDeliveryContinuesAcrossModelSwitchAndRestart(t *testing.T) {
 		return diff(c.R, r) && diff(c.G, g) && diff(c.B, b)
 	}
 	if cssHits.Load() != 2 || imageHits.Load() != 2 || scriptHits.Load() != 2 || dataHits.Load() != 2 || blockedHits.Load() != 0 || !near(1160, 40, 22, 54, 87) || !near(1000, 60, 12, 170, 70) {
-		if path := os.Getenv("BOTHUB_VISUAL_E2E_JPEG"); path != "" {
+		if path := os.Getenv("BOTORA_VISUAL_E2E_JPEG"); path != "" {
 			_ = os.WriteFile(path, jpegResponse.Body.Bytes(), 0600)
 		}
 		t.Fatal("JPEG did not show the actual desktop CSS/JS or unapproved requests escaped", cssHits.Load(), imageHits.Load(), scriptHits.Load(), dataHits.Load(), blockedHits.Load(), image.At(1160, 40), image.At(1000, 60))

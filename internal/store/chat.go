@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"bothub/internal/sites"
+	"botora/internal/sites"
 )
 
 type ChatTurn struct {
@@ -49,8 +49,6 @@ type Conversation struct {
 }
 
 func (s *Store) UpdateBot(botID, name, role string, appearances ...BotAppearance) (Bot, error) {
-	var b Bot
-	var raw string
 	query := `UPDATE bots SET name=?,role=?`
 	args := []any{name, role}
 	if len(appearances) > 0 {
@@ -58,10 +56,14 @@ func (s *Store) UpdateBot(botID, name, role string, appearances ...BotAppearance
 		args = append(args, appearanceJSON(appearances[0]))
 	}
 	args = append(args, botID)
-	err := s.db.QueryRow(query+` WHERE id=? AND archived=0 RETURNING id,name,role,appearance,model_provider_id,model_id,host_control,pinned`, args...).Scan(&b.ID, &b.Name, &b.Role, &raw, &b.ModelProviderID, &b.ModelID, &b.HostControl, &b.Pinned)
-	b.Appearance = parseAppearance(raw)
-	b.HostControl = NormalizeHostControl(b.HostControl)
-	return b, err
+	res, err := s.db.Exec(query+` WHERE id=? AND archived=0`, args...)
+	if err != nil {
+		return Bot{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Bot{}, sql.ErrNoRows
+	}
+	return s.Bot(botID)
 }
 
 func (s *Store) SubmitChat(botID, key, prompt, site string) (Task, error) {

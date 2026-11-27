@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"bothub/internal/sites"
+	"botora/internal/sites"
 )
 
 // BrowserWorkspace is a checkpoint, not a Chromium profile. Never persist

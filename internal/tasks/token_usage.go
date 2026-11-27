@@ -6,8 +6,8 @@ import (
 	"math"
 	"time"
 
-	"bothub/internal/provider"
-	"bothub/internal/store"
+	"botora/internal/provider"
+	"botora/internal/store"
 	"github.com/cloudwego/eino/schema"
 )
 

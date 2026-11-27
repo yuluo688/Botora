@@ -11,19 +11,19 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/httpapi"
-	"bothub/internal/platform"
-	"bothub/internal/provider"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/browser"
+	"botora/internal/httpapi"
+	"botora/internal/platform"
+	"botora/internal/provider"
+	"botora/internal/store"
+	"botora/internal/tasks"
 )
 
 // The upstream is scripted: real HTTP product queue, Eino, searches and
 // Chromium, but not evidence of a production model's language understanding.
 func TestGeneralPublicWebThroughChat(t *testing.T) {
-	if os.Getenv("BOTHUB_GENERAL_WEB_E2E") != "1" {
-		t.Skip("set BOTHUB_GENERAL_WEB_E2E=1 for live web navigation with a scripted model")
+	if os.Getenv("BOTORA_GENERAL_WEB_E2E") != "1" {
+		t.Skip("set BOTORA_GENERAL_WEB_E2E=1 for live web navigation with a scripted model")
 	}
 	for _, tc := range []struct {
 		name, prompt, query, index, host, pathPrefix string
@@ -122,7 +122,7 @@ func TestGeneralPublicWebThroughChat(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			exe, err := platform.BrowserPath(os.Getenv("BOTHUB_BROWSER_EXECUTABLE"))
+			exe, err := platform.BrowserPath(os.Getenv("BOTORA_BROWSER_EXECUTABLE"))
 			if err != nil {
 				t.Fatal(err)
 			}

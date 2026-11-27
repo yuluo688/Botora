@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/provider"
-	"bothub/internal/store"
+	"botora/internal/provider"
+	"botora/internal/store"
 	"github.com/cloudwego/eino/components/tool"
 )
 
@@ -302,7 +302,7 @@ func TestSensitiveHostWriteTriggersConfirmationAndTamperedApprovalIsRejected(t *
 	a.r.wake = make(chan struct{}, 1)
 	tools := testToolsMap(t, a)
 
-	// Attempting to write into BotHub's internal dataDir outside workspace must pause for confirmation.
+	// Attempting to write into Botora's internal dataDir outside workspace must pause for confirmation.
 	sensitiveTarget := filepath.Join(a.s.db.DataDir(), "evil.txt")
 	args, _ := json.Marshal(map[string]any{"path": sensitiveTarget, "content": "secret"})
 	out, err := tools["host_write"].InvokableRun(t.Context(), string(args))

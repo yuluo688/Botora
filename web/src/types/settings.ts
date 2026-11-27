@@ -124,18 +124,35 @@ export interface SettingsResponse {
 export interface WebsiteLogin {
   id: string
   name: string
-  bot_id: string
-  bot_name: string
-  bot_archived: boolean
   login_url: string
   revision: number
 }
 
 export interface WebsiteLoginPayload {
   name: string
-  bot_id: string
   login_url: string
   username?: string
   password?: string
+  revision?: number
+}
+
+export interface PersonalVaultField {
+  label: string
+  value: string
+}
+
+export interface PersonalVaultSummary {
+  id: string
+  name: string
+  revision: number
+}
+
+export interface PersonalVaultEntry extends PersonalVaultSummary {
+  fields: PersonalVaultField[]
+}
+
+export interface PersonalVaultPayload {
+  name: string
+  fields: PersonalVaultField[]
   revision?: number
 }

@@ -32,43 +32,45 @@ jobs:
       - name: Browser regression on Windows
         if: runner.os == 'Windows'
         env:
-          BOTHUB_E2E: '1'
-          BOTHUB_LOGIN_E2E: '1'
+          BOTORA_E2E: '1'
+          BOTORA_LOGIN_E2E: '1'
         run: go test ./internal/browser ./tests/e2e -run '^Test(PersistentProfilesStaySeparate|BrowserLoginThroughWorkspace|AuthorizedLoginReadContinuesOriginalTask|ChatPanelOnMobileViewport|MobileWorkspaceBehindHTTPSProxy|WorkspaceDeliveryContinuesAcrossModelSwitchAndRestart|ThreeBotsTakeover)$' -v -count=1
       - name: Linux native build and smoke
         if: runner.os == 'Linux'
         run: |
           mkdir -p bin
-          go build -trimpath -ldflags="-s -w" -o bin/bothub ./cmd/bothub
+          go build -trimpath -ldflags="-s -w" -o bin/botora ./cmd/botora
           go build -trimpath -ldflags="-s -w" -o bin/rainprobe ./cmd/rainprobe
-          bin/bothub -help
-          bin/bothub version
+          bin/botora -help
+          bin/botora version
           bin/rainprobe -help
-          (cd bin && sha256sum bothub rainprobe > SHA256SUMS)
+          (cd bin && sha256sum botora rainprobe > SHA256SUMS)
       - name: Windows native build and smoke
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force bin | Out-Null
-          go build -trimpath -ldflags="-s -w" -o bin/bothub.exe ./cmd/bothub
+          go build -trimpath -ldflags="-s -w" -o bin/botora.exe ./cmd/botora
           go build -trimpath -ldflags="-s -w" -o bin/rainprobe.exe ./cmd/rainprobe
-          ./bin/bothub.exe -help
-          ./bin/bothub.exe version
+          ./bin/botora.exe -help
+          ./bin/botora.exe version
           ./bin/rainprobe.exe -help
+          ./deploy/windows/build-installer.ps1 -Binary bin/botora.exe -OutputDirectory bin
           Get-ChildItem bin/*.exe | Sort-Object Name | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" } | Set-Content -Encoding ascii bin/SHA256SUMS
           Copy-Item deploy/start-v1-dev.cmd bin/
           New-Item -ItemType Directory -Force bin/deploy | Out-Null
-          Copy-Item deploy/bothub.v1-dev.example.json bin/deploy/
+          Copy-Item deploy/botora.v1-dev.example.json bin/deploy/
       - uses: actions/upload-artifact@v4
         with:
-          name: bothub-${{ matrix.os }}-x64-v1-dev
+          name: botora-${{ matrix.os }}-x64-v1-dev
           path: |
-            bin/bothub*
+            bin/botora*
             bin/rainprobe*
             bin/SHA256SUMS
             bin/start-v1-dev.cmd
-            bin/deploy/bothub.v1-dev.example.json
+            bin/deploy/botora.v1-dev.example.json
             deploy/
             CHANGELOG.md
+            LICENSE
             README.md
             docs/

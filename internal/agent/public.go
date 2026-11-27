@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"bothub/internal/browser"
+	"botora/internal/browser"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"

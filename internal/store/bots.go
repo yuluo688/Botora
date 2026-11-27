@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"bothub/internal/botid"
+	"botora/internal/botid"
 )
 
 var ErrBotLimit = errors.New("此实例已达到 Bot 数量上限")

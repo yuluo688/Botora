@@ -18,23 +18,23 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/httpapi"
-	"bothub/internal/platform"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/browser"
+	"botora/internal/httpapi"
+	"botora/internal/platform"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/chromedp/chromedp"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
 
 func TestBrowserLoginThroughWorkspace(t *testing.T) {
-	if os.Getenv("BOTHUB_LOGIN_E2E") != "1" {
-		t.Skip("set BOTHUB_LOGIN_E2E=1 to test with Chromium and an isolated login form")
+	if os.Getenv("BOTORA_LOGIN_E2E") != "1" {
+		t.Skip("set BOTORA_LOGIN_E2E=1 to test with Chromium and an isolated login form")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
 	defer cancel()
-	const host, secret = "login.bothub.test", "fixture-only-test-password"
+	const host, secret = "login.botora.test", "fixture-only-test-password"
 	const entry = "http://" + host + "/login"
 	const password = "local test administrator"
 	observations := make(chan bool, 12)
@@ -69,7 +69,7 @@ func TestBrowserLoginThroughWorkspace(t *testing.T) {
 		}
 	}))
 	defer proxy.Close()
-	exe, err := platform.BrowserPath(os.Getenv("BOTHUB_BROWSER_EXECUTABLE"))
+	exe, err := platform.BrowserPath(os.Getenv("BOTORA_BROWSER_EXECUTABLE"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestBrowserLoginThroughWorkspace(t *testing.T) {
 	originURL, _ := url.Parse(a.origin)
 	adminCookies := a.client.Jar.Cookies(originURL)
 	if len(adminCookies) != 1 {
-		t.Fatal("expected one BotHub session cookie")
+		t.Fatal("expected one Botora session cookie")
 	}
 	runPanel := func(actions ...chromedp.Action[chromedp.Void]) error {
 		deadline, cancel := context.WithTimeout(panel, 10*time.Second)

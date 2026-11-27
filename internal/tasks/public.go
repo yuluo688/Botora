@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"time"
 
-	"bothub/internal/agent"
-	"bothub/internal/browser"
-	"bothub/internal/sites"
-	"bothub/internal/store"
+	"botora/internal/agent"
+	"botora/internal/browser"
+	"botora/internal/sites"
+	"botora/internal/store"
 )
 
 func newAnonymousPage(ctx context.Context, group *browser.Group, site sites.Site, loginURL string) (*browser.Page, *browser.PublicPage, error) {

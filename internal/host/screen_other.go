@@ -71,7 +71,7 @@ func getScreenInfoPlatform(ctx context.Context) (ScreenInfo, error) {
 }
 
 func captureScreenPlatform(ctx context.Context, req CaptureScreenRequest) (CaptureScreenResult, error) {
-	tmpDir, err := os.MkdirTemp("", "bothub-screen-*")
+	tmpDir, err := os.MkdirTemp("", "botora-screen-*")
 	if err != nil {
 		return CaptureScreenResult{}, err
 	}

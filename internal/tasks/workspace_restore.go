@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/store"
+	"botora/internal/browser"
+	"botora/internal/store"
 )
 
 // Caller serializes access to session using the workspace action gate.

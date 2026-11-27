@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/appsettings"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/appsettings"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	mcpproto "github.com/mark3labs/mcp-go/mcp"

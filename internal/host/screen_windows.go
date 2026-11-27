@@ -40,15 +40,15 @@ var (
 )
 
 const (
-	smXVirtualScreen  = 76
-	smYVirtualScreen  = 77
-	smCXVirtualScreen = 78
-	smCYVirtualScreen = 79
+	smXVirtualScreen   = 76
+	smYVirtualScreen   = 77
+	smCXVirtualScreen  = 78
+	smCYVirtualScreen  = 79
 	monitorInfoPrimary = 1
-	mdtEffectiveDPI   = 0
-	srccopy           = 0x00CC0020
-	captureblt        = 0x40000000
-	dibRGBColors      = 0
+	mdtEffectiveDPI    = 0
+	srccopy            = 0x00CC0020
+	captureblt         = 0x40000000
+	dibRGBColors       = 0
 )
 
 type winPoint struct {

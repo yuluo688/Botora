@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"bothub/internal/provider"
-	"bothub/internal/sites"
+	"botora/internal/provider"
+	"botora/internal/sites"
 )
 
 func TestFixtureModelOptIn(t *testing.T) {
@@ -18,7 +18,7 @@ func TestFixtureModelOptIn(t *testing.T) {
 	if m, err := (Config{PublicBrowsing: true}).NewFixtureModel("unused"); err != nil || m != nil {
 		t.Fatal("public browsing must not depend on the diagnostic model", err)
 	}
-	path := filepath.Join(t.TempDir(), "bothub.json")
+	path := filepath.Join(t.TempDir(), "botora.json")
 	write := func(modelJSON string) {
 		t.Helper()
 		b := []byte(`{"data_dir":".","fixture_model":{` + modelJSON + `}}`)
@@ -48,7 +48,7 @@ func TestBrowserLoginConfigOnlyAcceptsPublicHTTPS(t *testing.T) {
 	if _, ok := sites.PublicWeb("https://example.org/login"); ok {
 		t.Fatal("a login entry must remain unavailable to anonymous browsing")
 	}
-	path := filepath.Join(t.TempDir(), "bothub.json")
+	path := filepath.Join(t.TempDir(), "botora.json")
 	for entry, want := range map[string]string{
 		"": "", "https://Example.org/login": "https://example.org/login", "https://example.org": "https://example.org/",
 		"http://example.org/login": "", "https://example.org:443/login": "", "https://127.0.0.1/login": "",
@@ -91,7 +91,7 @@ func TestLoginReadRequiresExplicitSameHostDocumentAndSelector(t *testing.T) {
 		{login, "https://example.org/report?token=abc", "main", false},
 	} {
 		data, _ := json.Marshal(map[string]string{"data_dir": ".", "browser_login_url": tc.entry, "browser_login_read_url": tc.document, "browser_login_read_selector": tc.selector})
-		path := filepath.Join(t.TempDir(), "bothub.json")
+		path := filepath.Join(t.TempDir(), "botora.json")
 		if err := os.WriteFile(path, data, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -136,7 +136,7 @@ func TestScopedLoginReadConfig(t *testing.T) {
 			"data_dir": ".", "browser_login_url": "https://example.org/login", "browser_login_read_selector": "article",
 			"browser_login_read_path_prefix": tc.path, "browser_login_read_json_prefix": tc.data, "browser_login_read_url": tc.fixed,
 		})
-		file := filepath.Join(t.TempDir(), "bothub.json")
+		file := filepath.Join(t.TempDir(), "botora.json")
 		if err := os.WriteFile(file, data, 0600); err != nil {
 			t.Fatal(err)
 		}

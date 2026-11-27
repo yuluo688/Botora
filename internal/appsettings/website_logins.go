@@ -2,7 +2,6 @@ package appsettings
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net"
@@ -14,17 +13,29 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"bothub/internal/botid"
-	"bothub/internal/store"
+	"botora/internal/store"
 	"golang.org/x/net/idna"
 )
 
 var (
-	ErrNoWebsiteLogin               = errors.New("当前 Bot 没有此登录页的授权凭据")
+	ErrNoWebsiteLogin               = errors.New("此登录页没有可用的共享凭据")
 	ErrWebsiteLoginURL              = errors.New("请输入有效的 HTTPS 登录页地址，本机回环地址可用 HTTP")
-	ErrWebsiteLoginDetails          = errors.New("请填写有效的名称、授权 Bot 和登录凭据")
-	ErrWebsiteLoginPasswordRequired = errors.New("新增凭据、更新账号或更改登录页和 Bot 时，请重新填写密码")
+	ErrWebsiteLoginDetails          = errors.New("请填写有效的名称和登录凭据")
+	ErrWebsiteLoginPasswordRequired = errors.New("新增凭据、更新账号或更改登录页时，请重新填写密码")
 )
+
+type WebsiteLoginChoice struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type WebsiteLoginChoicesError struct {
+	Choices []WebsiteLoginChoice
+}
+
+func (*WebsiteLoginChoicesError) Error() string {
+	return "此登录页有多条已保存的凭据，请指定要使用的条目"
+}
 
 type websiteSecret struct {
 	Username string
@@ -86,22 +97,22 @@ func WebsiteLoginAddress(raw string) (page, origin string, err error) {
 	return u.String(), u.Scheme + "://" + u.Host, nil
 }
 
-func (v *WebsiteVault) HasForBot(ctx context.Context, botID string) bool {
-	return v.vault.db.HasWebsiteLogin(ctx, botID)
+func (v *WebsiteVault) HasLogins(ctx context.Context) bool {
+	return v.vault.db.HasWebsiteLogin(ctx)
 }
 
-func (v *WebsiteVault) ProtectsOrigin(ctx context.Context, botID, address string) (bool, error) {
+func (v *WebsiteVault) ProtectsOrigin(ctx context.Context, address string) (bool, error) {
 	_, origin, err := WebsiteLoginAddress(address)
 	if err != nil {
 		return false, nil
 	}
-	return v.vault.db.HasWebsiteLoginOrigin(ctx, botID, origin)
+	return v.vault.db.HasWebsiteLoginOrigin(ctx, origin)
 }
 
 func (v *WebsiteVault) Save(ctx context.Context, info store.WebsiteLogin, username *string, password string) (store.WebsiteLogin, error) {
 	info.Name = strings.TrimSpace(info.Name)
 	if info.Name == "" || utf8.RuneCountInString(info.Name) > 80 || strings.ContainsFunc(info.Name, unicode.IsControl) ||
-		!botid.Valid(info.BotID) || len(password) > 1024 || strings.ContainsFunc(password, unicode.IsControl) ||
+		len(password) > 1024 || strings.ContainsFunc(password, unicode.IsControl) ||
 		(username != nil && (len(*username) > 512 || strings.ContainsFunc(*username, unicode.IsControl))) {
 		return store.WebsiteLogin{}, ErrWebsiteLoginDetails
 	}
@@ -127,12 +138,12 @@ func (v *WebsiteVault) Save(ctx context.Context, info store.WebsiteLogin, userna
 			return store.WebsiteLogin{}, store.ErrConflict
 		}
 	}
-	sameScope := old.BotID == info.BotID && old.LoginURL == info.LoginURL
+	samePage := old.LoginURL == info.LoginURL
 	if password != "" {
 		secret := websiteSecret{Password: password}
 		if username != nil {
 			secret.Username = *username
-		} else if sameScope {
+		} else if samePage {
 			previous, err := v.open(old)
 			if err != nil {
 				return store.WebsiteLogin{}, err
@@ -148,12 +159,13 @@ func (v *WebsiteVault) Save(ctx context.Context, info store.WebsiteLogin, userna
 			return store.WebsiteLogin{}, err
 		}
 		defer clear(data)
-		record.Ciphertext = gcm.Seal(nil, nil, data, websiteLoginAAD(info))
+		record.Ciphertext = gcm.Seal(nil, nil, data, websiteLoginAAD(record))
 	} else {
-		if !sameScope || username != nil {
+		if !samePage || username != nil {
 			return store.WebsiteLogin{}, ErrWebsiteLoginPasswordRequired
 		}
 		record.Ciphertext = old.Ciphertext
+		record.LegacyBotID = old.LegacyBotID
 	}
 	return v.vault.db.SaveWebsiteLogin(ctx, record)
 }
@@ -164,23 +176,30 @@ func (v *WebsiteVault) Delete(ctx context.Context, id string, revision int) erro
 	return v.vault.db.DeleteWebsiteLogin(ctx, id, revision)
 }
 
-// Use checks the live grant and never exposes secret fields through the vault
-// management API. Keep the grant read lock until browser input has finished.
-func (v *WebsiteVault) Use(ctx context.Context, botID, address string, send func(page, username, password string) error) error {
+// Use selects a credential for the exact observed page. Keep the read lock
+// until the browser has finished using the credential.
+func (v *WebsiteVault) Use(ctx context.Context, botID, address, credentialID string, send func(page, username, password string) error) error {
 	page, _, err := WebsiteLoginAddress(address)
 	if err != nil {
 		return ErrNoWebsiteLogin
 	}
 	v.mu.RLock()
 	defer v.mu.RUnlock()
-	record, err := v.vault.db.WebsiteLoginForBot(ctx, botID, page)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNoWebsiteLogin
-	}
+	records, err := v.vault.db.WebsiteLoginsForPage(ctx, botID, page, credentialID)
 	if err != nil {
 		return err
 	}
-	secret, err := v.open(record)
+	if len(records) == 0 {
+		return ErrNoWebsiteLogin
+	}
+	if len(records) > 1 {
+		choices := make([]WebsiteLoginChoice, 0, len(records))
+		for _, record := range records {
+			choices = append(choices, WebsiteLoginChoice{ID: record.ID, Name: record.Name})
+		}
+		return &WebsiteLoginChoicesError{Choices: choices}
+	}
+	secret, err := v.open(records[0])
 	if err != nil {
 		return err
 	}
@@ -193,7 +212,11 @@ func (v *WebsiteVault) open(record store.SealedWebsiteLogin) (websiteSecret, err
 	if err != nil {
 		return secret, err
 	}
-	cleartext, err := gcm.Open(nil, nil, record.Ciphertext, websiteLoginAAD(record.WebsiteLogin))
+	cleartext, err := gcm.Open(nil, nil, record.Ciphertext, websiteLoginAAD(record))
+	if err != nil && record.LegacyBotID != "" {
+		// Compatibility fallback for credentials encrypted before the BotHub -> Botora rename.
+		cleartext, err = gcm.Open(nil, nil, record.Ciphertext, legacyWebsiteLoginAAD(record))
+	}
 	if err != nil {
 		return secret, err
 	}
@@ -202,6 +225,13 @@ func (v *WebsiteVault) open(record store.SealedWebsiteLogin) (websiteSecret, err
 	return secret, err
 }
 
-func websiteLoginAAD(l store.WebsiteLogin) []byte {
-	return []byte("bothub/website-login/v1\x00" + l.ID + "\x00" + l.BotID + "\x00" + l.LoginURL)
+func websiteLoginAAD(l store.SealedWebsiteLogin) []byte {
+	if l.LegacyBotID != "" {
+		return []byte("botora/website-login/v1\x00" + l.ID + "\x00" + l.LegacyBotID + "\x00" + l.LoginURL)
+	}
+	return []byte("botora/website-login/v2\x00" + l.ID + "\x00" + l.LoginURL)
+}
+
+func legacyWebsiteLoginAAD(l store.SealedWebsiteLogin) []byte {
+	return []byte("bothub/website-login/v1\x00" + l.ID + "\x00" + l.LegacyBotID + "\x00" + l.LoginURL)
 }

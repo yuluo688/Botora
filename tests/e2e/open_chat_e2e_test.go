@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/fixture"
-	"bothub/internal/httpapi"
-	"bothub/internal/platform"
-	"bothub/internal/provider"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/browser"
+	"botora/internal/fixture"
+	"botora/internal/httpapi"
+	"botora/internal/platform"
+	"botora/internal/provider"
+	"botora/internal/store"
+	"botora/internal/tasks"
 )
 
 func TestChatOpensZhihuWithoutModel(t *testing.T) {
@@ -32,12 +32,12 @@ func TestChatAgentScrollsLiveZhihu(t *testing.T) {
 
 func testChatOnLiveZhihu(t *testing.T, automate bool) {
 	t.Helper()
-	if os.Getenv("BOTHUB_ZHIHU_OPEN_E2E") != "1" {
-		t.Skip("set BOTHUB_ZHIHU_OPEN_E2E=1 to open the actual public page in Chromium")
+	if os.Getenv("BOTORA_ZHIHU_OPEN_E2E") != "1" {
+		t.Skip("set BOTORA_ZHIHU_OPEN_E2E=1 to open the actual public page in Chromium")
 	}
 	ctx, stop := context.WithTimeout(t.Context(), 48*time.Second)
 	defer stop()
-	exe, err := platform.BrowserPath(os.Getenv("BOTHUB_BROWSER_EXECUTABLE"))
+	exe, err := platform.BrowserPath(os.Getenv("BOTORA_BROWSER_EXECUTABLE"))
 	if err != nil {
 		t.Fatal(err)
 	}

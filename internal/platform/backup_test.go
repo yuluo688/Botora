@@ -1,7 +1,7 @@
 package platform
 
 import (
-	"bothub/internal/store"
+	"botora/internal/store"
 	"os"
 	"path/filepath"
 	"testing"

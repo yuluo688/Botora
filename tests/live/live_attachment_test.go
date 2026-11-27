@@ -13,15 +13,15 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"bothub/internal/browser"
-	"bothub/internal/httpapi"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/browser"
+	"botora/internal/httpapi"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/chromedp/chromedp"
 )
 
 func TestLiveModelTextAttachmentThroughChatUI(t *testing.T) {
-	if os.Getenv("BOTHUB_LIVE_ATTACHMENT_E2E") != "1" {
+	if os.Getenv("BOTORA_LIVE_ATTACHMENT_E2E") != "1" {
 		t.Skip("requires configured real model and Chromium")
 	}
 	m := configuredLiveModel(t)
@@ -32,7 +32,7 @@ func TestLiveModelTextAttachmentThroughChatUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	manager := browser.New(ctx, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Minute)
+	manager := browser.New(ctx, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", time.Minute)
 	defer manager.Close()
 	svc := tasks.New(ctx, db, manager, tasks.Options{ProductionModel: m, Grace: time.Minute})
 	defer svc.Close()

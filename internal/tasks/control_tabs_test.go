@@ -3,7 +3,7 @@ package tasks
 import (
 	"testing"
 
-	"bothub/internal/browser"
+	"botora/internal/browser"
 )
 
 func TestWorkspaceTabsChangedLocked(t *testing.T) {

@@ -17,16 +17,16 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/httpapi"
-	"bothub/internal/provider"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/browser"
+	"botora/internal/httpapi"
+	"botora/internal/provider"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/chromedp/chromedp"
 )
 
 func TestWorkspaceRestoreAfterServiceRestart(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
@@ -64,8 +64,8 @@ func TestWorkspaceRestoreAfterServiceRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := func() (*browser.Manager, *browser.Profiles, *tasks.Service) {
-		manager := browser.New(ctx, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Minute)
-		profiles, e := browser.NewDirectWorkspaceProfiles(ctx, dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", manager)
+		manager := browser.New(ctx, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", time.Minute)
+		profiles, e := browser.NewDirectWorkspaceProfiles(ctx, dir, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", manager)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -208,7 +208,7 @@ func TestWorkspaceRestoreAfterServiceRestart(t *testing.T) {
 		t.Fatalf("cancelled screenshot downloaded: %v %v", files, err)
 	}
 	confirm(chromedp.Click(`.save-frame`), screenshotNotice, "保存截图")
-	path := filepath.Join(downloads, "bothub-browser-screen.jpg")
+	path := filepath.Join(downloads, "botora-browser-screen.jpg")
 	var image []byte
 	for {
 		image, err = os.ReadFile(path)

@@ -96,6 +96,9 @@ func (t *gatedTypedTool[In]) InvokableRun(ctx context.Context, raw string, _ ...
 	}
 	if err != nil {
 		result = map[string]any{"error": err.Error()}
+	} else {
+		a.recordToolTaint(t.info.Name, rawBody, result)
+		result = wrapUntrustedToolResult(t.info.Name, rawBody, result)
 	}
 	b, err := json.Marshal(result)
 	return string(b), err

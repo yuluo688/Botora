@@ -1,17 +1,17 @@
 [Unit]
-Description=BotHub control plane
+Description=Botora control plane
 Wants=network-online.target
 After=network-online.target
 
 [Service]
 Type=simple
-User=bothub
-Group=bothub
-StateDirectory=bothub
+User=botora
+Group=botora
+StateDirectory=botora
 StateDirectoryMode=0700
-WorkingDirectory=/var/lib/bothub
+WorkingDirectory=/var/lib/botora
 UMask=0077
-ExecStart=/opt/bothub/bothub serve -config /etc/bothub/config.json
+ExecStart=/opt/botora/botora serve -config /etc/botora/config.json
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=25s

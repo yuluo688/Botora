@@ -224,7 +224,7 @@ func connect(ctx context.Context, cfg ServerConfig, timeout time.Duration) (*Con
 	initReq := mcpproto.InitializeRequest{}
 	initReq.Params.ProtocolVersion = mcpproto.LATEST_PROTOCOL_VERSION
 	initReq.Params.ClientInfo = mcpproto.Implementation{
-		Name:    "BotHub",
+		Name:    "Botora",
 		Version: "1.0.0",
 	}
 	if _, err := cli.Initialize(connCtx, initReq); err != nil {
@@ -367,7 +367,7 @@ func buildSubprocessEnv(overrides map[string]string) []string {
 			continue
 		}
 		upper := strings.ToUpper(k)
-		if strings.HasPrefix(upper, "BOTHUB_") || strings.HasPrefix(upper, "RAINCPA_") {
+		if strings.HasPrefix(upper, "BOTORA_") || strings.HasPrefix(upper, "BOTHUB_") || strings.HasPrefix(upper, "RAINCPA_") {
 			continue
 		}
 		envMap[k] = v

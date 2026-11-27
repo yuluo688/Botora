@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"bothub/internal/botid"
-	"bothub/internal/sites"
+	"botora/internal/botid"
+	"botora/internal/sites"
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
 	cdppage "github.com/chromedp/cdproto/page"

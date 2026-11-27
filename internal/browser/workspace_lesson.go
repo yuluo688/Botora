@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"bothub/internal/sites"
+	"botora/internal/sites"
 	"github.com/chromedp/chromedp"
 )
 
@@ -20,7 +20,7 @@ func (p *Page) InspectWorkspaceSite(ctx context.Context, site sites.Site) (Publi
 	if status := p.httpStatus.Load(); status >= 400 {
 		return PublicView{}, &WorkspaceNavigationError{Code: "net::ERR_HTTP_RESPONSE_CODE_FAILURE", HTTPStatus: status}
 	}
-	view, err := pageRun(ctx, p, 4*time.Second, evaluateIsolated[PublicView]("bothub-workspace-site", nil, `(() => {
+	view, err := pageRun(ctx, p, 4*time.Second, evaluateIsolated[PublicView]("botora-workspace-site", nil, `(() => {
 		 const root = document.querySelector('main,[role=main]') || document.body;
 		 if (!root) return {};
 		 const blocked = 'form,input,textarea,select,button,[contenteditable],[hidden],[aria-hidden="true"],script,style,template,noscript,dialog,[role=dialog]';
@@ -70,12 +70,12 @@ func (p *Page) ScrollWorkspaceSite(ctx context.Context, down bool) error {
 	if down {
 		distance = `Math.round(innerHeight*.82)`
 	}
-	_, err := pageRun(ctx, p, 4*time.Second, evaluateIsolated[chromedp.Void]("bothub-workspace-site", nil, `scrollBy({top:`+distance+`,behavior:'instant'})`))
+	_, err := pageRun(ctx, p, 4*time.Second, evaluateIsolated[chromedp.Void]("botora-workspace-site", nil, `scrollBy({top:`+distance+`,behavior:'instant'})`))
 	return err
 }
 
 func (p *Page) ResetWorkspaceSiteScroll(ctx context.Context) error {
-	_, err := pageRun(ctx, p, 4*time.Second, evaluateIsolated[chromedp.Void]("bothub-workspace-site", nil, `scrollTo({top:0,behavior:'instant'})`))
+	_, err := pageRun(ctx, p, 4*time.Second, evaluateIsolated[chromedp.Void]("botora-workspace-site", nil, `scrollTo({top:0,behavior:'instant'})`))
 	return err
 }
 
@@ -84,7 +84,7 @@ func (p *Page) WaitWorkspaceSiteScroll(ctx context.Context, down bool) error {
 	if down {
 		room = `(document.scrollingElement?.scrollHeight ?? 0) - innerHeight - scrollY > 1`
 	}
-	check := evaluateIsolated[bool]("bothub-workspace-site", nil, room)
+	check := evaluateIsolated[bool]("botora-workspace-site", nil, room)
 	return p.run(ctx, 5*time.Second, chromedp.Func(func(c context.Context, t *chromedp.Target) error {
 		ticker := time.NewTicker(150 * time.Millisecond)
 		defer ticker.Stop()

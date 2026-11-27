@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/appsettings"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/appsettings"
+	"botora/internal/store"
+	"botora/internal/tasks"
 )
 
 func TestTokenUsageThroughTaskAndAPI(t *testing.T) {

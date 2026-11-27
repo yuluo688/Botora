@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"time"
 
-	"bothub/internal/store"
+	"botora/internal/store"
 )
 
 func (s *Service) XAccount() string {

@@ -9,7 +9,7 @@ import (
 	"path"
 	"strings"
 
-	"bothub/internal/workspace"
+	"botora/internal/workspace"
 )
 
 func (a *API) readWorkspaceText(w http.ResponseWriter, r *http.Request, _ authInfo) {

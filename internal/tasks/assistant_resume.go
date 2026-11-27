@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"bothub/internal/store"
+	"botora/internal/store"
 	"github.com/cloudwego/eino/components/tool"
 )
 
@@ -80,7 +80,8 @@ func tracksAction(name string) bool {
 	case "host_write", "host_edit", "host_exec", "host_mouse", "host_keyboard", "host_windows", "host_launch",
 		"host_clipboard", "host_file_manage", "host_process", "host_background", "replace_note",
 		"click_browser_workspace", "pointer_browser_workspace", "type_browser_workspace", "key_browser_workspace",
-		"evaluate_browser_workspace", "handle_browser_dialog", savedLoginTool, installMCPTool, installSkillTool:
+		"evaluate_browser_workspace", "handle_browser_dialog", savedLoginTool, scheduleToolName,
+		createBotToolName, updateBotToolName, deleteBotToolName, createGroupToolName, installMCPTool, installSkillTool:
 		return true
 	}
 	return strings.HasPrefix(name, "mcp__")

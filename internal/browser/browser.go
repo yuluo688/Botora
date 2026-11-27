@@ -10,10 +10,10 @@ import (
 	"sync"
 	"time"
 
-	"bothub/internal/botid"
-	"bothub/internal/fixture"
-	"bothub/internal/platform"
-	"bothub/internal/sites"
+	"botora/internal/botid"
+	"botora/internal/fixture"
+	"botora/internal/platform"
+	"botora/internal/sites"
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/target"
@@ -143,7 +143,7 @@ func (m *Manager) rootContext() (context.Context, error) {
 		if err != nil {
 			cancelRoot()
 			cancelAlloc()
-			return nil, fmt.Errorf("浏览器进程启动失败（资料目录可能被其他浏览器占用，请检查旧 BotHub 进程；不要删除资料）: %w", err)
+			return nil, fmt.Errorf("浏览器进程启动失败（资料目录可能被其他浏览器占用，请检查旧 Botora 进程；不要删除资料）: %w", err)
 		}
 		nativePID = chromedp.FromContext(root).Browser.Process().Pid
 		releaseProcess, err := ownBrowserProcess(chromedp.FromContext(root).Browser.Process().Pid)

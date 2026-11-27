@@ -56,7 +56,7 @@ PRAGMA user_version=20;`); err != nil {
 	return rows.Err()
 }
 
-const schemaVersion = 28
+const schemaVersion = 30
 
 func initDB(db *sql.DB, dir string) error {
 	var preVersion int
@@ -512,6 +512,47 @@ CREATE TABLE IF NOT EXISTS assistant_checkpoints(
  resume INTEGER NOT NULL DEFAULT 0 CHECK(resume IN (0,1))
 );
 PRAGMA user_version=28;`); err != nil {
+			return err
+		}
+	}
+	if version < 29 {
+		if _, err := tx.Exec(`
+CREATE TABLE IF NOT EXISTS personal_vault_entries(
+ id TEXT PRIMARY KEY,
+ revision INTEGER NOT NULL CHECK(revision>0),
+ ciphertext BLOB NOT NULL
+);
+PRAGMA user_version=29;`); err != nil {
+			return err
+		}
+	}
+	if version < 30 {
+		var shared bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('website_logins') WHERE name='legacy_bot_id')`).Scan(&shared); err != nil {
+			return err
+		}
+		if !shared {
+			// Keep the former Bot ID as associated data for existing ciphertexts.
+			if _, err := tx.Exec(`
+CREATE TABLE shared_website_logins(
+ id TEXT PRIMARY KEY,
+ name TEXT NOT NULL,
+ login_url TEXT NOT NULL,
+ origin TEXT NOT NULL,
+ ciphertext BLOB NOT NULL,
+ revision INTEGER NOT NULL CHECK(revision>0),
+ legacy_bot_id TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO shared_website_logins(id,name,login_url,origin,ciphertext,revision,legacy_bot_id)
+ SELECT id,name,login_url,origin,ciphertext,revision,bot_id FROM website_logins;
+DROP TABLE website_logins;
+ALTER TABLE shared_website_logins RENAME TO website_logins;`); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS website_logins_page ON website_logins(login_url);
+CREATE INDEX IF NOT EXISTS website_logins_origin ON website_logins(origin);
+PRAGMA user_version=30;`); err != nil {
 			return err
 		}
 	}

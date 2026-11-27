@@ -12,8 +12,8 @@ import (
 	"net/http"
 	"strings"
 
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"golang.org/x/crypto/bcrypt"
 )
 

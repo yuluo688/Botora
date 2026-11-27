@@ -15,7 +15,7 @@ def main():
     root.overrideredirect(True)
     root.geometry("520x760+0+0")
     root.configure(background="#f4f8f5")
-    tk.Label(root, text="BotHub · 隔离文本编辑器", bg="#185c49", fg="white",
+    tk.Label(root, text="Botora · 隔离文本编辑器", bg="#185c49", fg="white",
              font=("Noto Sans CJK SC", 15), pady=12).pack(fill="x")
     editor = tk.Text(root, wrap="word", font=("Noto Sans CJK SC", 13), padx=14, pady=10)
     editor.pack(expand=True, fill="both", padx=10, pady=10)

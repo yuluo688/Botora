@@ -1,4 +1,4 @@
 FROM docker.io/library/debian:12-slim
 RUN apt-get update && apt-get install --no-install-recommends -y xvfb xauth python3-tk python3-pil fonts-noto-cjk && rm -rf /var/lib/apt/lists/*
-COPY editor.py /opt/bothub/editor.py
+COPY editor.py /opt/botora/editor.py
 USER 65532:65532

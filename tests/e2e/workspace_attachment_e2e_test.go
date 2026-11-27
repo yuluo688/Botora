@@ -15,16 +15,16 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/httpapi"
-	"bothub/internal/provider"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/browser"
+	"botora/internal/httpapi"
+	"botora/internal/provider"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/chromedp/chromedp"
 )
 
 func TestWorkspaceFileDeliveredThroughChatUI(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium and built frontend")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
@@ -101,7 +101,7 @@ func TestWorkspaceFileDeliveredThroughChatUI(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(dir, "bots", "b2", "workspace", "docs", "report.bin"), []byte("other"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	manager := browser.New(ctx, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Minute)
+	manager := browser.New(ctx, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", time.Minute)
 	defer manager.Close()
 	svc := tasks.New(ctx, db, manager, tasks.Options{ProductionModel: m, Grace: time.Minute})
 	defer svc.Close()
@@ -187,7 +187,7 @@ func TestWorkspaceFileDeliveredThroughChatUI(t *testing.T) {
 		detail.Attachments[0].Size != len(content) || detail.Attachments[1].Size != len(second) {
 		t.Fatalf("unexpected task attachment metadata: %+v", detail.Attachments)
 	}
-	if screenshotDir := os.Getenv("BOTHUB_UI_SCREENSHOT_DIR"); screenshotDir != "" {
+	if screenshotDir := os.Getenv("BOTORA_UI_SCREENSHOT_DIR"); screenshotDir != "" {
 		capture := func(name string) {
 			t.Helper()
 			data, err := chromedp.Run(panel, chromedp.CaptureScreenshot())

@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"bothub/internal/store"
+	"botora/internal/store"
 )
 
 func (a *API) screen(w http.ResponseWriter, r *http.Request, _ authInfo) {
@@ -53,7 +53,7 @@ func (a *API) publicScreenshot(w http.ResponseWriter, r *http.Request, _ authInf
 		return
 	}
 	if r.URL.Query().Get("download") == "1" {
-		w.Header().Set("Content-Disposition", `attachment; filename="bothub-public-page.jpg"`)
+		w.Header().Set("Content-Disposition", `attachment; filename="botora-public-page.jpg"`)
 	}
 	w.Header().Set("Content-Type", "image/jpeg")
 	_, _ = w.Write(data)

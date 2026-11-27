@@ -10,15 +10,15 @@ import (
 	"strings"
 	"testing"
 
-	"bothub/internal/provider"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/provider"
+	"botora/internal/store"
+	"botora/internal/tasks"
 )
 
 func TestGitHubHookSignatureScopeAndReplay(t *testing.T) {
-	const origin = "https://bothub.example.test"
+	const origin = "https://botora.example.test"
 	const secret = "only-a-synthetic-32-byte-signing-secret"
-	hook, err := NewGitHubHook("demo/bothub", "b2", secret, origin)
+	hook, err := NewGitHubHook("demo/botora", "b2", secret, origin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestGitHubHookSignatureScopeAndReplay(t *testing.T) {
 	svc := tasks.New(t.Context(), db, nil, tasks.Options{ProductionModel: model})
 	defer svc.Close()
 	h := NewWithHook(db, svc, origin, hook)
-	const body = `{"ref":"refs/heads/main","before":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","after":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","repository":{"full_name":"demo/bothub","default_branch":"main"},"commits":[{"message":"do not forward this payload"}]}`
+	const body = `{"ref":"refs/heads/main","before":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","after":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","repository":{"full_name":"demo/botora","default_branch":"main"},"commits":[{"message":"do not forward this payload"}]}`
 	call := func(body, delivery, event string, signed bool, status int) string {
 		t.Helper()
 		r := httptest.NewRequest("POST", origin+"/api/hooks/github", strings.NewReader(body))
@@ -61,7 +61,7 @@ func TestGitHubHookSignatureScopeAndReplay(t *testing.T) {
 	}
 	call(body, "a", "push", false, 403)
 	call(body, "a", "issues", true, 204)
-	call(strings.ReplaceAll(body, "demo/bothub", "another/bothub"), "a", "push", true, 204)
+	call(strings.ReplaceAll(body, "demo/botora", "another/botora"), "a", "push", true, 204)
 	id := call(body, "a", "push", true, 202)
 	if id == "" || id != call(body, "a", "push", true, 202) || id != call(body, "header-replaced", "push", true, 202) {
 		t.Fatal("replay created another task")

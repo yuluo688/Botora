@@ -14,7 +14,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"bothub/internal/botid"
+	"botora/internal/botid"
 )
 
 const maxBytes = 24 << 10

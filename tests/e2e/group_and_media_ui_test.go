@@ -19,23 +19,23 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/appsettings"
-	"bothub/internal/browser"
-	"bothub/internal/fixture"
-	"bothub/internal/httpapi"
-	"bothub/internal/platform"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/appsettings"
+	"botora/internal/browser"
+	"botora/internal/fixture"
+	"botora/internal/httpapi"
+	"botora/internal/platform"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/chromedp/chromedp"
 )
 
 func TestGroupChatAndImageUploadUI(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
-		t.Skip("set BOTHUB_E2E=1 and build Vue to test group chat and image upload UI in Chromium")
+	if os.Getenv("BOTORA_E2E") != "1" {
+		t.Skip("set BOTORA_E2E=1 and build Vue to test group chat and image upload UI in Chromium")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	exe, err := platform.BrowserPath(os.Getenv("BOTHUB_BROWSER_EXECUTABLE"))
+	exe, err := platform.BrowserPath(os.Getenv("BOTORA_BROWSER_EXECUTABLE"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestGroupChatAndImageUploadUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	sampleMD := filepath.Join(t.TempDir(), "spec.md")
-	if err := os.WriteFile(sampleMD, []byte("# Design Spec\nBotHub attachment test"), 0600); err != nil {
+	if err := os.WriteFile(sampleMD, []byte("# Design Spec\nBotora attachment test"), 0600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -153,7 +153,7 @@ func TestGroupChatAndImageUploadUI(t *testing.T) {
 	}
 	capture := func(name string) {
 		t.Helper()
-		if outDir := os.Getenv("BOTHUB_UI_SCREENSHOT_DIR"); outDir != "" {
+		if outDir := os.Getenv("BOTORA_UI_SCREENSHOT_DIR"); outDir != "" {
 			pngBytes, err := chromedp.Run(panel, chromedp.CaptureScreenshot())
 			if err != nil {
 				t.Fatal(err)
@@ -173,7 +173,10 @@ func TestGroupChatAndImageUploadUI(t *testing.T) {
 		chromedp.SendKeys(`#confirm-password`, password),
 		chromedp.Click(`.login form button[type="submit"]`),
 		chromedp.WaitVisible(`#chat-message`),
-		// Upload an image and send image+prompt in single chat
+	)
+	run(chromedp.Click(`.header-inspector[aria-expanded="false"]`), chromedp.WaitVisible(`#bot-inspector`))
+	// Upload an image and send image+prompt in single chat
+	run(
 		chromedp.SetUploadFiles(`form.chat-compose input[type="file"]`, []string{samplePNG}),
 		pollJS(`document.querySelector('.composer-image-chip') !== null && !document.querySelector('.composer-image-status')`),
 		chromedp.SendKeys(`#chat-message`, "请查看这张示意图并输出代码示例"),

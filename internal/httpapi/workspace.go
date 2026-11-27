@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"strings"
 
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/store"
+	"botora/internal/tasks"
 )
 
 func (a *API) bots(w http.ResponseWriter, r *http.Request, _ authInfo) {

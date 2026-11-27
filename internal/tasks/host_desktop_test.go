@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/host"
-	"bothub/internal/store"
+	"botora/internal/host"
+	"botora/internal/store"
 
 	"github.com/cloudwego/eino/components/tool"
 )
@@ -152,7 +152,7 @@ func TestHostControlModesExposeToolsAndBypassRules(t *testing.T) {
 		t.Fatalf("expected outsideFull deleted in full mode, statErr=%v", statErr)
 	}
 
-	// Even in full mode, BotHub internal dataDir files require explicit confirmation.
+	// Even in full mode, Botora internal dataDir files require explicit confirmation.
 	internalSecret := filepath.Join(dbFull.DataDir(), "internal-secret.txt")
 	if err := os.WriteFile(internalSecret, []byte("secret"), 0o600); err != nil {
 		t.Fatal(err)

@@ -16,16 +16,16 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/httpapi"
-	"bothub/internal/provider"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/browser"
+	"botora/internal/httpapi"
+	"botora/internal/provider"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/chromedp/chromedp"
 )
 
 func TestBrowserDownloadDeliveredToOriginalConversation(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium and built frontend")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
@@ -122,9 +122,9 @@ func TestBrowserDownloadDeliveredToOriginalConversation(t *testing.T) {
 	if err = os.MkdirAll(filepath.Join(dir, "bots", "b1"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	manager := browser.New(ctx, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Minute)
+	manager := browser.New(ctx, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", time.Minute)
 	defer manager.Close()
-	profiles, err := browser.NewDirectWorkspaceProfiles(ctx, dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", manager)
+	profiles, err := browser.NewDirectWorkspaceProfiles(ctx, dir, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", manager)
 	if err != nil {
 		t.Fatal(err)
 	}

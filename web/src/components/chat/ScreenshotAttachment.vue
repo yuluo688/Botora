@@ -24,7 +24,7 @@ const host = computed(() => {
   return extractHostname(props.screenshot.url) || props.screenshot.url
 })
 const downloadName = computed(() =>
-  isHostShot.value ? 'bothub-host-screen.jpg' : 'bothub-public-page.jpg',
+  isHostShot.value ? 'botora-host-screen.jpg' : 'botora-public-page.jpg',
 )
 
 const lightboxItems = computed<LightboxImageItem[]>(() => [

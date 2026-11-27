@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/store"
+	"botora/internal/store"
 	"github.com/chromedp/chromedp"
 )
 
 func TestWorkspaceProfilesPersistAndAreIsolated(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires local Chromium")
 	}
 	dir := t.TempDir()
@@ -67,9 +67,9 @@ func TestWorkspaceProfilesPersistAndAreIsolated(t *testing.T) {
 		<-done
 	}))
 	defer proxy.Close()
-	manager := NewWithConfig(t.Context(), os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "", time.Second, ManagerConfig{Allocator: []chromedp.ExecAllocatorOption{chromedp.Flag("ignore-certificate-errors", true)}})
+	manager := NewWithConfig(t.Context(), os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "", time.Second, ManagerConfig{Allocator: []chromedp.ExecAllocatorOption{chromedp.Flag("ignore-certificate-errors", true)}})
 	defer manager.Close()
-	profiles, err := NewWorkspaceProfiles(t.Context(), dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), proxy.URL, manager)
+	profiles, err := NewWorkspaceProfiles(t.Context(), dir, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), proxy.URL, manager)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,11 +118,11 @@ login:
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	if err := first.run(t.Context(), 5*time.Second, chromedp.Evaluate[chromedp.Void](`localStorage.setItem('bothub-persistence-test', 'saved')`)); err != nil {
+	if err := first.run(t.Context(), 5*time.Second, chromedp.Evaluate[chromedp.Void](`localStorage.setItem('botora-persistence-test', 'saved')`)); err != nil {
 		t.Fatal(err)
 	}
 	if result, err := first.EvaluateWorkspace(t.Context(), `new Promise((resolve,reject)=>{
-	 const r=indexedDB.open('bothub-persistence',1);r.onupgradeneeded=()=>r.result.createObjectStore('values');r.onerror=()=>reject(r.error);
+	 const r=indexedDB.open('botora-persistence',1);r.onupgradeneeded=()=>r.result.createObjectStore('values');r.onerror=()=>reject(r.error);
 	 r.onsuccess=()=>{const db=r.result,tx=db.transaction('values','readwrite');tx.objectStore('values').put('saved','test');tx.oncomplete=()=>{db.close();resolve(true)};tx.onerror=()=>reject(tx.error)}
 	})`); err != nil || result != true {
 		t.Fatal("IndexedDB write failed", result, err)
@@ -133,7 +133,7 @@ login:
 	// Simulate rebuilding the workspace profile manager after a service restart.
 	// Only the on-disk Chromium profile, not an in-memory browser, can survive.
 	profiles.Close()
-	profiles, err = NewWorkspaceProfiles(t.Context(), dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), proxy.URL, manager)
+	profiles, err = NewWorkspaceProfiles(t.Context(), dir, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), proxy.URL, manager)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,11 +146,11 @@ login:
 	if err != nil || !strings.Contains(view.Text, "signed in") {
 		t.Fatalf("persisted page: %+v %v", view, err)
 	}
-	if stored, err := pageRun(t.Context(), second.Page, 5*time.Second, chromedp.Evaluate[string](`localStorage.getItem('bothub-persistence-test')`)); err != nil || stored != "saved" {
+	if stored, err := pageRun(t.Context(), second.Page, 5*time.Second, chromedp.Evaluate[string](`localStorage.getItem('botora-persistence-test')`)); err != nil || stored != "saved" {
 		t.Fatalf("local storage not persisted: %q %v", stored, err)
 	}
 	if result, err := second.EvaluateWorkspace(t.Context(), `new Promise((resolve,reject)=>{
-	 const r=indexedDB.open('bothub-persistence',1);r.onerror=()=>reject(r.error);
+	 const r=indexedDB.open('botora-persistence',1);r.onerror=()=>reject(r.error);
 	 r.onsuccess=()=>{const db=r.result,q=db.transaction('values').objectStore('values').get('test');q.onsuccess=()=>{db.close();resolve(q.result)};q.onerror=()=>reject(q.error)}
 	})`); err != nil || result != "saved" {
 		t.Fatal("IndexedDB did not survive browser restart", result, err)
@@ -165,10 +165,10 @@ login:
 	if err != nil || !strings.Contains(view.Text, "signed out") {
 		t.Fatalf("other bot: %+v %v", view, err)
 	}
-	if stored, err := pageRun(t.Context(), other.Page, 5*time.Second, chromedp.Evaluate[string](`localStorage.getItem('bothub-persistence-test') || ''`)); err != nil || stored != "" {
+	if stored, err := pageRun(t.Context(), other.Page, 5*time.Second, chromedp.Evaluate[string](`localStorage.getItem('botora-persistence-test') || ''`)); err != nil || stored != "" {
 		t.Fatalf("local storage leaked across bots: %q %v", stored, err)
 	}
-	if result, err := other.EvaluateWorkspace(t.Context(), `indexedDB.databases().then(dbs=>dbs.some(db=>db.name==='bothub-persistence'))`); err != nil || result != false {
+	if result, err := other.EvaluateWorkspace(t.Context(), `indexedDB.databases().then(dbs=>dbs.some(db=>db.name==='botora-persistence'))`); err != nil || result != false {
 		t.Fatal("IndexedDB leaked across bots", result, err)
 	}
 }

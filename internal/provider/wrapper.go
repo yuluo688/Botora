@@ -39,7 +39,7 @@ func setURLPath(u *url.URL, escapedPath string) error {
 	return nil
 }
 
-// budgetModel wraps an upstream Eino ToolCallingChatModel with BotHub's
+// budgetModel wraps an upstream Eino ToolCallingChatModel with Botora's
 // context window budget enforcement, tool binding safety, timeout control,
 // and upstream error classification.
 type budgetModel struct {

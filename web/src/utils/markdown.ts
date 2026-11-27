@@ -72,7 +72,7 @@ function findAttachmentUrl(
 /**
  * Resolve safe Markdown link targets: allows http/https URLs and safely maps
  * sandbox:/, file:/, local workspace paths, or turn attachment references to
- * authenticated BotHub download endpoints while blocking unsafe schemes.
+ * authenticated Botora download endpoints while blocking unsafe schemes.
  */
 export function resolveMarkdownLink(
   rawHref: string,
@@ -171,7 +171,7 @@ export function resolveMarkdownLink(
 
 /**
  * Parse inline markdown tokens while keeping raw text escaped and allowing
- * only safe http/https URLs or resolved BotHub attachment/workspace downloads.
+ * only safe http/https URLs or resolved Botora attachment/workspace downloads.
  */
 export function parseInlineMarkdown(
   text: string,

@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"bothub/internal/sites"
+	"botora/internal/sites"
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
@@ -76,7 +76,7 @@ func (b *ManualBrowser) Tab(ctx context.Context, id, address string) (*Page, err
 	if err != nil {
 		return nil, fmt.Errorf("manual target: %w", err)
 	}
-	// Do not let a site open a file picker on the BotHub host.
+	// Do not let a site open a file picker on the Botora host.
 	// External links that request a new window can instead open in this tab.
 	var main cdp.FrameID
 	if err = p.run(ctx, 3*time.Second,
@@ -92,7 +92,7 @@ func (b *ManualBrowser) Tab(ctx context.Context, id, address string) (*Page, err
 		 const a = e.target instanceof Element ? e.target.closest('a[target]') : null;
 		 if (a?.target?.toLowerCase() === '_blank' && /^https:\/\//i.test(a.href)) a.target = '_self';
 		}, true);`,
-				WorldName: "bothub-manual-navigation",
+				WorldName: "botora-manual-navigation",
 			})
 			return err
 		}),
@@ -175,7 +175,7 @@ func (p *Page) ManualState() ManualState {
 // excludes input values, form contents and hidden nodes; the page itself and
 // its session are unchanged. The caller must fence this against human control.
 func (p *Page) ObserveManualPage(ctx context.Context) (PublicView, error) {
-	view, err := pageRun(ctx, p, 4*time.Second, evaluateIsolated[PublicView]("bothub-live-observation", nil, `(() => {
+	view, err := pageRun(ctx, p, 4*time.Second, evaluateIsolated[PublicView]("botora-live-observation", nil, `(() => {
 		 const blocked = 'form,input,textarea,select,button,[contenteditable],[hidden],[aria-hidden="true"],script,style,template,noscript,nav,footer,dialog,[role="dialog"]';
 		 const visible = el => {const r=el.getBoundingClientRect();return r.width>0 && r.height>0 && r.bottom>0 && r.top<innerHeight && el.checkVisibility({visibilityProperty:true,opacityProperty:true})};
 		 const root=document.querySelector('main,[role="main"]') || document.body;

@@ -29,7 +29,6 @@ import {
 import {
   ApiError,
   type AppSettings,
-  type Bot,
   type MCPServer,
   type ModelProvider,
   type ProbeProviderResponse,
@@ -43,10 +42,9 @@ import SkillSettingsTab from './SkillSettingsTab.vue'
 type SettingsTab = 'model' | 'mcp' | 'skills' | 'password' | 'vault'
 type ModelPage = 'list' | 'edit-provider'
 
-const props = withDefaults(defineProps<{
+const props = defineProps<{
   session: SessionInfo
-  bots?: Bot[]
-}>(), { bots: () => [] })
+}>()
 
 const emit = defineEmits<{
   close: []
@@ -1193,7 +1191,6 @@ onMounted(() => {
         <section v-show="activeTab === 'vault'" class="app-settings-panel" aria-label="密码库">
           <PasswordVaultTab
             v-if="vaultTabVisited"
-            :bots="bots"
             @close="requestClose"
             @subpage="childTitles.vault = $event"
             @dirty-change="vaultDirty = $event"

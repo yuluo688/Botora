@@ -1,9 +1,9 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BotHub · 隔离测试页</title>
+<title>Botora · 隔离测试页</title>
 <style>
 *{box-sizing:border-box}body{margin:0;color:#11231e;background:#edf4ee;font:18px system-ui,sans-serif}main{max-width:480px;margin:auto;padding:24px}header{color:#21564b;font-size:13px;letter-spacing:.13em}h1{font-size:28px;margin:16px 0}section{background:white;border:1px solid #cbdcd3;border-radius:16px;padding:18px;margin:14px 0}label{display:block;margin-bottom:10px}input,button{font:inherit;min-height:46px;border-radius:8px;padding:8px 10px}input{width:100%;border:1px solid #688c7c;margin-bottom:10px}button{border:0;background:#185c49;color:white;cursor:pointer}output{font-weight:bold}small{display:block;margin:8px 0;color:#346456}#pulse{height:40px;background:repeating-linear-gradient(125deg,#91d9bb 0 14px,#236857 15px 27px);animation: move .7s linear infinite}@keyframes move{to{background-position:40px 0}}footer{height:850px;padding:30px 0;background:repeating-linear-gradient(#edf4ee 0 74px,#dceee5 75px 76px)}[hidden]{display:none}
 </style>
-<main><header>BOT HUB / LOCAL FIXTURE</header><h1>同源隔离测试页</h1>
+<main><header>BOTORA / LOCAL FIXTURE</header><h1>同源隔离测试页</h1>
 <section><div>隔离标记：<output id="account"></output></div><div>自动进度：<output id="count">0</output></div><button id="advance">增加一步</button></section>
 <section id="challenge" hidden><form><label for="code">模拟设备确认（输入「确认」）</label><input id="code" type="text" autocomplete="off"><button id="submit">确认登录</button><small id="feedback">等待人工输入</small></form></section>
 <section><label for="slider">拖动滑块</label><input id="slider" type="range" value="0"><small id="gesture">输入反馈编号 #0</small><div id="pulse"></div></section><footer>向下滚动验证手势</footer></main>

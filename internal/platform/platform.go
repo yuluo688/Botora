@@ -11,18 +11,18 @@ import (
 func DataDir() (string, error) {
 	if runtime.GOOS == "windows" {
 		if dir := os.Getenv("LOCALAPPDATA"); dir != "" {
-			return filepath.Join(dir, "BotHub"), nil
+			return filepath.Join(dir, "Botora"), nil
 		}
 	}
 	if runtime.GOOS == "linux" {
 		if dir := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(dir) {
-			return filepath.Join(dir, "bothub"), nil
+			return filepath.Join(dir, "botora"), nil
 		}
 		home, err := os.UserHomeDir()
-		return filepath.Join(home, ".local", "share", "bothub"), err
+		return filepath.Join(home, ".local", "share", "botora"), err
 	}
 	dir, err := os.UserConfigDir()
-	return filepath.Join(dir, "BotHub"), err
+	return filepath.Join(dir, "Botora"), err
 }
 
 func BrowserPath(override string) (string, error) {

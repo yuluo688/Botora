@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"bothub/internal/browser"
-	"bothub/internal/sites"
-	"bothub/internal/store"
+	"botora/internal/browser"
+	"botora/internal/sites"
+	"botora/internal/store"
 	"github.com/cloudwego/eino/components/tool"
 )
 

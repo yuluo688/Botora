@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"bothub/internal/botid"
+	"botora/internal/botid"
 )
 
 const MaxFileDownload = 8 << 20
@@ -238,7 +238,7 @@ func UploadFile(dir, bot, path string, data []byte) error {
 	if _, err = rand.Read(nonce[:]); err != nil {
 		return err
 	}
-	tmp := ".bothub-upload-" + hex.EncodeToString(nonce[:])
+	tmp := ".botora-upload-" + hex.EncodeToString(nonce[:])
 	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err

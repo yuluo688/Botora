@@ -7,10 +7,10 @@ import (
 	"log/slog"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/desktop"
-	"bothub/internal/host"
-	"bothub/internal/store"
+	"botora/internal/browser"
+	"botora/internal/desktop"
+	"botora/internal/host"
+	"botora/internal/store"
 )
 
 type lease struct {

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/store"
+	"botora/internal/browser"
+	"botora/internal/store"
 	"github.com/chromedp/chromedp"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -58,7 +58,7 @@ func (m fixedSiteModel) Generate(_ context.Context, messages []*schema.Message, 
 }
 
 func TestFixedSiteAndSavedLessonUsePersistentWorkspace(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
@@ -113,7 +113,7 @@ func TestFixedSiteAndSavedLessonUsePersistentWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	exe := os.Getenv("BOTHUB_BROWSER_EXECUTABLE")
+	exe := os.Getenv("BOTORA_BROWSER_EXECUTABLE")
 	manager := browser.NewWithConfig(ctx, exe, proxy.URL, time.Second, browser.ManagerConfig{Allocator: []chromedp.ExecAllocatorOption{
 		chromedp.Flag("ignore-certificate-errors", true),
 	}})

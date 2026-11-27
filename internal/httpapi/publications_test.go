@@ -1,9 +1,9 @@
 package httpapi
 
 import (
-	"bothub/internal/store"
-	"bothub/internal/tasks"
-	"bothub/internal/xpost"
+	"botora/internal/store"
+	"botora/internal/tasks"
+	"botora/internal/xpost"
 	"context"
 	"encoding/json"
 	"net/http"

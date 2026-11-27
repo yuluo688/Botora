@@ -162,7 +162,7 @@ func restoreNativeForegroundWindow(before, now uintptr) {
 }
 
 // prepareNativeWindows only manages top-level windows owned by the Chromium
-// process BotHub just launched. It leaves rendering active while keeping the
+// process Botora just launched. It leaves rendering active while keeping the
 // desktop surface transparent, outside Alt-Tab, and unavailable to OS input.
 func prepareNativeWindows(pid int) error {
 	nativeEnumeration.Lock()

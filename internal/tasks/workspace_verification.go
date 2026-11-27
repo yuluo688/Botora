@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"strings"
 
-	"bothub/internal/browser"
+	"botora/internal/browser"
 )
 
 const verificationAttemptLimit = 2

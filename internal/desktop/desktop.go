@@ -21,7 +21,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"bothub/internal/browser"
+	"botora/internal/browser"
 )
 
 const MaxNoteBytes = 8192
@@ -62,13 +62,13 @@ func (r *Runner) Open(ctx context.Context, id, initial string) (*Session, error)
 	if !containerName.MatchString(id) || !ValidNote(initial) {
 		return nil, errBridge
 	}
-	name := "bothub-editor-" + id
+	name := "botora-editor-" + id
 	args := []string{"--remote=false", "run", "--rm", "-i", "--pull=never", "--name=" + name,
 		"--network=none", "--http-proxy=false", "--read-only", "--read-only-tmpfs=false", "--image-volume=ignore",
 		"--tmpfs=/tmp:rw,noexec,nodev,nosuid,size=64m,mode=1777", "--ipc=private", "--shm-size=16m",
 		"--cpus=1", "--memory=384m", "--memory-swap=384m", "--pids-limit=48", "--cap-drop=ALL", "--security-opt=no-new-privileges",
 		"--user=65532:65532", "--log-driver=none", "--env=HOME=/tmp", "--env=PYTHONUNBUFFERED=1",
-		"--entrypoint=/usr/bin/xvfb-run", r.image, "-a", "-s", "-screen 0 520x760x24 -nolisten tcp", "/usr/bin/python3", "-I", "/opt/bothub/editor.py"}
+		"--entrypoint=/usr/bin/xvfb-run", r.image, "-a", "-s", "-screen 0 520x760x24 -nolisten tcp", "/usr/bin/python3", "-I", "/opt/botora/editor.py"}
 	// No host directories, device passthrough, sockets, credentials, or task
 	// strings are included in container arguments. All note data goes via stdin.
 	cmd := exec.CommandContext(ctx, r.podman, args...)

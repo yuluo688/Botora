@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/tasks"
+	"botora/internal/browser"
+	"botora/internal/tasks"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )

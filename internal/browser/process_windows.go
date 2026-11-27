@@ -9,7 +9,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// ownBrowserProcess makes Windows close this Chromium process tree if BotHub
+// ownBrowserProcess makes Windows close this Chromium process tree if Botora
 // exits unexpectedly. Never attach a pre-existing or user browser process.
 func ownBrowserProcess(pid int) (func(), error) {
 	job, err := windows.CreateJobObject(nil, nil)

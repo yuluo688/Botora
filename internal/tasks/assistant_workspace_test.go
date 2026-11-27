@@ -13,15 +13,15 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/provider"
-	"bothub/internal/sites"
+	"botora/internal/browser"
+	"botora/internal/provider"
+	"botora/internal/sites"
 	"github.com/chromedp/chromedp"
 	"github.com/cloudwego/eino/components/tool"
 )
 
 func TestWorkspaceNavigationFailureReachesBotAsFacts(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium")
 	}
 	a := newTestAssistant(t)
@@ -33,9 +33,9 @@ func TestWorkspaceNavigationFailureReachesBotAsFacts(t *testing.T) {
 	if err := os.MkdirAll(dir+"/bots/b1", 0700); err != nil {
 		t.Fatal(err)
 	}
-	manager := browser.New(t.Context(), os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Second)
+	manager := browser.New(t.Context(), os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", time.Second)
 	defer manager.Close()
-	profiles, err := browser.NewDirectWorkspaceProfiles(t.Context(), dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", manager)
+	profiles, err := browser.NewDirectWorkspaceProfiles(t.Context(), dir, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", manager)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestWorkspaceNavigationFailureReachesBotAsFacts(t *testing.T) {
 }
 
 func TestSharedWorkspaceTakeoverAndReturn(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium")
 	}
 	for _, direct := range []bool{false, true} {
@@ -126,7 +126,7 @@ func testSharedWorkspaceTakeoverAndReturn(t *testing.T, direct bool) {
 		// Route the normal workspace launch through the test's TLS fixture.
 		allocator = append(allocator, chromedp.Flag("proxy-server", proxy.URL))
 	}
-	manager := browser.NewWithConfig(ctx, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "", time.Second, browser.ManagerConfig{Allocator: allocator})
+	manager := browser.NewWithConfig(ctx, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "", time.Second, browser.ManagerConfig{Allocator: allocator})
 	defer manager.Close()
 	// The Bot directory is owned by the test store, not a host browser profile.
 	dir := t.TempDir()
@@ -137,7 +137,7 @@ func testSharedWorkspaceTakeoverAndReturn(t *testing.T, direct bool) {
 	if direct {
 		newProfiles = browser.NewDirectWorkspaceProfiles
 	}
-	profiles, err := newProfiles(ctx, dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), proxy.URL, manager)
+	profiles, err := newProfiles(ctx, dir, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), proxy.URL, manager)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -492,7 +492,7 @@ func testSharedWorkspaceTakeoverAndReturn(t *testing.T, direct bool) {
 }
 
 func TestOpenWorkspaceReusesRetainedIdleBrowser(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -507,9 +507,9 @@ func TestOpenWorkspaceReusesRetainedIdleBrowser(t *testing.T) {
 	if err := os.MkdirAll(dir+"/bots/b1", 0700); err != nil {
 		t.Fatal(err)
 	}
-	manager := browser.New(ctx, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Second)
+	manager := browser.New(ctx, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", time.Second)
 	defer manager.Close()
-	profiles, err := browser.NewDirectWorkspaceProfiles(ctx, dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", manager)
+	profiles, err := browser.NewDirectWorkspaceProfiles(ctx, dir, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", manager)
 	if err != nil {
 		t.Fatal(err)
 	}

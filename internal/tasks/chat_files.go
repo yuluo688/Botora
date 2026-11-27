@@ -6,8 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"bothub/internal/agent"
-	"bothub/internal/store"
+	"botora/internal/agent"
+	"botora/internal/store"
 )
 
 const (

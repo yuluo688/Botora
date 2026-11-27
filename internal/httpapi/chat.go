@@ -8,11 +8,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"bothub/internal/botid"
-	"bothub/internal/browser"
-	"bothub/internal/sites"
-	"bothub/internal/skill"
-	"bothub/internal/store"
+	"botora/internal/botid"
+	"botora/internal/browser"
+	"botora/internal/sites"
+	"botora/internal/skill"
+	"botora/internal/store"
 )
 
 type botFields struct {

@@ -24,9 +24,9 @@ type FileManageResult struct {
 	Items      int    `json:"items,omitempty"`
 }
 
-// IsBotHubDataPath reports whether absPath lies inside BotHub's internal dataDir
+// IsBotoraDataPath reports whether absPath lies inside Botora's internal dataDir
 // outside the Bot's own workspace directory.
-func IsBotHubDataPath(dataDir, baseWorkspace, absPath string) bool {
+func IsBotoraDataPath(dataDir, baseWorkspace, absPath string) bool {
 	if dataDir == "" {
 		return false
 	}
@@ -37,15 +37,15 @@ func IsBotHubDataPath(dataDir, baseWorkspace, absPath string) bool {
 	return isWithinDir(resolved, evalLongestPrefix(dataDir))
 }
 
-// IsSensitiveReadPath reports whether reading or attaching absPath accesses BotHub's
+// IsSensitiveReadPath reports whether reading or attaching absPath accesses Botora's
 // internal state or sensitive user credential/key directories.
 func IsSensitiveReadPath(dataDir, baseWorkspace, absPath string) (bool, string) {
 	resolved := evalLongestPrefix(absPath)
 	if baseWorkspace != "" && isWithinDir(resolved, evalLongestPrefix(baseWorkspace)) {
 		return false, ""
 	}
-	if IsBotHubDataPath(dataDir, baseWorkspace, absPath) {
-		return true, "目标位于 BotHub 内部数据目录（数据库、加密密钥或浏览器登录资料）"
+	if IsBotoraDataPath(dataDir, baseWorkspace, absPath) {
+		return true, "目标位于 Botora 内部数据目录（数据库、加密密钥或浏览器登录资料）"
 	}
 	norm := normalizeForCompare(resolved)
 	slash := filepath.ToSlash(norm)
@@ -57,8 +57,13 @@ func IsSensitiveReadPath(dataDir, baseWorkspace, absPath string) (bool, string) 
 	}
 	base := strings.ToLower(filepath.Base(resolved))
 	switch base {
-	case ".netrc", ".npmrc", ".pypirc", ".git-credentials":
-		return true, "目标为全局凭据文件（" + filepath.Base(resolved) + "）"
+	case ".netrc", ".npmrc", ".pypirc", ".git-credentials",
+		".env", ".bash_history", ".zsh_history", ".python_history",
+		"id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "authorized_keys", "known_hosts":
+		return true, "目标为全局凭据、私钥或历史记录文件（" + filepath.Base(resolved) + "）"
+	}
+	if strings.HasPrefix(base, ".env.") {
+		return true, "目标为环境变量配置文件（" + filepath.Base(resolved) + "）"
 	}
 	return false, ""
 }

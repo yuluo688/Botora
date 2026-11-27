@@ -13,18 +13,18 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/config"
-	"bothub/internal/fixture"
-	"bothub/internal/httpapi"
-	"bothub/internal/platform"
-	"bothub/internal/sites"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/browser"
+	"botora/internal/config"
+	"botora/internal/fixture"
+	"botora/internal/httpapi"
+	"botora/internal/platform"
+	"botora/internal/sites"
+	"botora/internal/store"
+	"botora/internal/tasks"
 )
 
 func TestThreeBotsLiveChatBrowsing(t *testing.T) {
-	const configEnv, keyEnv = "BOTHUB_CHAT_E2E_CONFIG", "BOTHUB_MODEL_API_KEY"
+	const configEnv, keyEnv = "BOTORA_CHAT_E2E_CONFIG", "BOTORA_MODEL_API_KEY"
 	path := os.Getenv(configEnv)
 	if path == "" {
 		t.Skipf("set %s to exercise public websites with a real browser and model", configEnv)
@@ -39,9 +39,9 @@ func TestThreeBotsLiveChatBrowsing(t *testing.T) {
 	if err != nil || m == nil {
 		t.Fatal("a real production model is required", err)
 	}
-	list := strings.Split(os.Getenv("BOTHUB_CHAT_E2E_URLS"), ",")
+	list := strings.Split(os.Getenv("BOTORA_CHAT_E2E_URLS"), ",")
 	if len(list) != 3 {
-		t.Fatal("BOTHUB_CHAT_E2E_URLS must contain three comma-separated authorized public HTTPS URLs")
+		t.Fatal("BOTORA_CHAT_E2E_URLS must contain three comma-separated authorized public HTTPS URLs")
 	}
 	destinations := make([]sites.Site, len(list))
 	for i, address := range list {
@@ -60,7 +60,7 @@ func TestThreeBotsLiveChatBrowsing(t *testing.T) {
 			t.Logf("last model error: %s", *err)
 		}
 	}()
-	exe, err := platform.BrowserPath(os.Getenv("BOTHUB_BROWSER_EXECUTABLE"))
+	exe, err := platform.BrowserPath(os.Getenv("BOTORA_BROWSER_EXECUTABLE"))
 	if err != nil {
 		t.Fatal(err)
 	}

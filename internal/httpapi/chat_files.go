@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	"bothub/internal/store"
+	"botora/internal/store"
 )
 
 func (a *API) uploadChatFile(w http.ResponseWriter, r *http.Request, info authInfo) {

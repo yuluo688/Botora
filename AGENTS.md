@@ -1,8 +1,8 @@
-# BotHub 仓库开发指南
+# Botora 仓库开发指南
 
 ## 项目概览
 
-BotHub（`1.0.0-dev`）是一个自托管的多 Bot AI 对话、工作区文件管理与浏览器人工接管工作台：
+Botora（`1.0.0-dev`）是一个自托管的多 Bot AI 对话、工作区文件管理与浏览器人工接管工作台：
 
 - **后端**：Go（`1.27.4`）、SQLite（`modernc.org/sqlite`）、Eino ADK 智能体运行时、`chromedp` 浏览器自动化，以及内嵌前端静态产物（`internal/httpapi/ui/dist`）。
 - **前端**：Vue 3 + TypeScript + Vite 8 + Vitest 5（位于 `web/`），采用分层手写原生 CSS（`web/src/styles/`），不依赖第三方 UI 组件库。
@@ -12,8 +12,8 @@ BotHub（`1.0.0-dev`）是一个自托管的多 Bot AI 对话、工作区文件�
 日常本地开发统一使用单一的 **源码开发配置（source-dev）**，数据固定保存在 `./data/ui-dev-preview`：
 [.gitignore](.gitignore)
 1. **后端服务（`127.0.0.1:8796`）**：
-   - 启动命令：`go run ./cmd/bothub serve -config deploy/bothub.source-dev.example.json`（或重新编译后运行 `bin/bothub.exe serve -config deploy/bothub.source-dev.example.json`）
-   - 配置文件：`deploy/bothub.source-dev.example.json`
+   - 启动命令：`go run ./cmd/botora serve -config deploy/botora.source-dev.example.json`（或重新编译后运行 `bin/botora.exe serve -config deploy/botora.source-dev.example.json`）
+   - 配置文件：`deploy/botora.source-dev.example.json`
    - 数据目录：`./data/ui-dev-preview`
 2. **前端开发服务器（`http://localhost:5173`）**：
    - Windows PowerShell：`npm.cmd --prefix web run dev`（首次安装依赖先执行 `npm.cmd --prefix web ci`）
@@ -24,7 +24,7 @@ BotHub（`1.0.0-dev`）是一个自托管的多 Bot AI 对话、工作区文件�
 
 ## 仓库目录结构
 
-- `cmd/bothub/`：主 CLI 入口（支持 `serve`、`doctor`、`backup`、`workspace-check`、`version`）。
+- `cmd/botora/`：主 CLI 入口（支持 `serve`、`doctor`、`backup`、`workspace-check`、`version`）。
 - `cmd/rainprobe/`：模型协议诊断探测工具。
 - `cmd/ui-acceptance/`：本地隔离视觉验收服务（`127.0.0.1:8798`），用于在不触碰真实开发数据的前提下做自动化截图检查。
 - `internal/`：
@@ -36,7 +36,7 @@ BotHub（`1.0.0-dev`）是一个自托管的多 Bot AI 对话、工作区文件�
   - `api/`、`composables/`、`types/`、`utils/`、`constants/`：强类型 API 客户端、状态与浏览器接管组合式函数、Markdown/格式工具及头像 SVG 渲染引擎。
   - `components/`：`auth/`、`bot/`、`chat/`、`common/`、`layout/`、`settings/`、`task/`、`workspace/`。
   - `styles/`：在 `web/src/main.ts` 中按严格顺序加载：`tokens.css` → `base.css` → `layout.css` → `chat.css` → `inspector.css` → `dialogs.css` → `avatar-motion.css` → `responsive.css`。
-- `deploy/`：部署模板与发版打包脚本（`deploy/package-release.py`）。注意 `deploy/bothub.*.example.json` 均为配置模板；运行时的 `data/` 与 `bin/` 目录已列入 `.gitignore`。
+- `deploy/`：部署模板与发版打包脚本（`deploy/package-release.py`）。注意 `deploy/botora.*.example.json` 均为配置模板；运行时的 `data/` 与 `bin/` 目录已列入 `.gitignore`。
 - `docs/`：架构与功能规格（`docs/specs/`）、使用手册（`docs/guides/`）、验证报告（`docs/reports/`）及验收截图记录。
 
 ## 常用构建与验证命令
@@ -50,10 +50,10 @@ BotHub（`1.0.0-dev`）是一个自托管的多 Bot AI 对话、工作区文件�
   - `go test ./...`
   - `go vet ./...`
 - **浏览器 E2E 回归测试**：
-  - `BOTHUB_E2E=1 BOTHUB_LOGIN_E2E=1 go test -p 1 ./internal/browser ./tests/e2e -v -count=1`
+  - `BOTORA_E2E=1 BOTORA_LOGIN_E2E=1 go test -p 1 ./internal/browser ./tests/e2e -v -count=1`
 - **原生二进制发布构建**（构建 Go 前需先构建前端，确保嵌入式 `ui/dist` 为最新）：
-  - Windows：`go build -trimpath -ldflags="-s -w" -o bin/bothub.exe ./cmd/bothub`
-  - Linux：`CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/bothub ./cmd/bothub`
+  - Windows：`go build -trimpath -ldflags="-s -w" -o bin/botora.exe ./cmd/botora`
+  - Linux：`CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/botora ./cmd/botora`
 
 ## 核心工程约定
 
@@ -88,9 +88,9 @@ BotHub（`1.0.0-dev`）是一个自托管的多 Bot AI 对话、工作区文件�
 ## AI 协作防踩坑红线（避免常见误操作）
 
 1. **严禁擅自多开预览或新建数据库目录**：
-   - 禁止另起 `8792`、`8794` 或新建 `./data/*` 目录，禁止擅自删除、重置 `./data/ui-dev-preview`（除非用户明确要求）；调用 `cmd/ui-acceptance`（`8798`）验收后，须清理其临时数据与后台进程（包括可能残留的 `bothub.next.exe` 等旧进程）。
+   - 禁止另起 `8792`、`8794` 或新建 `./data/*` 目录，禁止擅自删除、重置 `./data/ui-dev-preview`（除非用户明确要求）；调用 `cmd/ui-acceptance`（`8798`）验收后，须清理其临时数据与后台进程（包括可能残留的 `botora.next.exe` 等旧进程）。
 2. **禁止跳过前后端联动与缓存清理直接测**：
-   - 改了 Go 后端必须重启占着 `8796` 的旧 `bothub.exe` 进程；改了 `web/src/` 后若测原生二进制或 Go 回归，必须重新 `vite build` 更新嵌入式 `internal/httpapi/ui/dist`，不要拿着旧包复测得出假结论。
+   - 改了 Go 后端必须重启占着 `8796` 的旧 `botora.exe` 进程；改了 `web/src/` 后若测原生二进制或 Go 回归，必须重新 `vite build` 更新嵌入式 `internal/httpapi/ui/dist`，不要拿着旧包复测得出假结论。
    - 在 Windows PowerShell 中切勿用 `Get-ChildItem -Path web -Recurse` 无过滤扫描（会扫进 `web/node_modules` 卡死）；切入 `web/` 运行 `vue-tsc` / `vitest` / `vite`，且开发访问地址固定用 `http://localhost:5173` 而非 `127.0.0.1`。
 3. **禁止只改一端或破坏 SVG/CSS 隐藏契约**：
    - 外观选项改动必须同时覆盖前端常量/类型与 `internal/store/bot_ui.go` 白名单；不要把多选/滑块/按钮状态写成同 tick 内会互相覆盖的值。

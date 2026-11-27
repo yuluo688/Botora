@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"bothub/internal/sites"
+	"botora/internal/sites"
 )
 
 func (s *Store) FireRoutines(at time.Time, browse bool) error {

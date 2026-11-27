@@ -1,6 +1,9 @@
 import type {
   AppSettings,
   MCPServer,
+  PersonalVaultEntry,
+  PersonalVaultPayload,
+  PersonalVaultSummary,
   ProbeProviderPayload,
   ProbeProviderResponse,
   SettingsResponse,
@@ -52,4 +55,23 @@ export function saveWebsiteLogin(payload: WebsiteLoginPayload, id?: string): Pro
 
 export function deleteWebsiteLogin(id: string, revision: number): Promise<null> {
   return apiRequest<null>(`/settings/password-vault/${encodeURIComponent(id)}`, 'DELETE', { revision })
+}
+
+const personalVaultPath = '/settings/password-vault/personal'
+
+export function listPersonalVaultEntries(): Promise<PersonalVaultSummary[]> {
+  return apiRequest<PersonalVaultSummary[]>(personalVaultPath)
+}
+
+export function readPersonalVaultEntry(id: string): Promise<PersonalVaultEntry> {
+  return apiRequest<PersonalVaultEntry>(`${personalVaultPath}/${encodeURIComponent(id)}`)
+}
+
+export function savePersonalVaultEntry(payload: PersonalVaultPayload, id?: string): Promise<PersonalVaultSummary> {
+  const path = id ? `${personalVaultPath}/${encodeURIComponent(id)}` : personalVaultPath
+  return apiRequest<PersonalVaultSummary>(path, id ? 'PUT' : 'POST', payload)
+}
+
+export function deletePersonalVaultEntry(id: string, revision: number): Promise<null> {
+  return apiRequest<null>(`${personalVaultPath}/${encodeURIComponent(id)}`, 'DELETE', { revision })
 }

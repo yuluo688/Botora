@@ -37,6 +37,9 @@ type ExecResult struct {
 
 var strippedEnvPrefixes = []string{
 	"RAINCPA_API_KEY=",
+	"BOTORA_MODEL_API_KEY=",
+	"BOTORA_X_USER_TOKEN=",
+	"BOTORA_GITHUB_EVENT_SECRET=",
 	"BOTHUB_MODEL_API_KEY=",
 	"BOTHUB_X_USER_TOKEN=",
 	"BOTHUB_GITHUB_EVENT_SECRET=",

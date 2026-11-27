@@ -156,3 +156,87 @@ func TestBotAppearanceV2ColorsAndShapesValid(t *testing.T) {
 		t.Fatal("expected invalid shape to fail")
 	}
 }
+
+func TestUpdateBotConfigAndBotBusy(t *testing.T) {
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	b, err := db.CreateBot("cfg-bot", "原名", "原分工", DefaultBotAppearance())
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy, err := db.BotBusy(b.ID)
+	if err != nil || busy {
+		t.Fatalf("new bot should not be busy: busy=%v err=%v", busy, err)
+	}
+
+	newName := "新名称"
+	newRole := "新分工"
+	pinned := true
+	off := false
+	app := BotAppearance{Color: "mint", Shape: "cat", Style: "flat", Eyes: "happy", FollowState: &off}
+	prov := "p1"
+	modelID := "m1"
+	mcps := []string{"mcp-a"}
+	skills := []string{"skill-a"}
+	hc := HostControlOff
+	mem := "记住简短回答"
+
+	updated, err := db.UpdateBotConfig(b.ID, BotConfigUpdate{
+		Name:            &newName,
+		Role:            &newRole,
+		Appearance:      &app,
+		Pinned:          &pinned,
+		ModelProviderID: &prov,
+		ModelID:         &modelID,
+		MCPServers:      &mcps,
+		Skills:          &skills,
+		HostControl:     &hc,
+		Memory:          &mem,
+	})
+	if err != nil {
+		t.Fatalf("UpdateBotConfig failed: %v", err)
+	}
+	if updated.Name != newName || updated.Role != newRole || !updated.Pinned ||
+		updated.ModelProviderID != prov || updated.ModelID != modelID ||
+		updated.HostControl != HostControlOff || len(updated.MCPServers) != 1 || updated.MCPServers[0] != "mcp-a" ||
+		len(updated.Skills) != 1 || updated.Skills[0] != "skill-a" ||
+		updated.Appearance.Shape != "cat" || updated.Appearance.FollowState == nil || *updated.Appearance.FollowState {
+		t.Fatalf("unexpected updated bot: %+v", updated)
+	}
+	gotMem, err := db.Memory(b.ID)
+	if err != nil || gotMem != mem {
+		t.Fatalf("unexpected memory %q err=%v", gotMem, err)
+	}
+
+	// Partial update preserves existing extensions and pinned state.
+	onlyName := "再改名"
+	partial, err := db.UpdateBotConfig(b.ID, BotConfigUpdate{Name: &onlyName})
+	if err != nil {
+		t.Fatalf("partial UpdateBotConfig failed: %v", err)
+	}
+	if partial.Name != onlyName || partial.Role != newRole || !partial.Pinned ||
+		len(partial.MCPServers) != 1 || len(partial.Skills) != 1 {
+		t.Fatalf("partial update lost existing fields: %+v", partial)
+	}
+
+	// UpdateBot should also preserve MCPServers and Skills on returned Bot.
+	afterSimple, err := db.UpdateBot(b.ID, "简改名", "简分工")
+	if err != nil {
+		t.Fatalf("UpdateBot failed: %v", err)
+	}
+	if len(afterSimple.MCPServers) != 1 || len(afterSimple.Skills) != 1 {
+		t.Fatalf("UpdateBot dropped extensions: %+v", afterSimple)
+	}
+
+	if _, err := db.SubmitChat(b.ID, "busy-check", "hello", ""); err != nil {
+		t.Fatal(err)
+	}
+	busy, err = db.BotBusy(b.ID)
+	if err != nil || !busy {
+		t.Fatalf("bot with queued task should be busy: busy=%v err=%v", busy, err)
+	}
+}

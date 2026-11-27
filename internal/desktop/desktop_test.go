@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
+	"botora/internal/browser"
 )
 
 func TestLinuxEditorContainer(t *testing.T) {
-	image := os.Getenv("BOTHUB_DESKTOP_E2E_IMAGE")
+	image := os.Getenv("BOTORA_DESKTOP_E2E_IMAGE")
 	if image == "" {
 		t.Skip("requires a local rootless Podman editor image ID")
 	}

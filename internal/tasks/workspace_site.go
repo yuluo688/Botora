@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/sites"
-	"bothub/internal/store"
+	"botora/internal/browser"
+	"botora/internal/sites"
+	"botora/internal/store"
 )
 
 type workspaceSite struct {

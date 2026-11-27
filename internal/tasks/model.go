@@ -4,7 +4,7 @@ import (
 	"context"
 	"sync/atomic"
 
-	"bothub/internal/provider"
+	"botora/internal/provider"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )

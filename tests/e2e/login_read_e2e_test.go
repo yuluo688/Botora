@@ -17,12 +17,12 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/httpapi"
-	"bothub/internal/platform"
-	"bothub/internal/provider"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/browser"
+	"botora/internal/httpapi"
+	"botora/internal/platform"
+	"botora/internal/provider"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/chromedp/chromedp"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -48,8 +48,8 @@ func TestScopedLoginStopsOnLogoutAndExpiry(t *testing.T) {
 
 func testAuthorizedLoginRead(t *testing.T, dynamic bool, stop string) {
 	t.Helper()
-	if os.Getenv("BOTHUB_LOGIN_E2E") != "1" {
-		t.Skip("set BOTHUB_LOGIN_E2E=1 for the isolated Chromium login workflow")
+	if os.Getenv("BOTORA_LOGIN_E2E") != "1" {
+		t.Skip("set BOTORA_LOGIN_E2E=1 for the isolated Chromium login workflow")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
@@ -298,7 +298,7 @@ func testAuthorizedLoginRead(t *testing.T, dynamic bool, stop string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exe, err := platform.BrowserPath(os.Getenv("BOTHUB_BROWSER_EXECUTABLE"))
+	exe, err := platform.BrowserPath(os.Getenv("BOTORA_BROWSER_EXECUTABLE"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func testAuthorizedLoginRead(t *testing.T, dynamic bool, stop string) {
 		}
 		return string(body)
 	}
-	admin := "fixture bothub admin pass"
+	admin := "fixture botora admin pass"
 	call("POST", "/setup", map[string]string{"password": admin, "confirm_password": admin}, &session, 201)
 	submit := func(bot, key, prompt string) store.Task {
 		var job store.Task

@@ -36,7 +36,7 @@ type Item struct {
 	UpdatedAt     string `json:"updated_at,omitempty"`
 }
 
-// Store manages SKILL.md files strictly inside BotHub's data_dir/skills directory
+// Store manages SKILL.md files strictly inside Botora's data_dir/skills directory
 // and implements eino/adk/middlewares/skill.Backend.
 type Store struct {
 	mu      sync.RWMutex

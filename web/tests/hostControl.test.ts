@@ -44,7 +44,7 @@ describe('Host desktop UI & bot permissions', () => {
     expect(wrapper.text()).toContain('本次任务截取 · 电脑屏幕')
     expect(wrapper.text()).toContain('宿主机电脑桌面 · 1280 × 720 · 宿主机桌面截图')
     expect(wrapper.text()).not.toContain('截图来源')
-    expect(wrapper.find('a[download]').attributes('download')).toBe('bothub-host-screen.jpg')
+    expect(wrapper.find('a[download]').attributes('download')).toBe('botora-host-screen.jpg')
   })
 
   it('edits host_control permission in BotFormDialog and BotManagePanel', async () => {

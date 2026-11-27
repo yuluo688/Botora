@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 
-	"bothub/internal/host"
-	"bothub/internal/store"
+	"botora/internal/host"
+	"botora/internal/store"
 )
 
 // Screen provides a low-frequency, read-only thumbnail without claiming

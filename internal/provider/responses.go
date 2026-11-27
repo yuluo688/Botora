@@ -1,4 +1,4 @@
-// Package provider implements the Responses text/function subset used by BotHub.
+// Package provider implements the Responses text/function subset used by Botora.
 package provider
 
 import (
@@ -111,7 +111,7 @@ func (r *Responses) Stream(ctx context.Context, msgs []*schema.Message, opts ...
 	return schema.StreamReaderFromArray([]*schema.Message{m}), nil
 }
 
-const outputKey = "bothub.responses.raw_output"
+const outputKey = "botora.responses.raw_output"
 
 func history(msgs []*schema.Message) ([]any, error) {
 	input := make([]any, 0, len(msgs))

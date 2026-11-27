@@ -205,6 +205,120 @@ func (s *Store) UpdateBotUI(id string, appearance *BotAppearance, pinned *bool) 
 	return s.Bot(id)
 }
 
+// BotConfigUpdate describes an atomic partial update to an active Bot's configuration.
+type BotConfigUpdate struct {
+	Name            *string
+	Role            *string
+	Appearance      *BotAppearance
+	Pinned          *bool
+	ModelProviderID *string
+	ModelID         *string
+	MCPServers      *[]string
+	Skills          *[]string
+	HostControl     *string
+	Memory          *string
+}
+
+// UpdateBotConfig atomically applies any non-nil Bot configuration fields for an active Bot.
+func (s *Store) UpdateBotConfig(id string, patch BotConfigUpdate) (Bot, error) {
+	if (patch.ModelProviderID != nil) != (patch.ModelID != nil) {
+		return Bot{}, ErrConflict
+	}
+	if patch.ModelProviderID != nil {
+		p, m := strings.TrimSpace(*patch.ModelProviderID), strings.TrimSpace(*patch.ModelID)
+		if (p == "") != (m == "") {
+			return Bot{}, ErrConflict
+		}
+	}
+	if patch.Appearance != nil && !patch.Appearance.Valid() {
+		return Bot{}, ErrConflict
+	}
+	if patch.HostControl != nil && !ValidHostControl(*patch.HostControl) {
+		return Bot{}, ErrConflict
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Bot{}, err
+	}
+	defer tx.Rollback()
+
+	var archived bool
+	if err = tx.QueryRow(`SELECT archived FROM bots WHERE id=?`, id).Scan(&archived); err != nil {
+		return Bot{}, err
+	}
+	if archived {
+		return Bot{}, sql.ErrNoRows
+	}
+
+	var sets []string
+	var args []any
+	if patch.Name != nil {
+		sets = append(sets, "name=?")
+		args = append(args, strings.TrimSpace(*patch.Name))
+	}
+	if patch.Role != nil {
+		sets = append(sets, "role=?")
+		args = append(args, strings.TrimSpace(*patch.Role))
+	}
+	if patch.Appearance != nil {
+		sets = append(sets, "appearance=?")
+		args = append(args, appearanceJSON(*patch.Appearance))
+	}
+	if patch.Pinned != nil {
+		sets = append(sets, "pinned=?")
+		args = append(args, *patch.Pinned)
+	}
+	if patch.ModelProviderID != nil && patch.ModelID != nil {
+		sets = append(sets, "model_provider_id=?,model_id=?")
+		args = append(args, strings.TrimSpace(*patch.ModelProviderID), strings.TrimSpace(*patch.ModelID))
+	}
+	if patch.MCPServers != nil {
+		sets = append(sets, "mcp_servers=?")
+		args = append(args, encodeStringList(*patch.MCPServers))
+	}
+	if patch.Skills != nil {
+		sets = append(sets, "skills=?")
+		args = append(args, encodeStringList(*patch.Skills))
+	}
+	if patch.HostControl != nil {
+		sets = append(sets, "host_control=?")
+		args = append(args, strings.TrimSpace(*patch.HostControl))
+	}
+	if patch.Memory != nil {
+		sets = append(sets, "memory=?")
+		args = append(args, strings.TrimSpace(*patch.Memory))
+	}
+	if len(sets) == 0 {
+		return Bot{}, ErrConflict
+	}
+	args = append(args, id)
+	res, err := tx.Exec(`UPDATE bots SET `+strings.Join(sets, ",")+` WHERE id=? AND archived=0`, args...)
+	if err != nil {
+		return Bot{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Bot{}, sql.ErrNoRows
+	}
+	if err = tx.Commit(); err != nil {
+		return Bot{}, err
+	}
+	return s.Bot(id)
+}
+
+// BotBusy reports whether an active Bot currently has queued or active tasks.
+func (s *Store) BotBusy(id string) (bool, error) {
+	var archived, busy bool
+	err := s.db.QueryRow(`SELECT b.archived, EXISTS(SELECT 1 FROM tasks t WHERE t.bot_id=b.id AND t.state IN ('queued','running','pausing','waiting_user','manual')) FROM bots b WHERE b.id=?`, id).Scan(&archived, &busy)
+	if err != nil {
+		return false, err
+	}
+	if archived {
+		return false, sql.ErrNoRows
+	}
+	return busy, nil
+}
+
 // Preserve files and history so removing a Bot can be undone. Active work
 // cannot be removed; schedules are paused in the same transaction.
 func (s *Store) ArchiveBot(id string, archived bool) (Bot, error) {

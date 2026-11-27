@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"bothub/internal/agent"
-	"bothub/internal/provider"
+	"botora/internal/agent"
+	"botora/internal/provider"
 	"github.com/cloudwego/eino/components/tool"
 )
 

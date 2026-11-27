@@ -1,111 +1,200 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { deleteWebsiteLogin, listWebsiteLogins, saveWebsiteLogin } from '@/api'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import {
+  deletePersonalVaultEntry,
+  deleteWebsiteLogin,
+  listPersonalVaultEntries,
+  listWebsiteLogins,
+  readPersonalVaultEntry,
+  savePersonalVaultEntry,
+  saveWebsiteLogin,
+} from '@/api'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
-import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
-import { ApiError, type Bot, type WebsiteLogin } from '@/types'
+import { ApiError, type PersonalVaultEntry, type PersonalVaultField, type PersonalVaultSummary, type WebsiteLogin } from '@/types'
 import { formatErrorMessage } from '@/utils/format'
 
-const props = defineProps<{ bots: Bot[] }>()
 const emit = defineEmits<{ close: []; subpage: [title: string]; dirtyChange: [dirty: boolean]; busyChange: [busy: boolean]; expired: [] }>()
 
-const items = ref<WebsiteLogin[]>([])
+type Category = 'login' | 'personal'
+type PersonalFieldDraft = PersonalVaultField & { key: number }
+
+const maxPersonalFields = 16
+const category = ref<Category>('login')
+const panels = reactive({
+  login: { loading: false, loaded: false, error: '', notice: '' },
+  personal: { loading: false, loaded: false, error: '', notice: '' },
+})
+const panel = computed(() => panels[category.value])
+const logins = ref<WebsiteLogin[]>([])
+const personalEntries = ref<PersonalVaultSummary[]>([])
 const editing = ref<WebsiteLogin | null>(null)
-const draft = ref<{ name: string; loginURL: string; botID: string; username: string; password: string } | null>(null)
+const draft = ref<{ name: string; loginURL: string; username: string; password: string } | null>(null)
+const personalEditing = ref<PersonalVaultEntry | null>(null)
+const personalDraft = ref<{ name: string; fields: PersonalFieldDraft[] } | null>(null)
 const updateAccount = ref(false)
 const passwordVisible = ref(false)
-const deleteTarget = ref<WebsiteLogin | null>(null)
-const loading = ref(false)
-const loaded = ref(false)
+const deleteTarget = ref<PersonalVaultSummary | null>(null)
 const busy = ref(false)
-const error = ref('')
 const deleteError = ref('')
-const notice = ref('')
+let nextFieldKey = 0
 
-const botOptions = computed(() => props.bots.map(({ id, name }) => ({ value: id, label: name })))
-const scopeChanged = computed(() => !!editing.value &&
-  (draft.value?.loginURL.trim() !== editing.value.login_url || draft.value?.botID !== editing.value.bot_id))
-const requiresPassword = computed(() => !editing.value || scopeChanged.value || updateAccount.value)
-const dirty = computed(() => !!draft.value && (
+const loginPageChanged = computed(() => !!editing.value && draft.value?.loginURL.trim() !== editing.value.login_url)
+const requiresPassword = computed(() => !editing.value || loginPageChanged.value || updateAccount.value)
+const loginDirty = computed(() => !!draft.value && (
   draft.value.name !== (editing.value?.name ?? '') ||
   draft.value.loginURL !== (editing.value?.login_url ?? '') ||
-  draft.value.botID !== (editing.value?.bot_id ?? '') ||
   updateAccount.value || Boolean(draft.value.username || draft.value.password)
 ))
-const canSave = computed(() => draft.value &&
+const canSaveLogin = computed(() => draft.value &&
   draft.value.name.trim() && draft.value.loginURL.trim() &&
-  botOptions.value.some((bot) => bot.value === draft.value?.botID) &&
   (!requiresPassword.value || draft.value.password))
-
-watch(dirty, (value) => emit('dirtyChange', value))
-watch(busy, (value) => emit('busyChange', value))
-watch([draft, editing], () => {
-  emit('subpage', draft.value ? (editing.value ? '编辑凭据' : '新增凭据') : '')
+const personalDirty = computed(() => {
+  const values = personalDraft.value
+  const previous = personalEditing.value
+  if (!values) return false
+  if (!previous) return Boolean(values.name || values.fields.some(({ label, value }) => label || value))
+  return values.name !== previous.name || values.fields.length !== previous.fields.length ||
+    values.fields.some(({ label, value }, index) => label !== previous.fields[index]?.label || value !== previous.fields[index]?.value)
 })
+const canSavePersonal = computed(() => personalDraft.value?.name.trim() &&
+  personalDraft.value.fields.every(({ label, value }) => label.trim() && value.trim()))
+const formTitle = computed(() => {
+  if (draft.value) return editing.value ? '编辑凭据' : '新增凭据'
+  if (personalDraft.value) return personalEditing.value ? '编辑个人资料' : '新增个人资料'
+  return ''
+})
+
+watch(() => loginDirty.value || personalDirty.value, (value) => emit('dirtyChange', value))
+watch(busy, (value) => emit('busyChange', value))
+watch(formTitle, (value) => emit('subpage', value))
 
 function failure(err: unknown): string {
   if (err instanceof ApiError && err.status === 401) emit('expired')
   return formatErrorMessage(err)
 }
 
+function compareNames(a: PersonalVaultSummary, b: PersonalVaultSummary): number {
+  return a.name.localeCompare(b.name, 'zh-CN')
+}
+
 async function load(): Promise<void> {
-  loading.value = true
-  error.value = ''
+  const kind = category.value
+  const state = panels[kind]
+  if (state.loading) return
+  state.loading = true
+  state.loaded = false
+  state.error = state.notice = ''
   try {
-    items.value = await listWebsiteLogins()
-    loaded.value = true
+    if (kind === 'login') {
+      logins.value = await listWebsiteLogins()
+    } else {
+      personalEntries.value = (await listPersonalVaultEntries()).sort(compareNames)
+    }
+    state.loaded = true
   } catch (err) {
-    error.value = failure(err)
+    state.error = failure(err)
   } finally {
-    loading.value = false
+    state.loading = false
   }
 }
 
-function openForm(item: WebsiteLogin | null): void {
+function selectCategory(kind: Category): void {
+  if (category.value === kind || busy.value) return
+  category.value = kind
+  void load()
+}
+
+function openLoginForm(item: WebsiteLogin | null): void {
   editing.value = item
   draft.value = {
     name: item?.name ?? '',
     loginURL: item?.login_url ?? '',
-    botID: item?.bot_id ?? '',
     username: '',
     password: '',
   }
   updateAccount.value = false
   passwordVisible.value = false
-  error.value = notice.value = ''
+  panel.value.error = panel.value.notice = ''
+}
+
+function fieldDraft(field: PersonalVaultField = { label: '', value: '' }): PersonalFieldDraft {
+  return { ...field, key: nextFieldKey++ }
+}
+
+async function openPersonalForm(item?: PersonalVaultSummary): Promise<void> {
+  if (busy.value) return
+  panel.value.error = panel.value.notice = ''
+  if (!item) {
+    personalDraft.value = { name: '', fields: [fieldDraft()] }
+    return
+  }
+  busy.value = true
+  try {
+    const entry = await readPersonalVaultEntry(item.id)
+    const { fields, ...summary } = entry
+    personalEntries.value = personalEntries.value.map((previous) => previous.id === entry.id ? summary : previous).sort(compareNames)
+    personalEditing.value = entry
+    personalDraft.value = { name: summary.name, fields: fields.map(fieldDraft) }
+  } catch (err) {
+    panel.value.error = failure(err)
+  } finally {
+    busy.value = false
+  }
 }
 
 function closeForm(): void {
   if (draft.value) draft.value.password = draft.value.username = ''
   draft.value = null
   editing.value = null
+  personalDraft.value = null
+  personalEditing.value = null
   updateAccount.value = false
   passwordVisible.value = false
-  error.value = ''
+  panel.value.error = ''
 }
 
-async function save(): Promise<void> {
+async function saveLogin(): Promise<void> {
   const values = draft.value
   const previous = editing.value
-  if (!values || !canSave.value || busy.value) return
+  if (!values || !canSaveLogin.value || busy.value) return
   busy.value = true
-  error.value = ''
+  panel.value.error = ''
   try {
     const item = await saveWebsiteLogin({
       name: values.name.trim(),
       login_url: values.loginURL.trim(),
-      bot_id: values.botID,
       username: requiresPassword.value ? values.username : undefined,
       password: values.password || undefined,
       revision: previous?.revision,
     }, previous?.id)
-    items.value = [...items.value.filter(({ id }) => id !== item.id), item]
-      .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+    logins.value = [...logins.value.filter(({ id }) => id !== item.id), item].sort(compareNames)
     closeForm()
-    notice.value = '凭据已保存'
+    panel.value.notice = '凭据已保存'
   } catch (err) {
-    error.value = failure(err)
+    panel.value.error = failure(err)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function savePersonal(): Promise<void> {
+  const values = personalDraft.value
+  const previous = personalEditing.value
+  if (!values || !canSavePersonal.value || busy.value) return
+  busy.value = true
+  panel.value.error = ''
+  try {
+    const item = await savePersonalVaultEntry({
+      name: values.name.trim(),
+      fields: values.fields.map(({ label, value }) => ({ label: label.trim(), value })),
+      revision: previous?.revision,
+    }, previous?.id)
+    personalEntries.value = [...personalEntries.value.filter(({ id }) => id !== item.id), item].sort(compareNames)
+    closeForm()
+    panel.value.notice = '个人资料已保存'
+  } catch (err) {
+    panel.value.error = failure(err)
   } finally {
     busy.value = false
   }
@@ -117,10 +206,16 @@ async function remove(): Promise<void> {
   busy.value = true
   deleteError.value = ''
   try {
-    await deleteWebsiteLogin(item.id, item.revision)
-    items.value = items.value.filter(({ id }) => id !== item.id)
+    if (category.value === 'login') {
+      await deleteWebsiteLogin(item.id, item.revision)
+      logins.value = logins.value.filter(({ id }) => id !== item.id)
+      panel.value.notice = '凭据已删除'
+    } else {
+      await deletePersonalVaultEntry(item.id, item.revision)
+      personalEntries.value = personalEntries.value.filter(({ id }) => id !== item.id)
+      panel.value.notice = '个人资料已删除'
+    }
     deleteTarget.value = null
-    notice.value = '凭据已删除'
   } catch (err) {
     deleteError.value = failure(err)
   } finally {
@@ -132,43 +227,43 @@ onMounted(() => void load())
 </script>
 
 <template>
-  <div v-if="draft" class="settings-subpage-head">
+  <div v-if="formTitle" class="settings-subpage-head">
     <button type="button" class="icon-button settings-back-btn" aria-label="返回密码库" :disabled="busy" @click="closeForm"><Icon name="left" :size="18" /></button>
-    <h3>{{ editing ? '编辑凭据' : '新增凭据' }}</h3>
+    <h3>{{ formTitle }}</h3>
   </div>
   <div v-else class="settings-panel-head">
-    <h3>登录凭据</h3>
-    <button v-if="loaded" type="button" class="accent" :disabled="!bots.length || busy" @click="openForm(null)"><Icon name="plus" :size="14" />新增凭据</button>
+    <div class="visual-tabs vault-categories" role="group" aria-label="密码库分类">
+      <button type="button" :aria-pressed="category === 'login'" :disabled="busy" @click="selectCategory('login')">登录凭据</button>
+      <button type="button" :aria-pressed="category === 'personal'" :disabled="busy" @click="selectCategory('personal')">个人资料</button>
+    </div>
+    <template v-if="panel.loaded">
+      <button v-if="category === 'login'" type="button" class="accent" :disabled="busy" @click="openLoginForm(null)"><Icon name="plus" :size="14" />新增凭据</button>
+      <button v-else type="button" class="accent" :disabled="busy" @click="openPersonalForm()"><Icon name="plus" :size="14" />新增资料</button>
+    </template>
   </div>
 
-  <p v-if="error" class="error small" role="alert">{{ error }}</p>
-  <p v-else-if="notice" class="settings-notice small" role="status">{{ notice }}</p>
-  <form v-if="draft" class="website-login-form" autocomplete="off" @submit.prevent="save">
+  <p v-if="panel.error" class="error small" role="alert">{{ panel.error }}</p>
+  <p v-else-if="panel.notice" class="settings-notice small" role="status">{{ panel.notice }}</p>
+  <form v-if="draft" class="website-login-form" autocomplete="off" @submit.prevent="saveLogin">
     <div class="settings-form-columns">
       <section class="modal-card">
-        <h4>授权范围</h4>
+        <h4>凭据信息</h4>
         <div class="modal-card-content">
-          <div class="settings-grid-2">
-            <label class="modal-field">
-              <span>名称</span>
-              <input id="vault-name" v-model="draft.name" :disabled="busy" maxlength="80" required>
-            </label>
-            <div class="modal-field">
-              <label for="vault-bot">授权 Bot</label>
-              <DarkSelect id="vault-bot" v-model="draft.botID" :options="botOptions" :disabled="busy" placeholder="选择 Bot" />
-            </div>
-          </div>
+          <label class="modal-field">
+            <span>名称</span>
+            <input id="vault-name" v-model="draft.name" :disabled="busy" maxlength="80" required>
+          </label>
           <label class="modal-field">
             <span>登录页地址</span>
             <input id="vault-login-url" v-model="draft.loginURL" :disabled="busy" type="url" maxlength="2048" placeholder="https://example.com/login" required>
           </label>
-          <p class="settings-hint">只匹配网站、端口和路径。</p>
+          <p class="settings-hint">所有 Bot 都可使用，登录页地址须匹配网站、端口和路径。</p>
         </div>
       </section>
       <section class="modal-card">
         <h4>登录信息</h4>
         <div class="modal-card-content">
-          <label v-if="editing && !scopeChanged" class="website-login-check">
+          <label v-if="editing && !loginPageChanged" class="website-login-check">
             <input v-model="updateAccount" type="checkbox" :disabled="busy">更新登录账号
           </label>
           <label v-if="requiresPassword" class="modal-field">
@@ -199,28 +294,86 @@ onMounted(() => void load())
     <footer class="settings-footer">
       <div class="settings-footer-actions">
         <button type="button" :disabled="busy" @click="closeForm">取消</button>
-        <button type="submit" class="accent" :disabled="busy || !canSave">{{ busy ? '保存中…' : '保存凭据' }}</button>
+        <button type="submit" class="accent" :disabled="busy || !canSaveLogin">{{ busy ? '保存中…' : '保存凭据' }}</button>
+      </div>
+    </footer>
+  </form>
+  <form v-else-if="personalDraft" class="personal-vault-form" autocomplete="off" @submit.prevent="savePersonal">
+    <div class="settings-form-columns">
+      <div class="modal-card">
+        <div class="modal-card-content">
+          <label class="modal-field">
+            <span>资料名称</span>
+            <input id="vault-personal-name" v-model="personalDraft.name" :disabled="busy" maxlength="80" placeholder="例如我的身份资料" spellcheck="false" required>
+          </label>
+          <div v-for="(field, index) in personalDraft.fields" :key="field.key" class="vault-personal-field">
+            <label class="modal-field">
+              <span>字段名称</span>
+              <input v-model="field.label" :disabled="busy" maxlength="40" placeholder="例如姓名" spellcheck="false" required>
+            </label>
+            <label class="modal-field">
+              <span>内容</span>
+              <textarea v-model="field.value" :disabled="busy" rows="2" maxlength="1024" spellcheck="false" required />
+            </label>
+            <button
+              v-if="personalDraft.fields.length > 1"
+              type="button"
+              class="icon-button"
+              :aria-label="`移除第 ${index + 1} 个字段`"
+              :disabled="busy"
+              @click="personalDraft.fields.splice(index, 1)"
+            ><Icon name="delete" :size="16" /></button>
+          </div>
+          <button type="button" class="vault-add-field" :disabled="busy || personalDraft.fields.length >= maxPersonalFields" @click="personalDraft.fields.push(fieldDraft())">
+            <Icon name="plus" :size="14" />添加字段
+          </button>
+        </div>
+      </div>
+    </div>
+    <footer class="settings-footer">
+      <div class="settings-footer-actions">
+        <button type="button" :disabled="busy" @click="closeForm">取消</button>
+        <button type="submit" class="accent" :disabled="busy || !canSavePersonal">{{ busy ? '保存中…' : '保存资料' }}</button>
       </div>
     </footer>
   </form>
 
   <template v-else>
-    <div v-if="loading" class="settings-state-card" role="status"><p>正在读取密码库…</p></div>
-    <div v-else-if="!loaded" class="settings-state-card"><button type="button" @click="load">重新读取</button></div>
-    <div v-else-if="!items.length" class="settings-state-card">
-      <p class="muted">{{ bots.length ? '还没有保存的登录凭据。' : '创建 Bot 后即可授权它使用登录凭据。' }}</p>
+    <div v-if="panel.loading" class="settings-state-card" role="status"><p>正在读取密码库…</p></div>
+    <div v-else-if="!panel.loaded" class="settings-state-card"><button type="button" @click="load">重新读取</button></div>
+    <template v-else-if="category === 'login'">
+      <p class="settings-hint">登录凭据由所有 Bot 共享。</p>
+      <div v-if="!logins.length" class="settings-state-card">
+        <p class="muted">还没有保存的登录凭据。</p>
+      </div>
+      <div v-else class="settings-table website-logins-table">
+        <table aria-label="登录凭据">
+          <thead><tr><th>名称</th><th>登录页地址</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="item in logins" :key="item.id">
+              <th scope="row">{{ item.name }}</th>
+              <td><span class="settings-cell-text" :title="item.login_url">{{ item.login_url }}</span></td>
+              <td class="settings-table-controls">
+                <button type="button" class="text-button settings-danger-action" :disabled="busy" @click="deleteError = ''; deleteTarget = item">删除</button>
+                <button type="button" :disabled="busy" @click="openLoginForm(item)">编辑</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </template>
+    <div v-else-if="!personalEntries.length" class="settings-state-card">
+      <p class="muted">还没有保存的个人资料。可添加姓名、证件号码或其他自定义字段。</p>
     </div>
-    <div v-else class="settings-table">
-      <table aria-label="登录凭据">
-        <thead><tr><th>名称</th><th>登录页地址</th><th>授权 Bot</th><th>操作</th></tr></thead>
+    <div v-else class="settings-table personal-vault-table">
+      <table aria-label="个人资料">
+        <thead><tr><th>资料名称</th><th>操作</th></tr></thead>
         <tbody>
-          <tr v-for="item in items" :key="item.id">
+          <tr v-for="item in personalEntries" :key="item.id">
             <th scope="row">{{ item.name }}</th>
-            <td><span class="settings-cell-text" :title="item.login_url">{{ item.login_url }}</span></td>
-            <td>{{ item.bot_name }}<small v-if="item.bot_archived" class="muted">授权暂停</small></td>
             <td class="settings-table-controls">
               <button type="button" class="text-button settings-danger-action" :disabled="busy" @click="deleteError = ''; deleteTarget = item">删除</button>
-              <button type="button" :disabled="busy" @click="openForm(item)">编辑</button>
+              <button type="button" :disabled="busy" @click="openPersonalForm(item)">查看</button>
             </td>
           </tr>
         </tbody>
@@ -232,9 +385,9 @@ onMounted(() => void load())
   </template>
   <ConfirmDialog
     v-if="deleteTarget"
-    title="删除登录凭据"
-    :text="'删除「' + deleteTarget.name + '」将撤销这条凭据的自动登录授权。'"
-    confirm="删除凭据"
+    :title="category === 'login' ? '删除登录凭据' : '删除个人资料'"
+    :text="category === 'login' ? `删除「${deleteTarget.name}」将撤销这条凭据的自动登录授权。` : `确定删除「${deleteTarget.name}」吗？`"
+    :confirm="category === 'login' ? '删除凭据' : '删除资料'"
     icon="lock"
     :busy="busy"
     :error="deleteError"

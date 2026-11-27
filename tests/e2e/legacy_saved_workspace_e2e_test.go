@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/browser"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/chromedp/chromedp"
 )
 
 func TestLegacySavedWorkspaceUsesBotBrowser(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
@@ -34,7 +34,7 @@ func TestLegacySavedWorkspaceUsesBotBrowser(t *testing.T) {
 		fmt.Fprint(w, "<title>Saved report</title><p>Saved report fixture</p>")
 	}))
 	proxy := isolatedHTTPSGateway(t, host, site)
-	exe := os.Getenv("BOTHUB_BROWSER_EXECUTABLE")
+	exe := os.Getenv("BOTORA_BROWSER_EXECUTABLE")
 	manager := browser.NewWithConfig(ctx, exe, "", time.Second, browser.ManagerConfig{
 		Allocator: []chromedp.ExecAllocatorOption{testChromiumCertificate(site), chromedp.Flag("proxy-server", proxy)},
 		WebGateway: func(string) (string, func(), error) {

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"bothub/internal/store"
+	"botora/internal/store"
 )
 
 func TestPanelStaticAndUnauthenticatedAPI(t *testing.T) {
@@ -33,7 +33,7 @@ func TestPanelStaticAndUnauthenticatedAPI(t *testing.T) {
 
 func TestLocalPasswordPolicy(t *testing.T) {
 	const local = "http://127.0.0.1:8787"
-	const remote = "https://bothub.example.test"
+	const remote = "https://botora.example.test"
 	const sample = "testonly"
 	for _, tt := range []struct{ password, origin string }{{sample[:7], local}, {sample, remote}} {
 		if _, err := HashPassword(tt.password, tt.origin); err == nil {

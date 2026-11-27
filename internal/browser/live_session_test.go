@@ -16,8 +16,8 @@ import (
 )
 
 func TestLiveSessionRetainsHumanPage(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
-		t.Skip("set BOTHUB_E2E=1 for isolated Chromium")
+	if os.Getenv("BOTORA_E2E") != "1" {
+		t.Skip("set BOTORA_E2E=1 for isolated Chromium")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -71,7 +71,7 @@ func TestLiveSessionRetainsHumanPage(t *testing.T) {
 		<-done
 	}))
 	defer proxy.Close()
-	m := NewWithConfig(ctx, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "", time.Second, ManagerConfig{
+	m := NewWithConfig(ctx, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "", time.Second, ManagerConfig{
 		ManualGateway: func() (string, func(), error) { return proxy.URL, func() {}, nil },
 		Allocator:     []chromedp.ExecAllocatorOption{chromedp.Flag("ignore-certificate-errors", true)},
 	})

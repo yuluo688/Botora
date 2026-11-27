@@ -7,9 +7,9 @@ import (
 	"slices"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/sites"
-	"bothub/internal/store"
+	"botora/internal/browser"
+	"botora/internal/sites"
+	"botora/internal/store"
 )
 
 var ErrWorkspaceUnavailable = errors.New("无法重新核对保存的公开页面，未开放画面")

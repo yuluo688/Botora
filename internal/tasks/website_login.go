@@ -4,18 +4,18 @@ import (
 	"context"
 	"errors"
 
-	"bothub/internal/appsettings"
+	"botora/internal/appsettings"
 )
 
 const savedLoginTool = "use_saved_login"
 
-func (a *assistantRun) useSavedLogin(ctx context.Context, _ map[string]string) (any, error) {
+func (a *assistantRun) useSavedLogin(ctx context.Context, args map[string]string) (any, error) {
 	vault := a.r.opt.WebsiteVault
 	if vault == nil || a.workspaceSession == nil || a.workspaceObservation == "" || a.workspaceGeneration != a.r.gen {
 		return nil, errors.New("请先观察 Bot 浏览器中的登录页")
 	}
 	var submitErr error
-	err := vault.Use(ctx, a.r.t.BotID, a.workspaceView.URL, func(loginPage, username, password string) error {
+	err := vault.Use(ctx, a.r.t.BotID, a.workspaceView.URL, args["credential_id"], func(loginPage, username, password string) error {
 		if a.savedLoginAttempts[loginPage] {
 			submitErr = errors.New("本任务已尝试使用这条密码库凭据，请观察页面或请求人工协助")
 			return submitErr
@@ -30,6 +30,10 @@ func (a *assistantRun) useSavedLogin(ctx context.Context, _ map[string]string) (
 	})
 	if submitErr != nil {
 		return nil, submitErr
+	}
+	var choices *appsettings.WebsiteLoginChoicesError
+	if errors.As(err, &choices) {
+		return map[string]any{"choices": choices.Choices, "note": choices.Error()}, nil
 	}
 	if errors.Is(err, appsettings.ErrNoWebsiteLogin) {
 		return nil, err

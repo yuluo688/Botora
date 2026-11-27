@@ -1,7 +1,7 @@
 package httpapi
 
 import (
-	"bothub/internal/store"
+	"botora/internal/store"
 	"errors"
 	"net/http"
 	"strings"

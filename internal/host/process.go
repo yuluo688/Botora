@@ -78,7 +78,7 @@ func ListProcesses(ctx context.Context, filter, sortBy string, limit int) ([]Pro
 	return procs, nil
 }
 
-// KillProcess terminates a process by PID or exact name, protecting BotHub and critical PIDs.
+// KillProcess terminates a process by PID or exact name, protecting Botora and critical PIDs.
 func KillProcess(ctx context.Context, pid int, name string, force bool) (KillProcessResult, error) {
 	if err := ctx.Err(); err != nil {
 		return KillProcessResult{}, err
@@ -90,7 +90,7 @@ func KillProcess(ctx context.Context, pid int, name string, force bool) (KillPro
 	selfPID := os.Getpid()
 	if pid > 0 {
 		if pid <= 4 || pid == selfPID {
-			return KillProcessResult{}, errors.New("出于系统保护，拒绝结束系统核心进程或 BotHub 自身进程")
+			return KillProcessResult{}, errors.New("出于系统保护，拒绝结束系统核心进程或 Botora 自身进程")
 		}
 		p, err := killPIDPlatform(ctx, pid, force)
 		if err != nil {

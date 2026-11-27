@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode"
 
-	"bothub/internal/store"
+	"botora/internal/store"
 )
 
 var noticeCredential = regexp.MustCompile(`(?i)(?:密码|口令|password|passwd|验证码|动态码|短信码|邮箱码)\s*(?:是|为|is)?\s*[:：=]?\s*["']?([a-z0-9!@#$%^&*_+./=?-]{3,})`)

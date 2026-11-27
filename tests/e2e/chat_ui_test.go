@@ -13,23 +13,23 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/appsettings"
-	"bothub/internal/browser"
-	"bothub/internal/fixture"
-	"bothub/internal/httpapi"
-	"bothub/internal/platform"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/appsettings"
+	"botora/internal/browser"
+	"botora/internal/fixture"
+	"botora/internal/httpapi"
+	"botora/internal/platform"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/chromedp/chromedp"
 )
 
 func TestChatPanelOnMobileViewport(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
-		t.Skip("set BOTHUB_E2E=1 and build Vue to test the actual chat panel in Chromium")
+	if os.Getenv("BOTORA_E2E") != "1" {
+		t.Skip("set BOTORA_E2E=1 and build Vue to test the actual chat panel in Chromium")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Second)
 	defer cancel()
-	exe, err := platform.BrowserPath(os.Getenv("BOTHUB_BROWSER_EXECUTABLE"))
+	exe, err := platform.BrowserPath(os.Getenv("BOTORA_BROWSER_EXECUTABLE"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 	}
 	capture := func(name string) {
 		t.Helper()
-		if dir := os.Getenv("BOTHUB_UI_SCREENSHOT_DIR"); dir != "" {
+		if dir := os.Getenv("BOTORA_UI_SCREENSHOT_DIR"); dir != "" {
 			png, err := chromedp.Run(panel, chromedp.CaptureScreenshot())
 			if err != nil {
 				t.Fatal(err)
@@ -191,9 +191,9 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 			document.documentElement.scrollWidth <= document.documentElement.clientWidth;
 	})()`
 	run(pollJS(queuedControlFits))
-	capture("bothub-independent-task-mobile.png")
+	capture("botora-independent-task-mobile.png")
 	run(setDeviceMetrics(1280, 800, false), pollJS(queuedControlFits))
-	capture("bothub-independent-task-desktop.png")
+	capture("botora-independent-task-desktop.png")
 	run(setDeviceMetrics(390, 844, true), pollJS(queuedControlFits))
 	openEditMessage := func() {
 		t.Helper()
@@ -254,7 +254,7 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 		t.Fatalf("mobile layout or persisted reply incorrect (fit=%v, reply=%q)", noOverflow, reply)
 	}
 	run(pollJS(bubblesAlignWithComposer))
-	capture("bothub-chat-mobile.png")
+	capture("botora-chat-mobile.png")
 	run(chromedp.Click(`.mobile-nav [aria-label="Token 用量"]`), chromedp.WaitVisible(`.token-usage-totals`),
 		pollJS(`document.querySelector('.token-usage-totals').textContent.includes('12,666') && document.querySelector('.token-usage-name')?.textContent.includes('写作 Bot')`),
 		chromedp.Click(chromedp.Search(`//section[contains(@class,'token-usage-breakdown')]//button[contains(.,'按模型')]`)),
@@ -266,14 +266,14 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 		pollJS(`document.querySelector('[aria-label="统计时间"] button[aria-pressed="true"]').textContent.trim() === '今日' &&
 			document.querySelector('.token-usage-totals')?.textContent.includes('12,666') &&
 			!document.querySelector('.token-usage').getAnimations({subtree:true}).some(a => a.playState === 'running')`))
-	capture("bothub-token-usage-mobile.png")
+	capture("botora-token-usage-mobile.png")
 	run(chromedp.Click(`.token-usage [aria-label="返回对话"]`), chromedp.WaitVisible(`.chat-bubble.reply p`),
 		setDeviceMetrics(1280, 800, false), chromedp.Click(`.global-rail [aria-label="Token 用量"]`),
 		pollJS(`document.querySelector('.token-usage-totals')?.textContent.includes('12,666') &&
 			document.querySelector('.global-rail [aria-current="page"]')?.getAttribute('aria-label') === 'Token 用量' &&
 			!document.querySelector('.global-rail').getAnimations({subtree:true}).some(a => a.playState === 'running') &&
 			document.querySelector('.token-usage-body').scrollWidth <= document.querySelector('.token-usage-body').clientWidth`))
-	capture("bothub-token-usage-desktop.png")
+	capture("botora-token-usage-desktop.png")
 	run(chromedp.Click(`.global-rail [aria-label="对话"]`), pollJS(bubblesAlignWithComposer))
 	run(setDeviceMetrics(390, 844, true),
 		chromedp.WaitVisible(`.chat-bubble.reply p`))
@@ -320,7 +320,7 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 		chromedp.WaitVisible(`.detail h1`),
 		pollJS(`!document.querySelector('.task-inspector').textContent.includes('X 草稿与发布') && !document.querySelector('#x-draft')`),
 		chromedp.Click(`.task-inspector .back`), chromedp.WaitVisible(`.bot-screen .workspace-actions .accent`))
-	capture("bothub-chat-desktop.png")
+	capture("botora-chat-desktop.png")
 	run(pollJS(`document.querySelector('.bot-screen .workspace-actions .accent')?.textContent.includes('接管')`),
 		chromedp.Click(`.bot-screen .workspace-actions .accent`),
 		chromedp.WaitVisible(`canvas`), chromedp.WaitVisible(`.chat-bubble.reply p`),

@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"bothub/internal/host"
-	"bothub/internal/provider"
-	"bothub/internal/store"
+	"botora/internal/host"
+	"botora/internal/provider"
+	"botora/internal/store"
 	"github.com/cloudwego/eino/schema"
 )
 
@@ -445,7 +445,7 @@ func (a *assistantRun) runHostFileManage(ctx context.Context, in hostFileManageI
 
 	case "mkdir":
 		if sens, reason := host.IsSensitiveWritePath(dataDir, ws, absPath); sens {
-			isInternal := host.IsBotHubDataPath(dataDir, ws, absPath)
+			isInternal := host.IsBotoraDataPath(dataDir, ws, absPath)
 			if a.requiresHostConfirmation(isInternal) {
 				key := "mkdir\x00" + absPath
 				if !a.consumeHostApproval(key, "") {
@@ -469,7 +469,7 @@ func (a *assistantRun) runHostFileManage(ctx context.Context, in hostFileManageI
 		sensSrc, reasonSrc := host.IsSensitiveReadPath(dataDir, ws, absPath)
 		sensDst, reasonDst := host.IsSensitiveWritePath(dataDir, ws, absDest)
 		if sensSrc || sensDst {
-			isInternal := host.IsBotHubDataPath(dataDir, ws, absPath) || host.IsBotHubDataPath(dataDir, ws, absDest)
+			isInternal := host.IsBotoraDataPath(dataDir, ws, absPath) || host.IsBotoraDataPath(dataDir, ws, absDest)
 			if a.requiresHostConfirmation(isInternal) {
 				key := fmt.Sprintf("copy\x00%t\x00%s\x00%s", in.Overwrite, absPath, absDest)
 				allowCat := ""
@@ -501,7 +501,7 @@ func (a *assistantRun) runHostFileManage(ctx context.Context, in hostFileManageI
 		sensSrc, reasonSrc := host.IsSensitiveWritePath(dataDir, ws, absPath)
 		sensDst, reasonDst := host.IsSensitiveWritePath(dataDir, ws, absDest)
 		outsideWorkspace := !host.IsWithinDir(absPath, ws) || !host.IsWithinDir(absDest, ws)
-		isInternal := host.IsBotHubDataPath(dataDir, ws, absPath) || host.IsBotHubDataPath(dataDir, ws, absDest)
+		isInternal := host.IsBotoraDataPath(dataDir, ws, absPath) || host.IsBotoraDataPath(dataDir, ws, absDest)
 		if sensSrc || sensDst || outsideWorkspace {
 			if a.requiresHostConfirmation(isInternal) {
 				key := fmt.Sprintf("move\x00%t\x00%s\x00%s", in.Overwrite, absPath, absDest)
@@ -532,7 +532,7 @@ func (a *assistantRun) runHostFileManage(ctx context.Context, in hostFileManageI
 	case "delete":
 		sens, reason := host.IsSensitiveWritePath(dataDir, ws, absPath)
 		outsideWorkspace := !host.IsWithinDir(absPath, ws)
-		isInternal := host.IsBotHubDataPath(dataDir, ws, absPath)
+		isInternal := host.IsBotoraDataPath(dataDir, ws, absPath)
 		if sens || outsideWorkspace {
 			if a.requiresHostConfirmation(isInternal) {
 				key := fmt.Sprintf("delete\x00%t\x00%s", in.Recursive, absPath)
@@ -569,8 +569,14 @@ func (a *assistantRun) runHostAttachFile(ctx context.Context, in hostAttachFileI
 	if err != nil {
 		return nil, err
 	}
-	if sens, reason := host.IsSensitiveReadPath(dataDir, ws, absPath); sens {
-		isInternal := host.IsBotHubDataPath(dataDir, ws, absPath)
+	sens, reason := host.IsSensitiveReadPath(dataDir, ws, absPath)
+	isInternal := host.IsBotoraDataPath(dataDir, ws, absPath)
+	outsideWorkspace := !host.IsWithinDir(absPath, ws)
+	if !sens && a.isExternalTainted() && outsideWorkspace {
+		sens = true
+		reason = "当前任务已读取网页、外部 MCP 或剪贴板等非对话框内容，向外发送工作区外宿主机文件需人工确认"
+	}
+	if sens {
 		if a.requiresHostConfirmation(isInternal) {
 			key := "attach\x00" + absPath
 			if !a.consumeHostApproval(key, "") {
@@ -699,15 +705,22 @@ func (a *assistantRun) runHostBackground(ctx context.Context, in hostBackgroundI
 			return nil, err
 		}
 		risk := host.ClassifyCommand(in.Command)
-		if risk.HighRisk && a.requiresHostConfirmation(false) {
+		needConfirm := risk.HighRisk
+		reason := risk.Reason
+		allowCat := ""
+		if risk.HighRisk && host.AllowsTaskCategoryApproval(risk.Category) {
+			allowCat = risk.Category
+		}
+		if a.isExternalTainted() && !risk.HighRisk {
+			needConfirm = true
+			allowCat = ""
+			reason = "当前任务已读取网页、外部 MCP、剪贴板或外部文件等非对话框内容，后台执行宿主机命令需人工确认"
+		}
+		if needConfirm && a.requiresHostConfirmation(false) {
 			key := "bg_exec\x00" + absCwd + "\x00" + strings.TrimSpace(in.Command)
-			allowCat := ""
-			if host.AllowsTaskCategoryApproval(risk.Category) {
-				allowCat = risk.Category
-			}
 			if !a.consumeHostApproval(key, allowCat) {
 				summary := "后台运行命令 " + clipHostNotice(strings.TrimSpace(in.Command), 80)
-				desc := fmt.Sprintf("风险原因：%s\n工作目录：%s\n后台命令：%s", risk.Reason, absCwd, clipHostNotice(strings.TrimSpace(in.Command), 360))
+				desc := fmt.Sprintf("风险原因：%s\n工作目录：%s\n后台命令：%s", reason, absCwd, clipHostNotice(strings.TrimSpace(in.Command), 360))
 				return a.requestHostConfirmation(ctx, key, allowCat, "确认后台运行高危宿主机命令", desc, summary)
 			}
 		}

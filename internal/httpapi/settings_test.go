@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"bothub/internal/appsettings"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/appsettings"
+	"botora/internal/store"
+	"botora/internal/tasks"
 )
 
 func webCall(h http.Handler, method, origin, path, body string, cookie *http.Cookie, csrf string) *httptest.ResponseRecorder {

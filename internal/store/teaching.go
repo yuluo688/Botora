@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"bothub/internal/sites"
+	"botora/internal/sites"
 )
 
 func migrateTeaching(tx *sql.Tx) error {

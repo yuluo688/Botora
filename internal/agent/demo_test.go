@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"bothub/internal/browser"
+	"botora/internal/browser"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )

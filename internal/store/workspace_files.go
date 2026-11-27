@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"bothub/internal/workspace"
+	"botora/internal/workspace"
 )
 
 type BotWorkspaceFiles struct {
@@ -397,7 +397,7 @@ func (s *Store) AllUnifiedFiles(sourceBot string) ([]UnifiedFileItem, error) {
 			patchRows.Close()
 			return nil, err
 		}
-		name := "bothub.patch"
+		name := "botora.patch"
 		if targetPath != "" {
 			name = path.Base(targetPath) + ".patch"
 		}
@@ -437,7 +437,7 @@ func (s *Store) AllUnifiedFiles(sourceBot string) ([]UnifiedFileItem, error) {
 		}
 		add(botID, UnifiedFileItem{
 			ID:          "note:" + taskID,
-			Name:        "bothub-note.txt",
+			Name:        "botora-note.txt",
 			Size:        size,
 			ContentType: "text/plain; charset=utf-8",
 			Kind:        "file",

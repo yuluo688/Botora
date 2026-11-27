@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"bothub/internal/sites"
+	"botora/internal/sites"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 )
@@ -156,7 +156,7 @@ func (p *Profiles) reopenWorkspaceTabs(ctx context.Context, bot string, addresse
 func verifySavedWorkspaceTab(ctx context.Context, page *Page, expected string) (WorkspaceTab, error) {
 	// Workspace views redact query strings and fragments. Compare the actual
 	// URL here so a redirect to the same path with extra data still fails.
-	view, err := pageRun(ctx, page, 5*time.Second, evaluateIsolated[WorkspaceView]("bothub-saved-workspace-review", nil,
+	view, err := pageRun(ctx, page, 5*time.Second, evaluateIsolated[WorkspaceView]("botora-saved-workspace-review", nil,
 		`({url: location.href, title: document.title.slice(0, 200)})`))
 	if err != nil {
 		return WorkspaceTab{}, err

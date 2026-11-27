@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"bothub/internal/sites"
+	"botora/internal/sites"
 )
 
 // MarkdownURL converts a GitHub file link to its raw URL and validates the source.

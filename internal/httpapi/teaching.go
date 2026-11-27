@@ -3,8 +3,8 @@ package httpapi
 import (
 	"net/http"
 
-	"bothub/internal/sites"
-	"bothub/internal/tasks"
+	"botora/internal/sites"
+	"botora/internal/tasks"
 )
 
 func (a *API) savedLessons(w http.ResponseWriter, r *http.Request, _ authInfo) {

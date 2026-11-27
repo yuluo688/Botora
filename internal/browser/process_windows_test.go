@@ -17,20 +17,20 @@ import (
 )
 
 func TestChromiumClosesOnAbruptParentExit(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium")
 	}
-	if os.Getenv("BOTHUB_CHROME_HELPER") == "1" {
-		m := New(context.Background(), os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Minute)
+	if os.Getenv("BOTORA_CHROME_HELPER") == "1" {
+		m := New(context.Background(), os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", time.Minute)
 		m.config.DirectWorkspace = true
 		m.config.NativeWorkspace = nativeWorkspaceAvailable()
-		m.profile = os.Getenv("BOTHUB_CHROME_PROFILE")
+		m.profile = os.Getenv("BOTORA_CHROME_PROFILE")
 		root, err := m.rootContext()
 		if err != nil {
 			os.Exit(2)
 		}
 		pid := chromedp.FromContext(root).Browser.Process().Pid
-		if err := os.WriteFile(os.Getenv("BOTHUB_CHROME_PID_FILE"), []byte(strconv.Itoa(pid)), 0600); err != nil {
+		if err := os.WriteFile(os.Getenv("BOTORA_CHROME_PID_FILE"), []byte(strconv.Itoa(pid)), 0600); err != nil {
 			os.Exit(3)
 		}
 		select {}
@@ -38,7 +38,7 @@ func TestChromiumClosesOnAbruptParentExit(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "chrome.pid")
 	cmd := exec.Command(os.Args[0], "-test.run=^TestChromiumClosesOnAbruptParentExit$")
-	cmd.Env = append(os.Environ(), "BOTHUB_CHROME_HELPER=1", "BOTHUB_CHROME_PROFILE="+filepath.Join(dir, "profile"), "BOTHUB_CHROME_PID_FILE="+file)
+	cmd.Env = append(os.Environ(), "BOTORA_CHROME_HELPER=1", "BOTORA_CHROME_PROFILE="+filepath.Join(dir, "profile"), "BOTORA_CHROME_PID_FILE="+file)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestChromiumClosesOnAbruptParentExit(t *testing.T) {
 }
 
 func TestBrowserJobClosesOnParentExit(t *testing.T) {
-	if os.Getenv("BOTHUB_JOB_HELPER") == "1" {
+	if os.Getenv("BOTORA_JOB_HELPER") == "1" {
 		cmd := exec.Command("ping.exe", "-t", "127.0.0.1")
 		if err := cmd.Start(); err != nil {
 			os.Exit(2)
@@ -80,14 +80,14 @@ func TestBrowserJobClosesOnParentExit(t *testing.T) {
 			_ = cmd.Process.Kill()
 			os.Exit(3)
 		}
-		if err := os.WriteFile(os.Getenv("BOTHUB_JOB_PID_FILE"), []byte(strconv.Itoa(cmd.Process.Pid)), 0600); err != nil {
+		if err := os.WriteFile(os.Getenv("BOTORA_JOB_PID_FILE"), []byte(strconv.Itoa(cmd.Process.Pid)), 0600); err != nil {
 			os.Exit(4)
 		}
 		os.Exit(0)
 	}
 	file := filepath.Join(t.TempDir(), "child.pid")
 	cmd := exec.Command(os.Args[0], "-test.run=^TestBrowserJobClosesOnParentExit$")
-	cmd.Env = append(os.Environ(), "BOTHUB_JOB_HELPER=1", "BOTHUB_JOB_PID_FILE="+file)
+	cmd.Env = append(os.Environ(), "BOTORA_JOB_HELPER=1", "BOTORA_JOB_PID_FILE="+file)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("helper failed: %v %s", err, out)
 	}

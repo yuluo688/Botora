@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"bothub/internal/botid"
+	"botora/internal/botid"
 )
 
 type GitHubHook struct{ repo, bot, secret string }

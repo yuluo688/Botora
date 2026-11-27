@@ -3,7 +3,7 @@ package httpapi
 import (
 	"testing"
 
-	"bothub/internal/browser"
+	"botora/internal/browser"
 )
 
 func TestControlInputQueueCoalescesPassiveInputs(t *testing.T) {

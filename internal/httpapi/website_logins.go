@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	"bothub/internal/appsettings"
-	"bothub/internal/store"
+	"botora/internal/appsettings"
+	"botora/internal/store"
 )
 
 func (a *API) websiteLogins(w http.ResponseWriter, r *http.Request, _ authInfo) {
@@ -22,7 +22,7 @@ func (a *API) saveWebsiteLogin(w http.ResponseWriter, r *http.Request, _ authInf
 	var in struct {
 		Name     string  `json:"name"`
 		LoginURL string  `json:"login_url"`
-		BotID    string  `json:"bot_id"`
+		BotID    string  `json:"bot_id"` // Accepted from older clients.
 		Username *string `json:"username"`
 		Password string  `json:"password"`
 		Revision int     `json:"revision"`
@@ -35,7 +35,7 @@ func (a *API) saveWebsiteLogin(w http.ResponseWriter, r *http.Request, _ authInf
 		return
 	}
 	item, err := a.settings.websiteVault.Save(r.Context(), store.WebsiteLogin{
-		ID: id, Name: in.Name, LoginURL: in.LoginURL, BotID: in.BotID, Revision: in.Revision,
+		ID: id, Name: in.Name, LoginURL: in.LoginURL, Revision: in.Revision,
 	}, in.Username, in.Password)
 	if err != nil {
 		a.websiteLoginError(w, r, err)
@@ -72,7 +72,7 @@ func (a *API) websiteLoginError(w http.ResponseWriter, r *http.Request, err erro
 	case errors.Is(err, store.ErrWebsiteLoginExists):
 		a.problem(w, r, 409, "conflict", err.Error(), nil)
 	case errors.Is(err, sql.ErrNoRows), errors.Is(err, store.ErrConflict):
-		a.problem(w, r, 409, "conflict", "授权 Bot 或密码库条目已变更，请重新读取", nil)
+		a.problem(w, r, 409, "conflict", "密码库条目已变更，请重新读取", nil)
 	default:
 		a.problem(w, r, 500, "storage_error", "无法读取或保存密码库，请检查本地存储", nil)
 	}

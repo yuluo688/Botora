@@ -12,9 +12,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"bothub/internal/mcp"
-	"bothub/internal/skill"
-	"bothub/internal/store"
+	"botora/internal/mcp"
+	"botora/internal/skill"
+	"botora/internal/store"
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/components/tool"
 )

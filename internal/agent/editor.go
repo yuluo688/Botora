@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"bothub/internal/desktop"
+	"botora/internal/desktop"
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"

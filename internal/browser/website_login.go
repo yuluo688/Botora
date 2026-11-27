@@ -13,7 +13,7 @@ func (p *Page) SubmitSavedLogin(ctx context.Context, loginPage, username, passwo
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	const checkPage = `(() => { const u = new URL(location.href); u.search = ''; u.hash = ''; return u.href })()`
-	current, err := pageRun(ctx, p, 3*time.Second, evaluateIsolated[string]("bothub-saved-login", nil, checkPage))
+	current, err := pageRun(ctx, p, 3*time.Second, evaluateIsolated[string]("botora-saved-login", nil, checkPage))
 	if err != nil || current != loginPage || p.ManualState().Dialog != "" {
 		return errors.New("当前页面已变化或有浏览器对话框，请重新观察")
 	}
@@ -29,7 +29,7 @@ func (p *Page) SubmitSavedLogin(ctx context.Context, loginPage, username, passwo
 		return errors.New("无法准备登录凭据")
 	}
 	defer clear(args)
-	outcome, err := pageRun(ctx, p, 5*time.Second, evaluateIsolated[string]("bothub-saved-login", nil, savedLoginScript+"("+string(args)+")"))
+	outcome, err := pageRun(ctx, p, 5*time.Second, evaluateIsolated[string]("botora-saved-login", nil, savedLoginScript+"("+string(args)+")"))
 	if err != nil {
 		return errors.New("无法确认登录表单是否已提交，请观察页面或人工接管")
 	}

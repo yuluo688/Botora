@@ -14,21 +14,21 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/fixture"
-	"bothub/internal/httpapi"
-	"bothub/internal/platform"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/browser"
+	"botora/internal/fixture"
+	"botora/internal/httpapi"
+	"botora/internal/platform"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
 
 func TestPublicLessonOnLivePage(t *testing.T) {
-	if os.Getenv("BOTHUB_LESSON_E2E") != "1" {
-		t.Skip("set BOTHUB_LESSON_E2E=1 and BOTHUB_LESSON_E2E_URL to exercise a public page without a model or login")
+	if os.Getenv("BOTORA_LESSON_E2E") != "1" {
+		t.Skip("set BOTORA_LESSON_E2E=1 and BOTORA_LESSON_E2E_URL to exercise a public page without a model or login")
 	}
-	const targetEnv = "BOTHUB_LESSON_E2E_URL"
+	const targetEnv = "BOTORA_LESSON_E2E_URL"
 	target := os.Getenv(targetEnv)
 	if target == "" {
 		t.Fatalf("set %s to an authorized public HTTPS page with scrollable content", targetEnv)
@@ -48,7 +48,7 @@ func TestPublicLessonOnLivePage(t *testing.T) {
 	if err = db.SetPassword(hash); err != nil {
 		t.Fatal(err)
 	}
-	exe, err := platform.BrowserPath(os.Getenv("BOTHUB_BROWSER_EXECUTABLE"))
+	exe, err := platform.BrowserPath(os.Getenv("BOTORA_BROWSER_EXECUTABLE"))
 	if err != nil {
 		t.Fatal(err)
 	}

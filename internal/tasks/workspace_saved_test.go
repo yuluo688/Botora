@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/store"
+	"botora/internal/browser"
+	"botora/internal/store"
 )
 
 func TestSavedWorkspaceFailedRestoreReleasesReservation(t *testing.T) {

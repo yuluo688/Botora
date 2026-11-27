@@ -12,7 +12,7 @@ import (
 )
 
 func TestWorkspaceDiscoversRealPopup(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium")
 	}
 	dir := t.TempDir()
@@ -27,9 +27,9 @@ func TestWorkspaceDiscoversRealPopup(t *testing.T) {
 		fmt.Fprint(w, `<title>Parent</title><button onclick="window.open('/popup?secret=hidden#fragment','_blank')">Open</button>`)
 	}))
 	defer site.Close()
-	m := New(t.Context(), os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Second)
+	m := New(t.Context(), os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", time.Second)
 	defer m.Close()
-	p, err := NewDirectWorkspaceProfiles(t.Context(), dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", m)
+	p, err := NewDirectWorkspaceProfiles(t.Context(), dir, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", m)
 	if err != nil {
 		t.Fatal(err)
 	}

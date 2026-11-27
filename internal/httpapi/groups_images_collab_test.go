@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/provider"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/provider"
+	"botora/internal/store"
+	"botora/internal/tasks"
 )
 
 func samplePNGBytes(w, h int) []byte {

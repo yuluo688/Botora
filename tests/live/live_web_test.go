@@ -14,25 +14,25 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/appsettings"
-	"bothub/internal/browser"
-	"bothub/internal/provider"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/appsettings"
+	"botora/internal/browser"
+	"botora/internal/provider"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/cloudwego/eino/components/model"
 )
 
 // Opt-in test: reads the source-dev model configuration but runs a public
 // browsing task in a temporary database and profile; credentials stay local.
 func TestLiveModelPublicBrowserTask(t *testing.T) {
-	if os.Getenv("BOTHUB_LIVE_MODEL_E2E") != "1" {
+	if os.Getenv("BOTORA_LIVE_MODEL_E2E") != "1" {
 		t.Skip("requires configured real model and public internet")
 	}
 	runLiveBrowserTask(t, "打开 https://example.com/，读取页面标题和正文，截取当前页面并附在回复中。不要操作其他网站。", false)
 }
 
 func TestLiveModelZhihuBrowserTask(t *testing.T) {
-	if os.Getenv("BOTHUB_LIVE_ZHIHU_E2E") != "1" {
+	if os.Getenv("BOTORA_LIVE_ZHIHU_E2E") != "1" {
 		t.Skip("requires configured real model and public internet")
 	}
 	runLiveBrowserTask(t, "打开知乎找一个你喜欢的帖子给我看，截图并附在回复中。如果遇到登录或验证，请请求我接管，不要绕过。", true)
@@ -44,7 +44,10 @@ func configuredLiveModel(t *testing.T) model.ToolCallingChatModel {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.ToSlash(filepath.Join(configDir, "bothub.sqlite"))
+	path := filepath.ToSlash(filepath.Join(configDir, "botora.sqlite"))
+	if _, statErr := os.Lstat(filepath.Join(configDir, "botora.sqlite")); statErr != nil {
+		path = filepath.ToSlash(filepath.Join(configDir, "bothub.sqlite"))
+	}
 	if filepath.VolumeName(configDir) != "" && !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
@@ -76,7 +79,10 @@ func configuredLiveModel(t *testing.T) model.ToolCallingChatModel {
 	if err != nil {
 		t.Fatal("model settings invalid")
 	}
-	cleartext, err := gcm.Open(nil, nil, data, []byte("bothub/application_v1"))
+	cleartext, err := gcm.Open(nil, nil, data, []byte("botora/application_v1"))
+	if err != nil {
+		cleartext, err = gcm.Open(nil, nil, data, []byte("bothub/application_v1"))
+	}
 	if err != nil {
 		t.Fatal("cannot decrypt model settings")
 	}
@@ -113,9 +119,9 @@ func runLiveBrowserTask(t *testing.T, goal string, zhihu bool) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	manager := browser.New(ctx, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Minute)
+	manager := browser.New(ctx, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", time.Minute)
 	defer manager.Close()
-	profiles, err := browser.NewDirectWorkspaceProfiles(ctx, dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", manager)
+	profiles, err := browser.NewDirectWorkspaceProfiles(ctx, dir, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", manager)
 	if err != nil {
 		t.Fatal(err)
 	}

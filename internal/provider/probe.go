@@ -7,8 +7,8 @@ import (
 	"strings"
 	"sync"
 
-	"bothub/internal/agent"
-	"bothub/internal/store"
+	"botora/internal/agent"
+	"botora/internal/store"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 )

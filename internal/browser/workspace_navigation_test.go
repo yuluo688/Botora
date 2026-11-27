@@ -20,7 +20,7 @@ import (
 )
 
 func TestWorkspaceBrowserCompatibilityAndNavigationErrors(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium")
 	}
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -48,9 +48,9 @@ func TestWorkspaceBrowserCompatibilityAndNavigationErrors(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "bots", "b1"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	m := New(t.Context(), os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Second)
+	m := New(t.Context(), os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", time.Second)
 	defer m.Close()
-	profiles, err := NewDirectWorkspaceProfiles(t.Context(), dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", m)
+	profiles, err := NewDirectWorkspaceProfiles(t.Context(), dir, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", m)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestTransientWorkspaceNavErrorClassification(t *testing.T) {
 }
 
 func TestWorkspaceNavigateRetriesTransientConnectionDrop(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium")
 	}
 	var hits atomic.Int32
@@ -196,9 +196,9 @@ func TestWorkspaceNavigateRetriesTransientConnectionDrop(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "bots", "b1"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	m := New(t.Context(), os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Second)
+	m := New(t.Context(), os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", time.Second)
 	defer m.Close()
-	profiles, err := NewDirectWorkspaceProfiles(t.Context(), dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", m)
+	profiles, err := NewDirectWorkspaceProfiles(t.Context(), dir, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", m)
 	if err != nil {
 		t.Fatal(err)
 	}

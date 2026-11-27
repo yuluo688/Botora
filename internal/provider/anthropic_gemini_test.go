@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"bothub/internal/agent"
+	"botora/internal/agent"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 )

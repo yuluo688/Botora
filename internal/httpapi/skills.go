@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"bothub/internal/skill"
+	"botora/internal/skill"
 )
 
 func (a *API) skillStore() (*skill.Store, error) {

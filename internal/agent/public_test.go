@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"bothub/internal/browser"
+	"botora/internal/browser"
 )
 
 func TestPublicBrowsingOnlyUsesObservedLinks(t *testing.T) {

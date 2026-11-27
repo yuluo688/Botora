@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"bothub/internal/appsettings"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/appsettings"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	mcpproto "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 )

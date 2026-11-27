@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"bothub/internal/sites"
+	"botora/internal/sites"
 )
 
 type gateway struct {

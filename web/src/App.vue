@@ -109,7 +109,7 @@ const inspectorTabs = [
 const auth = ref<SessionInfo | null>(null)
 setCsrfProvider(() => auth.value?.csrf)
 
-const pending = ref(true)
+const sessionCheck = ref<'checking' | 'ready' | 'failed'>('checking')
 const message = ref('')
 const setup = ref<SetupStatus | null>(null)
 const upgradePassword = ref(false)
@@ -128,8 +128,10 @@ type GroupSubmissionState = Omit<MessageSubmissionState, 'request'> & {
   request?: GroupMessageSubmissionRequest
 }
 
+const defaultBotId = 'b1'
+const activeBotStorageKey = 'botora.activeBot'
 const activeMode = ref<'bot' | 'group'>('bot')
-const activeBot = ref('b1')
+const activeBot = ref(defaultBotId)
 const activeGroup = ref('')
 const selected = ref('')
 const view = ref<'dashboard' | 'detail' | 'control'>('dashboard')
@@ -150,7 +152,7 @@ const fileDrafts = ref<Record<string, WorkspaceDraft>>({})
 
 const search = ref('')
 const mobilePane = ref<'list' | 'chat' | 'inspector'>('chat')
-const sidebarOpen = ref(true)
+const sidebarOpen = ref(false)
 const isNarrow = useMediaQuery('(max-width: 850px)')
 const mobileModelOpen = ref(false)
 const inspectorContent = ref<HTMLDivElement | null>(null)
@@ -652,6 +654,16 @@ function globalShortcut(event: KeyboardEvent): void {
   }
 }
 
+watch([activeMode, activeBot], ([mode, id]) => {
+  if (mode !== 'bot' || !auth.value) return
+  try {
+    if (id) window.sessionStorage.setItem(activeBotStorageKey, id)
+    else window.sessionStorage.removeItem(activeBotStorageKey)
+  } catch {
+    // Bot selection still works when browser storage is unavailable.
+  }
+})
+
 watch([view, inspectorTab, activeBot, selected], () => {
   if (inspectorContent.value) inspectorContent.value.scrollTop = 0
 }, { flush: 'post' })
@@ -665,6 +677,14 @@ watch(mobilePane, (pane) => {
   }[pane]
   document.getElementById(targetId)?.focus({ preventScroll: true })
 }, { flush: 'post' })
+
+function restoreActiveBot(): void {
+  try {
+    activeBot.value = window.sessionStorage.getItem(activeBotStorageKey) || defaultBotId
+  } catch {
+    // Keep the default when browser storage is unavailable.
+  }
+}
 
 async function handleLogin(payload: AuthSubmitPayload): Promise<void> {
   if (control.locking) return
@@ -690,6 +710,7 @@ async function handleLogin(payload: AuthSubmitPayload): Promise<void> {
         : await loginSession({ password: payload.password })
 
     auth.value = nextAuth
+    restoreActiveBot()
     authScreen.value?.clearInputs()
     upgradePassword.value = false
     setupToken = ''
@@ -731,7 +752,7 @@ function signedOut(): void {
   sessionCycle += 1
   view.value = 'dashboard'
   activeMode.value = 'bot'
-  activeBot.value = 'b1'
+  activeBot.value = defaultBotId
   activeGroup.value = ''
   returnGroupId.value = ''
   modelProviders.value = []
@@ -1462,17 +1483,21 @@ onMounted(async () => {
 
   try {
     auth.value = await getSession()
-    startEvents()
-    void loadModelProviders()
   } catch (err) {
     try {
       if (!(err instanceof ApiError) || err.status !== 401) throw err
       setup.value = await getSetupStatus()
     } catch {
-      message.value = '无法连接到工作台，请刷新重试。'
+      sessionCheck.value = 'failed'
+      return
     }
-  } finally {
-    pending.value = false
+  }
+
+  sessionCheck.value = 'ready'
+  if (auth.value) {
+    restoreActiveBot()
+    startEvents()
+    void loadModelProviders()
   }
 })
 
@@ -1485,10 +1510,14 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <main v-if="sessionCheck !== 'ready'" class="session-status">
+    <p v-if="sessionCheck === 'checking'" role="status">正在连接 Botora…</p>
+    <p v-else role="alert">无法连接到工作台，请刷新重试。</p>
+  </main>
+
   <AuthScreen
-    v-if="pending || !auth"
+    v-else-if="!auth"
     ref="authScreen"
-    :pending="pending"
     :setup="setup"
     :upgrade-password="upgradePassword"
     :setup-token="setupToken"
@@ -2171,7 +2200,6 @@ onBeforeUnmount(() => {
     <ApplicationSettings
       v-if="appSettings && auth.settings"
       :session="auth"
-      :bots="bots"
       @close="appSettings = false; void loadModelProviders()"
       @session="updateSession"
       @expired="signedOut"

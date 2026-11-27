@@ -15,16 +15,16 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/httpapi"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/browser"
+	"botora/internal/httpapi"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
 
 func TestWorkspaceFilesThroughUI(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium and built frontend")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
@@ -48,7 +48,7 @@ func TestWorkspaceFilesThroughUI(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(dir, "bots", "b2", "workspace", "docs", "private.txt"), []byte("other bot"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	manager := browser.New(ctx, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Minute)
+	manager := browser.New(ctx, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", time.Minute)
 	defer manager.Close()
 	svc := tasks.New(ctx, db, manager, tasks.Options{Grace: time.Minute})
 	defer svc.Close()

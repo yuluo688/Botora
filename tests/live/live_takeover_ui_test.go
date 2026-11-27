@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/httpapi"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/browser"
+	"botora/internal/httpapi"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/chromedp/chromedp"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -269,7 +269,7 @@ func TestLiveModelRetainedButtonWithPreviousObservation(t *testing.T) {
 }
 
 // This contrast changes only the fixture's final text, not the user goal or
-// BotHub's model input: the page explicitly labels the final marker.
+// Botora's model input: the page explicitly labels the final marker.
 func TestLiveModelRetainedButtonLabeledMarkerThroughUI(t *testing.T) {
 	runLiveTakeoverFixture(t, true, true, true, false, false, false, true, false, false, "")
 }
@@ -306,7 +306,7 @@ func runLiveTakeoverThroughUIWithHistory(t *testing.T, previous bool) {
 
 func runLiveTakeoverFixture(t *testing.T, twice, retainButton, visibleMarker, interject, separateFixtureText, previous, labeled, fallback, correction bool, resumeGoalContrast string) {
 	t.Helper()
-	if os.Getenv("BOTHUB_LIVE_TAKEOVER_UI_E2E") != "1" {
+	if os.Getenv("BOTORA_LIVE_TAKEOVER_UI_E2E") != "1" {
 		t.Skip("requires configured real model and Chromium")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -348,9 +348,9 @@ func runLiveTakeoverFixture(t *testing.T, twice, retainButton, visibleMarker, in
 		t.Fatal(err)
 	}
 	defer db.Close()
-	manager := browser.New(ctx, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Minute)
+	manager := browser.New(ctx, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", time.Minute)
 	defer manager.Close()
-	profiles, err := browser.NewDirectWorkspaceProfiles(ctx, dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", manager)
+	profiles, err := browser.NewDirectWorkspaceProfiles(ctx, dir, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", manager)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -632,12 +632,12 @@ func runLiveTakeoverFixture(t *testing.T, twice, retainButton, visibleMarker, in
 			}
 		}
 		checkDialog(".save-frame", "取消", "不会自动发送到对话")
-		for _, name := range []string{"bothub-browser-screen.jpg", "bothub-browser-screen.jpg.crdownload"} {
+		for _, name := range []string{"botora-browser-screen.jpg", "botora-browser-screen.jpg.crdownload"} {
 			if _, err := os.Stat(filepath.Join(downloads, name)); !os.IsNotExist(err) {
 				t.Fatalf("cancelled save created screenshot %s: %v", name, err)
 			}
 		}
-		if err := chromedp.Do(panel, evalVoid(`(()=>{const original=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){if(this.download==='bothub-browser-screen.jpg')window.fixtureDownload=this.href;return original.call(this)}})()`)); err != nil {
+		if err := chromedp.Do(panel, evalVoid(`(()=>{const original=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){if(this.download==='botora-browser-screen.jpg')window.fixtureDownload=this.href;return original.call(this)}})()`)); err != nil {
 			t.Fatal(err)
 		}
 		checkDialog(".save-frame", "保存截图", "不会自动发送到对话")
@@ -650,7 +650,7 @@ func runLiveTakeoverFixture(t *testing.T, twice, retainButton, visibleMarker, in
 			t.Fatal("invalid frame", err)
 		}
 		for {
-			data, e := os.ReadFile(filepath.Join(downloads, "bothub-browser-screen.jpg"))
+			data, e := os.ReadFile(filepath.Join(downloads, "botora-browser-screen.jpg"))
 			if e == nil && bytes.Equal(data, expected) {
 				if _, e = jpeg.DecodeConfig(bytes.NewReader(data)); e != nil {
 					t.Fatal(e)
@@ -691,7 +691,7 @@ func runLiveTakeoverFixture(t *testing.T, twice, retainButton, visibleMarker, in
 		if err := chromedp.Do(panel, pollJS(`!document.querySelector('.handback')`)); err != nil {
 			t.Fatal("viewer remained open", err)
 		}
-		data, err := os.ReadFile(filepath.Join(downloads, "bothub-browser-screen.jpg"))
+		data, err := os.ReadFile(filepath.Join(downloads, "botora-browser-screen.jpg"))
 		if err != nil || !bytes.Equal(data, expected) || clicks.Load() != 2 {
 			t.Fatalf("cancel changed downloaded frame or page: %v clicks=%d", err, clicks.Load())
 		}
@@ -782,7 +782,7 @@ func runLiveTakeoverFixture(t *testing.T, twice, retainButton, visibleMarker, in
 		t.Fatal("delivery UI", err)
 	}
 	for {
-		data, e := os.ReadFile(filepath.Join(downloads, "bothub-public-page.jpg"))
+		data, e := os.ReadFile(filepath.Join(downloads, "botora-public-page.jpg"))
 		if e == nil && bytes.Equal(data, image) {
 			break
 		}

@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"bothub/internal/sites"
+	"botora/internal/sites"
 )
 
-const Host = "fixture.bothub.test"
+const Host = "fixture.botora.test"
 const URL = "http://" + Host + "/"
 
 //go:embed site.html

@@ -301,7 +301,7 @@ onBeforeUnmount(() => {
           v-if="image && pages.some((p) => p.id === workspace?.selected_page && (p.public_frame || p.host_desktop))"
           class="save-preview text-button"
           :href="image"
-          :download="selectedHostDesktop ? 'bothub-host-screen.jpg' : 'bothub-public-page.jpg'"
+          :download="selectedHostDesktop ? 'botora-host-screen.jpg' : 'botora-public-page.jpg'"
         >
           保存预览截图
         </a>

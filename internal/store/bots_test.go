@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"bothub/internal/botid"
+	"botora/internal/botid"
 )
 
 func TestCreateBotsKeepsIsolatedDirectoriesAndAllowsUnlimitedCount(t *testing.T) {

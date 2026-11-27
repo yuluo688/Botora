@@ -305,9 +305,9 @@ func (p *Page) ObserveWorkspace(ctx context.Context) (WorkspaceView, error) {
 		view.Dialog = &state
 		return view, nil
 	}
-	view, err := pageRun(ctx, p, 5*time.Second, evaluateIsolated[WorkspaceView]("bothub-workspace-observation", nil, `(() => {
+	view, err := pageRun(ctx, p, 5*time.Second, evaluateIsolated[WorkspaceView]("botora-workspace-observation", nil, `(() => {
 		 const visible = e => {const r=e.getBoundingClientRect(); return r.width>0 && r.height>0 && r.bottom>0 && r.top<innerHeight && r.right>0 && r.left<innerWidth && e.checkVisibility({visibilityProperty:true,opacityProperty:true})};
-		 const state=globalThis.__bothubWorkspace ||= {nodes:new WeakMap(), next:0};
+		 const state=globalThis.__botoraWorkspace ||= {nodes:new WeakMap(), next:0};
 		 const controls = Array.from(document.querySelectorAll('a,button,input,textarea,select,[role="button"],[contenteditable="true"]')).filter(visible).slice(0,100).map(e => {
 		  const r=e.getBoundingClientRect(), x=Math.floor((Math.max(0,r.left)+Math.min(innerWidth,r.right))/2), y=Math.floor((Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2);
 		  const hit=document.elementFromPoint(x,y); if(!hit || !(hit===e || e.contains(hit))) return null;

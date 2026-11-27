@@ -5,9 +5,9 @@ import (
 	"strings"
 	"time"
 
-	"bothub/internal/agent"
-	"bothub/internal/desktop"
-	"bothub/internal/store"
+	"botora/internal/agent"
+	"botora/internal/desktop"
+	"botora/internal/store"
 )
 
 func (s *Service) DesktopEnabled() bool {

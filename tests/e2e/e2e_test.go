@@ -16,14 +16,14 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/config"
-	"bothub/internal/fixture"
-	"bothub/internal/httpapi"
-	"bothub/internal/platform"
-	"bothub/internal/provider"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/browser"
+	"botora/internal/config"
+	"botora/internal/fixture"
+	"botora/internal/httpapi"
+	"botora/internal/platform"
+	"botora/internal/provider"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/coder/websocket"
@@ -31,16 +31,16 @@ import (
 )
 
 func TestThreeBotsTakeover(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
-		t.Skip("set BOTHUB_E2E=1 to use a real local browser")
+	if os.Getenv("BOTORA_E2E") != "1" {
+		t.Skip("set BOTORA_E2E=1 to use a real local browser")
 	}
 	testThreeBotsTakeover(t, nil)
 }
 
 func TestThreeBotsLiveModelTakeover(t *testing.T) {
-	path := os.Getenv("BOTHUB_LIVE_E2E_CONFIG")
+	path := os.Getenv("BOTORA_LIVE_E2E_CONFIG")
 	if path == "" {
-		t.Skip("set BOTHUB_LIVE_E2E_CONFIG to a BotHub config with fixture_model to use the real provider and browser")
+		t.Skip("set BOTORA_LIVE_E2E_CONFIG to a Botora config with fixture_model to use the real provider and browser")
 	}
 	cfg, err := config.Load(path)
 	if err != nil {
@@ -122,7 +122,7 @@ func (m *countedModel) Stream(ctx context.Context, in []*schema.Message, opts ..
 func testThreeBotsTakeover(t *testing.T, live *countedModel) {
 	t.Helper()
 	start := time.Now()
-	exe, err := platform.BrowserPath(os.Getenv("BOTHUB_BROWSER_EXECUTABLE"))
+	exe, err := platform.BrowserPath(os.Getenv("BOTORA_BROWSER_EXECUTABLE"))
 	if err != nil {
 		t.Fatal(err)
 	}

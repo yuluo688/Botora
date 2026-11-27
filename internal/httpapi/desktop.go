@@ -38,6 +38,6 @@ func (a *API) downloadNote(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="bothub-note.txt"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="botora-note.txt"`)
 	_, _ = io.WriteString(w, n.Text)
 }

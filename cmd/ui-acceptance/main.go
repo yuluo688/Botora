@@ -2,13 +2,13 @@
 package main
 
 import (
-	"bothub/internal/appsettings"
-	"bothub/internal/browser"
-	"bothub/internal/httpapi"
-	"bothub/internal/platform"
+	"botora/internal/appsettings"
+	"botora/internal/browser"
+	"botora/internal/httpapi"
+	"botora/internal/platform"
 
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -39,7 +39,7 @@ func main() {
 	must(db.SetPassword(hash))
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, `<!doctype html><title>BotHub 本地验收</title><style>body{margin:0;background:#eef0e7;color:#283323;font:18px/1.7 system-ui}main{padding:54px;max-width:960px;margin:auto}header{border-bottom:1px solid #526047;padding-bottom:22px;letter-spacing:3px;font-size:14px}h1{font-size:42px}button{padding:12px 24px;background:#bbd994;border:0;border-radius:6px;font:inherit;cursor:pointer}.row{display:flex;gap:18px;margin-top:40px}.row div{padding:22px;background:#dce3d0;flex:1;border-radius:8px}</style><main><header>LOCAL WORKSPACE</header><h1>BotHub 浏览器验收</h1><p>这是本地测试页面，用于验证全窗口接管与交还流程。</p><button onclick="document.querySelector('#result').textContent='已确认人工操作'">确认操作</button><p id="result">等待人工确认</p><div class="row"><div>同一页面</div><div>人工接管</div><div>交还 Bot</div></div></main>`)
+		fmt.Fprint(w, `<!doctype html><title>Botora 本地验收</title><style>body{margin:0;background:#eef0e7;color:#283323;font:18px/1.7 system-ui}main{padding:54px;max-width:960px;margin:auto}header{border-bottom:1px solid #526047;padding-bottom:22px;letter-spacing:3px;font-size:14px}h1{font-size:42px}button{padding:12px 24px;background:#bbd994;border:0;border-radius:6px;font:inherit;cursor:pointer}.row{display:flex;gap:18px;margin-top:40px}.row div{padding:22px;background:#dce3d0;flex:1;border-radius:8px}</style><main><header>LOCAL WORKSPACE</header><h1>Botora 浏览器验收</h1><p>这是本地测试页面，用于验证全窗口接管与交还流程。</p><button onclick="document.querySelector('#result').textContent='已确认人工操作'">确认操作</button><p id="result">等待人工确认</p><div class="row"><div>同一页面</div><div>人工接管</div><div>交还 Bot</div></div></main>`)
 	}))
 	defer site.Close()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

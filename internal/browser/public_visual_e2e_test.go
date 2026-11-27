@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/sites"
+	"botora/internal/sites"
 	"github.com/chromedp/chromedp"
 )
 
 func TestPublicDesktopCaptureLive(t *testing.T) {
-	address := os.Getenv("BOTHUB_VISUAL_E2E_URL")
+	address := os.Getenv("BOTORA_VISUAL_E2E_URL")
 	if address == "" {
-		t.Skip("set BOTHUB_VISUAL_E2E_URL to an approved public HTTPS page with first-party styles and raster images")
+		t.Skip("set BOTORA_VISUAL_E2E_URL to an approved public HTTPS page with first-party styles and raster images")
 	}
 	site, ok := sites.PublicWeb(address)
 	if !ok {
@@ -23,7 +23,7 @@ func TestPublicDesktopCaptureLive(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	m := New(ctx, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "", time.Second)
+	m := New(ctx, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "", time.Second)
 	defer m.Close()
 	g, err := m.NewWebGroup(ctx, site)
 	if err != nil {
@@ -59,7 +59,7 @@ func TestPublicDesktopCaptureLive(t *testing.T) {
 	if layout.Styles < 1 || layout.Images < 1 {
 		t.Fatal("the page did not render any external styles or images")
 	}
-	if dest := os.Getenv("BOTHUB_VISUAL_E2E_JPEG"); dest != "" {
+	if dest := os.Getenv("BOTORA_VISUAL_E2E_JPEG"); dest != "" {
 		if err := os.WriteFile(dest, shot, 0600); err != nil {
 			t.Fatal(err)
 		}

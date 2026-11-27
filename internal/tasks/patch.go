@@ -5,9 +5,9 @@ import (
 	"log/slog"
 	"time"
 
-	"bothub/internal/agent"
-	"bothub/internal/store"
-	"bothub/internal/workspace"
+	"botora/internal/agent"
+	"botora/internal/store"
+	"botora/internal/workspace"
 )
 
 func (s *Service) WorkspaceEnabled() bool {

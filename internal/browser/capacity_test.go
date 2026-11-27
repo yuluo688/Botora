@@ -18,13 +18,13 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"bothub/internal/agent"
-	"bothub/internal/browser"
-	"bothub/internal/config"
-	"bothub/internal/fixture"
-	"bothub/internal/platform"
-	"bothub/internal/provider"
-	"bothub/internal/sites"
+	"botora/internal/agent"
+	"botora/internal/browser"
+	"botora/internal/config"
+	"botora/internal/fixture"
+	"botora/internal/platform"
+	"botora/internal/provider"
+	"botora/internal/sites"
 	"github.com/chromedp/chromedp"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
@@ -93,7 +93,7 @@ type postFixture struct {
 	writes int
 }
 
-const testPostHost = "post.bothub.test"
+const testPostHost = "post.botora.test"
 
 const testPostPage = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Local mock posting workflow</title>
 <main style="margin:auto;max-width:440px;font:18px system-ui"><h1>Local mock timeline</h1>
@@ -258,17 +258,17 @@ func runMockPost(ctx context.Context, m model.ToolCallingChatModel, p *browser.P
 }
 
 func TestLiveAutomationCapacity(t *testing.T) {
-	path := os.Getenv("BOTHUB_CAPACITY_CONFIG")
+	path := os.Getenv("BOTORA_CAPACITY_CONFIG")
 	if path == "" {
-		t.Skip("set BOTHUB_CAPACITY_CONFIG for a bounded real-model Chromium load test")
+		t.Skip("set BOTORA_CAPACITY_CONFIG for a bounded real-model Chromium load test")
 	}
-	n, err := strconv.Atoi(os.Getenv("BOTHUB_CAPACITY_JOBS"))
+	n, err := strconv.Atoi(os.Getenv("BOTORA_CAPACITY_JOBS"))
 	if err != nil || n < 1 || n > 24 {
-		t.Fatal("BOTHUB_CAPACITY_JOBS must be 1–24")
+		t.Fatal("BOTORA_CAPACITY_JOBS must be 1–24")
 	}
-	mode := os.Getenv("BOTHUB_CAPACITY_MODE")
+	mode := os.Getenv("BOTORA_CAPACITY_MODE")
 	if mode != "mock-post" && mode != "public" {
-		t.Fatal("BOTHUB_CAPACITY_MODE must be mock-post or public")
+		t.Fatal("BOTORA_CAPACITY_MODE must be mock-post or public")
 	}
 	cfg, err := config.Load(path)
 	if err != nil {
@@ -282,7 +282,7 @@ func TestLiveAutomationCapacity(t *testing.T) {
 	}
 	stats := &capacityCounts{}
 	live := capacityModel{m, stats}
-	exe, err := platform.BrowserPath(os.Getenv("BOTHUB_BROWSER_EXECUTABLE"))
+	exe, err := platform.BrowserPath(os.Getenv("BOTORA_BROWSER_EXECUTABLE"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,9 +300,9 @@ func TestLiveAutomationCapacity(t *testing.T) {
 		proxy = "http://" + l.Addr().String()
 	} else {
 		var ok bool
-		site, ok = sites.PublicWeb(os.Getenv("BOTHUB_CAPACITY_URL"))
+		site, ok = sites.PublicWeb(os.Getenv("BOTORA_CAPACITY_URL"))
 		if !ok {
-			t.Fatal("set BOTHUB_CAPACITY_URL to an authorized public HTTPS page")
+			t.Fatal("set BOTORA_CAPACITY_URL to an authorized public HTTPS page")
 		}
 		var stop func()
 		proxy, stop, err = fixture.Start()

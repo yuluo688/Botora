@@ -8,10 +8,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"bothub/internal/botid"
-	"bothub/internal/store"
-	"bothub/internal/workspace"
-	"bothub/internal/xpost"
+	"botora/internal/botid"
+	"botora/internal/store"
+	"botora/internal/workspace"
+	"botora/internal/xpost"
 )
 
 func (a *API) workflowRoutes(m *http.ServeMux) {
@@ -76,7 +76,7 @@ func (a *API) downloadPatch(w http.ResponseWriter, r *http.Request, _ authInfo) 
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="bothub.patch"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="botora.patch"`)
 	_, _ = io.WriteString(w, p.Diff)
 }
 

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"bothub/internal/store"
+	"botora/internal/store"
 )
 
 type groupFields struct {

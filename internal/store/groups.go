@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"bothub/internal/botid"
+	"botora/internal/botid"
 )
 
 type ChatGroup struct {

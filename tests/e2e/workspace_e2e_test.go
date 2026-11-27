@@ -15,20 +15,20 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/httpapi"
-	"bothub/internal/platform"
-	"bothub/internal/provider"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/browser"
+	"botora/internal/httpapi"
+	"botora/internal/platform"
+	"botora/internal/provider"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/chromedp/chromedp"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
 
 func TestBotWorkspaceSwitchesVerifiedPages(t *testing.T) {
-	if os.Getenv("BOTHUB_WORKSPACE_E2E") != "1" {
-		t.Skip("set BOTHUB_WORKSPACE_E2E=1 to use two live same-host pages in Chromium")
+	if os.Getenv("BOTORA_WORKSPACE_E2E") != "1" {
+		t.Skip("set BOTORA_WORKSPACE_E2E=1 to use two live same-host pages in Chromium")
 	}
 	ctx, stop := context.WithTimeout(t.Context(), 95*time.Second)
 	defer stop()
@@ -87,7 +87,7 @@ func TestBotWorkspaceSwitchesVerifiedPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exe, err := platform.BrowserPath(os.Getenv("BOTHUB_BROWSER_EXECUTABLE"))
+	exe, err := platform.BrowserPath(os.Getenv("BOTORA_BROWSER_EXECUTABLE"))
 	if err != nil {
 		t.Fatal(err)
 	}

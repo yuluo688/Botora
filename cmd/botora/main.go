@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -21,17 +22,18 @@ import (
 	"syscall"
 	"time"
 
-	"bothub/internal/appsettings"
-	"bothub/internal/browser"
-	"bothub/internal/config"
-	"bothub/internal/desktop"
-	"bothub/internal/fixture"
-	"bothub/internal/httpapi"
-	"bothub/internal/platform"
-	"bothub/internal/provider"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
-	"bothub/internal/workspace"
+	"botora/internal/appsettings"
+	"botora/internal/browser"
+	"botora/internal/config"
+	"botora/internal/desktop"
+	"botora/internal/fixture"
+	"botora/internal/httpapi"
+	"botora/internal/launcher"
+	"botora/internal/platform"
+	"botora/internal/provider"
+	"botora/internal/store"
+	"botora/internal/tasks"
+	"botora/internal/workspace"
 )
 
 const version = "1.0.0-dev"
@@ -46,7 +48,7 @@ func run() error {
 	action := "serve"
 	args := os.Args[1:]
 	if len(args) == 1 && (args[0] == "version" || args[0] == "--version") {
-		fmt.Println("BotHub", version)
+		fmt.Println("Botora", version)
 		return nil
 	}
 	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' {
@@ -55,6 +57,7 @@ func run() error {
 	fs := flag.NewFlagSet(action, flag.ContinueOnError)
 	file := fs.String("config", "", "JSON 配置路径")
 	openPanel := fs.Bool("open", false, "启动后打开本机网页")
+	launcherPipe := fs.Bool(launcher.PipeFlag, false, "通过启动器管道报告状态并控制退出")
 	backupTo := fs.String("to", "", "backup 的新目标目录")
 	checkBot := fs.String("bot", "", "workspace-check 的 Bot 编号（例如 b1）")
 	checkModule := fs.String("module", "", "本 Bot 工作区内的 WebAssembly 检查模块")
@@ -67,7 +70,10 @@ func run() error {
 	}
 	checkFlags := *checkBot != "" || *checkModule != "" || *checkInput != ""
 	if fs.NArg() != 0 || (action != "serve" && action != "doctor" && action != "backup" && action != "workspace-check") || (action == "backup") != (*backupTo != "") || (action == "workspace-check") != checkFlags || (*openPanel && action != "serve") {
-		return errors.New("用法: bothub [serve|doctor|backup|workspace-check] -help，或 bothub version；管理员密码在网页设置")
+		return errors.New("用法: botora [serve|doctor|backup|workspace-check] -help，或 botora version；管理员密码在网页设置")
+	}
+	if *launcherPipe && (action != "serve" || *openPanel) {
+		return errors.New("启动器管道只能用于独立启动服务")
 	}
 	cfg, err := config.Load(*file)
 	if err != nil {
@@ -101,18 +107,22 @@ func run() error {
 	var listener net.Listener
 	// Legacy configuration is a compatibility fallback until the first Web save.
 	key := os.Getenv("RAINCPA_API_KEY")
-	productionKey := os.Getenv("BOTHUB_MODEL_API_KEY")
-	xToken := os.Getenv("BOTHUB_X_USER_TOKEN")
-	githubSecret := os.Getenv("BOTHUB_GITHUB_EVENT_SECRET")
+	productionKey := getenvAny("BOTORA_MODEL_API_KEY", "BOTHUB_MODEL_API_KEY")
+	xToken := getenvAny("BOTORA_X_USER_TOKEN", "BOTHUB_X_USER_TOKEN")
+	githubSecret := getenvAny("BOTORA_GITHUB_EVENT_SECRET", "BOTHUB_GITHUB_EVENT_SECRET")
 	// Chromium and its children must not inherit the model key.
-	for _, name := range []string{"RAINCPA_API_KEY", "BOTHUB_MODEL_API_KEY", "BOTHUB_X_USER_TOKEN", "BOTHUB_GITHUB_EVENT_SECRET"} {
+	for _, name := range []string{
+		"RAINCPA_API_KEY",
+		"BOTORA_MODEL_API_KEY", "BOTORA_X_USER_TOKEN", "BOTORA_GITHUB_EVENT_SECRET",
+		"BOTHUB_MODEL_API_KEY", "BOTHUB_X_USER_TOKEN", "BOTHUB_GITHUB_EVENT_SECRET",
+	} {
 		if err = os.Unsetenv(name); err != nil {
 			return err
 		}
 	}
 	if action == "serve" {
 		if os.Geteuid() == 0 {
-			return errors.New("请使用普通用户运行，BotHub 不会关闭 Chromium 沙箱")
+			return errors.New("请使用普通用户运行，Botora 不会关闭 Chromium 沙箱")
 		}
 		configureRuntimeMemory()
 		// Claim the address before touching shared state (including schema migrations).
@@ -176,6 +186,12 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *launcherPipe {
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			stop()
+		}()
+	}
 	proxy, closeFixture, err := fixture.Start()
 	if err != nil {
 		return err
@@ -188,7 +204,7 @@ func run() error {
 			return err
 		}
 	}
-	b := browser.New(ctx, exe, proxy, envDuration("BOTHUB_BROWSER_IDLE", time.Minute))
+	b := browser.New(ctx, exe, proxy, envDuration(time.Minute, "BOTORA_BROWSER_IDLE", "BOTHUB_BROWSER_IDLE"))
 	defer b.Close()
 	loginProxy, stopLogin, err := fixture.StartGitHubLogin()
 	if err != nil {
@@ -237,8 +253,8 @@ func run() error {
 		}
 		defer options.LoginProfiles.Close()
 	}
-	options.WorkspaceIdleTTL = envDuration("BOTHUB_WORKSPACE_IDLE", defaultServeIdleTTL())
-	options.WorkspaceIdleMax = envInt("BOTHUB_WORKSPACE_IDLE_MAX", 1)
+	options.WorkspaceIdleTTL = envDuration(defaultServeIdleTTL(), "BOTORA_WORKSPACE_IDLE", "BOTHUB_WORKSPACE_IDLE")
+	options.WorkspaceIdleMax = envInt(1, "BOTORA_WORKSPACE_IDLE_MAX", "BOTHUB_WORKSPACE_IDLE_MAX")
 	svc := tasks.New(ctx, db, b, options)
 	defer svc.Close()
 	server := &http.Server{Addr: cfg.Listen, Handler: httpapi.NewApplication(db, svc, cfg.PublicOrigin, setupToken, settings), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, BaseContext: func(_ net.Listener) context.Context { return ctx }}
@@ -250,7 +266,12 @@ func run() error {
 		defer done()
 		_ = server.Shutdown(shutdown)
 	}()
-	log.Printf("BotHub %s · 开发预览: %s", version, cfg.PublicOrigin)
+	if *launcherPipe {
+		if err := json.NewEncoder(os.Stdout).Encode(launcher.Ready{Origin: cfg.PublicOrigin}); err != nil {
+			return fmt.Errorf("无法向启动器报告服务地址: %w", err)
+		}
+	}
+	log.Printf("Botora %s · 开发预览: %s", version, cfg.PublicOrigin)
 	if setupToken != "" {
 		log.Printf("首次 HTTPS 初始化：仅管理员打开此一次性网页链接（不要分享） %s/#setup=%s", cfg.PublicOrigin, setupToken)
 	} else if *openPanel && strings.HasPrefix(cfg.PublicOrigin, "http://") && runtime.GOOS == "windows" {
@@ -287,8 +308,17 @@ func defaultServeIdleTTL() time.Duration {
 	return 10 * time.Minute
 }
 
-func envDuration(key string, fallback time.Duration) time.Duration {
-	raw := strings.TrimSpace(os.Getenv(key))
+func getenvAny(keys ...string) string {
+	for _, key := range keys {
+		if raw := strings.TrimSpace(os.Getenv(key)); raw != "" {
+			return raw
+		}
+	}
+	return ""
+}
+
+func envDuration(fallback time.Duration, keys ...string) time.Duration {
+	raw := getenvAny(keys...)
 	if raw == "" {
 		return fallback
 	}
@@ -299,8 +329,8 @@ func envDuration(key string, fallback time.Duration) time.Duration {
 	return d
 }
 
-func envInt(key string, fallback int) int {
-	raw := strings.TrimSpace(os.Getenv(key))
+func envInt(fallback int, keys ...string) int {
+	raw := getenvAny(keys...)
 	if raw == "" {
 		return fallback
 	}

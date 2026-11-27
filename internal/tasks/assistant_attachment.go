@@ -9,8 +9,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"bothub/internal/store"
-	"bothub/internal/workspace"
+	"botora/internal/store"
+	"botora/internal/workspace"
 )
 
 func (a *assistantRun) attachTextFile(_ context.Context, args map[string]string) (any, error) {

@@ -15,17 +15,17 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/httpapi"
-	"bothub/internal/provider"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/browser"
+	"botora/internal/httpapi"
+	"botora/internal/provider"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/chromedp/chromedp"
 )
 
 // Scripted model and loopback site; UI and both Chromium instances are real.
 func TestTakeoverWorkflowThroughUI(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium and built UI")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
@@ -81,9 +81,9 @@ func TestTakeoverWorkflowThroughUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	manager := browser.New(ctx, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Minute)
+	manager := browser.New(ctx, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", time.Minute)
 	defer manager.Close()
-	profiles, err := browser.NewDirectWorkspaceProfiles(ctx, dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", manager)
+	profiles, err := browser.NewDirectWorkspaceProfiles(ctx, dir, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", manager)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestTakeoverWorkflowThroughUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	for {
-		data, e := os.ReadFile(filepath.Join(downloads, "bothub-public-page.jpg"))
+		data, e := os.ReadFile(filepath.Join(downloads, "botora-public-page.jpg"))
 		if e == nil && bytes.Equal(data, image) {
 			break
 		}

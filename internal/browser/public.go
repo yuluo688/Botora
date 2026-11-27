@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"bothub/internal/sites"
+	"botora/internal/sites"
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
@@ -213,9 +213,9 @@ func (g *Group) newDocumentPage(ctx context.Context, site sites.Site, selector, 
 }
 
 // Use a separate JS world so the page cannot replace the built-ins used by
-// BotHub's fixed observation expressions (which still read the shared DOM).
+// Botora's fixed observation expressions (which still read the shared DOM).
 func evalPublic[T any](v *PublicPage, ctx context.Context, timeout time.Duration, expression string) (T, error) {
-	return pageRun(ctx, v.page, timeout, evaluateIsolated[T]("bothub-observation", &v.main, expression))
+	return pageRun(ctx, v.page, timeout, evaluateIsolated[T]("botora-observation", &v.main, expression))
 }
 
 func (v *PublicPage) readOnlyGET(r *fetch.EventRequestPaused) bool {

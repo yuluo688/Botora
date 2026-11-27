@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"bothub/internal/store"
+	"botora/internal/store"
 )
 
 func TestAttachTextFileLimitsAndSingleAttachment(t *testing.T) {

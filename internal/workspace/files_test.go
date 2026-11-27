@@ -124,7 +124,7 @@ func TestUploadFileBoundariesAndNoOverwrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".bothub-upload-") {
+		if strings.HasPrefix(e.Name(), ".botora-upload-") {
 			t.Fatal("staging file leaked", e.Name())
 		}
 	}

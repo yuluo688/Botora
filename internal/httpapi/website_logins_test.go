@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/appsettings"
-	"bothub/internal/store"
+	"botora/internal/appsettings"
+	"botora/internal/store"
 )
 
-func TestPasswordVaultAuthorizationAndUpdates(t *testing.T) {
+func TestPasswordVaultSharedAccessAndUpdates(t *testing.T) {
 	const origin = "http://127.0.0.1:8787"
 	const account, initial, rotated = "fixture-login-user", "fixture-initial-password", "fixture-rotated-password"
 	dir := t.TempDir()
@@ -23,10 +23,6 @@ func TestPasswordVaultAuthorizationAndUpdates(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	otherBot, err := db.CreateBot("another-bot", "其他 Bot", "")
-	if err != nil {
-		t.Fatal(err)
-	}
 	settings, opt, err := NewApplicationSettings(db, dir, origin, appsettings.Settings{}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +53,7 @@ func TestPasswordVaultAuthorizationAndUpdates(t *testing.T) {
 		}
 		return w.Body.Bytes()
 	}
-	create := `{"name":"工单登录","bot_id":"b1","login_url":"https://EXAMPLE.test:443/login?token=query-secret#extra","username":"` + account + `","password":"` + initial + `"}`
+	create := `{"name":"工单登录","login_url":"https://EXAMPLE.test:443/login?token=query-secret#extra","username":"` + account + `","password":"` + initial + `"}`
 	call("GET", endpoint, "", origin, "", false, 401)
 	call("POST", endpoint, create, "https://other.test", "csrf", true, 403)
 	call("POST", endpoint, create, origin, "wrong", true, 403)
@@ -69,17 +65,23 @@ func TestPasswordVaultAuthorizationAndUpdates(t *testing.T) {
 		t.Fatalf("unexpected vault metadata: %+v", item)
 	}
 	call("POST", endpoint, create, origin, "csrf", true, 409)
-	call("GET", endpoint, "", origin, "", true, 200)
+	if list := call("GET", endpoint, "", origin, "", true, 200); bytes.Contains(list, []byte(`"bot_id"`)) {
+		t.Fatal("shared credentials still expose a Bot assignment")
+	}
 	sealed, err := db.WebsiteLoginByID(t.Context(), item.ID)
 	if err != nil || len(sealed.Ciphertext) == 0 || bytes.Contains(sealed.Ciphertext, []byte(initial)) ||
 		bytes.Contains(sealed.Ciphertext, []byte(account)) {
 		t.Fatal("the credential was not stored as ciphertext")
 	}
 
-	assertUse := func(vault *appsettings.WebsiteVault, bot, url, password string) {
+	otherBot, err := db.CreateBot("another-bot", "凭据保存后创建的 Bot", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertUse := func(vault *appsettings.WebsiteVault, bot, url, credentialID, password string) {
 		t.Helper()
 		called := false
-		err := vault.Use(t.Context(), bot, url, func(page, user, pass string) error {
+		err := vault.Use(t.Context(), bot, url, credentialID, func(page, user, pass string) error {
 			called = true
 			if page != item.LoginURL || user != account || pass != password {
 				t.Error("wrong credential or page binding")
@@ -94,23 +96,44 @@ func TestPasswordVaultAuthorizationAndUpdates(t *testing.T) {
 			t.Fatal("matching browser did not receive its authorized credential", err)
 		}
 	}
-	assertUse(opt.WebsiteVault, "b1", item.LoginURL+"?continue=1", initial)
+	assertUse(opt.WebsiteVault, "b1", item.LoginURL+"?continue=1", "", initial)
+	assertUse(opt.WebsiteVault, otherBot.ID, item.LoginURL, "", initial)
+	assertUse(opt.WebsiteVault, "b999", item.LoginURL, "", "")
 	for _, url := range []string{"https://example.test/other", "https://sub.example.test/login", "https://example.test:8443/login", "http://example.test/login"} {
-		assertUse(opt.WebsiteVault, "b1", url, "")
+		assertUse(opt.WebsiteVault, otherBot.ID, url, item.ID, "")
 	}
-	assertUse(opt.WebsiteVault, otherBot.ID, item.LoginURL, "")
+	var alternate store.WebsiteLogin
+	second := `{"name":"备用账号","bot_id":"b999","login_url":"https://example.test/login","username":"` + account + `","password":"` + rotated + `"}`
+	if err := json.Unmarshal(call("POST", endpoint, second, origin, "csrf", true, 201), &alternate); err != nil {
+		t.Fatal(err)
+	}
+	err = opt.WebsiteVault.Use(t.Context(), otherBot.ID, item.LoginURL, "", func(_, _, _ string) error {
+		t.Error("a credential was submitted without choosing between accounts")
+		return nil
+	})
+	var choices *appsettings.WebsiteLoginChoicesError
+	if !errors.As(err, &choices) || len(choices.Choices) != 2 {
+		t.Fatal("missing shared credential choices", err)
+	}
+	assertUse(opt.WebsiteVault, otherBot.ID, item.LoginURL, alternate.ID, rotated)
+	assertUse(opt.WebsiteVault, otherBot.ID, item.LoginURL, item.ID, initial)
+	call("DELETE", endpoint+"/"+alternate.ID, `{"revision":1}`, origin, "csrf", true, 204)
+	assertUse(opt.WebsiteVault, otherBot.ID, item.LoginURL, alternate.ID, "")
+
 	path := endpoint + "/" + item.ID
-	call("PUT", path, `{"name":"改授权","bot_id":"`+otherBot.ID+`","login_url":"https://example.test/login","revision":1}`, origin, "csrf", true, 400)
-	call("PUT", path, `{"name":"旋转密码","bot_id":"b1","login_url":"https://example.test/login","revision":1,"password":"`+rotated+`"}`, origin, "csrf", true, 200)
+	call("PUT", path, `{"name":"改登录页","login_url":"https://example.test/other","revision":1}`, origin, "csrf", true, 400)
+	call("PUT", path, `{"name":"更新密码","login_url":"https://example.test/login","revision":1,"password":"`+rotated+`"}`, origin, "csrf", true, 200)
 	call("DELETE", path, `{"revision":1}`, origin, "csrf", true, 409)
 	reopenedVault := appsettings.NewVault(db, dir).WebsiteVault()
-	assertUse(reopenedVault, "b1", item.LoginURL, rotated)
+	assertUse(reopenedVault, otherBot.ID, item.LoginURL, "", rotated)
 	if _, err := db.ArchiveBot("b1", true); err != nil {
 		t.Fatal(err)
 	}
-	assertUse(reopenedVault, "b1", item.LoginURL, "")
+	assertUse(reopenedVault, "b1", item.LoginURL, "", "")
+	assertUse(reopenedVault, otherBot.ID, item.LoginURL, "", rotated)
 	call("DELETE", path, `{"revision":2}`, origin, "csrf", true, 204)
 	if items, err := db.WebsiteLogins(t.Context()); err != nil || len(items) != 0 {
 		t.Fatal("deleted login remained in the vault", err)
 	}
+	assertUse(reopenedVault, otherBot.ID, item.LoginURL, "", "")
 }

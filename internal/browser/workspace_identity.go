@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"bothub/internal/platform"
+	"botora/internal/platform"
 	"github.com/chromedp/cdproto"
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"

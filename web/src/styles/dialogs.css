@@ -1,10 +1,30 @@
 /* Authentication */
-.signin {
+.signin,
+.session-status {
   display: grid;
   place-items: center;
   min-height: 100dvh;
   padding: 24px;
   background: var(--main);
+}
+
+.session-status {
+  color: var(--muted);
+  text-align: center;
+}
+
+.session-status [role="status"] {
+  animation: show-session-status 0s 200ms both;
+}
+
+@keyframes show-session-status {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
 }
 
 .signin .login.panel {
@@ -115,16 +135,6 @@
 
 .auth-match[data-ok="true"] {
   color: var(--accent);
-}
-
-.auth-progress {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
-  color: var(--muted);
 }
 
 .auth-form .accent {
@@ -650,7 +660,8 @@ dialog.bot-dialog.group-dialog {
 }
 
 .effect-options label:has(input:checked),
-.visual-tabs button[aria-selected="true"] {
+.visual-tabs button[aria-selected="true"],
+.vault-categories button[aria-pressed="true"] {
   background: var(--tile-hover);
   color: var(--text);
   font-weight: 700;
@@ -931,7 +942,8 @@ dialog.bot-dialog.app-settings {
 .app-settings-panel,
 .app-settings .settings-model,
 .app-settings .password-settings,
-.website-login-form {
+.website-login-form,
+.personal-vault-form {
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -967,6 +979,15 @@ dialog.bot-dialog.app-settings {
   min-height: 40px;
 }
 
+.visual-tabs.vault-categories {
+  width: min(196px, 100%);
+}
+
+.settings-panel-head .vault-categories > button {
+  height: auto;
+  min-height: 0;
+}
+
 .settings-subpage-head .settings-back-btn {
   width: 40px;
   justify-content: center;
@@ -995,6 +1016,30 @@ dialog.bot-dialog.app-settings {
 
 .settings-form-columns.settings-skill-columns {
   grid-template-columns: minmax(0, 3fr) minmax(0, 5fr);
+}
+
+.personal-vault-form .settings-form-columns {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.vault-personal-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  gap: 12px;
+  align-items: start;
+}
+
+.vault-personal-field > .icon-button {
+  width: 40px;
+  min-height: 40px;
+  margin-top: 24px;
+}
+
+.vault-add-field {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
 }
 
 .settings-model-advanced,
@@ -1107,6 +1152,17 @@ dialog.bot-dialog.app-settings {
 
 .settings-table thead th:nth-child(3) {
   width: 17%;
+}
+
+.personal-vault-table thead th:first-child,
+.website-logins-table thead th:nth-child(2) {
+  width: auto;
+}
+
+.personal-vault-table thead th:last-child,
+.website-logins-table thead th:last-child {
+  width: 144px;
+  text-align: right;
 }
 
 .settings-table tbody tr {
@@ -2606,6 +2662,21 @@ button.danger-button:hover:not(:disabled) {
     min-height: 44px;
   }
 
+  .vault-personal-field {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+
+  .vault-personal-field > .modal-field:nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .vault-personal-field > .icon-button {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
   .app-settings-editing .settings-panel-action {
     justify-self: start;
   }
@@ -2799,6 +2870,12 @@ button.danger-button:hover:not(:disabled) {
 
   .settings-table tbody tr > td:last-child {
     grid-column: 1 / -1;
+  }
+
+  .personal-vault-table tbody tr > td.settings-table-controls,
+  .website-logins-table tbody tr > td.settings-table-controls {
+    grid-column: 2;
+    grid-row: 1;
   }
 
 }

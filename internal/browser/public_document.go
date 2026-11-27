@@ -50,7 +50,7 @@ func (v *PublicPage) getDocument(ctx context.Context, address string) (int64, []
 	if err != nil {
 		return 0, nil, nil
 	}
-	req.Header.Set("User-Agent", "BotHub/1.0 (Public read-only browser)")
+	req.Header.Set("User-Agent", "Botora/1.0 (Public read-only browser)")
 	req.Header.Set("Accept", "text/html")
 	if v.authorized != nil {
 		if address != v.site.URL || !v.authorized.addCookies(req) {

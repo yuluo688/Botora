@@ -8,14 +8,14 @@ import (
 	"sync"
 	"time"
 
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/store"
+	"botora/internal/tasks"
 )
 
 //go:embed all:ui
 var assets embed.FS
 
-const cookie = "bothub_session"
+const cookie = "botora_session"
 
 type API struct {
 	db         *store.Store
@@ -110,6 +110,11 @@ func newAPI(a *API, hook *GitHubHook) http.Handler {
 		m.HandleFunc("POST /api/settings/password-vault", a.auth(a.saveWebsiteLogin))
 		m.HandleFunc("PUT /api/settings/password-vault/{id}", a.auth(a.saveWebsiteLogin))
 		m.HandleFunc("DELETE /api/settings/password-vault/{id}", a.auth(a.deleteWebsiteLogin))
+		m.HandleFunc("GET /api/settings/password-vault/personal", a.auth(a.personalVaultEntries))
+		m.HandleFunc("POST /api/settings/password-vault/personal", a.auth(a.savePersonalVaultEntry))
+		m.HandleFunc("GET /api/settings/password-vault/personal/{id}", a.auth(a.personalVaultEntry))
+		m.HandleFunc("PUT /api/settings/password-vault/personal/{id}", a.auth(a.savePersonalVaultEntry))
+		m.HandleFunc("DELETE /api/settings/password-vault/personal/{id}", a.auth(a.deletePersonalVaultEntry))
 		m.HandleFunc("POST /api/settings/provider/test", a.auth(a.testProvider))
 		m.HandleFunc("POST /api/settings/mcp/test", a.auth(a.testMCPServer))
 		m.HandleFunc("GET /api/skills", a.auth(a.listSkills))

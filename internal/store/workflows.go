@@ -12,7 +12,7 @@ import (
 	_ "time/tzdata"
 	"unicode/utf8"
 
-	"bothub/internal/sites"
+	"botora/internal/sites"
 )
 
 func migrateWorkflows(tx *sql.Tx) error {

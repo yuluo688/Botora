@@ -6,7 +6,7 @@ import (
 	"mime"
 	"net/http"
 
-	"bothub/internal/store"
+	"botora/internal/store"
 )
 
 func (a *API) uploadChatImage(w http.ResponseWriter, r *http.Request, info authInfo) {

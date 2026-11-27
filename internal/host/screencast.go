@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"bothub/internal/browser"
+	"botora/internal/browser"
 )
 
 const HostScreenTarget = "host-desktop"

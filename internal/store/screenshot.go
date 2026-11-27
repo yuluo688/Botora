@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"strings"
 
-	"bothub/internal/sites"
+	"botora/internal/sites"
 )
 
 type ScreenshotInfo struct {

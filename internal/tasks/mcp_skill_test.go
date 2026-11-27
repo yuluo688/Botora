@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/mcp"
-	"bothub/internal/provider"
-	"bothub/internal/skill"
-	"bothub/internal/store"
+	"botora/internal/mcp"
+	"botora/internal/provider"
+	"botora/internal/skill"
+	"botora/internal/store"
 	mcpproto "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 )

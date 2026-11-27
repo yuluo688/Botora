@@ -3,7 +3,7 @@ package browser
 import (
 	"testing"
 
-	"bothub/internal/sites"
+	"botora/internal/sites"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/fetch"
 	"github.com/chromedp/cdproto/network"

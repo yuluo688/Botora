@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/provider"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/browser"
+	"botora/internal/provider"
+	"botora/internal/store"
+	"botora/internal/tasks"
 )
 
 func TestExplicitVisitDoesNotSucceedOnRepeatedUnverifiedAnswer(t *testing.T) {
@@ -113,6 +113,8 @@ func TestChatThroughHTTPQueueAndResponses(t *testing.T) {
 			"ask_other_bot":          true,
 			"delegate_to_bot":        true,
 			"create_bot":             true,
+			"update_bot":             true,
+			"delete_bot":             true,
 			"create_group":           true,
 			"get_delegated_task":     true,
 			"report_blocked":         true,

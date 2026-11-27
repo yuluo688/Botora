@@ -142,11 +142,19 @@ func ID() string {
 
 func now() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z") }
 
+const (
+	dbFilename       = "botora.sqlite"
+	legacyDBFilename = "bothub.sqlite"
+)
+
 func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	file := filepath.Join(dir, "bothub.sqlite")
+	if err := migrateLegacyDBFile(dir); err != nil {
+		return nil, err
+	}
+	file := filepath.Join(dir, dbFilename)
 	f, err := os.OpenFile(file, os.O_CREATE|os.O_RDONLY, 0600)
 	if err != nil {
 		return nil, err
@@ -169,6 +177,42 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	return &Store{db: db, dir: dir}, nil
+}
+
+// migrateLegacyDBFile renames an existing legacy bothub.sqlite database (and any
+// SQLite WAL/SHM/journal sidecars) to botora.sqlite before opening.
+func migrateLegacyDBFile(dir string) error {
+	target := filepath.Join(dir, dbFilename)
+	if _, err := os.Lstat(target); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	legacy := filepath.Join(dir, legacyDBFilename)
+	if _, err := os.Lstat(legacy); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if err := os.Rename(legacy, target); err != nil {
+		return err
+	}
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		oldSidecar := legacy + suffix
+		newSidecar := target + suffix
+		if _, err := os.Lstat(oldSidecar); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if _, err := os.Lstat(newSidecar); err == nil {
+			continue
+		}
+		if err := os.Rename(oldSidecar, newSidecar); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }

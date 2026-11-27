@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	"bothub/internal/host"
-	"bothub/internal/store"
+	"botora/internal/host"
+	"botora/internal/store"
 	"github.com/cloudwego/eino/components/tool"
 )
 
@@ -70,8 +70,8 @@ type hostExecInput struct {
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema_description:"Timeout seconds (default 30, max 300)"`
 }
 
-func (a *assistantRun) requiresHostConfirmation(isBotHubData bool) bool {
-	if isBotHubData {
+func (a *assistantRun) requiresHostConfirmation(isBotoraData bool) bool {
+	if isBotoraData {
 		return true
 	}
 	return a.hostControl != store.HostControlFull
@@ -217,7 +217,7 @@ func (a *assistantRun) runHostWrite(ctx context.Context, in hostWriteInput) (any
 		return nil, err
 	}
 	if sensitive, reason := host.IsSensitiveWritePath(a.s.db.DataDir(), ws, absPath); sensitive {
-		isInternal := host.IsBotHubDataPath(a.s.db.DataDir(), ws, absPath)
+		isInternal := host.IsBotoraDataPath(a.s.db.DataDir(), ws, absPath)
 		if a.requiresHostConfirmation(isInternal) {
 			sum := sha256.Sum256([]byte(in.Content))
 			key := fmt.Sprintf("write\x00%s\x00%s\x00%x", mode, absPath, sum)
@@ -250,7 +250,7 @@ func (a *assistantRun) runHostEdit(ctx context.Context, in hostEditInput) (any, 
 		return nil, err
 	}
 	if sensitive, reason := host.IsSensitiveWritePath(a.s.db.DataDir(), ws, absPath); sensitive {
-		isInternal := host.IsBotHubDataPath(a.s.db.DataDir(), ws, absPath)
+		isInternal := host.IsBotoraDataPath(a.s.db.DataDir(), ws, absPath)
 		if a.requiresHostConfirmation(isInternal) {
 			h := sha256.New()
 			_, _ = h.Write([]byte(in.OldText))
@@ -286,15 +286,22 @@ func (a *assistantRun) runHostExec(ctx context.Context, in hostExecInput) (any, 
 		return nil, err
 	}
 	risk := host.ClassifyCommand(in.Command)
-	if risk.HighRisk && a.requiresHostConfirmation(false) {
+	needConfirm := risk.HighRisk
+	reason := risk.Reason
+	allowCat := ""
+	if risk.HighRisk && host.AllowsTaskCategoryApproval(risk.Category) {
+		allowCat = risk.Category
+	}
+	if a.isExternalTainted() && !risk.HighRisk {
+		needConfirm = true
+		allowCat = ""
+		reason = "当前任务已读取网页、外部 MCP、剪贴板或外部文件等非对话框内容，执行宿主机命令需人工确认"
+	}
+	if needConfirm && a.requiresHostConfirmation(false) {
 		key := "exec\x00" + absCwd + "\x00" + strings.TrimSpace(in.Command)
-		allowCat := ""
-		if host.AllowsTaskCategoryApproval(risk.Category) {
-			allowCat = risk.Category
-		}
 		if !a.consumeHostApproval(key, allowCat) {
 			summary := "执行命令 " + clipHostNotice(strings.TrimSpace(in.Command), 80)
-			desc := fmt.Sprintf("风险原因：%s\n工作目录：%s\n待执行命令：%s", risk.Reason, absCwd, clipHostNotice(strings.TrimSpace(in.Command), 360))
+			desc := fmt.Sprintf("风险原因：%s\n工作目录：%s\n待执行命令：%s", reason, absCwd, clipHostNotice(strings.TrimSpace(in.Command), 360))
 			return a.requestHostConfirmation(ctx, key, allowCat, "确认执行高危宿主机命令", desc, summary)
 		}
 		a.event("tool_step", "已按用户批准执行命令 · "+clipHostNotice(strings.TrimSpace(in.Command), 70))

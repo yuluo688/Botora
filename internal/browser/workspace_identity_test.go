@@ -18,7 +18,7 @@ import (
 // These fixtures inspect real HTTP requests, before WorkspaceTabs ever attaches
 // the popup, and requests made by actual browser worker contexts.
 func TestWorkspaceIdentityAcrossPopupAndWorkers(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium")
 	}
 	var mu sync.Mutex
@@ -49,9 +49,9 @@ func TestWorkspaceIdentityAcrossPopupAndWorkers(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "bots", "b1"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	m := New(t.Context(), os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Second)
+	m := New(t.Context(), os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", time.Second)
 	defer m.Close()
-	profiles, err := NewDirectWorkspaceProfiles(t.Context(), dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", m)
+	profiles, err := NewDirectWorkspaceProfiles(t.Context(), dir, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", m)
 	if err != nil {
 		t.Fatal(err)
 	}

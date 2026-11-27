@@ -9,23 +9,23 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/appsettings"
-	"bothub/internal/browser"
-	"bothub/internal/fixture"
-	"bothub/internal/httpapi"
-	"bothub/internal/platform"
-	"bothub/internal/store"
-	"bothub/internal/tasks"
+	"botora/internal/appsettings"
+	"botora/internal/browser"
+	"botora/internal/fixture"
+	"botora/internal/httpapi"
+	"botora/internal/platform"
+	"botora/internal/store"
+	"botora/internal/tasks"
 	"github.com/chromedp/chromedp"
 )
 
 func TestAppSettingsDialogDesktopAndMobile(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
-		t.Skip("set BOTHUB_E2E=1 and build Vue to test the application settings dialog in Chromium")
+	if os.Getenv("BOTORA_E2E") != "1" {
+		t.Skip("set BOTORA_E2E=1 and build Vue to test the application settings dialog in Chromium")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Second)
 	defer cancel()
-	exe, err := platform.BrowserPath(os.Getenv("BOTHUB_BROWSER_EXECUTABLE"))
+	exe, err := platform.BrowserPath(os.Getenv("BOTORA_BROWSER_EXECUTABLE"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestAppSettingsDialogDesktopAndMobile(t *testing.T) {
 	}
 	capture := func(name string) {
 		t.Helper()
-		if outDir := os.Getenv("BOTHUB_UI_SCREENSHOT_DIR"); outDir != "" {
+		if outDir := os.Getenv("BOTORA_UI_SCREENSHOT_DIR"); outDir != "" {
 			png, err := chromedp.Run(panel, chromedp.CaptureScreenshot())
 			if err != nil {
 				t.Fatal(err)

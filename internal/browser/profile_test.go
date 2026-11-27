@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/fixture"
-	"bothub/internal/platform"
-	"bothub/internal/store"
+	"botora/internal/fixture"
+	"botora/internal/platform"
+	"botora/internal/store"
 	"github.com/chromedp/chromedp"
 )
 
@@ -70,10 +70,10 @@ func TestLoginProfileDirectoriesArePrivateAndExclusive(t *testing.T) {
 }
 
 func TestPersistentProfilesStaySeparate(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires real local Chromium")
 	}
-	exe, err := platform.BrowserPath(os.Getenv("BOTHUB_BROWSER_EXECUTABLE"))
+	exe, err := platform.BrowserPath(os.Getenv("BOTORA_BROWSER_EXECUTABLE"))
 	if err != nil {
 		t.Fatal(err)
 	}

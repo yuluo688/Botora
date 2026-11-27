@@ -452,7 +452,7 @@ func writeAtomic(abs string, data []byte) error {
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return err
 	}
-	tmp := filepath.Join(dir, ".bothub-tmp-"+hex.EncodeToString(nonce[:]))
+	tmp := filepath.Join(dir, ".botora-tmp-"+hex.EncodeToString(nonce[:]))
 	perm := os.FileMode(0644)
 	if st, err := os.Stat(abs); err == nil {
 		perm = st.Mode().Perm()
@@ -544,7 +544,7 @@ func isWithinDir(target, dir string) bool {
 	return strings.HasPrefix(t, d)
 }
 
-// IsSensitiveWritePath reports whether writing to absPath touches BotHub internal
+// IsSensitiveWritePath reports whether writing to absPath touches Botora internal
 // state, OS system directories, or sensitive credential/startup files.
 func IsSensitiveWritePath(dataDir, baseWorkspace, absPath string) (bool, string) {
 	resolved := evalLongestPrefix(absPath)
@@ -558,7 +558,7 @@ func IsSensitiveWritePath(dataDir, baseWorkspace, absPath string) (bool, string)
 	if dataDir != "" {
 		resolvedData := evalLongestPrefix(dataDir)
 		if isWithinDir(resolved, resolvedData) {
-			return true, "目标位于 BotHub 数据目录内部（数据库、密钥或浏览器资料）"
+			return true, "目标位于 Botora 数据目录内部（数据库、密钥或浏览器资料）"
 		}
 	}
 

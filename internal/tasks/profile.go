@@ -3,7 +3,7 @@ package tasks
 import (
 	"time"
 
-	"bothub/internal/store"
+	"botora/internal/store"
 )
 
 func (s *Service) ProfilesEnabled() bool { return s != nil && s.opt.Load().Profiles != nil }

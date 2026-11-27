@@ -8,8 +8,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"bothub/internal/provider"
-	"bothub/internal/store"
+	"botora/internal/provider"
+	"botora/internal/store"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )

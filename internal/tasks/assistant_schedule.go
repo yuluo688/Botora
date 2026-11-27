@@ -2,12 +2,15 @@ package tasks
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
 
-	"bothub/internal/store"
+	"botora/internal/store"
 	"github.com/cloudwego/eino/components/tool"
 )
 
@@ -83,6 +86,16 @@ func (a *assistantRun) createSchedule(ctx context.Context, in scheduleInput) (an
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if a.isUntrustedTainted() {
+		canonical, _ := json.Marshal(in)
+		sum := sha256.Sum256(canonical)
+		confirmKey := fmt.Sprintf("create_schedule:%x", sum)
+		if !a.consumeHostApproval(confirmKey, "") {
+			desc := fmt.Sprintf("当前任务已读取非对话框数据，为防止间接提示词注入，请确认是否创建定时任务：\n名称：%s\n周期：%s\n执行内容：%s",
+				clipHostNotice(in.Name, 60), in.Schedule, clipHostDescription(in.Goal, 220))
+			return a.requestActionConfirmation(ctx, confirmKey, "确认创建定时任务「"+clipHostNotice(in.Name, 40)+"」", desc, "创建定时任务「"+clipHostNotice(in.Name, 40)+"」")
+		}
 	}
 	a.s.mu.Lock()
 	task := a.r.t

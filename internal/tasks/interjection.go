@@ -4,9 +4,9 @@ import (
 	"context"
 	"strings"
 
-	"bothub/internal/agent"
-	"bothub/internal/provider"
-	"bothub/internal/store"
+	"botora/internal/agent"
+	"botora/internal/provider"
+	"botora/internal/store"
 	"github.com/cloudwego/eino/components/model"
 )
 

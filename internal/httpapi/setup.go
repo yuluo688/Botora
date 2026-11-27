@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"bothub/internal/store"
+	"botora/internal/store"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -38,7 +38,7 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 	}
 	if host, _, _ := net.SplitHostPort(r.RemoteAddr); strings.HasPrefix(a.origin, "http://") {
 		if "http://"+r.Host != a.origin || !net.ParseIP(host).IsLoopback() {
-			a.problem(w, r, 403, "forbidden", "请在运行 BotHub 的电脑上打开本机地址", nil)
+			a.problem(w, r, 403, "forbidden", "请在运行 Botora 的电脑上打开本机地址", nil)
 			return
 		}
 	} else if a.setupToken == "" || subtle.ConstantTimeCompare([]byte(a.setupToken), []byte(in.Token)) != 1 {

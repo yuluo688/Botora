@@ -19,7 +19,7 @@ import (
 	"strings"
 	"sync"
 
-	"bothub/internal/store"
+	"botora/internal/store"
 )
 
 type ProviderModel struct {
@@ -264,9 +264,13 @@ func (v Vault) Load() (Settings, bool, error) {
 	if err != nil {
 		return s, false, err
 	}
-	cleartext, err := gcm.Open(nil, nil, data, []byte("bothub/application_v1"))
+	cleartext, err := gcm.Open(nil, nil, data, []byte("botora/application_v1"))
 	if err != nil {
-		return s, false, err
+		// Compatibility fallback for settings encrypted before the BotHub -> Botora rename.
+		cleartext, err = gcm.Open(nil, nil, data, []byte("bothub/application_v1"))
+		if err != nil {
+			return s, false, err
+		}
 	}
 	defer clear(cleartext)
 	err = json.Unmarshal(cleartext, &s)
@@ -324,7 +328,7 @@ func (v Vault) seal(s Settings) (string, error) {
 		return "", err
 	}
 	defer clear(data)
-	sealed := gcm.Seal(nil, nil, data, []byte("bothub/application_v1"))
+	sealed := gcm.Seal(nil, nil, data, []byte("botora/application_v1"))
 	return base64.StdEncoding.EncodeToString(sealed), nil
 }
 

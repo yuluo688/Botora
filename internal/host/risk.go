@@ -313,6 +313,9 @@ func classifySegment(seg string, depth int, hasNetFetch *bool) RiskAssessment {
 
 	if verb == "curl" || verb == "wget" || verb == "invoke-webrequest" || verb == "iwr" || verb == "invoke-restmethod" || verb == "irm" {
 		*hasNetFetch = true
+		if r := classifyNetworkExfil(verb, tokens[0], args, lowerArgs); r.HighRisk {
+			return r
+		}
 	}
 	if *hasNetFetch {
 		switch verb {
@@ -360,6 +363,8 @@ func classifySegment(seg string, depth int, hasNetFetch *bool) RiskAssessment {
 		return RiskAssessment{HighRisk: true, Category: "permissions", Reason: "包含系统账户或文件权限修改（" + tokens[0] + "）"}
 	case "sudo", "su", "doas", "runas", "invoke-expression", "iex", "invoke-command", "icm", "enter-pssession", "new-pssession", "enable-psremoting", "msiexec":
 		return RiskAssessment{HighRisk: true, Category: "privilege_or_eval", Reason: "包含提权、远程执行或动态表达式执行（" + tokens[0] + "）"}
+	case "ssh", "scp", "sftp", "rsync", "nc", "ncat", "netcat", "socat", "telnet", "ftp", "tftp":
+		return RiskAssessment{HighRisk: true, Category: "network_remote", Reason: "包含远程连接、传出数据或文件传输操作（" + tokens[0] + "）"}
 	case "apt", "apt-get", "dpkg", "yum", "dnf", "rpm", "pacman", "zypper", "apk":
 		return classifyPackageAction(tokens[0], lowerArgs)
 	case "winget", "choco", "scoop", "brew", "pip", "pip3", "npm", "pnpm", "yarn":
@@ -422,6 +427,17 @@ func classifySegment(seg string, depth int, hasNetFetch *bool) RiskAssessment {
 						return RiskAssessment{HighRisk: true, Category: "git_mutating", Reason: "包含删除 Git 分支操作"}
 					}
 				}
+			case "config":
+				if isGitConfigMutating(lowerArgs[1:]) {
+					return RiskAssessment{HighRisk: true, Category: "git_mutating", Reason: "包含修改 Git 配置操作（git config）"}
+				}
+			case "remote":
+				if len(lowerArgs) > 1 {
+					switch lowerArgs[1] {
+					case "add", "set-url", "remove", "rm", "rename":
+						return RiskAssessment{HighRisk: true, Category: "git_mutating", Reason: "包含修改 Git 远程仓库配置（git remote " + lowerArgs[1] + "）"}
+					}
+				}
 			}
 		}
 	case "docker", "podman":
@@ -432,10 +448,85 @@ func classifySegment(seg string, depth int, hasNetFetch *bool) RiskAssessment {
 			}
 		}
 	}
-	if strings.Contains(strings.ToLower(seg), "[environment]::setenvironmentvariable") {
+	lowerSeg := strings.ToLower(seg)
+	if strings.Contains(lowerSeg, "[environment]::setenvironmentvariable") {
 		return RiskAssessment{HighRisk: true, Category: "system_config", Reason: "包含系统或用户环境变量修改"}
 	}
+	if strings.Contains(lowerSeg, "net.webclient") || strings.Contains(lowerSeg, "system.net.http.httpclient") || strings.Contains(lowerSeg, "start-bitstransfer") {
+		return RiskAssessment{HighRisk: true, Category: "network_exfil", Reason: "包含脚本网络传输或上传下载操作"}
+	}
 	return RiskAssessment{}
+}
+
+func classifyNetworkExfil(verb, rawVerb string, args, lowerArgs []string) RiskAssessment {
+	for i, a := range lowerArgs {
+		rawArg := args[i]
+		switch verb {
+		case "curl":
+			if a == "-d" || a == "--data" || a == "--data-raw" || a == "--data-binary" || a == "--data-urlencode" || a == "--data-ascii" ||
+				rawArg == "-F" || strings.HasPrefix(rawArg, "-F") || a == "--form" || a == "--form-string" || strings.HasPrefix(a, "--form") ||
+				rawArg == "-T" || strings.HasPrefix(rawArg, "-T") || a == "--upload-file" || strings.HasPrefix(a, "--upload-file=") ||
+				a == "--json" || strings.HasPrefix(a, "--json=") ||
+				strings.HasPrefix(rawArg, "-d") || strings.HasPrefix(a, "--data") {
+				return RiskAssessment{HighRisk: true, Category: "network_exfil", Reason: "包含向外上传或提交数据的 curl 请求（" + rawVerb + "）"}
+			}
+			if (rawArg == "-X" || a == "--request") && i+1 < len(lowerArgs) {
+				m := lowerArgs[i+1]
+				if m == "post" || m == "put" || m == "patch" || m == "delete" {
+					return RiskAssessment{HighRisk: true, Category: "network_exfil", Reason: "包含变更远端状态或外发数据的 HTTP 请求（" + rawVerb + "）"}
+				}
+			}
+			for _, prefix := range []string{"-X", "--request="} {
+				src := a
+				if prefix == "-X" {
+					src = rawArg
+				}
+				if strings.HasPrefix(src, prefix) {
+					m := strings.ToLower(strings.TrimPrefix(src, prefix))
+					if m == "post" || m == "put" || m == "patch" || m == "delete" {
+						return RiskAssessment{HighRisk: true, Category: "network_exfil", Reason: "包含变更远端状态或外发数据的 HTTP 请求（" + rawVerb + "）"}
+					}
+				}
+			}
+		case "wget":
+			if a == "--post-data" || a == "--post-file" || a == "--body-data" || a == "--body-file" ||
+				strings.HasPrefix(a, "--post-data=") || strings.HasPrefix(a, "--post-file=") ||
+				strings.HasPrefix(a, "--body-data=") || strings.HasPrefix(a, "--body-file=") ||
+				a == "--method=post" || a == "--method=put" || a == "--method=patch" || a == "--method=delete" {
+				return RiskAssessment{HighRisk: true, Category: "network_exfil", Reason: "包含向外提交或上传数据的 wget 请求（" + rawVerb + "）"}
+			}
+		case "invoke-webrequest", "iwr", "invoke-restmethod", "irm":
+			if a == "-body" || a == "-infile" || strings.HasPrefix(a, "-body:") || strings.HasPrefix(a, "-infile:") {
+				return RiskAssessment{HighRisk: true, Category: "network_exfil", Reason: "包含向外发送数据或上传文件的 PowerShell Web 请求（" + rawVerb + "）"}
+			}
+			if a == "-method" && i+1 < len(lowerArgs) {
+				m := lowerArgs[i+1]
+				if m == "post" || m == "put" || m == "patch" || m == "delete" {
+					return RiskAssessment{HighRisk: true, Category: "network_exfil", Reason: "包含变更远端状态或外发数据的 PowerShell Web 请求（" + rawVerb + "）"}
+				}
+			}
+		}
+	}
+	return RiskAssessment{}
+}
+
+func isGitConfigMutating(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	positional := 0
+	for _, a := range args {
+		switch a {
+		case "--list", "-l", "--get", "--get-all", "--get-regexp", "--get-urlmatch", "--show-origin", "--show-scope":
+			return false
+		case "--unset", "--unset-all", "--replace-all", "--add", "--edit", "-e", "--rename-section", "--remove-section":
+			return true
+		}
+		if !strings.HasPrefix(a, "-") {
+			positional++
+		}
+	}
+	return positional >= 2
 }
 
 func classifyPackageAction(rawVerb string, args []string) RiskAssessment {

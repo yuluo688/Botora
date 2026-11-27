@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"bothub/internal/browser"
-	"bothub/internal/provider"
+	"botora/internal/browser"
+	"botora/internal/provider"
 )
 
 func TestWorkspaceVerificationChecksServerAcceptance(t *testing.T) {
-	if os.Getenv("BOTHUB_E2E") != "1" {
+	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium")
 	}
 	for _, acceptRetry := range []bool{true, false} {
@@ -73,9 +73,9 @@ func TestWorkspaceVerificationChecksServerAcceptance(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(dir, "bots", "b1"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			manager := browser.New(t.Context(), os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Second)
+			manager := browser.New(t.Context(), os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", time.Second)
 			defer manager.Close()
-			profiles, err := browser.NewDirectWorkspaceProfiles(t.Context(), dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", manager)
+			profiles, err := browser.NewDirectWorkspaceProfiles(t.Context(), dir, os.Getenv("BOTORA_BROWSER_EXECUTABLE"), "unused", manager)
 			if err != nil {
 				t.Fatal(err)
 			}

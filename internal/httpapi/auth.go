@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"bothub/internal/store"
+	"botora/internal/store"
 	"golang.org/x/crypto/bcrypt"
 )
 
