@@ -16,6 +16,7 @@ import {
   type GroupConversation,
   type SessionInfo,
   type TaskDetail,
+  type TaskEvent,
   type Workspace,
 } from '@/types'
 
@@ -34,6 +35,8 @@ export interface UseEventSyncOptions {
   onUnauthorized: () => void
   onTaskError: (msg: string) => void
   onCloseViewer: () => void
+  onReminder: (message: string) => void
+  onRoutineChange: () => void
 }
 
 export function useEventSync(options: UseEventSyncOptions) {
@@ -282,13 +285,27 @@ export function useEventSync(options: UseEventSyncOptions) {
   function startEvents(): void {
     void sync()
     source?.close()
-    source = new EventSource('/api/events')
-    source.onopen = () => {
+    const stream = new EventSource('/api/events')
+    source = stream
+    let ready = false
+    stream.addEventListener('ready', () => { ready = true })
+    stream.onopen = () => {
       status.value = '已连接'
       scheduleSync()
     }
-    source.onmessage = () => scheduleSync()
-    source.onerror = () => {
+    stream.onmessage = (message: MessageEvent<string>) => {
+      if (source !== stream) return
+      scheduleSync()
+      if (!ready) return
+      try {
+        const event = JSON.parse(message.data) as TaskEvent
+        if (event.type === 'routine_reminder' && event.message) options.onReminder(event.message)
+        if (['routine_created', 'routine_triggered', 'routine_reminder'].includes(event.type)) options.onRoutineChange()
+      } catch {
+        // Synchronization also covers event streams without task payloads.
+      }
+    }
+    stream.onerror = () => {
       status.value = '正在重连'
       scheduleSync()
     }

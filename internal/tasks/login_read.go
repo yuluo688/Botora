@@ -26,7 +26,7 @@ type taskLogin struct {
 func (a *assistantRun) loginScope() (sites.Site, bool) {
 	opt := a.r.opt
 	site, ok := sites.LoginRead(opt.LoginURL, opt.LoginReadURL)
-	return site, ok && a.interactive && opt.LoginProfiles != nil && sites.LoginReadSelector(opt.LoginReadSelector)
+	return site, ok && a.interactive && !a.restricted && opt.LoginProfiles != nil && sites.LoginReadSelector(opt.LoginReadSelector)
 }
 
 func (a *assistantRun) scopedLoginTarget(dest sites.Site) bool {

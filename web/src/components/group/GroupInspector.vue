@@ -38,16 +38,15 @@ function isBusy(bot: Bot): boolean {
   <section class="group-inspector" :aria-label="`${group.name} 群协作`">
     <div class="panel group-summary-card">
       <header class="section-header">
-        <h3>群聊概览</h3>
+        <div class="group-summary-meta">
+          <span>{{ group.mode === 'discuss' ? '自由互聊' : '仅 @ 触发' }}</span>
+          <span v-if="group.active_run" class="badge" data-state="running">讨论中</span>
+        </div>
         <button type="button" class="text-button" @click="emit('edit-group')">
-          <Icon name="edit" :size="13" /> 编辑群聊
+          <Icon name="edit" :size="14" /> 编辑群聊
         </button>
       </header>
       <p v-if="group.topic" class="muted small preserve">{{ group.topic }}</p>
-      <div class="group-summary-meta">
-        <span class="badge">{{ group.mode === 'discuss' ? '自由互聊' : '仅 @ 触发' }}</span>
-        <span v-if="group.active_run" class="badge" data-state="running">讨论中</span>
-      </div>
       <div class="group-summary-actions">
         <button
           v-if="group.active_run"
@@ -68,8 +67,7 @@ function isBusy(bot: Bot): boolean {
     </div>
 
     <div class="group-members-head">
-      <h3>群成员与工作区（{{ group.members?.length ?? group.member_ids.length }}）</h3>
-      <span class="muted small">各成员保留独立浏览器与文件</span>
+      <h3>成员</h3>
     </div>
 
     <ul class="group-member-list">
@@ -87,9 +85,9 @@ function isBusy(bot: Bot): boolean {
           />
           <div class="group-member-info">
             <strong>{{ liveBot(member).name }}</strong>
-            <small class="muted">{{ liveBot(member).role || '通用助手' }}</small>
+            <small v-if="liveBot(member).role" class="muted">{{ liveBot(member).role }}</small>
             <small v-if="liveBot(member).model_id || defaultModelLabel" class="group-member-model">
-              模型 · {{ liveBot(member).model_id || defaultModelLabel }}
+              {{ liveBot(member).model_id || defaultModelLabel }}
             </small>
           </div>
           <span
@@ -120,7 +118,7 @@ function isBusy(bot: Bot): boolean {
             class="text-button"
             @click="emit('select-member', member.id)"
           >
-            单独对话 <Icon name="arrowRight" :size="12" />
+            <Icon name="chat" :size="12" /> 单独对话
           </button>
         </div>
       </li>

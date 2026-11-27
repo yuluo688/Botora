@@ -7,7 +7,7 @@ defineProps<{
   view: 'dashboard' | 'detail' | 'control'
   currentBot?: Bot
   session: SessionInfo
-  usageOpen?: boolean
+  globalPage: 'chat' | 'routines' | 'files' | 'usage'
 }>()
 
 const emit = defineEmits<{
@@ -30,7 +30,7 @@ const emit = defineEmits<{
     </button>
     <button
       type="button"
-      :aria-current="mobilePane === 'chat' && !usageOpen ? 'page' : undefined"
+      :aria-current="mobilePane === 'chat' && globalPage === 'chat' ? 'page' : undefined"
       @click="emit('update:mobilePane', 'chat')"
     >
       <Icon name="chat" :size="19" />对话
@@ -46,7 +46,7 @@ const emit = defineEmits<{
     <button
       type="button"
       aria-label="Token 用量"
-      :aria-current="usageOpen ? 'page' : undefined"
+      :aria-current="globalPage === 'usage' ? 'page' : undefined"
       :disabled="view === 'control'"
       @click="emit('usage')"
     >

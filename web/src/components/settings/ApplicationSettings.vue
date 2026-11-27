@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import {
   changeAdminPassword,
   getAppSettings,
@@ -9,6 +9,7 @@ import {
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
+import { useMediaQuery } from '@/composables/useMediaQuery'
 import { formatErrorMessage } from '@/utils/format'
 import {
   analyzeEndpoint,
@@ -54,7 +55,8 @@ const emit = defineEmits<{
 }>()
 
 const dialog = ref<HTMLDialogElement | null>(null)
-const discardContinueBtn = ref<HTMLButtonElement | null>(null)
+const main = ref<HTMLElement | null>(null)
+const continueEditingButton = ref<HTMLButtonElement | null>(null)
 const apiKeyInput = ref<HTMLInputElement | null>(null)
 const customModelInput = ref<HTMLInputElement | null>(null)
 
@@ -65,13 +67,40 @@ const PROTOCOL_OPTIONS = [
   { value: 'gemini', label: 'Google Gemini (generateContent)' },
 ] as const
 
+const settingsTabs = [
+  { id: 'model', name: '模型配置', short: '模型', icon: 'sparkle' },
+  { id: 'mcp', name: 'MCP 服务', short: 'MCP', icon: 'settings' },
+  { id: 'skills', name: 'Skill 技能', short: 'Skill', icon: 'file' },
+  { id: 'password', name: '管理员密码', short: '管理员密码', icon: 'lock' },
+  { id: 'vault', name: '密码库', short: '密码库', icon: 'folder' },
+] as const
+
 const activeTab = ref<SettingsTab>('model')
 const modelPage = ref<ModelPage>('list')
+const mobile = useMediaQuery('(max-width: 600px)')
+const childTitles = reactive({ mcp: '', skills: '', vault: '' })
+const mobileSubpage = computed(() => {
+  if (!mobile.value) return null
+  if (activeTab.value === 'model' && modelPage.value === 'edit-provider') {
+    return { title: editingIndex.value >= 0 ? '编辑模型提供商' : '添加提供商与模型', icon: 'sparkle' }
+  }
+  if (activeTab.value === 'mcp' && childTitles.mcp) return { title: childTitles.mcp, icon: 'settings' }
+  if (activeTab.value === 'skills' && childTitles.skills) return { title: childTitles.skills, icon: 'file' }
+  if (activeTab.value === 'vault' && childTitles.vault) return { title: childTitles.vault, icon: 'lock' }
+  return null
+})
+const mobileHeader = computed(() => mobileSubpage.value ?? (
+  mobile.value && activeTab.value === 'password' ? { title: '管理员密码', icon: 'lock' } : null
+))
+
+watch(mobileSubpage, async () => {
+  await nextTick()
+  if (main.value) main.value.scrollTop = 0
+})
 
 const savedSettings = ref<AppSettings | null>(null)
 const providers = ref<ModelProvider[]>([])
 const mcpServers = ref<MCPServer[]>([])
-const skillCount = ref<number | null>(null)
 const skillsTabVisited = ref(false)
 const vaultTabVisited = ref(false)
 const vaultDirty = ref(false)
@@ -281,7 +310,9 @@ function requestClose(): void {
   if (anyBusy.value) return
   if (hasUnsavedChanges.value) {
     confirmDiscard.value = true
-    void nextTick(() => discardContinueBtn.value?.focus())
+    if (mobile.value && mobileSubpage.value) {
+      void nextTick(() => continueEditingButton.value?.focus())
+    }
     return
   }
   forceClose()
@@ -710,6 +741,7 @@ onMounted(() => {
   <dialog
     ref="dialog"
     class="bot-dialog app-settings"
+    :class="{ 'app-settings-editing': mobileSubpage }"
     aria-labelledby="app-settings-title"
     tabindex="-1"
     @click="handleDialogClick"
@@ -717,10 +749,11 @@ onMounted(() => {
     @close="handleNativeClose"
   >
     <div class="app-settings-shell">
-      <div class="section-header">
-        <div class="app-settings-heading">
-          <h2 id="app-settings-title">应用设置</h2>
-          <span v-if="hasUnsavedChanges" class="badge settings-dirty-badge">未保存更改</span>
+      <div class="section-header modal-header">
+        <div class="app-settings-heading modal-title">
+          <span class="modal-glyph"><Icon :name="mobileHeader?.icon ?? 'settings'" :size="18" /></span>
+          <h2 id="app-settings-title">{{ mobileHeader?.title ?? '应用设置' }}</h2>
+          <span v-if="hasUnsavedChanges && !mobileSubpage" class="badge settings-dirty-badge">未保存更改</span>
         </div>
         <button
           type="button"
@@ -733,71 +766,21 @@ onMounted(() => {
         </button>
       </div>
 
-    <div v-if="confirmDiscard" class="settings-discard-bar" role="alert">
-      <span>有未保存的设置更改，确定放弃并关闭吗？</span>
-      <div class="settings-discard-actions">
-        <button ref="discardContinueBtn" type="button" @click="confirmDiscard = false">
-          继续编辑
-        </button>
-        <button type="button" class="danger-button" @click="forceClose">放弃更改</button>
-      </div>
-    </div>
-
     <div class="app-settings-body">
-      <nav class="app-settings-nav" aria-label="设置分类">
-        <button
-          type="button"
-          :aria-pressed="activeTab === 'model'"
-          @click="switchTab('model')"
-        >
-          <Icon name="sparkle" :size="14" />
-          <span>模型配置</span>
-          <span class="settings-nav-meta" :class="{ active: providers.length > 0 }">
-            {{ providers.length ? `${providers.length} 家` : '未配置' }}
-          </span>
+      <nav v-if="!mobileSubpage" class="app-settings-nav" aria-label="设置分类">
+        <button v-for="item in settingsTabs" :key="item.id" type="button" :aria-pressed="activeTab === item.id" @click="switchTab(item.id)">
+          <Icon :name="item.icon" :size="16" />
+          <span class="settings-tab-full">{{ item.name }}</span><span class="settings-tab-short">{{ item.short }}</span>
         </button>
-        <button
-          type="button"
-          :aria-pressed="activeTab === 'mcp'"
-          @click="switchTab('mcp')"
-        >
-          <Icon name="sliders" :size="14" />
-          <span>MCP 服务</span>
-          <span class="settings-nav-meta" :class="{ active: mcpServers.length > 0 }">
-            {{ mcpServers.length ? `${mcpServers.length} 个` : '未配置' }}
-          </span>
-        </button>
-        <button
-          type="button"
-          :aria-pressed="activeTab === 'skills'"
-          @click="switchTab('skills')"
-        >
-          <Icon name="file" :size="14" />
-          <span>Skill 技能</span>
-          <span class="settings-nav-meta" :class="{ active: (skillCount ?? 0) > 0 }">
-            {{ skillCount === null ? '本机目录' : skillCount ? `${skillCount} 个` : '未配置' }}
-          </span>
-        </button>
-        <button
-          type="button"
-          :aria-pressed="activeTab === 'password'"
-          @click="switchTab('password')"
-        >
-          <Icon name="lock" :size="14" />
-          <span>管理员密码</span>
-          <span v-if="isPasswordDirty" class="settings-nav-meta warn">待提交</span>
-        </button>
-        <button type="button" :aria-pressed="activeTab === 'vault'" @click="switchTab('vault')">
-          <Icon name="lock" :size="14" />
-          <span>密码库</span>
-          <span v-if="vaultDirty" class="settings-nav-meta warn">待保存</span>
-        </button>
-        <p class="app-settings-nav-note">
-          <span class="dot online" /> 本地加密存储已启用
-        </p>
       </nav>
-
-      <div class="app-settings-main">
+      <div ref="main" class="app-settings-main">
+        <div v-if="confirmDiscard && mobileSubpage" class="mobile-settings-discard">
+          <p role="alert"><Icon name="info" :size="16" />有尚未保存的设置更改。</p>
+          <div>
+            <button ref="continueEditingButton" type="button" @click="confirmDiscard = false">继续编辑</button>
+            <button type="button" class="warn-button" @click="forceClose">放弃更改</button>
+          </div>
+        </div>
         <!-- 模型配置主面板 -->
         <section v-show="activeTab === 'model'" class="app-settings-panel" aria-label="模型配置">
           <div v-if="loading && !savedSettings" class="settings-state-card">
@@ -841,11 +824,10 @@ onMounted(() => {
             <div v-else class="provider-list">
               <div v-for="(p, pIdx) in providers" :key="p.id" class="provider-card">
                 <div class="provider-card-head">
+                  <Icon name="sparkle" class="provider-mobile-icon" :size="24" />
                   <div class="provider-card-title">
                     <strong>{{ p.name || p.id }}</strong>
-                    <span class="provider-proto-tag">
-                      {{ formatProtocolLabel(p.protocol) }}
-                    </span>
+                    <span class="provider-proto-label">{{ p.protocol === 'responses' ? 'Responses API' : formatProtocolLabel(p.protocol) }}</span>
                   </div>
                   <div class="provider-card-actions">
                     <button
@@ -854,7 +836,7 @@ onMounted(() => {
                       :disabled="modelBusy"
                       @click="openEditProvider(pIdx)"
                     >
-                      编辑
+                      <Icon name="edit" :size="14" /><span class="settings-tab-full">编辑提供商</span><span class="settings-tab-short">编辑</span>
                     </button>
                   </div>
                 </div>
@@ -880,7 +862,7 @@ onMounted(() => {
                         v-if="defaultProviderId === p.id && defaultModelId === m.id"
                         class="badge provider-default-badge"
                       >
-                        ✓ 全局默认
+                        全局默认
                       </span>
                       <button
                         v-else
@@ -909,7 +891,7 @@ onMounted(() => {
             <div v-if="providers.length > 0" class="settings-toggle-card">
               <div class="settings-toggle-copy">
                 <label for="fallback-default-switch" class="settings-toggle-title">
-                  未单独指定的 Bot 使用全局默认模型
+                  未指定模型的 Bot 使用全局默认模型
                 </label>
               </div>
               <input
@@ -939,6 +921,7 @@ onMounted(() => {
                 >
                   还原
                 </button>
+                <button v-else type="button" :disabled="modelBusy" @click="requestClose">关闭</button>
                 <button
                   id="save-app-settings"
                   type="button"
@@ -957,197 +940,201 @@ onMounted(() => {
             <div class="settings-subpage-head">
               <button
                 type="button"
-                class="text-button settings-back-btn"
+                class="icon-button settings-back-btn"
+                aria-label="返回模型列表"
                 :disabled="anyBusy"
                 @click="cancelProviderEdit"
               >
-                <Icon name="left" :size="13" /> 返回模型列表
+                <Icon name="left" :size="18" />
               </button>
               <h3>{{ editingIndex >= 0 ? `编辑 · ${draftProvider.name || '提供商'}` : '添加提供商与模型' }}</h3>
             </div>
 
-            <div class="settings-grid-2">
-              <div class="settings-field">
-                <label for="provider-name">提供商名称</label>
-                <input
-                  id="provider-name"
-                  v-model="draftProvider.name"
-                  maxlength="80"
-                  placeholder="如：OpenAI / 中转站"
-                  :disabled="anyBusy"
-                  @input="clearModelFeedback"
-                >
-              </div>
+            <div class="settings-form-columns">
+              <section class="modal-card">
+                <h4>连接配置</h4>
+                <div class="modal-card-content">
+                  <div class="settings-grid-2">
+                    <div class="settings-field">
+                      <label for="provider-name">提供商名称</label>
+                      <input
+                        id="provider-name"
+                        v-model="draftProvider.name"
+                        maxlength="80"
+                        placeholder="如：OpenAI / 中转站"
+                        :disabled="anyBusy"
+                        @input="clearModelFeedback"
+                      >
+                    </div>
 
-              <div class="settings-field">
-                <label for="model-protocol">协议类型</label>
-                <DarkSelect
-                  id="model-protocol"
-                  v-model="draftProvider.protocol"
-                  :options="PROTOCOL_OPTIONS"
-                  aria-label="协议类型"
-                  :disabled="anyBusy"
-                  @change="clearModelFeedback"
-                />
-              </div>
-            </div>
+                    <div class="settings-field">
+                      <label for="model-protocol">协议类型</label>
+                      <DarkSelect
+                        id="model-protocol"
+                        v-model="draftProvider.protocol"
+                        :options="PROTOCOL_OPTIONS"
+                        aria-label="协议类型"
+                        :disabled="anyBusy"
+                        @change="clearModelFeedback"
+                      />
+                    </div>
+                  </div>
 
-            <div class="settings-field">
-              <label for="model-endpoint">API 地址</label>
-              <input
-                id="model-endpoint"
-                v-model="draftProvider.endpoint"
-                inputmode="url"
-                maxlength="2048"
-                :placeholder="endpointPlaceholderForProtocol(draftProvider.protocol)"
-                :disabled="anyBusy"
-                required
-                @input="clearModelFeedback"
-              >
-              <div class="settings-field-help">
-                <p v-if="endpointAnalysis.status === 'protocol_mismatch'" class="settings-hint warn">
-                  <span>{{ endpointAnalysis.message }}</span>
-                  <button type="button" class="text-button settings-inline-action" @click="applySuggestedEndpoint">
-                    修正路径
-                  </button>
-                </p>
-                <p
-                  v-else-if="endpointAnalysis.status === 'invalid' || endpointAnalysis.status === 'unsupported_path'"
-                  class="settings-hint warn"
-                >
-                  {{ endpointAnalysis.message }}
-                </p>
-                <p v-else-if="endpointAnalysis.status === 'will_normalize'" class="settings-hint accent-hint">
-                  {{ endpointAnalysis.message }}
-                </p>
-              </div>
-            </div>
+                  <div class="settings-field">
+                    <label for="model-endpoint">API 地址</label>
+                    <input
+                      id="model-endpoint"
+                      v-model="draftProvider.endpoint"
+                      inputmode="url"
+                      maxlength="2048"
+                      :placeholder="endpointPlaceholderForProtocol(draftProvider.protocol)"
+                      :disabled="anyBusy"
+                      required
+                      @input="clearModelFeedback"
+                    >
+                    <div class="settings-field-help">
+                      <p v-if="endpointAnalysis.status === 'protocol_mismatch'" class="settings-hint warn">
+                        <span>{{ endpointAnalysis.message }}</span>
+                        <button type="button" class="text-button settings-inline-action" @click="applySuggestedEndpoint">
+                          修正路径
+                        </button>
+                      </p>
+                      <p
+                        v-else-if="endpointAnalysis.status === 'invalid' || endpointAnalysis.status === 'unsupported_path'"
+                        class="settings-hint warn"
+                      >
+                        {{ endpointAnalysis.message }}
+                      </p>
+                      <p v-else-if="endpointAnalysis.status === 'will_normalize'" class="settings-hint accent-hint">
+                        {{ endpointAnalysis.message }}
+                      </p>
+                    </div>
+                  </div>
 
-            <div class="settings-field">
-              <div class="settings-label-row">
-                <label for="model-key">API 密钥</label>
-                <span class="settings-key-status" :data-tone="hasSavedProviderKey || draftProvider.api_key ? 'ok' : 'muted'">
-                  {{ draftProvider.api_key ? '将保存新密钥' : hasSavedProviderKey ? '已保存（留空保留）' : '必填' }}
-                </span>
-              </div>
-              <div class="provider-key-row">
-                <div class="input-with-action">
-                  <input
-                    id="model-key"
-                    ref="apiKeyInput"
-                    v-model="draftProvider.api_key"
-                    :type="showApiKey ? 'text' : 'password'"
-                    maxlength="2048"
-                    :placeholder="hasSavedProviderKey ? '已有密钥留空保留' : 'sk-...'"
-                    :disabled="anyBusy"
-                    autocomplete="new-password"
-                    @input="clearModelFeedback"
-                  >
+                  <div class="settings-field">
+                    <label for="model-key">API 密钥</label>
+                    <div class="input-with-action">
+                      <input
+                        id="model-key"
+                        ref="apiKeyInput"
+                        v-model="draftProvider.api_key"
+                        :type="showApiKey ? 'text' : 'password'"
+                        maxlength="2048"
+                        :placeholder="hasSavedProviderKey ? '已保存，留空保留' : '输入 API 密钥'"
+                        :disabled="anyBusy"
+                        autocomplete="new-password"
+                        @input="clearModelFeedback"
+                      >
+                      <button
+                        type="button"
+                        class="input-visibility-btn"
+                        :aria-label="showApiKey ? '隐藏密钥' : '显示密钥'"
+                        @click="showApiKey = !showApiKey"
+                      >
+                        {{ showApiKey ? '隐藏' : '显示' }}
+                      </button>
+                    </div>
+                  </div>
                   <button
                     type="button"
-                    class="input-visibility-btn"
-                    :aria-label="showApiKey ? '隐藏密钥' : '显示密钥'"
-                    @click="showApiKey = !showApiKey"
+                    class="provider-probe-btn settings-panel-action"
+                    :disabled="anyBusy || !draftProvider.endpoint.trim()"
+                    @click="runProviderProbe"
                   >
-                    {{ showApiKey ? '隐藏' : '显示' }}
+                    <Icon name="refresh" :size="14" />{{ probeBusy ? '检测中…' : '测试并拉取模型' }}
                   </button>
                 </div>
-                <button
-                  type="button"
-                  class="provider-probe-btn"
-                  :disabled="anyBusy || !draftProvider.endpoint.trim()"
-                  @click="runProviderProbe"
-                >
-                  {{ probeBusy ? '检测中…' : '测试并拉取模型' }}
-                </button>
-              </div>
-              <p v-if="probeError" class="error small">{{ probeError }}</p>
-              <p v-else-if="probeResult" class="settings-hint accent-hint">
-                连通成功 · {{ probeResult.latency_ms }}ms{{ probeResult.models.length ? ` · 发现 ${probeResult.models.length} 个模型` : '' }}
-              </p>
-            </div>
+              </section>
+              <section class="modal-card">
+                <h4>模型列表</h4>
+                <div class="modal-card-content">
+                  <p v-if="probeError" class="error small" role="alert">{{ probeError }}</p>
+                  <p v-else-if="probeResult" class="settings-connection-feedback" role="status">
+                    <span class="provider-default-badge">连接成功</span>
+                    <span v-if="probeResult.models.length">发现 {{ probeResult.models.length }} 个模型 · {{ probeResult.latency_ms }} ms</span>
+                    <span v-else>{{ probeResult.latency_ms }} ms</span>
+                  </p>
+                  <div class="settings-field">
+                    <div v-if="mergedModelOptions.length" class="provider-check-grid">
+                      <label v-for="id in mergedModelOptions" :key="id" class="provider-check-pill">
+                        <input
+                          type="checkbox"
+                          :checked="isModelChecked(id)"
+                          :disabled="anyBusy"
+                          @change="toggleDraftModel(id)"
+                        >
+                        <span>{{ id }}</span>
+                      </label>
+                    </div>
+                    <div class="provider-add-model-row">
+                      <input
+                        id="model-name"
+                        aria-label="模型 ID"
+                        ref="customModelInput"
+                        v-model="customModelDraft"
+                        maxlength="256"
+                        placeholder="输入模型 ID"
+                        :disabled="anyBusy"
+                        @keydown.enter.prevent="addCustomModel"
+                      >
+                      <button type="button" :disabled="anyBusy || !customModelDraft.trim()" @click="addCustomModel">
+                        <Icon name="plus" :size="12" /> 添加
+                      </button>
+                    </div>
+                  </div>
 
-            <div class="settings-field">
-              <div class="settings-label-row">
-                <label for="model-name">模型列表（已选 {{ draftProvider.models.length }} 个）</label>
-              </div>
-              <div v-if="mergedModelOptions.length" class="provider-check-grid">
-                <label v-for="id in mergedModelOptions" :key="id" class="provider-check-pill">
-                  <input
-                    type="checkbox"
-                    :checked="isModelChecked(id)"
-                    :disabled="anyBusy"
-                    @change="toggleDraftModel(id)"
-                  >
-                  <span>{{ id }}</span>
-                </label>
-              </div>
-              <div class="provider-add-model-row">
-                <input
-                  id="model-name"
-                  ref="customModelInput"
-                  v-model="customModelDraft"
-                  maxlength="256"
-                  placeholder="手动输入模型 ID，如 gpt-5.4 / deepseek-chat"
-                  :disabled="anyBusy"
-                  @keydown.enter.prevent="addCustomModel"
-                >
-                <button type="button" :disabled="anyBusy || !customModelDraft.trim()" @click="addCustomModel">
-                  <Icon name="plus" :size="12" /> 添加模型
-                </button>
-              </div>
-            </div>
+                  <div class="settings-model-advanced">
+                    <div class="settings-field">
+                      <label for="model-effort">思考程度</label>
+                      <DarkSelect
+                        id="model-effort"
+                        v-model="providerEffortDraft"
+                        :options="REASONING_EFFORT_OPTIONS"
+                        aria-label="思考程度"
+                        :disabled="anyBusy"
+                        @change="clearModelFeedback"
+                      />
+                    </div>
 
-            <div class="settings-grid-2">
-              <div class="settings-field">
-                <label for="model-effort">思考程度（可选）</label>
-                <DarkSelect
-                  id="model-effort"
-                  v-model="providerEffortDraft"
-                  :options="REASONING_EFFORT_OPTIONS"
-                  aria-label="思考程度"
-                  :disabled="anyBusy"
-                  @change="clearModelFeedback"
-                />
-              </div>
-
-              <div class="settings-field">
-                <div class="settings-label-row">
-                  <label for="model-window">上下文窗口（可选）</label>
-                  <span class="muted small">{{ formatContextWindowHint(normalizedContextTokens()) }}</span>
+                    <div class="settings-field">
+                      <div class="settings-label-row">
+                        <label for="model-window">上下文窗口</label>
+                        <span class="muted small">{{ formatContextWindowHint(normalizedContextTokens()) }}</span>
+                      </div>
+                      <input
+                        id="model-window"
+                        v-model.number="providerContextDraft"
+                        type="number"
+                        min="16384"
+                        max="1048576"
+                        placeholder="默认 65536"
+                        :disabled="anyBusy"
+                      >
+                      <div class="context-presets">
+                        <button
+                          v-for="preset in CONTEXT_TOKEN_PRESETS"
+                          :key="preset.value"
+                          type="button"
+                          class="preset-chip"
+                          :aria-pressed="normalizedContextTokens() === preset.value"
+                          @click="providerContextDraft = preset.value"
+                        >
+                          {{ preset.label }}
+                        </button>
+                        <button
+                          v-if="normalizedContextTokens()"
+                          type="button"
+                          class="preset-chip quiet"
+                          @click="providerContextDraft = ''"
+                        >
+                          重置
+                        </button>
+                      </div>
+                    </div>
+                  </div>
                 </div>
-                <input
-                  id="model-window"
-                  v-model.number="providerContextDraft"
-                  type="number"
-                  min="16384"
-                  max="1048576"
-                  placeholder="默认 65536"
-                  :disabled="anyBusy"
-                >
-                <div class="context-presets">
-                  <button
-                    v-for="preset in CONTEXT_TOKEN_PRESETS"
-                    :key="preset.value"
-                    type="button"
-                    class="preset-chip"
-                    :aria-pressed="normalizedContextTokens() === preset.value"
-                    @click="providerContextDraft = preset.value"
-                  >
-                    {{ preset.label }}
-                  </button>
-                  <button
-                    v-if="normalizedContextTokens()"
-                    type="button"
-                    class="preset-chip quiet"
-                    @click="providerContextDraft = ''"
-                  >
-                    重置
-                  </button>
-                </div>
-              </div>
+              </section>
             </div>
-
             <div class="settings-footer">
               <div class="settings-footer-status">
                 <p v-if="modelError" class="error small" role="alert">{{ modelError }}</p>
@@ -1156,15 +1143,15 @@ onMounted(() => {
                 <button
                   v-if="editingIndex >= 0"
                   type="button"
-                  class="danger-button"
+                  class="settings-danger-action"
                   :disabled="anyBusy"
                   @click="confirmDeleteProvider = true"
                 >
-                  删除提供商
+                  <Icon name="delete" :size="15" />删除提供商
                 </button>
                 <button type="button" :disabled="anyBusy" @click="cancelProviderEdit">取消</button>
                 <button id="save-provider-btn" type="submit" class="accent" :disabled="anyBusy">
-                  {{ modelBusy ? '保存中…' : '保存并返回' }}
+                  {{ modelBusy ? '保存中…' : '保存提供商' }}
                 </button>
               </div>
             </div>
@@ -1185,6 +1172,8 @@ onMounted(() => {
               :servers="mcpServers"
               :saved-servers="savedSettings.mcp_servers ?? []"
               :busy="mcpBusy"
+              @close="requestClose"
+              @subpage="childTitles.mcp = $event"
               @persist="persistMCPServers"
               @dirty-change="mcpDirty = $event"
             />
@@ -1195,7 +1184,8 @@ onMounted(() => {
         <section v-show="activeTab === 'skills'" class="app-settings-panel" aria-label="Skill 技能">
           <SkillSettingsTab
             v-if="skillsTabVisited"
-            @loaded="skillCount = $event"
+            @close="requestClose"
+            @subpage="childTitles.skills = $event"
             @dirty-change="skillDirty = $event"
           />
         </section>
@@ -1204,6 +1194,8 @@ onMounted(() => {
           <PasswordVaultTab
             v-if="vaultTabVisited"
             :bots="bots"
+            @close="requestClose"
+            @subpage="childTitles.vault = $event"
             @dirty-change="vaultDirty = $event"
             @busy-change="vaultBusy = $event"
             @expired="emit('expired')"
@@ -1213,47 +1205,22 @@ onMounted(() => {
         <!-- 管理员密码 -->
         <section v-show="activeTab === 'password'" class="app-settings-panel" aria-label="管理员密码">
           <div class="settings-panel-head">
-            <h3>管理员密码</h3>
+            <h3>{{ mobile ? '管理员密码' : '更新管理员密码' }}</h3>
           </div>
 
           <form class="bot-settings password-settings" autocomplete="off" @submit.prevent="updatePassword">
-            <div class="settings-fields">
-              <div class="settings-field">
-                <label for="current-password">当前密码</label>
-                <div class="input-with-action">
-                  <input
-                    id="current-password"
-                    v-model="current"
-                    :type="showCurrentPassword ? 'text' : 'password'"
-                    autocomplete="current-password"
-                    required
-                    :disabled="passwordBusy"
-                    @input="clearPasswordFeedback"
-                  >
-                  <button
-                    type="button"
-                    class="input-visibility-btn"
-                    @click="showCurrentPassword = !showCurrentPassword"
-                  >
-                    {{ showCurrentPassword ? '隐藏' : '显示' }}
-                  </button>
-                </div>
-              </div>
-
-              <div class="settings-grid-2">
+            <section class="modal-card password-validation">
+              <h4>密码验证</h4>
+              <div class="modal-card-content settings-fields">
                 <div class="settings-field">
-                  <div class="settings-label-row">
-                    <label for="next-password">新密码</label>
-                    <span class="settings-key-status" :data-tone="passwordLengthMet ? 'ok' : 'muted'">
-                      {{ next ? (passwordLengthMet ? '长度符合' : `需 ≥ ${session.password_minimum} 位`) : `≥ ${session.password_minimum} 位` }}
-                    </span>
-                  </div>
+                  <label for="current-password">当前密码</label>
                   <div class="input-with-action">
                     <input
-                      id="next-password"
-                      v-model="next"
-                      :type="showNewPassword ? 'text' : 'password'"
-                      autocomplete="new-password"
+                      id="current-password"
+                      v-model="current"
+                      :type="showCurrentPassword ? 'text' : 'password'"
+                      autocomplete="current-password"
+                      placeholder="输入当前密码"
                       required
                       :disabled="passwordBusy"
                       @input="clearPasswordFeedback"
@@ -1261,45 +1228,76 @@ onMounted(() => {
                     <button
                       type="button"
                       class="input-visibility-btn"
-                      @click="showNewPassword = !showNewPassword"
+                      @click="showCurrentPassword = !showCurrentPassword"
                     >
-                      {{ showNewPassword ? '隐藏' : '显示' }}
+                      {{ showCurrentPassword ? '隐藏' : '显示' }}
                     </button>
                   </div>
                 </div>
 
-                <div class="settings-field">
-                  <div class="settings-label-row">
-                    <label for="confirm-next-password">确认新密码</label>
-                    <span
-                      v-if="passwordMatchState !== 'empty'"
-                      class="settings-key-status"
-                      :data-tone="passwordMatchState === 'match' ? 'ok' : 'warn'"
-                    >
-                      {{ passwordMatchState === 'match' ? '一致' : '不一致' }}
-                    </span>
+                <div class="password-fields">
+                  <div class="settings-field">
+                    <div class="settings-label-row">
+                      <label for="next-password">新密码</label>
+                      <span class="settings-key-status" :data-tone="passwordLengthMet ? 'ok' : 'muted'">
+                        {{ next ? (passwordLengthMet ? '长度符合' : `需 ≥ ${session.password_minimum} 位`) : `≥ ${session.password_minimum} 位` }}
+                      </span>
+                    </div>
+                    <div class="input-with-action">
+                      <input
+                        id="next-password"
+                        v-model="next"
+                        :type="showNewPassword ? 'text' : 'password'"
+                          autocomplete="new-password"
+                          placeholder="输入新密码"
+                        required
+                        :disabled="passwordBusy"
+                        @input="clearPasswordFeedback"
+                      >
+                      <button
+                        type="button"
+                        class="input-visibility-btn"
+                        @click="showNewPassword = !showNewPassword"
+                      >
+                        {{ showNewPassword ? '隐藏' : '显示' }}
+                      </button>
+                    </div>
                   </div>
-                  <div class="input-with-action">
-                    <input
-                      id="confirm-next-password"
-                      v-model="confirmPassword"
-                      :type="showConfirmPassword ? 'text' : 'password'"
-                      autocomplete="new-password"
-                      required
-                      :disabled="passwordBusy"
-                      @input="clearPasswordFeedback"
-                    >
-                    <button
-                      type="button"
-                      class="input-visibility-btn"
-                      @click="showConfirmPassword = !showConfirmPassword"
-                    >
-                      {{ showConfirmPassword ? '隐藏' : '显示' }}
-                    </button>
+
+                  <div class="settings-field">
+                    <div class="settings-label-row">
+                      <label for="confirm-next-password">确认新密码</label>
+                      <span
+                        v-if="passwordMatchState !== 'empty'"
+                        class="settings-key-status"
+                        :data-tone="passwordMatchState === 'match' ? 'ok' : 'warn'"
+                      >
+                        {{ passwordMatchState === 'match' ? '一致' : '不一致' }}
+                      </span>
+                    </div>
+                    <div class="input-with-action">
+                      <input
+                        id="confirm-next-password"
+                        v-model="confirmPassword"
+                        :type="showConfirmPassword ? 'text' : 'password'"
+                          autocomplete="new-password"
+                          placeholder="再次输入新密码"
+                        required
+                        :disabled="passwordBusy"
+                        @input="clearPasswordFeedback"
+                      >
+                      <button
+                        type="button"
+                        class="input-visibility-btn"
+                        @click="showConfirmPassword = !showConfirmPassword"
+                      >
+                        {{ showConfirmPassword ? '隐藏' : '显示' }}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
+            </section>
 
             <div class="settings-footer">
               <div class="settings-footer-status">
@@ -1309,6 +1307,7 @@ onMounted(() => {
                 </p>
               </div>
               <div class="settings-footer-actions">
+                <button type="button" :disabled="passwordBusy" @click="requestClose">关闭</button>
                 <button
                   type="submit"
                   class="accent"
@@ -1325,10 +1324,21 @@ onMounted(() => {
     </div>
 
     <ConfirmDialog
+      v-if="confirmDiscard && !mobileSubpage"
+      title="放弃未保存的设置？"
+      text="关闭后，本次修改不会保留。"
+      confirm="放弃更改"
+      cancel="继续编辑"
+      icon="info"
+      @confirm="forceClose"
+      @close="confirmDiscard = false"
+    />
+    <ConfirmDialog
       v-if="confirmDeleteProvider"
       title="删除模型提供商"
       :text="`确定删除「${draftProvider.name || '此提供商'}」及其模型列表吗？使用该提供商的 Bot 将切换为全局默认（如已启用）。`"
-      confirm="删除"
+      confirm="删除提供商"
+      icon="sparkle"
       @confirm="confirmRemoveEditingProvider"
       @close="confirmDeleteProvider = false"
     />

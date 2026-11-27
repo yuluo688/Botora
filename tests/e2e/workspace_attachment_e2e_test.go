@@ -141,10 +141,14 @@ func TestWorkspaceFileDeliveredThroughChatUI(t *testing.T) {
 	panel, closePanel := chromedp.NewContext(alloc)
 	defer closePanel()
 	downloads := t.TempDir()
-	if err = chromedp.Do(panel, allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, "把工作区 docs/report.bin 和 docs/second.txt 附给我"), chromedp.Click(`.send-button`), pollJS(`document.querySelectorAll('.chat-artifact a[download]').length === 2`), chromedp.Click(`.chat-artifact a[download]`)); err != nil {
+	if err = chromedp.Do(panel, allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, "把工作区 docs/report.bin 和 docs/second.txt 附给我"), chromedp.Click(`.send-button`), pollJS(`document.querySelectorAll('.chat-artifact a[download]').length === 2`), chromedp.Click(`.chat-artifact a[download]`)); err != nil {
 		t.Fatal(err)
 	}
-	if err = chromedp.Do(panel, chromedp.Click(`.chat-artifact a[href$="/attachments/1"]`)); err != nil {
+	if err = chromedp.Do(panel,
+		chromedp.Click(`.chat-process`),
+		pollJS(`document.querySelectorAll('.task-inspector .task-attachment a[download]').length === 2`),
+		chromedp.Click(`.task-inspector .task-attachment a[href$="/attachments/1"]`),
+	); err != nil {
 		t.Fatal(err)
 	}
 	for {
@@ -173,6 +177,36 @@ func TestWorkspaceFileDeliveredThroughChatUI(t *testing.T) {
 	call("GET", "/bots/b1/conversation", nil, &thread, 200)
 	if len(thread.Turns) != 1 || thread.Turns[0].Attachment == nil || len(thread.Turns[0].Attachments) != 2 {
 		t.Fatal("missing task attachment", thread)
+	}
+	var detail struct {
+		Attachments []store.TaskAttachmentInfo `json:"attachments"`
+	}
+	call("GET", "/tasks/"+thread.Turns[0].TaskID, nil, &detail, 200)
+	if len(detail.Attachments) != 2 || detail.Attachments[0].Position != 0 || detail.Attachments[1].Position != 1 ||
+		detail.Attachments[0].Name != "report.bin" || detail.Attachments[1].Name != "second.txt" ||
+		detail.Attachments[0].Size != len(content) || detail.Attachments[1].Size != len(second) {
+		t.Fatalf("unexpected task attachment metadata: %+v", detail.Attachments)
+	}
+	if screenshotDir := os.Getenv("BOTHUB_UI_SCREENSHOT_DIR"); screenshotDir != "" {
+		capture := func(name string) {
+			t.Helper()
+			data, err := chromedp.Run(panel, chromedp.CaptureScreenshot())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(screenshotDir, name), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := chromedp.Do(panel, setDeviceMetrics(1440, 900, false)); err != nil {
+			t.Fatal(err)
+		}
+		capture("desktop-task-attachment.png")
+		if err := chromedp.Do(panel, setDeviceMetrics(390, 844, true),
+			chromedp.WaitVisible(`.task-inspector .task-attachment`)); err != nil {
+			t.Fatal(err)
+		}
+		capture("mobile-task-attachment.png")
 	}
 	call("GET", "/bots/b2/tasks/"+thread.Turns[0].TaskID+"/attachment", nil, nil, 404)
 	call("GET", "/bots/b2/tasks/"+thread.Turns[0].TaskID+"/attachments/1", nil, nil, 404)

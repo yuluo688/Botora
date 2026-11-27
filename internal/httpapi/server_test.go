@@ -16,7 +16,7 @@ func TestPanelStaticAndUnauthenticatedAPI(t *testing.T) {
 	page := httptest.NewRecorder()
 	h.ServeHTTP(page, httptest.NewRequest("GET", origin+"/", nil))
 	if _, err := fs.Stat(assets, "ui/dist/index.html"); err == nil {
-		if page.Code != 200 || !strings.Contains(page.Body.String(), "<title>BotHub</title>") || !strings.Contains(page.Body.String(), "/assets/") {
+		if page.Code != 200 || !strings.Contains(page.Body.String(), "<title>Botora</title>") || !strings.Contains(page.Body.String(), "/assets/") {
 			t.Fatalf("embedded panel unavailable: %d", page.Code)
 		}
 	} else if page.Code != 503 {

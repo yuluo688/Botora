@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import {
-  createBotRoutine,
   deleteBotRoutine,
   listAllRoutines,
   toggleBotRoutine,
@@ -11,13 +10,18 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
 import { formatErrorMessage } from '@/utils/format'
-import { isHttpsUrl } from '@/utils/url'
-import type { Bot, CreateRoutinePayload, Routine, SessionInfo } from '@/types'
+import {
+  formatRoutineDate,
+  routineExpired,
+  routineScheduleLabel,
+  routineStatus,
+  scheduleOptions,
+} from '@/utils/routines'
+import type { Bot, Routine } from '@/types'
 
 const props = defineProps<{
   bots: Bot[]
-  session: SessionInfo
-  initialBotId?: string
+  revision?: number
 }>()
 
 const emit = defineEmits<{
@@ -32,33 +36,21 @@ const busy = ref(false)
 const error = ref('')
 const search = ref('')
 const filterBotId = ref('')
-const adding = ref(false)
+const filterSchedule = ref('')
 const deleteTarget = ref<Routine | null>(null)
 const deleteError = ref('')
+let listRequest = 0
 
-const targetBotId = ref(props.initialBotId || props.bots[0]?.id || '')
-const form = ref<CreateRoutinePayload>({
-  name: '',
-  goal: '',
-  at: '09:00',
-  zone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai',
-})
+const scheduleFilters = [{ value: '', label: '全部触发方式' }, ...scheduleOptions]
+const hasFilters = computed(() => search.value.trim() || filterBotId.value || filterSchedule.value)
 
 watch(
   () => props.bots,
   (list) => {
-    if (!targetBotId.value || !list.some((b) => b.id === targetBotId.value)) {
-      targetBotId.value = list[0]?.id || ''
-    }
     if (filterBotId.value && !list.some((b) => b.id === filterBotId.value)) {
       filterBotId.value = ''
     }
   },
-  { immediate: true },
-)
-
-const botSelectOptions = computed(() =>
-  props.bots.map((b) => ({ value: b.id, label: b.name })),
 )
 
 const botMap = computed(() => {
@@ -75,12 +67,11 @@ const countsByBot = computed(() => {
   return map
 })
 
-const enabledCount = computed(() => items.value.filter((r) => r.enabled).length)
-
 const filteredItems = computed(() => {
   const q = search.value.trim().toLowerCase()
   return items.value.filter((item) => {
     if (filterBotId.value && item.bot_id !== filterBotId.value) return false
+    if (filterSchedule.value && (item.schedule ?? 'daily') !== filterSchedule.value) return false
     if (!q) return true
     const botName = botMap.value.get(item.bot_id)?.name ?? ''
     return (
@@ -91,48 +82,16 @@ const filteredItems = computed(() => {
   })
 })
 
-const needsAddress = (item: Routine): boolean =>
-  Boolean(item.site && !isHttpsUrl(item.site) && !item.lesson_task)
-
-function formatNextAt(unix?: number): string {
-  if (!unix) return ''
-  const d = new Date(unix * 1000)
-  return d.toLocaleString('zh-CN', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
-}
-
 async function load(): Promise<void> {
-  if (loading.value) return
+  const request = ++listRequest
   loading.value = true
-  error.value = ''
   try {
-    items.value = await listAllRoutines()
+    const result = await listAllRoutines()
+    if (request === listRequest) items.value = result
   } catch (err) {
-    error.value = formatErrorMessage(err)
+    if (request === listRequest) error.value = formatErrorMessage(err)
   } finally {
-    loading.value = false
-  }
-}
-
-async function createRoutine(): Promise<void> {
-  if (busy.value || !targetBotId.value) return
-  busy.value = true
-  error.value = ''
-  try {
-    await createBotRoutine(targetBotId.value, form.value)
-    form.value.name = ''
-    form.value.goal = ''
-    adding.value = false
-    await load()
-  } catch (err) {
-    error.value = formatErrorMessage(err)
-  } finally {
-    busy.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 
@@ -169,10 +128,12 @@ async function confirmDelete(): Promise<void> {
 onMounted(() => {
   void load()
 })
+
+watch(() => props.revision, () => void load())
 </script>
 
 <template>
-  <section class="global-hub" aria-labelledby="global-routines-title">
+  <section class="global-hub global-routines" aria-labelledby="global-routines-title">
     <header class="global-hub-head">
       <div class="global-hub-title">
         <button
@@ -183,11 +144,7 @@ onMounted(() => {
         >
           <Icon name="back" />
         </button>
-        <Icon name="repeat" :size="18" class="hub-head-icon" />
-        <div>
-          <h2 id="global-routines-title">全部定时任务</h2>
-          <p class="muted small">共 {{ items.length }} 个例程 · {{ enabledCount }} 个运行中</p>
-        </div>
+        <h2 id="global-routines-title">全部定时任务</h2>
       </div>
 
       <div class="global-hub-actions">
@@ -197,19 +154,9 @@ onMounted(() => {
           title="刷新定时任务"
           aria-label="刷新定时任务"
           :disabled="loading || busy"
-          @click="load"
+          @click="error = ''; load()"
         >
           <Icon name="refresh" :size="16" />
-        </button>
-        <button
-          v-if="session.chat && bots.length"
-          type="button"
-          class="accent settings-compact-btn"
-          :disabled="busy"
-          @click="adding = !adding"
-        >
-          <Icon :name="adding ? 'close' : 'plus'" :size="12" />
-          {{ adding ? '收起' : '新建定时任务' }}
         </button>
       </div>
     </header>
@@ -221,10 +168,18 @@ onMounted(() => {
           <input
             v-model="search"
             type="search"
-            placeholder="搜索定时任务名称、执行目标或 Bot…"
+            placeholder="搜索任务或 Bot"
             aria-label="搜索全部定时任务"
           >
         </div>
+
+        <DarkSelect
+          v-if="items.length"
+          v-model="filterSchedule"
+          :options="scheduleFilters"
+          variant="compact"
+          aria-label="按触发方式筛选"
+        />
 
         <div v-if="bots.length" class="global-hub-pills" role="tablist" aria-label="按 Bot 筛选">
           <button
@@ -245,82 +200,12 @@ onMounted(() => {
             :aria-selected="filterBotId === b.id"
             @click="filterBotId = b.id"
           >
-            <BotAvatar :id="b.id" :appearance="b.appearance" static />
-            <span>{{ b.name }}</span>
-            <small>{{ countsByBot.get(b.id) ?? 0 }}</small>
+            <span>{{ b.name }} ({{ countsByBot.get(b.id) ?? 0 }})</span>
           </button>
         </div>
       </div>
 
       <p v-if="error" class="error small" role="alert">{{ error }}</p>
-
-      <form v-if="adding" class="global-hub-form" @submit.prevent="createRoutine">
-        <div class="global-hub-form-head">
-          <strong>新建定时任务</strong>
-          <span class="muted small">每天按设定时间自动派发给指定 Bot</span>
-        </div>
-        <div class="settings-grid-2">
-          <div class="settings-field">
-            <label for="global-routine-bot">执行 Bot</label>
-            <DarkSelect
-              id="global-routine-bot"
-              v-model="targetBotId"
-              :options="botSelectOptions"
-              aria-label="执行 Bot"
-              required
-              :disabled="busy"
-            />
-          </div>
-          <div class="settings-field">
-            <label for="global-routine-name">任务名称</label>
-            <input
-              id="global-routine-name"
-              v-model.trim="form.name"
-              maxlength="40"
-              placeholder="如：每日早报汇总"
-              required
-              :disabled="busy"
-            >
-          </div>
-        </div>
-        <div class="settings-field">
-          <label for="global-routine-goal">执行目标</label>
-          <textarea
-            id="global-routine-goal"
-            v-model.trim="form.goal"
-            maxlength="1000"
-            rows="2"
-            placeholder="描述 Bot 每天需要完成的工作..."
-            required
-            :disabled="busy"
-          />
-        </div>
-        <div class="settings-grid-2">
-          <div class="settings-field">
-            <label for="global-routine-at">每日时间</label>
-            <input id="global-routine-at" v-model="form.at" type="time" required :disabled="busy">
-          </div>
-          <div class="settings-field">
-            <label for="global-routine-zone">时区</label>
-            <input
-              id="global-routine-zone"
-              v-model.trim="form.zone"
-              maxlength="80"
-              required
-              :disabled="busy"
-            >
-          </div>
-        </div>
-        <div class="global-hub-form-foot">
-          <span class="muted small">错过触发窗口不会补跑，也不会自动外发消息。</span>
-          <div class="global-hub-form-btns">
-            <button type="button" :disabled="busy" @click="adding = false">取消</button>
-            <button type="submit" class="accent" :disabled="busy || !targetBotId">
-              {{ busy ? '保存中…' : '保存任务' }}
-            </button>
-          </div>
-        </div>
-      </form>
 
       <div v-if="loading && !items.length" class="global-hub-empty">
         <p class="muted">正在加载全部定时任务…</p>
@@ -328,61 +213,58 @@ onMounted(() => {
 
       <div v-else-if="!filteredItems.length" class="global-hub-empty">
         <Icon name="clock" :size="24" class="muted" />
-        <p>{{ search.trim() || filterBotId ? '没有匹配的定时任务' : '尚未创建任何定时任务' }}</p>
-        <button
-          v-if="!search.trim() && !filterBotId && session.chat && bots.length && !adding"
-          type="button"
-          class="accent settings-compact-btn"
-          @click="adding = true"
-        >
-          <Icon name="plus" :size="12" /> 新建定时任务
-        </button>
+        <p>{{ hasFilters ? '没有匹配的定时任务' : '尚未创建任何定时任务' }}</p>
+        <p v-if="!hasFilters" class="muted">在 Bot 对话中说明要做的事和触发时间。</p>
       </div>
 
-      <div v-else class="global-routine-grid">
-        <article v-for="item in filteredItems" :key="item.id" class="global-routine-card">
-          <div class="global-routine-top">
+      <div v-else class="global-routine-grid" role="table" aria-label="定时任务">
+        <div class="global-routine-head" role="row">
+          <span role="columnheader">任务</span>
+          <span role="columnheader">执行 Bot</span>
+          <span role="columnheader">计划</span>
+          <span role="columnheader">状态</span>
+          <span role="columnheader">操作</span>
+        </div>
+        <article v-for="item in filteredItems" :key="item.id" class="global-routine-card" role="row">
+          <div class="global-routine-main" role="cell">
+            <strong>{{ item.name }}</strong>
+            <p class="preserve global-routine-goal" :title="item.goal">{{ item.goal }}</p>
+          </div>
+          <div class="global-routine-bot" role="cell">
             <button
               type="button"
               class="global-bot-chip"
-              :title="`进入 ${botMap.get(item.bot_id)?.name || item.bot_id} 对话`"
+              :title="'进入 ' + (botMap.get(item.bot_id)?.name || item.bot_id) + ' 对话'"
               @click="emit('open-bot', item.bot_id)"
             >
-              <BotAvatar
-                :id="item.bot_id"
-                :appearance="botMap.get(item.bot_id)?.appearance"
-                static
-              />
+              <BotAvatar :id="item.bot_id" :appearance="botMap.get(item.bot_id)?.appearance" static />
               <span>{{ botMap.get(item.bot_id)?.name || item.bot_id }}</span>
               <Icon name="arrowRight" :size="12" />
             </button>
+          </div>
+          <div class="global-routine-schedule" role="cell">
+            <span>{{ routineScheduleLabel(item) }} <small v-if="item.zone">{{ item.zone }}</small></span>
+            <span v-if="item.enabled && item.next_at && item.schedule !== 'once'">下次 {{ formatRoutineDate(item.next_at) }}</span>
+          </div>
+          <div class="global-routine-status" role="cell">
             <span
               class="badge"
-              :data-state="needsAddress(item) ? 'failed' : item.enabled ? 'succeeded' : 'paused'"
+              :data-state="routineStatus(item).state"
             >
-              {{ needsAddress(item) ? '旧站点停用' : item.enabled ? '运行中' : '已暂停' }}
+              {{ routineStatus(item).label }}
             </span>
           </div>
-
-          <div class="global-routine-main">
-            <strong>{{ item.name }}</strong>
-            <div class="global-routine-schedule">
-              <span><Icon name="clock" :size="12" /> 每天 {{ item.at }} · {{ item.zone }}</span>
-              <span v-if="item.enabled && item.next_at">下次：{{ formatNextAt(item.next_at) }}</span>
-            </div>
-            <p class="preserve global-routine-goal">{{ item.goal }}</p>
-          </div>
-
-          <footer class="global-routine-foot">
-            <button type="button" :disabled="busy" @click="toggle(item)">
+          <footer class="global-routine-foot" role="cell">
+            <button v-if="!routineExpired(item)" type="button" :class="{ accent: !item.enabled }" :disabled="busy" @click="toggle(item)">
               {{ item.enabled ? '暂停' : '启用' }}
             </button>
             <button
               v-if="item.last_task"
               type="button"
+              class="text-button"
               @click="emit('task', { id: item.last_task, bot_id: item.bot_id })"
             >
-              上次结果
+              <Icon name="external" :size="14" /> 上次结果
             </button>
             <button
               type="button"
@@ -392,7 +274,7 @@ onMounted(() => {
               :disabled="busy"
               @click="deleteTarget = item; deleteError = ''"
             >
-              <Icon name="delete" :size="14" />
+              <Icon name="delete" :size="15" />
             </button>
           </footer>
         </article>
@@ -402,7 +284,8 @@ onMounted(() => {
     <ConfirmDialog
       v-if="deleteTarget"
       title="删除定时任务"
-      :text="`确定删除「${deleteTarget.name}」吗？已派发的任务不会被取消。`"
+      :text="`删除「${deleteTarget.name}」？\n已经派发的任务会继续。`"
+      icon="clock"
       confirm="删除"
       :busy="busy"
       :error="deleteError"

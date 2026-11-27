@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import BotAvatar from '@/components/bot/BotAvatar.vue'
+import { computed, reactive, ref } from 'vue'
+import AppLogo from '@/components/common/AppLogo.vue'
 import Icon from '@/components/common/Icon.vue'
-import type { BotAppearance, SetupStatus } from '@/types'
+import type { SetupStatus } from '@/types'
 
 const props = withDefaults(
   defineProps<{
@@ -31,25 +31,11 @@ const emit = defineEmits<{
 const password = ref('')
 const newPassword = ref('')
 const confirmPassword = ref('')
-const revealPasswords = ref(false)
-
-const showcaseBots: ReadonlyArray<{ label: string; appearance: BotAppearance; state: 'idle' | 'working' | 'waiting' }> = [
-  {
-    label: '领航 · 六边',
-    appearance: { color: 'lime', shape: 'hexagon', style: 'volume', eyes: 'curious', followState: true },
-    state: 'idle',
-  },
-  {
-    label: '执行 · 方糖',
-    appearance: { color: 'sky', shape: 'square', style: 'volume', eyes: 'natural', followState: true },
-    state: 'working',
-  },
-  {
-    label: '协作 · 猫耳',
-    appearance: { color: 'lavender', shape: 'cat', style: 'volume', eyes: 'sparkle', followState: true },
-    state: 'idle',
-  },
-]
+const visible = reactive({ password: false, next: false, confirm: false })
+const mobileVisible = computed({
+  get: () => visible.password && visible.next && visible.confirm,
+  set: (value) => Object.assign(visible, { password: value, next: value, confirm: value }),
+})
 
 const minLen = computed(() => props.setup?.password_minimum || 14)
 
@@ -84,7 +70,7 @@ function clearInputs(): void {
   password.value = ''
   newPassword.value = ''
   confirmPassword.value = ''
-  revealPasswords.value = false
+  Object.assign(visible, { password: false, next: false, confirm: false })
 }
 
 defineExpose({ clearInputs })
@@ -92,132 +78,109 @@ defineExpose({ clearInputs })
 
 <template>
   <div class="signin">
-    <div v-if="pending" class="panel login auth-connecting">
-      <Icon name="brand-face" :size="28" />
-      <span>正在连接 BotHub…</span>
-    </div>
+    <main class="panel login" :class="{ 'auth-connecting': pending, 'auth-unlock': !pending && !setup?.required && !upgradePassword }">
+      <div class="auth-brand">
+        <AppLogo :size="39" />
+        <strong>Botora</strong>
+      </div>
 
-    <div v-else class="auth-shell">
-      <section class="auth-stage" aria-label="BotHub 概览">
-        <div class="auth-stage-brand">
-          <span class="brand-mark">
-            <Icon name="brand-face" :size="32" />
-          </span>
-          <div>
-            <strong>BotHub</strong>
-            <span class="muted small">自托管多 Bot 工作台</span>
-          </div>
-        </div>
-
-        <div class="auth-mascot-row" aria-hidden="true">
-          <div v-for="bot in showcaseBots" :key="bot.label" class="auth-mascot-tile">
-            <BotAvatar :appearance="bot.appearance" :state="bot.state" />
-          </div>
-        </div>
-
-        <h2 class="auth-stage-title">统一编排 · 实时人工接管</h2>
-        <ul class="auth-highlights">
-          <li><Icon name="globe" :size="14" /> <span>每个 Bot 独立浏览器会话与沙箱工作区</span></li>
-          <li><Icon name="hand" :size="14" /> <span>遇登录、验证码或确认随时平滑接管并回交</span></li>
-          <li><Icon name="lock" :size="14" /> <span>API 密钥与凭证仅本地 AES-GCM 加密保存</span></li>
-        </ul>
-      </section>
-
-      <main class="panel login">
-        <div class="auth-card-head">
-          <h1>{{ setup?.required ? '首次初始化' : upgradePassword ? '更新管理员密码' : '解锁工作台' }}</h1>
-          <p v-if="setup?.required || upgradePassword" class="muted small">
-            {{ setup?.required ? '设置实例管理员密码以进入控制台。' : '请升级为符合当前安全长度的密码。' }}
-          </p>
-        </div>
-
-        <form @submit.prevent="handleSubmit">
-          <template v-if="!setup?.required">
+      <div v-if="pending" class="auth-progress" role="status">
+        <span class="dot online" />正在连接 Botora…
+      </div>
+      <template v-else>
+        <h1>{{ setup?.required ? '首次初始化' : upgradePassword ? '更新管理员密码' : '解锁工作台' }}</h1>
+        <form class="auth-form" @submit.prevent="handleSubmit">
+          <div v-if="!setup?.required" class="auth-field">
             <label for="password">{{ upgradePassword ? '当前管理员密码' : '管理员密码' }}</label>
-            <input
-              id="password"
-              v-model="password"
-              :type="revealPasswords ? 'text' : 'password'"
-              autocomplete="current-password"
-              placeholder="输入管理员密码"
-              required
-              :disabled="locking"
-            >
-          </template>
+            <div class="input-with-action">
+              <input
+                id="password"
+                v-model="password"
+                :type="visible.password ? 'text' : 'password'"
+                autocomplete="current-password"
+                placeholder="输入密码"
+                required
+                :disabled="locking"
+              >
+              <button type="button" class="input-visibility-btn" :aria-label="visible.password ? '隐藏当前密码' : '显示当前密码'" @click="visible.password = !visible.password">
+                {{ visible.password ? '隐藏' : '显示' }}
+              </button>
+            </div>
+          </div>
 
           <template v-if="setup?.required || upgradePassword">
-            <label for="setup-password">
-              新密码（至少 {{ minLen }} 个字符）
-            </label>
-            <input
-              id="setup-password"
-              v-model="newPassword"
-              :type="revealPasswords ? 'text' : 'password'"
-              autocomplete="new-password"
-              placeholder="输入新密码"
-              required
-              :disabled="locking"
-            >
-            <div v-if="newPassword" class="auth-strength">
-              <div class="auth-strength-track">
-                <span
-                  v-for="n in 4"
-                  :key="n"
-                  class="auth-strength-bar"
-                  :data-active="n <= passwordStrength.level"
-                  :data-level="passwordStrength.level"
-                />
+            <div class="auth-field">
+              <label for="setup-password">新密码</label>
+              <div class="input-with-action">
+                <input
+                  id="setup-password"
+                  v-model="newPassword"
+                  :type="visible.next ? 'text' : 'password'"
+                  autocomplete="new-password"
+                  :placeholder="minLen + ' 个字符起'"
+                  :minlength="minLen"
+                  required
+                  :disabled="locking"
+                >
+                <button type="button" class="input-visibility-btn" :aria-label="visible.next ? '隐藏新密码' : '显示新密码'" @click="visible.next = !visible.next">
+                  {{ visible.next ? '隐藏' : '显示' }}
+                </button>
               </div>
-              <small class="muted">{{ passwordStrength.label }}</small>
+              <div v-if="newPassword" class="auth-strength">
+                <div class="auth-strength-track" aria-hidden="true">
+                  <span
+                    v-for="n in 4"
+                    :key="n"
+                    class="auth-strength-bar"
+                    :data-active="n <= passwordStrength.level"
+                    :data-level="passwordStrength.level"
+                  />
+                </div>
+                <small class="muted">{{ passwordStrength.label }}</small>
+              </div>
             </div>
 
-            <label for="confirm-password">确认新密码</label>
-            <input
-              id="confirm-password"
-              v-model="confirmPassword"
-              :type="revealPasswords ? 'text' : 'password'"
-              autocomplete="new-password"
-              placeholder="再次输入新密码"
-              required
-              :disabled="locking"
-            >
-            <p
-              v-if="passwordMatchText"
-              class="small auth-match"
-              :data-ok="newPassword === confirmPassword"
-            >
-              {{ passwordMatchText }}
-            </p>
+            <div class="auth-field">
+              <label for="confirm-password">确认新密码</label>
+              <div class="input-with-action">
+                <input
+                  id="confirm-password"
+                  v-model="confirmPassword"
+                  :type="visible.confirm ? 'text' : 'password'"
+                  autocomplete="new-password"
+                  placeholder="再次输入新密码"
+                  required
+                  :disabled="locking"
+                >
+                <button type="button" class="input-visibility-btn" :aria-label="visible.confirm ? '隐藏确认密码' : '显示确认密码'" @click="visible.confirm = !visible.confirm">
+                  {{ visible.confirm ? '隐藏' : '显示' }}
+                </button>
+              </div>
+              <p v-if="passwordMatchText" class="small auth-match" :data-ok="newPassword === confirmPassword">
+                {{ passwordMatchText }}
+              </p>
+            </div>
           </template>
 
-          <p
-            v-if="setup?.required && setup.setup_link_required && !setupToken"
-            class="muted small"
-          >
-            请从服务启动日志打开一次性 HTTPS 初始化链接。
+          <p v-if="setup?.required && setup.setup_link_required && !setupToken" class="auth-feedback auth-feedback-warn">
+            <Icon name="info" :size="16" />请从服务启动日志打开一次性 HTTPS 初始化链接。
           </p>
-          <p v-if="message" role="alert" class="error">{{ message }}</p>
+          <p v-if="message" role="alert" class="auth-feedback error">
+            <Icon name="info" :size="16" />{{ message }}
+          </p>
           <button
             type="submit"
             class="accent full"
             :disabled="locking || (setup?.required && setup.setup_link_required && !setupToken)"
           >
-            <Icon name="arrowRight" :size="13" />
-            {{
-              setup?.required
-                ? '设置密码并进入'
-                : upgradePassword
-                  ? '更新密码并登录'
-                  : '登录'
-            }}
+            <Icon name="arrowRight" class="auth-submit-icon" :size="14" />
+            {{ setup?.required ? '设置密码并进入' : upgradePassword ? '更新密码并登录' : '登录' }}
           </button>
+          <label class="auth-mobile-reveal">
+            <input v-model="mobileVisible" type="checkbox">显示输入内容
+          </label>
         </form>
-
-        <label class="auth-reveal-toggle">
-          <input v-model="revealPasswords" type="checkbox">
-          <span>显示输入内容</span>
-        </label>
-      </main>
-    </div>
+      </template>
+    </main>
   </div>
 </template>

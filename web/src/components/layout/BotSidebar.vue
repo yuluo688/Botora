@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref } from 'vue'
 import BotAvatar from '@/components/bot/BotAvatar.vue'
+import AppLogo from '@/components/common/AppLogo.vue'
 import Icon from '@/components/common/Icon.vue'
+import GlobalRail from './GlobalRail.vue'
 import { BUSY_BOT_STATES } from '@/constants/taskStates'
-import { formatSidebarPreview, formatSidebarTime, formatTaskState } from '@/utils/format'
+import { formatSidebarPreview, formatTaskState } from '@/utils/format'
 import type { Bot, ChatGroup, ContextMenuItem } from '@/types'
 
 const props = withDefaults(
@@ -16,7 +17,8 @@ const props = withDefaults(
     activeGroup?: string
     activeMode?: 'bot' | 'group'
     search: string
-    isNarrow: boolean
+    globalPage: 'chat' | 'routines' | 'files' | 'usage'
+    canManageSettings: boolean
     view: 'dashboard' | 'detail' | 'control'
     locking: boolean
     status: string
@@ -63,13 +65,13 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   'update:search': [value: string]
-  'close-mobile': []
   create: []
   'create-group': []
   select: [id: string]
   'select-group': [id: string]
-  'open-routines': []
-  'open-files': []
+  navigate: [page: 'chat' | 'routines' | 'files' | 'usage']
+  settings: []
+  account: [event: MouseEvent]
 }>()
 
 const isBusyBot = (bot: Bot): boolean =>
@@ -80,25 +82,21 @@ const isLiveState = (state?: string): boolean =>
 
 const isGroupRunning = (group: ChatGroup): boolean => group.active_run?.state === 'running'
 
-function groupMembers(group: ChatGroup): Bot[] {
-  if (group.members?.length) return group.members.slice(0, 3)
-  return group.member_ids
-    .map((id) => props.bots.find((b) => b.id === id))
-    .filter((b): b is Bot => Boolean(b))
-    .slice(0, 3)
-}
-
 function groupSnippet(group: ChatGroup): string {
   if (isGroupRunning(group)) {
     return '正在讨论…'
   }
   const cleanPreview = formatSidebarPreview(group.preview)
   if (cleanPreview) return cleanPreview
-  if (group.topic) return group.topic
-  return `${group.member_ids.length} 位成员 · 点击发起协作`
+  return `${group.member_ids.length} 位成员`
 }
 
-const filterTab = ref<'all' | 'bot' | 'group'>('all')
+function botSnippet(bot: Bot): string {
+  const preview = isLiveState(bot.task?.state)
+    ? formatTaskState(bot.task)
+    : formatSidebarPreview(bot.preview) || bot.role || '暂无消息'
+  return bot.queued ? `${preview} · ${bot.queued} 排队` : preview
+}
 
 function handleRowClick(event: MouseEvent, id: string): void {
   if (props.onMenuClick(event)) emit('select', id)
@@ -116,19 +114,19 @@ function handleSearchInput(event: Event): void {
 <template>
   <aside class="bot-sidebar" aria-label="Bot 与群聊列表">
     <header class="sidebar-head">
-      <strong id="sidebar-title" tabindex="-1">BotHub</strong>
+      <AppLogo class="sidebar-logo" :size="32" />
+      <strong id="sidebar-title" tabindex="-1">Botora</strong>
       <button
-        v-if="isNarrow"
+        v-if="canManageSettings"
         class="icon-button"
         type="button"
-        aria-label="关闭 Bot 列表"
-        @click="emit('close-mobile')"
+        aria-label="应用设置"
+        title="应用设置"
+        :disabled="view === 'control'"
+        @click="emit('settings')"
       >
-        <Icon name="close" />
+        <Icon name="settings" :size="16" />
       </button>
-      <span v-else class="sidebar-head-mark" aria-hidden="true">
-        <Icon name="list" :size="13" />
-      </span>
     </header>
 
     <div class="sidebar-tools">
@@ -138,61 +136,35 @@ function handleSearchInput(event: Event): void {
           :value="search"
           type="search"
           placeholder="搜索 Bot 或群聊"
-          aria-label="搜索 Bot"
+          aria-label="搜索 Bot 或群聊"
           @input="handleSearchInput"
         >
-        <kbd class="desktop-only">Ctrl K</kbd>
       </div>
-      <div class="sidebar-segment" role="tablist" aria-label="列表筛选">
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="filterTab === 'all'"
-          @click="filterTab = 'all'"
-        >
-          全部 {{ bots.length + groups.length }}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="filterTab === 'bot'"
-          @click="filterTab = 'bot'"
-        >
-          Bot {{ bots.length }}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="filterTab === 'group'"
-          @click="filterTab = 'group'"
-        >
-          群聊 {{ groups.length }}
-        </button>
-      </div>
+      <GlobalRail :global-page="globalPage" :view="view" @navigate="emit('navigate', $event)" />
       <div class="sidebar-mobile-hubs mobile-only">
         <button
           type="button"
           class="sidebar-hub-btn"
           :disabled="view === 'control'"
-          @click="emit('open-routines')"
+          @click="emit('navigate', 'files')"
         >
-          <Icon name="repeat" :size="13" /> 全部定时任务
+          <Icon name="folder" :size="16" /> 所有文件
         </button>
         <button
           type="button"
           class="sidebar-hub-btn"
           :disabled="view === 'control'"
-          @click="emit('open-files')"
+          @click="emit('navigate', 'routines')"
         >
-          <Icon name="folder" :size="13" /> 全部文件
+          <Icon name="clock" :size="16" /> 定时任务
         </button>
       </div>
     </div>
 
     <nav class="bot-list" aria-label="选择会话">
-      <template v-if="filterTab !== 'group'">
+      <section class="sidebar-section" aria-label="Bot">
         <div class="sidebar-section-title">
-          <span>我的 Bot</span>
+          <span>Bot</span>
           <button
             class="new-bot"
             type="button"
@@ -200,7 +172,7 @@ function handleSearchInput(event: Event): void {
             :disabled="view === 'control' || locking"
             @click="emit('create')"
           >
-            <Icon name="plus" :size="14" />新建
+            <Icon name="plus" :size="16" /><span class="mobile-only">新建 Bot</span>
           </button>
         </div>
 
@@ -210,40 +182,31 @@ function handleSearchInput(event: Event): void {
           class="bot-row"
           type="button"
           aria-haspopup="menu"
-          :aria-current="activeMode === 'bot' && bot.id === activeBot ? 'true' : undefined"
+          :aria-current="globalPage === 'chat' && activeMode === 'bot' && bot.id === activeBot ? 'true' : undefined"
+          :title="botSnippet(bot)"
           :disabled="view === 'control' || locking"
           @click="handleRowClick($event, bot.id)"
-          @contextmenu="onMenuOpen($event, getMenuItems(bot), 'Bot 操作', bot)"
-          @keydown="onMenuKeyboard($event, getMenuItems(bot), 'Bot 操作', bot)"
-          @pointerdown="onMenuPressStart($event, getMenuItems(bot), 'Bot 操作', bot)"
+          @contextmenu="onMenuOpen($event, getMenuItems(bot), bot.name, bot)"
+          @keydown="onMenuKeyboard($event, getMenuItems(bot), bot.name, bot)"
+          @pointerdown="onMenuPressStart($event, getMenuItems(bot), bot.name, bot)"
           @pointermove="onMenuMove"
           @pointerup="onMenuCancel"
           @pointercancel="onMenuCancel"
         >
           <BotAvatar :id="bot.id" :appearance="bot.appearance" :state="bot.task?.state" />
           <span class="bot-row-copy">
-            <span class="bot-row-head">
-              <strong>{{ bot.name }}</strong>
-              <time v-if="bot.last_message_at" :datetime="bot.last_message_at">
-                {{ formatSidebarTime(bot.last_message_at) }}
-              </time>
-            </span>
-            <span class="bot-snippet">
-              {{
-                isLiveState(bot.task?.state)
-                  ? formatTaskState(bot.task)
-                  : formatSidebarPreview(bot.preview) || bot.role || '新对话'
-              }}<template v-if="bot.queued"> · {{ bot.queued }} 排队</template>
-            </span>
+            <strong>{{ bot.name }}</strong>
+            <span class="bot-snippet">{{ botSnippet(bot) }}</span>
           </span>
           <Icon v-if="bot.pinned" class="bot-pin" name="pin" :size="10" />
           <span v-else-if="isBusyBot(bot)" class="bot-activity-dot" />
+          <Icon class="row-chevron" name="chevron" :size="14" />
         </button>
-      </template>
+      </section>
 
-      <template v-if="filterTab !== 'bot'">
-        <div class="sidebar-section-title sidebar-group-head">
-          <span>群聊协作</span>
+      <section class="sidebar-section" aria-label="群聊">
+        <div class="sidebar-section-title">
+          <span>群聊</span>
           <button
             class="new-bot"
             type="button"
@@ -252,7 +215,7 @@ function handleSearchInput(event: Event): void {
             :title="bots.length < 2 ? '至少需要 2 个活跃 Bot 才能创建群聊' : '新建群聊'"
             @click="emit('create-group')"
           >
-            <Icon name="plus" :size="14" />新建
+            <Icon name="plus" :size="16" /><span class="mobile-only">新建群聊</span>
           </button>
         </div>
 
@@ -262,48 +225,29 @@ function handleSearchInput(event: Event): void {
           class="bot-row group-row"
           type="button"
           aria-haspopup="menu"
-          :aria-current="activeMode === 'group' && group.id === activeGroup ? 'true' : undefined"
+          :aria-current="globalPage === 'chat' && activeMode === 'group' && group.id === activeGroup ? 'true' : undefined"
+          :title="groupSnippet(group)"
           :disabled="view === 'control' || locking"
           @click="handleGroupRowClick($event, group.id)"
-          @contextmenu="onGroupMenuOpen?.($event, getGroupMenuItems(group), '群聊操作', group)"
-          @keydown="onGroupMenuKeyboard?.($event, getGroupMenuItems(group), '群聊操作', group)"
-          @pointerdown="onGroupMenuPressStart?.($event, getGroupMenuItems(group), '群聊操作', group)"
+          @contextmenu="onGroupMenuOpen?.($event, getGroupMenuItems(group), group.name, group)"
+          @keydown="onGroupMenuKeyboard?.($event, getGroupMenuItems(group), group.name, group)"
+          @pointerdown="onGroupMenuPressStart?.($event, getGroupMenuItems(group), group.name, group)"
           @pointermove="onMenuMove"
           @pointerup="onMenuCancel"
           @pointercancel="onMenuCancel"
         >
-          <span class="group-avatar-stack" aria-hidden="true">
-            <BotAvatar
-              v-for="member in groupMembers(group)"
-              :id="member.id"
-              :key="member.id"
-              :appearance="member.appearance"
-              :state="member.task?.state"
-              static
-            />
-            <span v-if="!groupMembers(group).length" class="group-avatar-fallback">
-              <Icon name="users" :size="15" />
-            </span>
+          <span class="group-row-avatar" aria-hidden="true">
+            <Icon name="users" :size="17" />
           </span>
           <span class="bot-row-copy">
-            <span class="bot-row-head">
-              <strong>{{ group.name }}</strong>
-              <time v-if="group.last_message_at" :datetime="group.last_message_at">
-                {{ formatSidebarTime(group.last_message_at) }}
-              </time>
-            </span>
-            <span class="bot-snippet">
-              {{ groupSnippet(group) }}
-            </span>
+            <strong>{{ group.name }}</strong>
+            <span class="bot-snippet">{{ groupSnippet(group) }}</span>
           </span>
           <Icon v-if="group.pinned" class="bot-pin" name="pin" :size="10" />
           <span v-else-if="isGroupRunning(group)" class="bot-activity-dot" />
+          <Icon class="row-chevron" name="chevron" :size="14" />
         </button>
-
-        <div v-if="!search.trim() && !groups.length" class="sidebar-group-empty">
-          多 Bot 自动接力协同
-        </div>
-      </template>
+      </section>
 
       <div v-if="search.trim() && !filteredBots.length && !filteredGroups.length" class="sidebar-empty">
         <p>未找到匹配的 Bot 或群聊</p>
@@ -313,9 +257,19 @@ function handleSearchInput(event: Event): void {
       </div>
     </nav>
 
-    <footer class="sidebar-foot" :title="updated ? `上次同步 ${updated}` : ''">
-      <span class="dot" :class="{ online: status === '已连接' && !syncError }" />
-      <span>{{ syncError ? '同步异常' : '本机工作区 · 已同步' }}</span>
+    <footer class="sidebar-foot desktop-only" :title="syncError || (updated ? `${status} · ${updated}` : status)">
+      <span class="sidebar-account-icon" aria-hidden="true">F</span>
+      <span>管理员</span>
+      <button
+        class="icon-button"
+        type="button"
+        aria-label="账户操作"
+        aria-haspopup="menu"
+        :disabled="view === 'control'"
+        @click="emit('account', $event)"
+      >
+        <Icon name="more" :size="16" />
+      </button>
     </footer>
   </aside>
 </template>

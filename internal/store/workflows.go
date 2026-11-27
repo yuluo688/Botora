@@ -1,11 +1,16 @@
 package store
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 	_ "time/tzdata"
+	"unicode/utf8"
 
 	"bothub/internal/sites"
 )
@@ -53,34 +58,76 @@ func (s *Store) SubmitBrowserLogin(bot, key, entry string) (Task, error) {
 }
 
 type Routine struct {
-	ID       string `json:"id"`
-	BotID    string `json:"bot_id"`
-	Name     string `json:"name"`
-	Goal     string `json:"goal"`
-	Site     string `json:"site"`
-	Zone     string `json:"zone"`
-	At       string `json:"at"`
-	Enabled  bool   `json:"enabled"`
-	Next     int64  `json:"next_at"`
-	Last     string `json:"last_task,omitempty"`
-	Source   string `json:"source_task,omitempty"`
-	Expected string `json:"expected_url,omitempty"`
-	Lesson   string `json:"lesson_task,omitempty"`
+	ID              string `json:"id"`
+	BotID           string `json:"bot_id"`
+	Name            string `json:"name"`
+	Goal            string `json:"goal"`
+	Site            string `json:"site"`
+	Zone            string `json:"zone"`
+	At              string `json:"at"`
+	Enabled         bool   `json:"enabled"`
+	Next            int64  `json:"next_at"`
+	Last            string `json:"last_task,omitempty"`
+	Source          string `json:"source_task,omitempty"`
+	Expected        string `json:"expected_url,omitempty"`
+	Lesson          string `json:"lesson_task,omitempty"`
+	Kind            string `json:"kind"`
+	Schedule        string `json:"schedule"`
+	RunAt           int64  `json:"run_at,omitempty"`
+	IntervalSeconds int64  `json:"interval_seconds,omitempty"`
+	Weekdays        []int  `json:"weekdays,omitempty"`
 }
 
-const routineColumns = `id,bot_id,name,goal,site,zone,wall_time,enabled,next_at,COALESCE(last_task,''),COALESCE(source_task,''),expected_url,COALESCE(lesson_task,'')`
+const (
+	RoutineBot       = "bot"
+	RoutineReminder  = "reminder"
+	ScheduleOnce     = "once"
+	ScheduleInterval = "interval"
+	ScheduleDaily    = "daily"
+	ScheduleWeekly   = "weekly"
+	MaxRoutineDelay  = 30 * 24 * 60 * 60
+)
+
+const routineColumns = `id,bot_id,name,goal,site,zone,wall_time,enabled,next_at,COALESCE(last_task,''),COALESCE(source_task,''),expected_url,COALESCE(lesson_task,''),kind,schedule,run_at,interval_seconds,weekdays`
 
 func scanRoutine(row interface{ Scan(...any) error }) (r Routine, err error) {
-	err = row.Scan(&r.ID, &r.BotID, &r.Name, &r.Goal, &r.Site, &r.Zone, &r.At, &r.Enabled, &r.Next, &r.Last, &r.Source, &r.Expected, &r.Lesson)
+	var weekdays string
+	err = row.Scan(&r.ID, &r.BotID, &r.Name, &r.Goal, &r.Site, &r.Zone, &r.At, &r.Enabled, &r.Next, &r.Last, &r.Source, &r.Expected, &r.Lesson, &r.Kind, &r.Schedule, &r.RunAt, &r.IntervalSeconds, &weekdays)
+	if err == nil {
+		err = json.Unmarshal([]byte(weekdays), &r.Weekdays)
+	}
 	return
 }
 
-var ErrSchedule = errors.New("请填写有效的每日时间和 IANA 时区，例如 09:00、Asia/Shanghai")
-var ErrRoutineLimit = errors.New("每个 Bot 最多保存 8 个每日例程")
+var ErrSchedule = errors.New("请按触发方式填写有效的时间、间隔、星期或时区")
+var ErrRoutineSpec = errors.New("请填写有效的任务类型、名称和内容")
+var ErrRoutineSite = errors.New("请输入公开 HTTPS 网址")
+var ErrRoutineLimit = errors.New("已达到定时任务数量上限")
 
 // Search real instants so nonexistent local times are skipped. On a repeated
 // clock hour only the first occurrence for the local date is used.
 func (r Routine) nextAfter(after time.Time) (int64, error) {
+	switch r.Schedule {
+	case ScheduleOnce:
+		if r.RunAt <= 0 || r.RunAt > 253402300799 {
+			return 0, ErrSchedule
+		}
+		if r.RunAt <= after.Unix() {
+			return 0, nil
+		}
+		return r.RunAt, nil
+	case ScheduleInterval:
+		if r.IntervalSeconds < 1 || r.IntervalSeconds > MaxRoutineDelay {
+			return 0, ErrSchedule
+		}
+		if r.Next > 0 && r.Next <= after.Unix() {
+			return r.Next + ((after.Unix()-r.Next)/r.IntervalSeconds+1)*r.IntervalSeconds, nil
+		}
+		return after.Unix() + r.IntervalSeconds, nil
+	case ScheduleDaily, ScheduleWeekly, "":
+	default:
+		return 0, ErrSchedule
+	}
 	if r.Zone == "" || r.Zone == "Local" || strings.HasPrefix(r.Zone, "/") || strings.Contains(r.Zone, "\\") {
 		return 0, ErrSchedule
 	}
@@ -96,9 +143,16 @@ func (r Routine) nextAfter(after time.Time) (int64, error) {
 	// a date is remembered even if the scheduler restarted between occurrences.
 	start := after.UTC().Truncate(time.Minute).Add(-26 * time.Hour)
 	end := after.Add(4 * 24 * time.Hour)
+	if r.Schedule == ScheduleWeekly {
+		// A spring-forward gap can skip this week's only selected day.
+		end = after.Add(15 * 24 * time.Hour)
+	}
 	lastDate := ""
 	for ts := start; ts.Before(end); ts = ts.Add(time.Minute) {
 		local := ts.In(loc)
+		if r.Schedule == ScheduleWeekly && !slices.Contains(r.Weekdays, int(local.Weekday())) {
+			continue
+		}
 		if local.Hour() != wall.Hour() || local.Minute() != wall.Minute() {
 			continue
 		}
@@ -114,26 +168,142 @@ func (r Routine) nextAfter(after time.Time) (int64, error) {
 	return 0, ErrSchedule
 }
 
+func (r *Routine) normalize(delaySeconds int64) error {
+	r.Name, r.Goal = strings.TrimSpace(r.Name), strings.TrimSpace(r.Goal)
+	r.Site, r.Zone, r.At = strings.TrimSpace(r.Site), strings.TrimSpace(r.Zone), strings.TrimSpace(r.At)
+	if r.Kind == "" {
+		r.Kind = RoutineBot
+	}
+	if r.Schedule == "" {
+		r.Schedule = ScheduleDaily
+	}
+	if r.Kind != RoutineBot && r.Kind != RoutineReminder {
+		return ErrRoutineSpec
+	}
+	derived := r.Source != "" || r.Lesson != ""
+	if r.Name == "" || utf8.RuneCountInString(r.Name) > 40 || strings.ContainsRune(r.Name, 0) || len(r.Zone) > 80 ||
+		(!derived && (r.Goal == "" || utf8.RuneCountInString(r.Goal) > 1000 || strings.ContainsRune(r.Goal, 0))) ||
+		(derived && (r.Kind != RoutineBot || r.Source != "" && r.Lesson != "" || r.Goal != "" || r.Site != "")) ||
+		(r.Kind == RoutineReminder && r.Site != "") {
+		return ErrRoutineSpec
+	}
+	if r.Site != "" {
+		site, ok := sites.PublicWeb(r.Site)
+		if !ok {
+			return ErrRoutineSite
+		}
+		r.Site = site.URL
+	}
+	if delaySeconds < 0 || delaySeconds > MaxRoutineDelay || (delaySeconds != 0 && (r.RunAt != 0 || r.Schedule != ScheduleOnce)) ||
+		(r.Schedule != ScheduleOnce && r.RunAt != 0) || (r.Schedule != ScheduleInterval && r.IntervalSeconds != 0) ||
+		(r.Schedule != ScheduleWeekly && len(r.Weekdays) != 0) {
+		return ErrSchedule
+	}
+	if r.Schedule == ScheduleOnce || r.Schedule == ScheduleInterval {
+		r.At, r.Zone = "", ""
+	}
+	if r.Schedule == ScheduleWeekly {
+		if len(r.Weekdays) == 0 || len(r.Weekdays) > 7 {
+			return ErrSchedule
+		}
+		r.Weekdays = slices.Clone(r.Weekdays)
+		slices.Sort(r.Weekdays)
+		for i, day := range r.Weekdays {
+			if day < 0 || day > 6 || (i > 0 && day == r.Weekdays[i-1]) {
+				return ErrSchedule
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Store) AddRoutine(r Routine, at time.Time) (Routine, error) {
-	var err error
-	r.Next, err = r.nextAfter(at)
+	return s.AddRoutineWithDelay(r, at, 0)
+}
+
+func (s *Store) AddRoutineWithDelay(r Routine, at time.Time, delaySeconds int64) (Routine, error) {
+	if err := r.normalize(delaySeconds); err != nil {
+		return r, err
+	}
+	tx, err := s.db.Begin()
 	if err != nil {
 		return r, err
+	}
+	defer tx.Rollback()
+	r, err = insertRoutine(tx, r, at, delaySeconds, "")
+	if err != nil {
+		return r, err
+	}
+	return r, tx.Commit()
+}
+
+func (s *Store) AddRoutineForTask(r Routine, taskID string, version int, at time.Time, delaySeconds int64) (Routine, error) {
+	if r.Source != "" || r.Lesson != "" {
+		return r, ErrRoutineSpec
+	}
+	if err := r.normalize(delaySeconds); err != nil {
+		return r, err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return r, err
+	}
+	defer tx.Rollback()
+	var botID string
+	err = tx.QueryRow(`SELECT t.bot_id FROM tasks t JOIN bots b ON t.bot_id=b.id
+WHERE t.id=? AND t.version=? AND t.state='running' AND t.kind='chat' AND t.client_request_id NOT LIKE 'internal:%' AND b.archived=0`, taskID, version).Scan(&botID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && r.BotID != "" && r.BotID != botID) {
+		return r, ErrConflict
+	}
+	if err != nil {
+		return r, err
+	}
+	// The persisted key excludes the computed wall clock for relative requests.
+	r = Routine{BotID: botID, Name: r.Name, Goal: r.Goal, Site: r.Site, Zone: r.Zone, At: r.At, Kind: r.Kind,
+		Schedule: r.Schedule, RunAt: r.RunAt, IntervalSeconds: r.IntervalSeconds, Weekdays: r.Weekdays}
+	spec, err := json.Marshal(r)
+	if err != nil {
+		return r, err
+	}
+	key := fmt.Sprintf("%s:%d:%x", taskID, delaySeconds, sha256.Sum256(spec))
+	previous, err := scanRoutine(tx.QueryRow(`SELECT `+routineColumns+` FROM routines WHERE request_key=?`, key))
+	if !errors.Is(err, sql.ErrNoRows) {
+		return previous, err
+	}
+	r, err = insertRoutine(tx, r, at, delaySeconds, key)
+	if err != nil {
+		return r, err
+	}
+	if err = event(tx, taskID, "routine_created", "已创建 Botora 定时任务"); err != nil {
+		return r, err
+	}
+	return r, s.commitEvents(tx)
+}
+
+func insertRoutine(tx *sql.Tx, r Routine, at time.Time, delaySeconds int64, key string) (Routine, error) {
+	if delaySeconds > 0 {
+		r.RunAt = at.Add(time.Duration(delaySeconds)*time.Second + time.Second - time.Nanosecond).Unix()
+	}
+	r.Next = 0
+	var err error
+	r.Next, err = r.nextAfter(at)
+	if err != nil || r.Next == 0 {
+		return r, ErrSchedule
 	}
 	r.ID, r.Enabled = ID(), true
 	if r.Lesson != "" {
 		r.Source, r.Expected, r.Goal = "", "", "复跑公开浏览示教："+r.Name
 		var exists int
-		if err = s.db.QueryRow(`SELECT 1 FROM tasks t JOIN lessons l ON l.task_id=t.id WHERE t.id=? AND t.bot_id=?`, r.Lesson, r.BotID).Scan(&exists); err != nil {
+		if err = tx.QueryRow(`SELECT 1 FROM tasks t JOIN lessons l ON l.task_id=t.id WHERE t.id=? AND t.bot_id=?`, r.Lesson, r.BotID).Scan(&exists); err != nil {
 			return r, err
 		}
-		if r.Site, err = lessonStartURL(s.db, r.Lesson); err != nil {
+		if r.Site, err = lessonStartURL(tx, r.Lesson); err != nil {
 			return r, err
 		}
 	} else if r.Source != "" {
 		// Only capture completed public browsing; never use manual login or
 		// copy input events, screens, session data, or model-supplied URLs.
-		err = s.db.QueryRow(`SELECT t.goal,COALESCE(NULLIF(t.site,''),a.observed_url),a.observed_url FROM tasks t JOIN browse_artifacts a ON t.id=a.task_id WHERE t.id=? AND t.bot_id=? AND (t.kind='chat' OR (t.kind='chat_browse' AND t.automate=1)) AND t.state='succeeded'`, r.Source, r.BotID).Scan(&r.Goal, &r.Site, &r.Expected)
+		err = tx.QueryRow(`SELECT t.goal,COALESCE(NULLIF(t.site,''),a.observed_url),a.observed_url FROM tasks t JOIN browse_artifacts a ON t.id=a.task_id WHERE t.id=? AND t.bot_id=? AND (t.kind='chat' OR (t.kind='chat_browse' AND t.automate=1)) AND t.state='succeeded'`, r.Source, r.BotID).Scan(&r.Goal, &r.Site, &r.Expected)
 		if err != nil {
 			return r, err
 		}
@@ -142,16 +312,14 @@ func (s *Store) AddRoutine(r Routine, at time.Time) (Routine, error) {
 		}
 	} else {
 		r.Expected = ""
-		if r.Site != "" {
-			site, ok := sites.PublicWeb(r.Site)
-			if !ok {
-				return r, ErrConflict
-			}
-			r.Site = site.URL
-		}
 	}
-	res, err := s.db.Exec(`INSERT INTO routines(id,bot_id,name,goal,site,zone,wall_time,enabled,next_at,source_task,expected_url,lesson_task)
-SELECT ?,id,?,?,?,?,?,1,?,NULLIF(?,''),?,NULLIF(?,'') FROM bots WHERE id=?`, r.ID, r.Name, r.Goal, r.Site, r.Zone, r.At, r.Next, r.Source, r.Expected, r.Lesson, r.BotID)
+	weekdays, err := json.Marshal(r.Weekdays)
+	if err != nil {
+		return r, err
+	}
+	res, err := tx.Exec(`INSERT INTO routines(id,bot_id,name,goal,site,zone,wall_time,enabled,next_at,source_task,expected_url,lesson_task,kind,schedule,run_at,interval_seconds,weekdays,request_key)
+SELECT ?,id,?,?,?,?,?,1,?,NULLIF(?,''),?,NULLIF(?,''),?,?,?,?,?,? FROM bots WHERE id=? AND archived=0`,
+		r.ID, r.Name, r.Goal, r.Site, r.Zone, r.At, r.Next, r.Source, r.Expected, r.Lesson, r.Kind, r.Schedule, r.RunAt, r.IntervalSeconds, string(weekdays), key, r.BotID)
 	if err != nil {
 		return r, err
 	}
@@ -161,7 +329,7 @@ SELECT ?,id,?,?,?,?,?,1,?,NULLIF(?,''),?,NULLIF(?,'') FROM bots WHERE id=?`, r.I
 		}
 		return r, sql.ErrNoRows
 	}
-	return scanRoutine(s.db.QueryRow(`SELECT `+routineColumns+` FROM routines WHERE id=?`, r.ID))
+	return scanRoutine(tx.QueryRow(`SELECT `+routineColumns+` FROM routines WHERE id=?`, r.ID))
 }
 
 func (s *Store) AllRoutines() ([]Routine, error) {
@@ -211,8 +379,8 @@ func (s *Store) ToggleRoutine(bot, id string, enabled bool, at time.Time) (Routi
 	r.Enabled, r.Next = enabled, 0
 	if enabled {
 		r.Next, err = r.nextAfter(at)
-		if err != nil {
-			return r, err
+		if err != nil || r.Next == 0 {
+			return r, ErrSchedule
 		}
 	}
 	if _, err = tx.Exec(`UPDATE routines SET enabled=?,next_at=? WHERE id=?`, enabled, r.Next, r.ID); err != nil {
@@ -233,86 +401,6 @@ func (s *Store) DeleteRoutine(bot, id string) error {
 		return sql.ErrNoRows
 	}
 	return nil
-}
-
-// The next tick and its task are committed together. Old ticks are skipped;
-// do not pile up jobs behind a previously queued or paused run of the routine.
-func (s *Store) FireRoutines(at time.Time, browse bool) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	rows, err := tx.Query(`SELECT `+routineColumns+` FROM routines WHERE enabled=1 AND next_at<=? ORDER BY next_at,id`, at.Unix())
-	if err != nil {
-		return err
-	}
-	var due []Routine
-	for rows.Next() {
-		r, err := scanRoutine(rows)
-		if err != nil {
-			rows.Close()
-			return err
-		}
-		due = append(due, r)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	fired := false
-	for _, r := range due {
-		next, err := r.nextAfter(at)
-		if err != nil {
-			return err
-		}
-		var blocked bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE id=? AND state IN ('queued','running','waiting_user','manual','pausing'))`, r.Last).Scan(&blocked); err != nil {
-			return err
-		}
-		if !blocked && at.Unix()-r.Next <= 90 && (r.Site == "" || browse) {
-			site := r.Site
-			if r.Lesson != "" {
-				site, err = lessonStartURL(tx, r.Lesson)
-				if errors.Is(err, ErrConflict) || errors.Is(err, sql.ErrNoRows) {
-					site = ""
-				} else if err != nil {
-					return err
-				}
-			}
-			var t Task
-			if _, valid := sites.PublicWeb(site); valid || (r.Site == "" && r.Lesson == "") {
-				t, err = submitTx(tx, "internal:routine:"+r.ID+":"+time.Unix(r.Next, 0).UTC().Format(time.RFC3339), newChatTask(r.BotID, r.Goal, site))
-			} else {
-				err = nil // Legacy site ID without a verified origin: keep the record, skip the tick.
-			}
-			if err != nil && !errors.Is(err, ErrQueueFull) {
-				return err
-			}
-			if err == nil && t.ID != "" {
-				fired = true
-				r.Last = t.ID
-				if r.Lesson != "" {
-					if _, err = tx.Exec(`INSERT INTO lesson_runs VALUES(?,?) ON CONFLICT DO NOTHING`, t.ID, r.Lesson); err != nil {
-						return err
-					}
-				}
-				if r.Expected != "" {
-					if _, err = tx.Exec(`INSERT INTO routine_expectations VALUES(?,?) ON CONFLICT(task_id) DO NOTHING`, t.ID, r.Expected); err != nil {
-						return err
-					}
-				}
-			}
-		}
-		if _, err := tx.Exec(`UPDATE routines SET next_at=?,last_task=NULLIF(?,'') WHERE id=?`, next, r.Last, r.ID); err != nil {
-			return err
-		}
-	}
-	if fired {
-		return s.commitTaskAndEvents(tx)
-	}
-	return tx.Commit()
 }
 
 func (s *Store) RoutineExpectation(id string) (string, error) {

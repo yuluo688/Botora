@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import BotAvatar from '@/components/bot/BotAvatar.vue'
 import Icon from '@/components/common/Icon.vue'
 import type { ComponentPublicInstance, UnwrapNestedRefs } from 'vue'
 import type { useBrowserControl } from '@/composables/useBrowserControl'
-import type { SessionInfo, TaskDetail } from '@/types'
+import type { Bot, SessionInfo, TaskDetail } from '@/types'
 import LessonPanel from './LessonPanel.vue'
+import WebsiteDialog from './WebsiteDialog.vue'
 
 export type ReactiveBrowserControl = UnwrapNestedRefs<
   ReturnType<typeof useBrowserControl>
@@ -12,12 +14,14 @@ export type ReactiveBrowserControl = UnwrapNestedRefs<
 const props = defineProps<{
   control: ReactiveBrowserControl
   task: TaskDetail | null
+  bot?: Bot | null
   session: SessionInfo
   isNarrow: boolean
 }>()
 
 const emit = defineEmits<{
   refresh: []
+  back: []
 }>()
 
 function bindCanvas(el: Element | ComponentPublicInstance | null): void {
@@ -34,6 +38,12 @@ function handleRecording(value: boolean): void {
   props.control.cancelGesture()
   props.control.teaching = value
 }
+
+function toggleCredentialCard(): void {
+  props.control.credentialCard = !props.control.credentialCard
+  props.control.credentialUser = ''
+  props.control.credentialPassword = ''
+}
 </script>
 
 <template>
@@ -41,31 +51,31 @@ function handleRecording(value: boolean): void {
     <div class="view-head">
       <div class="view-head-main">
         <button
-          v-if="(control.publicFrame || control.interactiveWeb || control.hostDesktop) && !isNarrow"
-          class="text-button browser-layout-toggle"
+          v-if="!isNarrow && (control.publicFrame || control.interactiveWeb || control.hostDesktop)"
+          class="browser-layout-toggle viewer-back"
           type="button"
           :aria-pressed="control.wideViewer"
-          @click="control.cancelGesture(); control.wideViewer = !control.wideViewer"
+          @click="control.cancelGesture(); control.wideViewer ? emit('back') : control.wideViewer = true"
         >
-          <Icon :name="control.wideViewer ? 'chat' : 'external'" :size="14" />
-          {{
-            control.wideViewer
-              ? '返回对话'
-              : control.hostDesktop
-                ? '全屏桌面'
-                : '全屏浏览器'
-          }}
+          <Icon :name="control.wideViewer ? 'left' : 'external'" :size="16" />
+          {{ control.wideViewer ? '返回对话' : control.hostDesktop ? '全屏桌面' : '全屏浏览器' }}
         </button>
-        <strong role="status">
+        <button v-else class="viewer-back" type="button" aria-label="返回对话" @click="emit('back')">
+          <Icon name="left" :size="16" />
+        </button>
+        <div class="viewer-identity">
+          <BotAvatar v-if="bot" :id="bot.id" :appearance="bot.appearance" static />
+          <span>{{ isNarrow ? (control.hostDesktop ? '电脑桌面' : '浏览器') : bot?.name || (control.hostDesktop ? '电脑桌面' : '浏览器') }}</span>
+        </div>
+        <strong class="viewer-control-state" role="status">
           {{
-            control.controllable && control.hostDesktop
-              ? '由你控制电脑桌面 · Bot 已暂停'
-              : control.controllable && control.interactiveWeb
-                ? '由你控制 · Bot 已暂停'
-                : control.controllable && task?.kind === 'lesson'
-                  ? '公开浏览示教'
-                  : control.controlState
+            control.controllable && (control.hostDesktop || control.interactiveWeb)
+              ? '人工控制'
+              : control.controllable && task?.kind === 'lesson'
+                ? '公开浏览示教'
+                : control.controlState
           }}
+          <span v-if="control.controllable && (control.hostDesktop || control.interactiveWeb)" class="sr-only">由你控制 · Bot 已暂停</span>
         </strong>
         <span
           v-if="control.hostDesktop"
@@ -87,36 +97,34 @@ function handleRecording(value: boolean): void {
       </div>
       <div class="view-head-actions">
         <button
+          v-if="control.socketActive"
           type="button"
-          class="text-button"
+          class="viewer-tool viewer-tool-text"
           :aria-expanded="control.textControls"
-          @click="control.textControls = !control.textControls"
+          @click="
+            control.textControls = !control.textControls;
+            control.moreControls = false;
+            if (control.credentialCard) toggleCredentialCard()
+          "
         >
           <Icon name="keyboard" :size="14" />
           输入文字
         </button>
         <button
-          class="text-button"
+          v-if="control.socketActive"
+          class="text-button viewer-tool viewer-tool-more"
           type="button"
           :aria-expanded="control.moreControls"
-          @click="control.moreControls = !control.moreControls"
+          @click="
+            control.moreControls = !control.moreControls;
+            control.textControls = false;
+            if (control.credentialCard) toggleCredentialCard()
+          "
         >
           <Icon name="more" :size="14" />
           更多
         </button>
-        <template v-if="!control.socketActive">
-          <button class="reconnect-button" type="button" @click="control.connect()">
-            重连
-          </button>
-          <button
-            type="button"
-            class="text-button"
-            :disabled="control.locking"
-            @click="control.closeViewer()"
-          >
-            返回工作区
-          </button>
-        </template>
+        <slot name="actions" />
       </div>
     </div>
 
@@ -184,6 +192,7 @@ function handleRecording(value: boolean): void {
         </button>
       </div>
       <div class="browser-address">
+        <Icon :name="control.address.startsWith('https://') ? 'lock' : 'globe'" :size="15" />
         <input
           v-model="control.address"
           aria-label="浏览器地址"
@@ -198,7 +207,7 @@ function handleRecording(value: boolean): void {
       </div>
     </form>
 
-    <p v-if="control.interactiveWeb" class="muted small workspace-address">
+    <p v-if="control.interactiveWeb && control.moreControls" class="muted small workspace-address">
       当前站点：<strong>{{ control.browserHost || '未打开 HTTPS 页面' }}</strong>。{{
         control.currentPage?.shared_browser
           ? '你与 Bot 操作同一页面；交还后 Bot 可使用此浏览器的登录状态。请勿在对话中发送密码。'
@@ -207,89 +216,87 @@ function handleRecording(value: boolean): void {
     </p>
 
     <div
-      v-if="
-        control.interactiveWeb &&
-        !control.loginRead &&
-        (control.moreControls || control.credentialCard)
-      "
+      v-if="control.interactiveWeb && !control.loginRead && control.credentialCard"
       class="credential-card panel"
     >
-      <button
-        type="button"
-        class="text-button"
-        :aria-expanded="control.credentialCard"
-        @click="
-          control.credentialCard = !control.credentialCard;
-          control.credentialUser = '';
-          control.credentialPassword = ''
-        "
-      >
-        {{ control.credentialCard ? '收起账号密码输入' : '输入账号或密码' }}
-      </button>
-      <template v-if="control.credentialCard">
-        <p class="muted small">
-          先在下方画面中点选网页输入框，再发送对应内容。请确认当前站点可信；不会写入聊天记录，但网页可读取输入内容，交还后 Bot 也可能看到页面或登录状态。
-        </p>
-        <div class="input-row">
-          <label class="sr-only" for="control-username">账号</label>
-          <input
-            id="control-username"
-            v-model="control.credentialUser"
-            autocomplete="off"
-            placeholder="账号"
-            maxlength="160"
-          >
-          <button
-            type="button"
-            :disabled="!control.controllable || !control.credentialUser || !!control.webState?.dialog"
-            @click="control.sendCredential('user')"
-          >
-            发送账号
-          </button>
-        </div>
-        <div class="input-row">
-          <label class="sr-only" for="control-password">密码</label>
-          <input
-            id="control-password"
-            v-model="control.credentialPassword"
-            type="password"
-            autocomplete="off"
-            placeholder="密码"
-            maxlength="160"
-          >
-          <button
-            type="button"
-            :disabled="!control.controllable || !control.credentialPassword || !!control.webState?.dialog"
-            @click="control.sendCredential('password')"
-          >
-            发送密码
-          </button>
-        </div>
-      </template>
+      <header>
+        <h2><Icon name="lock" :size="16" /> 网页账号或密码</h2>
+        <button type="button" class="icon-button" aria-label="关闭账号密码输入" @click="toggleCredentialCard">
+          <Icon name="close" :size="15" />
+        </button>
+      </header>
+      <p class="muted small">
+        在可信网页中选中输入框后发送。网页可读取输入内容，交还后 Bot 可能看到页面或登录状态。账号密码不会写入对话。
+      </p>
+      <label for="control-username">账号</label>
+      <div class="input-row">
+        <input
+          id="control-username"
+          v-model="control.credentialUser"
+          autocomplete="off"
+          placeholder="输入账号"
+          maxlength="160"
+        >
+        <button
+          type="button"
+          :disabled="!control.controllable || !control.credentialUser || !!control.webState?.dialog"
+          @click="control.sendCredential('user')"
+        >
+          发送账号
+        </button>
+      </div>
+      <label for="control-password">密码</label>
+      <div class="input-row">
+        <input
+          id="control-password"
+          v-model="control.credentialPassword"
+          type="password"
+          autocomplete="off"
+          placeholder="输入密码"
+          maxlength="160"
+        >
+        <button
+          type="button"
+          :disabled="!control.controllable || !control.credentialPassword || !!control.webState?.dialog"
+          @click="control.sendCredential('password')"
+        >
+          发送密码
+        </button>
+      </div>
     </div>
     <p
-      v-else-if="control.currentPage?.url"
+      v-else-if="control.currentPage?.url && !control.interactiveWeb"
       class="muted small workspace-address"
       :title="control.currentPage.url"
     >
       {{ control.currentPage.url }}
     </p>
 
-    <p v-if="task?.kind === 'profile'" class="muted small workspace-address">
+    <p v-if="task?.kind === 'profile'" class="viewer-note">
       人工登录 · {{ task.site === session.browser_login_url ? session.browser_login_url : '旧版站点' }}。确认站点后再输入，勿把凭据发到对话。
     </p>
-    <p v-if="control.loginRead" class="muted small workspace-address">
+    <p v-if="control.loginRead" class="viewer-note">
       原页面限制了访问，登录不一定能解决。若站点允许，请在
       {{ session.browser_login_url || '下方网页' }}
       正常登录，不用自己找正文或复制；若遇到验证码或其他限制，请停止，不要绕过。授权后，只把下方目标的指定可见正文发给当前模型；不发送密码、Cookie 或画面。取消任务会停止尚未完成的读取，不能撤回已发送的内容。
     </p>
-    <p v-if="control.loginRead" class="muted small workspace-address">
+    <p v-if="control.loginRead" class="viewer-note">
       授权读取：<strong>{{ control.loginRead }}</strong>
     </p>
     <p v-if="control.switchingPage" role="status" class="muted small">正在切换页面…</p>
 
     <div class="screen">
-      <p v-if="!control.hasFrame && !control.switchingPage" class="muted">等待画面…</p>
+      <section v-if="!control.socketActive && control.controlHint" class="viewer-reconnect-card panel">
+        <h2><Icon name="refresh" :size="17" /> 接管连接中断</h2>
+        <p class="muted">{{ control.controlHint }}</p>
+        <div>
+          <button type="button" :disabled="control.locking" @click="control.closeViewer()">
+            返回工作区
+          </button>
+          <button class="accent reconnect-button" type="button" @click="control.connect()">重连</button>
+        </div>
+      </section>
+      <p v-else-if="!control.hasFrame && !control.switchingPage" class="muted">等待画面…</p>
       <canvas
         v-show="control.hasFrame && !control.switchingPage"
         :ref="bindCanvas"
@@ -307,33 +314,18 @@ function handleRecording(value: boolean): void {
       />
     </div>
 
-    <form
+    <WebsiteDialog
       v-if="control.interactiveWeb && control.webState?.dialog"
-      class="browser-dialog panel"
-      @submit.prevent="control.send('dialog_accept', { text: control.dialogText })"
-    >
-      <strong>网页提示 · {{ control.browserHost || '当前页面' }}</strong>
-      <p>{{ control.webState.message }}</p>
-      <input
-        v-if="control.webState.dialog === 'prompt'"
-        v-model="control.dialogText"
-        aria-label="网页提示的输入"
-        maxlength="160"
-        autocomplete="off"
-      >
-      <div class="control-row">
-        <button
-          v-if="control.webState.dialog !== 'alert'"
-          type="button"
-          @click="control.send('dialog_dismiss')"
-        >
-          取消
-        </button>
-        <button class="accent">确定</button>
-      </div>
-    </form>
+      v-model="control.dialogText"
+      :kind="control.webState.dialog"
+      :host="control.browserHost"
+      :message="control.webState.message || ''"
+      :is-narrow="isNarrow"
+      @accept="control.send('dialog_accept', { text: $event })"
+      @dismiss="control.send('dialog_dismiss')"
+    />
 
-    <p v-if="control.controlHint" role="status" class="error hint">{{ control.controlHint }}</p>
+    <p v-if="control.socketActive && control.controlHint" role="status" class="error hint">{{ control.controlHint }}</p>
 
     <LessonPanel
       v-if="task && (task.can_teach || task.lesson)"
@@ -344,20 +336,24 @@ function handleRecording(value: boolean): void {
       @refresh="emit('refresh')"
     />
 
-    <div class="controls">
-      <button
-        v-if="
-          control.moreControls &&
-          (control.publicFrame || control.interactiveWeb || control.hostDesktop) &&
-          control.controllable &&
-          !control.switchingPage
-        "
-        type="button"
-        class="save-frame"
-        @click="control.saveFrame()"
-      >
-        保存截图
-      </button>
+    <div
+      v-if="control.socketActive && (control.moreControls || (control.textControls && !control.isReadOnly(task)))"
+      class="controls viewer-tool-panel"
+    >
+      <header>
+        <h2>
+          <Icon :name="control.moreControls ? 'more' : 'keyboard'" :size="15" />
+          {{ control.moreControls ? '更多控制' : '输入文字' }}
+        </h2>
+        <button
+          class="icon-button"
+          type="button"
+          aria-label="关闭工具面板"
+          @click="control.moreControls = false; control.textControls = false"
+        >
+          <Icon name="close" :size="15" />
+        </button>
+      </header>
       <form
         v-if="control.textControls && !control.isReadOnly(task)"
         class="input-row"
@@ -372,13 +368,25 @@ function handleRecording(value: boolean): void {
           autocomplete="off"
           maxlength="160"
         >
-        <button :disabled="!control.controllable || !control.typed || !!control.webState?.dialog">
+        <button class="accent" :disabled="!control.controllable || !control.typed || !!control.webState?.dialog">
           发送文字
         </button>
       </form>
-      <div v-if="control.moreControls && !control.isReadOnly(task)" class="control-row">
+      <div v-if="control.moreControls" class="control-row">
         <button
-          v-if="(!control.interactiveWeb && !control.hostDesktop) || !isNarrow"
+          v-if="
+            (control.publicFrame || control.interactiveWeb || control.hostDesktop) &&
+            control.controllable &&
+            !control.switchingPage
+          "
+          type="button"
+          class="save-frame"
+          @click="control.saveFrame()"
+        >
+          <Icon name="download" :size="14" /> 保存截图
+        </button>
+        <button
+          v-if="!control.isReadOnly(task) && ((!control.interactiveWeb && !control.hostDesktop) || !isNarrow)"
           type="button"
           :aria-pressed="control.scrolling"
           @click="control.scrolling = !control.scrolling; control.cancelGesture()"
@@ -386,24 +394,33 @@ function handleRecording(value: boolean): void {
           {{ control.scrolling ? '手势：滚动' : '手势：点击 / 拖动' }}
         </button>
         <button
+          v-if="!control.isReadOnly(task)"
           type="button"
           :disabled="!control.controllable || !!control.webState?.dialog"
           @click="control.send('enter')"
         >
-          回车
+          <Icon name="keyboard" :size="14" /> 回车
         </button>
         <button
           v-if="
-            control.interactiveWeb ||
-            control.hostDesktop ||
-            control.loginRead ||
-            ['desktop', 'profile'].includes(task?.kind ?? '')
+            !control.isReadOnly(task) &&
+            (control.interactiveWeb ||
+              control.hostDesktop ||
+              control.loginRead ||
+              ['desktop', 'profile'].includes(task?.kind ?? ''))
           "
           type="button"
           :disabled="!control.controllable || !!control.webState?.dialog"
           @click="control.send('backspace')"
         >
-          退格
+          <Icon name="left" :size="14" /> 退格
+        </button>
+        <button
+          v-if="control.interactiveWeb && !control.loginRead && !control.credentialCard"
+          type="button"
+          @click="control.moreControls = false; toggleCredentialCard()"
+        >
+          <Icon name="lock" :size="14" /> 输入账号或密码
         </button>
       </div>
     </div>

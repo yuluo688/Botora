@@ -103,9 +103,9 @@ func TestAppSettingsDialogDesktopAndMobile(t *testing.T) {
 		chromedp.WaitVisible(`#setup-password`),
 		chromedp.SendKeys(`#setup-password`, password),
 		chromedp.SendKeys(`#confirm-password`, password),
-		chromedp.Click(`.login form button`),
-		chromedp.WaitVisible(`.global-rail button[aria-label="应用设置"]`),
-		chromedp.Click(`.global-rail button[aria-label="应用设置"]`),
+		chromedp.Click(`.login form button[type="submit"]`),
+		chromedp.WaitVisible(`.sidebar-head button[aria-label="应用设置"]`),
+		chromedp.Click(`.sidebar-head button[aria-label="应用设置"]`),
 		chromedp.WaitVisible(`.app-settings #add-provider-btn`),
 		pollJS(`document.activeElement?.classList.contains('app-settings')`),
 		pollJS(`(() => { const d = document.querySelector('.app-settings'); const m = document.querySelector('.app-settings-main'); return d.scrollWidth <= d.clientWidth && m.scrollWidth <= m.clientWidth; })()`),
@@ -115,7 +115,7 @@ func TestAppSettingsDialogDesktopAndMobile(t *testing.T) {
 	// Open provider editor, pick 128K preset, switch protocol to inspect mismatch + quick fix
 	run(
 		chromedp.Click(`.provider-card-actions .text-button`),
-		chromedp.WaitVisible(`#model-protocol`),
+		chromedp.WaitVisible(`[aria-label="协议类型"][role="combobox"]`),
 		chromedp.Click(chromedp.Search(`//button[contains(@class,'preset-chip') and normalize-space()='128K']`)),
 		pollJS(`document.querySelector('#model-window').value === '131072'`),
 		chromedp.SetValue(`#model-protocol`, "chat_completions"),
@@ -132,16 +132,16 @@ func TestAppSettingsDialogDesktopAndMobile(t *testing.T) {
 	)
 	capture("settings-desktop-password.png")
 
-	// Attempt closing with unsaved changes -> triggers discard confirmation bar
+	// Attempt closing with unsaved changes -> opens the discard confirmation
 	run(
 		chromedp.Click(`[aria-label="关闭应用设置"]`),
-		chromedp.WaitVisible(`.settings-discard-bar`),
+		chromedp.WaitVisible(`.confirm-dialog[open]`),
 	)
 	capture("settings-desktop-discard.png")
 
 	// Discard changes cleanly and reopen in mobile 390x844 viewport
 	run(
-		chromedp.Click(`.settings-discard-actions .danger-button`),
+		chromedp.Click(`.confirm-dialog[open] .danger-button`),
 		pollJS(`!document.querySelector('.app-settings')`),
 		setDeviceMetrics(390, 844, true),
 		chromedp.Click(`.mobile-nav button[aria-label="应用设置"]`),

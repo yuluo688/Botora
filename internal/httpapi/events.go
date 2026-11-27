@@ -25,6 +25,7 @@ func (a *API) events(w http.ResponseWriter, r *http.Request, info authInfo) {
 	if !write(": connected\n\n") {
 		return
 	}
+	ready := false
 	for {
 		waitCh := a.db.EventSignal()
 		events, err := a.db.Events("", last)
@@ -40,6 +41,12 @@ func (a *API) events(w http.ResponseWriter, r *http.Request, info authInfo) {
 				last = e.ID
 			}
 			continue
+		}
+		if !ready {
+			if !write("event: ready\ndata: {}\n\n") {
+				return
+			}
+			ready = true
 		}
 		select {
 		case <-r.Context().Done():

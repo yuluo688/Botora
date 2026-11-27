@@ -3,7 +3,6 @@ package tasks
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,8 +10,6 @@ import (
 	"bothub/internal/host"
 	"bothub/internal/store"
 	"github.com/cloudwego/eino/components/tool"
-	toolutils "github.com/cloudwego/eino/components/tool/utils"
-	"github.com/cloudwego/eino/schema"
 )
 
 func (a *assistantRun) botWorkspaceDir() string {
@@ -73,78 +70,6 @@ type hostExecInput struct {
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema_description:"Timeout seconds (default 30, max 300)"`
 }
 
-type gatedHostTool[In any] struct {
-	run      *assistantRun
-	gen      uint64
-	info     *schema.ToolInfo
-	required []string
-	fn       func(context.Context, In) (any, error)
-}
-
-func (t *gatedHostTool[In]) Info(_ context.Context) (*schema.ToolInfo, error) {
-	return t.info, nil
-}
-
-func (t *gatedHostTool[In]) InvokableRun(ctx context.Context, raw string, _ ...tool.Option) (string, error) {
-	a := t.run
-	a.r.gate.Lock()
-	defer a.r.gate.Unlock()
-	a.s.mu.Lock()
-	current := a.r.gen == t.gen && a.r.t.State == "running" && ctx.Err() == nil
-	a.s.mu.Unlock()
-	if !current {
-		return "", errFenced
-	}
-	a.calls++
-
-	var input In
-	if len(raw) > 512<<10 {
-		return `{"error":"工具参数格式无效或过大"}`, nil
-	}
-	rawBody := strings.TrimSpace(raw)
-	if rawBody == "" {
-		rawBody = "{}"
-	}
-	var rawMap map[string]json.RawMessage
-	if json.Unmarshal([]byte(rawBody), &rawMap) != nil || rawMap == nil {
-		return `{"error":"工具参数格式无效或过大"}`, nil
-	}
-	for _, key := range t.required {
-		if _, ok := rawMap[key]; !ok {
-			return `{"error":"缺少必需的工具参数"}`, nil
-		}
-	}
-	dec := json.NewDecoder(strings.NewReader(rawBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&input); err != nil {
-		return `{"error":"包含未定义的参数字段或类型无效"}`, nil
-	}
-
-	result, err := t.fn(ctx, input)
-	if ctx.Err() != nil {
-		return "", ctx.Err()
-	}
-	if err != nil {
-		result = map[string]any{"error": err.Error()}
-	}
-	b, err := json.Marshal(result)
-	return string(b), err
-}
-
-func addHostTool[In any](a *assistantRun, gen uint64, name, description string, fn func(context.Context, In) (any, error)) tool.BaseTool {
-	info, err := toolutils.GoStruct2ToolInfo[In](name, description)
-	if err != nil {
-		info = &schema.ToolInfo{Name: name, Desc: description}
-	}
-	var required []string
-	if info.ParamsOneOf != nil {
-		if js, sErr := info.ParamsOneOf.ToJSONSchema(); sErr == nil && js != nil {
-			required = js.Required
-		}
-	}
-	return &gatedHostTool[In]{run: a, gen: gen, info: info, required: required, fn: fn}
-}
-
 func (a *assistantRun) requiresHostConfirmation(isBotHubData bool) bool {
 	if isBotHubData {
 		return true
@@ -157,7 +82,7 @@ func (a *assistantRun) appendHostTools(gen uint64, out []tool.BaseTool) []tool.B
 		return out
 	}
 	return append(out,
-		addHostTool(a, gen, "get_host_status",
+		newGatedTool(a, gen, "get_host_status",
 			"Read host OS, CPU, memory, disks, uptime, top memory processes, user, and Bot workspace.",
 			func(ctx context.Context, _ hostEmptyInput) (any, error) {
 				st, err := host.GetStatus(ctx, a.botWorkspaceDir())
@@ -168,7 +93,7 @@ func (a *assistantRun) appendHostTools(gen uint64, out []tool.BaseTool) []tool.B
 				return st, nil
 			},
 		),
-		addHostTool(a, gen, "host_list",
+		newGatedTool(a, gen, "host_list",
 			"List a host directory (empty = Bot workspace).",
 			func(ctx context.Context, in hostListInput) (any, error) {
 				res, err := host.ListDir(ctx, a.botWorkspaceDir(), in.Path, in.MaxEntries)
@@ -179,7 +104,7 @@ func (a *assistantRun) appendHostTools(gen uint64, out []tool.BaseTool) []tool.B
 				return res, nil
 			},
 		),
-		addHostTool(a, gen, "host_glob",
+		newGatedTool(a, gen, "host_glob",
 			"Find files recursively by glob (e.g. **/*.go), newest first.",
 			func(ctx context.Context, in hostGlobInput) (any, error) {
 				res, err := host.GlobFiles(ctx, a.botWorkspaceDir(), in.Path, in.Pattern, in.MaxResults)
@@ -190,7 +115,7 @@ func (a *assistantRun) appendHostTools(gen uint64, out []tool.BaseTool) []tool.B
 				return res, nil
 			},
 		),
-		addHostTool(a, gen, "host_grep",
+		newGatedTool(a, gen, "host_grep",
 			"Search UTF-8 text files recursively for regex or literal query.",
 			func(ctx context.Context, in hostGrepInput) (any, error) {
 				res, err := host.GrepText(ctx, a.botWorkspaceDir(), in.Path, in.Query, in.Glob, in.CaseInsensitive, in.FixedStrings, in.MaxMatches)
@@ -201,7 +126,7 @@ func (a *assistantRun) appendHostTools(gen uint64, out []tool.BaseTool) []tool.B
 				return res, nil
 			},
 		),
-		addHostTool(a, gen, "host_read",
+		newGatedTool(a, gen, "host_read",
 			"Read UTF-8 text lines from a host file.",
 			func(ctx context.Context, in hostReadInput) (any, error) {
 				offset, limit := in.Offset, in.Limit
@@ -219,59 +144,59 @@ func (a *assistantRun) appendHostTools(gen uint64, out []tool.BaseTool) []tool.B
 				return res, nil
 			},
 		),
-		addHostTool(a, gen, "host_write",
+		newGatedTool(a, gen, "host_write",
 			"Write UTF-8 text to a host file (<=512 KiB).",
 			a.runHostWrite,
 		),
-		addHostTool(a, gen, "host_edit",
+		newGatedTool(a, gen, "host_edit",
 			"Replace exact text in a UTF-8 host file.",
 			a.runHostEdit,
 		),
-		addHostTool(a, gen, "host_exec",
+		newGatedTool(a, gen, "host_exec",
 			"Run a host command (PowerShell/sh, max 300s).",
 			a.runHostExec,
 		),
-		addHostTool(a, gen, "host_screen",
+		newGatedTool(a, gen, "host_screen",
 			"Inspect host displays/cursor (info), analyze desktop via vision (see), or attach screenshot to chat (capture).",
 			a.runHostScreen,
 		),
-		addHostTool(a, gen, "host_mouse",
+		newGatedTool(a, gen, "host_mouse",
 			"Control desktop mouse (position/move/click/double_click/right_click/drag/scroll) in screen pixels.",
 			a.runHostMouse,
 		),
-		addHostTool(a, gen, "host_keyboard",
+		newGatedTool(a, gen, "host_keyboard",
 			"Type UTF-8/Chinese text or press global keys/chords (e.g. Ctrl+C, Alt+Tab, Win+R).",
 			a.runHostKeyboard,
 		),
-		addHostTool(a, gen, "host_windows",
+		newGatedTool(a, gen, "host_windows",
 			"List desktop windows or focus/minimize/maximize/restore/move_resize/close a window.",
 			a.runHostWindows,
 		),
-		addHostTool(a, gen, "host_launch",
+		newGatedTool(a, gen, "host_launch",
 			"Launch a desktop app or open a file/folder/URL detached.",
 			a.runHostLaunch,
 		),
-		addHostTool(a, gen, "host_clipboard",
+		newGatedTool(a, gen, "host_clipboard",
 			"Read (get) or write (set) host system clipboard text.",
 			a.runHostClipboard,
 		),
-		addHostTool(a, gen, "host_file_manage",
+		newGatedTool(a, gen, "host_file_manage",
 			"Manage host files/dirs: stat, mkdir, copy, move, delete.",
 			a.runHostFileManage,
 		),
-		addHostTool(a, gen, "host_attach_file",
+		newGatedTool(a, gen, "host_attach_file",
 			"Attach a host file (<= 8 MiB) to this chat reply for download.",
 			a.runHostAttachFile,
 		),
-		addHostTool(a, gen, "host_process",
+		newGatedTool(a, gen, "host_process",
 			"List running host processes or terminate a process by PID/name.",
 			a.runHostProcess,
 		),
-		addHostTool(a, gen, "host_background",
+		newGatedTool(a, gen, "host_background",
 			"Start, list, read output from, or stop long-running background shell commands.",
 			a.runHostBackground,
 		),
-		addHostTool(a, gen, "request_host_takeover",
+		newGatedTool(a, gen, "request_host_takeover",
 			"Pause and let user view/control the host desktop screen in remote viewer.",
 			a.runRequestHostTakeover,
 		),

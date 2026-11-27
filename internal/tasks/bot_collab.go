@@ -15,7 +15,6 @@ import (
 	"bothub/internal/host"
 	"bothub/internal/provider"
 	"bothub/internal/store"
-	"bothub/internal/workspace"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 )
@@ -194,14 +193,7 @@ func (a *assistantRun) consultToolsForBot(botID string, nextChain []string) []to
 	bind("read_workspace_text", "Read a small UTF-8 .txt or .md file (up to 32 KiB) from this Bot's own workspace.", map[string]string{
 		"path": "Workspace-relative path to a .txt or .md file",
 	}, func(_ context.Context, args map[string]string) (any, error) {
-		if !workspace.ValidPath(args["path"]) {
-			return nil, errors.New("工作区路径无效")
-		}
-		text, _, err := a.s.db.ReadWorkspaceText(botID, args["path"])
-		if err != nil {
-			return nil, errors.New("无法读取：仅支持不超过 32 KiB 的 UTF-8 .txt 或 .md 文件")
-		}
-		return map[string]any{"content": text}, nil
+		return readBotWorkspaceText(a.s.db, botID, args["path"])
 	})
 	bind("get_host_status", "Inspect the local host computer's current OS, CPU, memory, and disk status (read-only).", nil, func(ctx context.Context, _ map[string]string) (any, error) {
 		ws, _ := a.s.db.EnsureBotWorkspace(botID)

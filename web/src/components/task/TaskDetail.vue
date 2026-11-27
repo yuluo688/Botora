@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import ScreenshotAttachment from '@/components/chat/ScreenshotAttachment.vue'
 import Icon from '@/components/common/Icon.vue'
+import { formatFileSize, getFileBadgeInfo } from '@/utils/fileTypes'
 import { formatCount, formatTaskState, releaseButtonLabel } from '@/utils/format'
 import { isHttpsUrl } from '@/utils/url'
 import LessonReplay from './LessonReplay.vue'
@@ -16,9 +17,11 @@ const props = withDefaults(
     locking: boolean
     message: string
     loginRead?: string
+    isNarrow?: boolean
   }>(),
   {
     loginRead: '',
+    isNarrow: false,
   },
 )
 
@@ -34,13 +37,19 @@ const canTakeover = computed(() =>
 )
 
 const reversedEvents = computed(() =>
-  props.task ? [...props.task.recent_events].reverse() : [],
+  props.task ? props.task.recent_events.filter((event) => event.message?.trim()).reverse() : [],
 )
+
+function attachmentUrl(task: TaskDetail, position: number): string {
+  const base = `/api/bots/${encodeURIComponent(task.bot_id)}/tasks/${encodeURIComponent(task.id)}`
+  return position === 0 ? `${base}/attachment` : `${base}/attachments/${position}`
+}
 </script>
 
 <template>
   <div class="task-inspector">
     <button
+      v-if="!isNarrow"
       class="quiet back"
       type="button"
       :disabled="locking"
@@ -59,7 +68,7 @@ const reversedEvents = computed(() =>
       <section class="panel detail">
         <span class="badge" :data-state="task.state">{{ formatTaskState(task) }}</span>
         <h1>{{ task.goal }}</h1>
-        <p class="muted">{{ task.message }}</p>
+        <p v-if="task.message" class="muted">{{ task.message }}</p>
         <p v-if="message" role="alert" class="error">{{ message }}</p>
         <footer>
           <button
@@ -98,11 +107,11 @@ const reversedEvents = computed(() =>
 
       <section v-if="task.token_usage" class="panel diagnostics">
         <h2>Token 用量</h2>
-        <p v-if="task.token_usage.reported_responses" class="muted">
-          输入 {{ formatCount(task.token_usage.input_tokens) }} ·
-          输出 {{ formatCount(task.token_usage.output_tokens) }} ·
-          合计 {{ formatCount(task.token_usage.total_tokens) }}
-        </p>
+        <dl v-if="task.token_usage.reported_responses" class="task-usage">
+          <div><dt>输入</dt><dd>{{ formatCount(task.token_usage.input_tokens) }}</dd></div>
+          <div><dt>输出</dt><dd>{{ formatCount(task.token_usage.output_tokens) }}</dd></div>
+          <div><dt>合计</dt><dd>{{ formatCount(task.token_usage.total_tokens) }}</dd></div>
+        </dl>
         <p class="muted small">
           {{ formatCount(task.token_usage.responses) }} 次模型响应
           <template v-if="task.token_usage.responses > task.token_usage.reported_responses">
@@ -111,16 +120,16 @@ const reversedEvents = computed(() =>
         </p>
       </section>
 
-      <section v-if="task.reply" class="panel diagnostics">
+      <section v-if="task.reply || task.attachments?.length" class="panel diagnostics">
         <h2>{{ task.authorized_source_url ? '本次授权的只读交付' : 'Bot 回复' }}</h2>
-        <p class="preserve digest">{{ task.reply }}</p>
+        <p v-if="task.reply" class="preserve digest">{{ task.reply }}</p>
         <a
           v-if="isHttpsUrl(task.authorized_source_url)"
           :href="task.authorized_source_url"
           target="_blank"
           rel="noreferrer"
         >
-          打开原网页 ↗
+          打开原网页 <Icon name="external" :size="13" />
         </a>
         <ScreenshotAttachment
           v-if="task.screenshot"
@@ -128,6 +137,20 @@ const reversedEvents = computed(() =>
           :bot-id="task.bot_id"
           :task-id="task.id"
         />
+        <div
+          v-for="file in task.attachments"
+          :key="file.position"
+          class="chat-artifact task-attachment"
+        >
+          <a :href="attachmentUrl(task, file.position)" :download="file.name">
+            <Icon name="file" :size="16" />
+            <span>
+              <strong>{{ file.name }}</strong>
+              <small>{{ getFileBadgeInfo(file).label }} · {{ formatFileSize(file.size) }}</small>
+            </span>
+            <Icon name="download" :size="16" />
+          </a>
+        </div>
       </section>
 
       <section v-if="isHttpsUrl(task.browse_artifact_url)" class="panel diagnostics">
@@ -187,11 +210,13 @@ const reversedEvents = computed(() =>
         </p>
       </section>
 
-      <details class="panel events">
-        <summary>最近事件</summary>
+      <details v-if="reversedEvents.length" class="panel events" open>
+        <summary>最近事件 <Icon name="chevron-down" :size="14" /></summary>
         <ol>
           <li v-for="event in reversedEvents" :key="event.id">
-            <time>{{ new Date(event.time).toLocaleTimeString('zh-CN') }}</time>
+            <time :datetime="event.time">
+              {{ new Date(event.time).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }}
+            </time>
             <span>{{ event.message }}</span>
           </li>
         </ol>

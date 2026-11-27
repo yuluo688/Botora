@@ -36,6 +36,7 @@ func TestExplicitVisitRetryScope(t *testing.T) {
 		{"请打开 https://example.org/ 并读取标题", true},
 		{"Visit https://example.org/ and read its title", true},
 		{"解释 https://example.org/ 是什么意思", false},
+		{"创建一个定时任务，每天打开 https://example.org/ 并整理更新", false},
 		{"不要打开 https://example.org/，只解释网址", false},
 		{"请打开 https://example.org/ 和 https://example.com/", false},
 		{"打开 https://127.0.0.1/", false},

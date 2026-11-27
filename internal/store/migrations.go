@@ -56,7 +56,7 @@ PRAGMA user_version=20;`); err != nil {
 	return rows.Err()
 }
 
-const schemaVersion = 26
+const schemaVersion = 27
 
 func initDB(db *sql.DB, dir string) error {
 	var preVersion int
@@ -478,6 +478,23 @@ CREATE TABLE IF NOT EXISTS website_logins(
  UNIQUE(bot_id,login_url)
 );
 PRAGMA user_version=26;`); err != nil {
+			return err
+		}
+	}
+	if version < 27 {
+		if err := ensureColumns(tx, []columnDef{
+			{"routines", "kind", "TEXT NOT NULL DEFAULT 'bot' CHECK(kind IN ('bot','reminder'))"},
+			{"routines", "schedule", "TEXT NOT NULL DEFAULT 'daily' CHECK(schedule IN ('once','interval','daily','weekly'))"},
+			{"routines", "run_at", "INTEGER NOT NULL DEFAULT 0"},
+			{"routines", "interval_seconds", "INTEGER NOT NULL DEFAULT 0"},
+			{"routines", "weekdays", "TEXT NOT NULL DEFAULT '[]'"},
+			{"routines", "request_key", "TEXT NOT NULL DEFAULT ''"},
+		}); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS routine_request_key ON routines(request_key) WHERE request_key<>'';
+CREATE INDEX IF NOT EXISTS routine_due ON routines(next_at, id) WHERE enabled=1;
+PRAGMA user_version=27;`); err != nil {
 			return err
 		}
 	}

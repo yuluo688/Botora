@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import Icon from '@/components/common/Icon.vue'
+import type { IconName } from '@/types'
 
 export interface DarkSelectOption {
   value: string
@@ -8,6 +9,7 @@ export interface DarkSelectOption {
   triggerLabel?: string
   group?: string
   disabled?: boolean
+  icon?: IconName
 }
 
 const props = withDefaults(
@@ -17,6 +19,7 @@ const props = withDefaults(
     id?: string
     ariaLabel?: string
     placeholder?: string
+    triggerIcon?: IconName
     disabled?: boolean
     required?: boolean
     variant?: 'field' | 'pill' | 'compact'
@@ -314,8 +317,9 @@ onBeforeUnmount(() => {
       @keydown="onTriggerKeydown"
       @keyup="onTriggerKeyup"
     >
+      <Icon v-if="triggerIcon" :name="triggerIcon" :size="15" />
       <span class="dark-select-value" :class="{ placeholder: !selectedOption }">
-        {{ displayLabel }}
+        <slot name="trigger-label">{{ displayLabel }}</slot>
       </span>
       <Icon name="chevron-down" :size="variant === 'pill' ? 12 : 14" class="dark-select-chevron" />
     </button>
@@ -352,6 +356,7 @@ onBeforeUnmount(() => {
           @mouseenter="activeIndex = item.flatIndex"
           @click="pickOption(item)"
         >
+          <Icon v-if="item.icon" :name="item.icon" :size="17" class="dark-select-option-icon" />
           <span class="dark-select-option-label">{{ item.label }}</span>
           <Icon v-if="item.value === modelValue" name="check" :size="13" class="dark-select-check" />
         </button>

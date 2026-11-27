@@ -374,7 +374,11 @@ describe('Group chat components and BotSidebar integration', () => {
     expect(wrapper.find('.group-run-summary').exists()).toBe(false)
     expect(wrapper.find('.group-quick-bar').exists()).toBe(false)
     expect(wrapper.find('.group-pill-btn').exists()).toBe(false)
-    expect(wrapper.find('button[title="提及成员"]').exists()).toBe(false)
+    const mentionButton = wrapper.get('button[aria-label="选择群成员"]')
+    await mentionButton.trigger('click')
+    expect(mentionButton.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.emitted('update:draft')?.[0]?.[0]).toBe('@')
+    await mentionButton.trigger('click')
     expect(wrapper.text()).not.toContain('第 1 轮')
     expect(wrapper.text()).not.toContain('最多 3 轮')
     expect(wrapper.find('textarea#group-chat-message').attributes('maxlength')).toBeUndefined()
@@ -388,7 +392,7 @@ describe('Group chat components and BotSidebar integration', () => {
       .findAll('.mention-popover button')
       .find((btn) => btn.text().includes('技术架构'))
     expect(option).toBeTruthy()
-    await option!.trigger('mousedown')
+    await option!.trigger('click')
 
     const drafts = wrapper.emitted('update:draft')
     expect(drafts?.some((entry) => entry[0].includes('@技术架构'))).toBe(true)
@@ -412,7 +416,8 @@ describe('Group chat components and BotSidebar integration', () => {
         activeGroup: 'g1',
         activeMode: 'group',
         search: '',
-        isNarrow: false,
+        globalPage: 'chat',
+        canManageSettings: true,
         view: 'dashboard',
         locking: false,
         status: '已连接',
@@ -430,7 +435,8 @@ describe('Group chat components and BotSidebar integration', () => {
 
     expect(wrapper.find('.capacity-block').exists()).toBe(false)
     expect(wrapper.find('.group-row').attributes('aria-current')).toBe('true')
-    expect(wrapper.find('.group-avatar-stack').exists()).toBe(true)
+    expect(wrapper.find('.group-row-avatar').exists()).toBe(true)
+    expect(wrapper.get('.group-row .bot-snippet').text()).toBe('2 位成员')
 
     await wrapper.find('.group-row').trigger('click')
     expect(wrapper.emitted('select-group')?.[0]).toEqual(['g1'])
@@ -545,11 +551,11 @@ describe('Group chat components and BotSidebar integration', () => {
     await reuseBtn!.trigger('click')
     expect(lb.emitted('reuse')?.[0]).toEqual([imgInfo])
 
-    const fwdBtn = lb
-      .findAll('button.lightbox-btn')
-      .find((b) => b.text().includes('架构与产品评审组'))
-    expect(fwdBtn).toBeTruthy()
-    await fwdBtn!.trigger('click')
+    await lb.get('[aria-label="转发图片到群聊"]').trigger('click')
+    expect(lb.emitted('forward-group')).toBeUndefined()
+    const destination = lb.get('[role="listbox"] [role="option"]')
+    expect(destination.text()).toContain('架构与产品评审组')
+    await destination.trigger('click')
     expect(lb.emitted('forward-group')?.[0]).toEqual([imgInfo, 'g1'])
   })
 
@@ -602,7 +608,7 @@ describe('Group chat components and BotSidebar integration', () => {
     })
 
     expect(wrapper.findAll('.message-time')).toHaveLength(2)
-    expect(wrapper.findAll('.assistant-message header time')).toHaveLength(0)
+    expect(wrapper.findAll('.assistant-message header .group-message-clock')).toHaveLength(2)
   })
 
   it('marks consecutive messages from the same sender only when not separated by a time divider', () => {
@@ -693,7 +699,7 @@ describe('Group chat components and BotSidebar integration', () => {
     ])
   })
 
-  it('supports any-file attachment upload, button rename to 附件, and standalone user file chips', async () => {
+  it('supports any-file attachment upload and standalone user file chips', async () => {
     setCsrfProvider(() => 'csrf-files')
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -747,8 +753,7 @@ describe('Group chat components and BotSidebar integration', () => {
     })
 
     const attachBtn = chatWithFiles.find('.composer-tool-btn')
-    expect(attachBtn.text()).toContain('附件')
-    expect(attachBtn.text()).not.toContain('图片')
+    expect(attachBtn.attributes('aria-label')).toBe('上传附件')
     const fileInput = chatWithFiles.find('form.chat-compose input[type="file"]')
     expect(fileInput.attributes('accept')).toBeUndefined()
 
@@ -766,6 +771,9 @@ describe('Group chat components and BotSidebar integration', () => {
 
     expect(fetchMock).toHaveBeenCalled()
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/chat-files?name=design-spec.pdf')
+    expect(chatWithFiles.find('.composer-file-chip .composer-file-name').text()).toBe('design-spec.pdf')
+
+    await chatWithFiles.setProps({ submission: { accepted: 'edited-reply', preserveDraft: true } })
     expect(chatWithFiles.find('.composer-file-chip .composer-file-name').text()).toBe('design-spec.pdf')
 
     // Attachment-only send works
@@ -809,7 +817,7 @@ describe('Group chat components and BotSidebar integration', () => {
       global: { stubs: { Teleport: true } },
     })
 
-    expect(groupWithFiles.find('.composer-tool-btn').text()).toContain('附件')
+    expect(groupWithFiles.find('.composer-tool-btn').attributes('aria-label')).toBe('上传附件')
     expect(groupWithFiles.find('form.chat-compose input[type="file"]').attributes('accept')).toBeUndefined()
     expect(groupWithFiles.findAll('.user-message-stack .user-file-chip')).toHaveLength(1)
     expect(groupWithFiles.find('.user-file-chip').text()).toContain('roadmap.csv')

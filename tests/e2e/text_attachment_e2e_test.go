@@ -106,7 +106,7 @@ func TestTextFileDeliveredThroughChatUI(t *testing.T) {
 	panel, closePanel := chromedp.NewContext(alloc)
 	defer closePanel()
 	downloads := t.TempDir()
-	if err := chromedp.Do(panel, allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, "请把计划写成 Markdown 文件给我"), chromedp.Click(`.send-button`), chromedp.WaitVisible(`.chat-artifact a[download]`), pollJS(`document.querySelector('.chat-artifact a[download]')?.textContent.includes('plan.md')`), chromedp.Click(`.chat-artifact a[download]`)); err != nil {
+	if err := chromedp.Do(panel, allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, "请把计划写成 Markdown 文件给我"), chromedp.Click(`.send-button`), chromedp.WaitVisible(`.chat-artifact a[download]`), pollJS(`document.querySelector('.chat-artifact a[download]')?.textContent.includes('plan.md')`), chromedp.Click(`.chat-artifact a[download]`)); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(downloads, "plan.md")

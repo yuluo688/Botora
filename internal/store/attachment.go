@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,11 @@ import (
 type AttachmentInfo struct {
 	Name string `json:"name"`
 	Size int    `json:"size"`
+}
+
+type TaskAttachmentInfo struct {
+	AttachmentInfo
+	Position int `json:"position"`
 }
 type ChatAttachment struct {
 	Name string
@@ -49,4 +55,37 @@ func (s *Store) ChatAttachment(bot, task string) (ChatAttachment, error) {
 	var file ChatAttachment
 	err := s.db.QueryRow(`SELECT a.name,a.data FROM chat_attachments a JOIN tasks t ON t.id=a.task_id WHERE t.bot_id=? AND t.id=? AND t.state IN ('succeeded','failed')`, bot, task).Scan(&file.Name, &file.Data)
 	return file, err
+}
+
+func (s *Store) TaskAttachmentInfos(ctx context.Context, bot, task string) ([]TaskAttachmentInfo, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		WITH target AS (
+			SELECT id, state FROM tasks
+			WHERE id = ? AND bot_id = ? AND state IN ('succeeded', 'failed')
+			AND NOT EXISTS (
+				SELECT 1 FROM chat_messages WHERE task_id = tasks.id AND role = 'assistant' AND deleted = 1
+			)
+			AND NOT EXISTS (
+				SELECT 1 FROM group_messages WHERE task_id = tasks.id AND sender_type = 'bot' AND deleted = 1
+			)
+		)
+		SELECT 0 AS position, a.name, length(a.data) FROM chat_attachments a JOIN target t ON t.id = a.task_id
+		UNION ALL
+		SELECT a.position, a.name, length(a.data) FROM chat_attachment_extras a JOIN target t ON t.id = a.task_id
+		WHERE t.state = 'succeeded' AND a.position BETWEEN 1 AND ?
+		ORDER BY position`, task, bot, MaxChatAttachments-1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var files []TaskAttachmentInfo
+	for rows.Next() {
+		var file TaskAttachmentInfo
+		if err := rows.Scan(&file.Position, &file.Name, &file.Size); err != nil {
+			return nil, err
+		}
+		files = append(files, file)
+	}
+	return files, rows.Err()
 }

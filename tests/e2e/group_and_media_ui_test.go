@@ -171,7 +171,7 @@ func TestGroupChatAndImageUploadUI(t *testing.T) {
 		chromedp.WaitVisible(`#setup-password`),
 		chromedp.SendKeys(`#setup-password`, password),
 		chromedp.SendKeys(`#confirm-password`, password),
-		chromedp.Click(`.login form button`),
+		chromedp.Click(`.login form button[type="submit"]`),
 		chromedp.WaitVisible(`#chat-message`),
 		// Upload an image and send image+prompt in single chat
 		chromedp.SetUploadFiles(`form.chat-compose input[type="file"]`, []string{samplePNG}),
@@ -202,7 +202,7 @@ func TestGroupChatAndImageUploadUI(t *testing.T) {
 
 	// Upload a non-image Markdown attachment via the unified "附件" button and send attachment-only message
 	run(
-		pollJS(`document.querySelector('form.chat-compose .composer-tool-btn')?.textContent?.includes('附件') && !document.querySelector('form.chat-compose input[type="file"]')?.hasAttribute('accept')`),
+		pollJS(`document.querySelector('form.chat-compose .composer-tool-btn')?.getAttribute('aria-label') === '上传附件' && !document.querySelector('form.chat-compose input[type="file"]')?.hasAttribute('accept')`),
 		chromedp.SetUploadFiles(`form.chat-compose input[type="file"]`, []string{sampleMD}),
 		pollJS(`document.querySelector('.composer-file-chip .composer-file-name')?.textContent === 'spec.md' && document.querySelector('.composer-file-chip .composer-file-state')?.textContent !== '上传中…'`),
 		chromedp.Click(`form.chat-compose .send-button`),
@@ -252,7 +252,7 @@ func TestGroupChatAndImageUploadUI(t *testing.T) {
 		pollJS(`!document.querySelector('.mention-popover')`),
 	)
 
-	// Verify GlobalRail cross-bot routines & files views cleanly replace main area without overflow
+	// Verify sidebar navigation to cross-Bot routines and files cleanly replace main area without overflow
 	run(
 		chromedp.Click(`.global-rail button[aria-label="全部定时任务"]`),
 		chromedp.WaitVisible(`#global-routines-title`),
@@ -266,7 +266,7 @@ func TestGroupChatAndImageUploadUI(t *testing.T) {
 	)
 	capture("global-files-desktop.png")
 	run(
-		chromedp.Click(`.global-rail button[aria-label="群协作对话"]`),
+		chromedp.Click(`.global-rail button[aria-label="对话"]`),
 		chromedp.WaitVisible(`.group-inspector`),
 	)
 
@@ -275,7 +275,7 @@ func TestGroupChatAndImageUploadUI(t *testing.T) {
 		setDeviceMetrics(390, 844, true),
 		pollJS(`document.documentElement.scrollWidth <= 390 && document.querySelector('.chat-pane').scrollWidth <= 390`),
 		pollJS(`(() => { const flow = document.querySelector('.thread-flow'); const compose = document.querySelector('.chat-compose'); const prompt = document.querySelector('.chat-bubble.prompt'); if (!flow || !compose || !prompt) return false; const fr = flow.getBoundingClientRect(); const cr = compose.getBoundingClientRect(); const pr = prompt.getBoundingClientRect(); return Math.abs(fr.left - cr.left) <= 1 && Math.abs(fr.right - cr.right) <= 1 && Math.abs(pr.right - cr.right) <= 1; })()`),
-		pollJS(`(() => { const msgs = Array.from(document.querySelectorAll('.group-chat .assistant-message')); const turns = Array.from(document.querySelectorAll('.group-chat .chat-turn')); if (msgs.length < 2 || turns.length < 3) return false; const headersOk = msgs.every((m) => { const h = m.querySelector('header'); const a = h?.querySelector('.bot-avatar'); const s = h?.querySelector('strong'); const b = m.querySelector('.assistant-turn-body'); if (!h || !a || !s || !b) return false; const hr = h.getBoundingClientRect(); const ar = a.getBoundingClientRect(); const sr = s.getBoundingClientRect(); const br = b.getBoundingClientRect(); return hr.height <= 26 && Math.abs((ar.top + ar.height / 2) - (sr.top + sr.height / 2)) <= 2 && br.top - hr.bottom >= 3 && br.top - hr.bottom <= 6; }); const gap = turns[2].getBoundingClientRect().top - turns[1].getBoundingClientRect().bottom; return headersOk && gap >= 10 && gap <= 16; })()`),
+		pollJS(`(() => { const msgs = Array.from(document.querySelectorAll('.group-chat .assistant-message')); const turns = Array.from(document.querySelectorAll('.group-chat .chat-turn')); if (msgs.length < 2 || turns.length < 3) return false; const headersOk = msgs.every((m) => { const h = m.querySelector('header'); const a = h?.querySelector('.bot-avatar'); const s = h?.querySelector('strong'); const b = m.querySelector('.assistant-turn-body'); if (!h || !a || !s || !b) return false; const hr = h.getBoundingClientRect(); const ar = a.getBoundingClientRect(); const sr = s.getBoundingClientRect(); const br = b.getBoundingClientRect(); return hr.height === 28 && Math.abs((ar.top + ar.height / 2) - (sr.top + sr.height / 2)) <= 2 && br.top - hr.bottom === 9 && getComputedStyle(m).borderRadius === '12px'; }); const gap = turns[2].getBoundingClientRect().top - turns[1].getBoundingClientRect().bottom; return headersOk && gap >= 10 && gap <= 16; })()`),
 	)
 	capture("mobile-group-chat.png")
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import Icon from '@/components/common/Icon.vue'
 import type { MCPServer, SkillItem } from '@/types'
 
 const props = withDefaults(
@@ -7,6 +8,7 @@ const props = withDefaults(
     mcpServers?: MCPServer[]
     skills?: SkillItem[]
     disabled?: boolean
+  panels?: boolean
   }>(),
   {
     mcpServers: () => [],
@@ -42,20 +44,13 @@ function toggleId(target: 'mcp' | 'skill', id: string): void {
 </script>
 
 <template>
-  <template v-if="visibleMcpServers.length > 0">
-    <span class="settings-label-text">MCP 工具服务</span>
-    <div class="provider-check-grid">
-      <label
-        v-for="srv in visibleMcpServers"
-        :key="srv.id"
-        class="provider-check-pill"
-      >
-        <input
-          type="checkbox"
-          :checked="selectedMcpIds.includes(srv.id)"
-          :disabled="disabled"
-          @change="toggleId('mcp', srv.id)"
-        >
+  <section v-if="visibleMcpServers.length > 0" :class="{ 'modal-card': panels }">
+    <h3 v-if="panels">MCP 工具服务</h3>
+    <span v-else class="settings-label-text">MCP 工具服务</span>
+    <div class="provider-check-grid" :class="{ 'modal-card-content': panels }">
+      <label v-for="srv in visibleMcpServers" :key="srv.id" class="provider-check-pill">
+        <Icon v-if="panels" class="permission-item-icon" name="settings" :size="16" />
+        <input type="checkbox" :checked="selectedMcpIds.includes(srv.id)" :disabled="disabled" @change="toggleId('mcp', srv.id)">
         <span>
           {{ srv.name }}
           <template v-if="!srv.enabled">（已全局停用）</template>
@@ -63,28 +58,20 @@ function toggleId(target: 'mcp' | 'skill', id: string): void {
         </span>
       </label>
     </div>
-  </template>
+  </section>
 
-  <template v-if="visibleSkills.length > 0">
-    <span class="settings-label-text">Skill 技能</span>
-    <div class="provider-check-grid">
-      <label
-        v-for="sk in visibleSkills"
-        :key="sk.id"
-        class="provider-check-pill"
-        :title="sk.description"
-      >
-        <input
-          type="checkbox"
-          :checked="selectedSkillIds.includes(sk.id)"
-          :disabled="disabled"
-          @change="toggleId('skill', sk.id)"
-        >
+  <section v-if="visibleSkills.length > 0" :class="{ 'modal-card': panels }">
+    <h3 v-if="panels">Skill 技能</h3>
+    <span v-else class="settings-label-text">Skill 技能</span>
+    <div class="provider-check-grid" :class="{ 'modal-card-content': panels }">
+      <label v-for="sk in visibleSkills" :key="sk.id" class="provider-check-pill" :title="sk.description">
+        <Icon v-if="panels" class="permission-item-icon" name="file" :size="16" />
+        <input type="checkbox" :checked="selectedSkillIds.includes(sk.id)" :disabled="disabled" @change="toggleId('skill', sk.id)">
         <span>
           {{ sk.name || sk.id }}
           <template v-if="!sk.enabled">（已全局停用）</template>
         </span>
       </label>
     </div>
-  </template>
+  </section>
 </template>

@@ -12,6 +12,7 @@ import type { BotAppearance, BotMotionState, NormalizedBotAppearance } from '@/t
 import BotAvatar from './BotAvatar.vue'
 import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
+import { useMediaQuery } from '@/composables/useMediaQuery'
 
 const previewStateOptions = BOT_STATES.map((st) => ({ value: st.id, label: st.name }))
 
@@ -31,7 +32,8 @@ const emit = defineEmits<{
 }>()
 
 const tab = ref<'shape' | 'eyes'>('shape')
-const preview = ref<BotMotionState>('working')
+const mobile = useMediaQuery('(max-width: 600px)')
+const preview = ref<BotMotionState>('idle')
 
 const baseAppearance = computed(() => normalizeAppearance(props.modelValue))
 const pendingAppearance = ref<NormalizedBotAppearance | null>(null)
@@ -45,11 +47,11 @@ watch(
   { flush: 'sync' },
 )
 
-const selectedName = computed(() =>
-  tab.value === 'shape'
-    ? BOT_SHAPES.find((s) => s.id === appearance.value.shape)?.name ?? ''
-    : BOT_EYES.find((e) => e.id === appearance.value.eyes)?.name ?? '',
-)
+const appearanceSummary = computed(() => [
+  BOT_COLORS.find(({ id }) => id === appearance.value.color)?.name,
+  BOT_SHAPES.find(({ id }) => id === appearance.value.shape)?.name,
+  BOT_EYES.find(({ id }) => id === appearance.value.eyes)?.name,
+].filter(Boolean).join(' · '))
 
 function update<K extends keyof NormalizedBotAppearance>(
   key: K,
@@ -91,11 +93,33 @@ function switchTab(event: KeyboardEvent): void {
   const currentTarget = event.currentTarget as HTMLElement | null
   currentTarget?.querySelector<HTMLButtonElement>(`[data-tab=${tab.value}]`)?.focus()
 }
+
+defineExpose({ randomizeSelection })
 </script>
 
 <template>
   <div class="appearance-editor">
-    <div class="appearance-hero">
+    <section class="modal-card appearance-preview">
+      <h3>头像预览</h3>
+      <div class="modal-card-content">
+        <div class="appearance-stage">
+          <BotAvatar :appearance="appearance" :state="preview" />
+          <small>{{ appearanceSummary }}</small>
+        </div>
+        <div class="modal-field">
+          <label for="appearance-preview-state">预览状态</label>
+          <DarkSelect id="appearance-preview-state" v-model="preview" :options="previewStateOptions" aria-label="预览状态" />
+        </div>
+        <label v-if="!mobile" class="follow-state">
+          <span>表情随状态</span>
+          <input type="checkbox" role="switch" :checked="appearance.followState" :disabled="disabled" @change="handleFollowStateChange">
+          <span class="switch-track" aria-hidden="true" />
+        </label>
+      </div>
+    </section>
+
+    <div class="appearance-choices">
+
       <fieldset class="effect-fieldset">
         <legend>效果</legend>
         <div class="effect-options">
@@ -112,65 +136,53 @@ function switchTab(event: KeyboardEvent): void {
           </label>
         </div>
       </fieldset>
-      <BotAvatar :appearance="appearance" :state="preview" />
-      <label class="preview-state-label">
-        预览状态
-        <DarkSelect
-          v-model="preview"
-          :options="previewStateOptions"
-          variant="compact"
-          aria-label="预览状态"
-        />
-      </label>
-    </div>
 
-    <fieldset class="color-fieldset">
-      <legend>颜色</legend>
-      <div class="color-options">
-        <label
-          v-for="color in BOT_COLORS"
-          :key="color.id"
-          class="color-choice"
-          :title="color.name"
-        >
-          <input
-            type="radio"
-            name="bot-color"
-            :aria-label="color.name"
-            :checked="appearance.color === color.id"
-            :disabled="disabled"
-            @change="update('color', color.id)"
+      <fieldset class="color-fieldset">
+        <legend>颜色</legend>
+        <div class="color-options">
+          <label
+            v-for="color in BOT_COLORS"
+            :key="color.id"
+            class="color-choice"
+            :title="color.name"
           >
-          <span class="color-swatch" :style="{ '--swatch': color.hex }" />
-        </label>
-      </div>
-    </fieldset>
-
-    <fieldset class="visual-fieldset">
-      <legend class="sr-only">形状与眼神</legend>
-      <div class="visual-heading">
-        <div class="visual-tabs" role="tablist" aria-label="外观选项" @keydown="switchTab">
-          <button
-            v-for="item in [
-              { id: 'shape', name: '形状' },
-              { id: 'eyes', name: '眼神' },
-            ] as const"
-            :id="`appearance-${item.id}`"
-            :key="item.id"
-            type="button"
-            role="tab"
-            :data-tab="item.id"
-            :aria-selected="tab === item.id"
-            :tabindex="tab === item.id ? 0 : -1"
-            aria-controls="appearance-options"
-            @click="tab = item.id"
-          >
-            {{ item.name }}
-          </button>
+            <input
+              type="radio"
+              name="bot-color"
+              :aria-label="color.name"
+              :checked="appearance.color === color.id"
+              :disabled="disabled"
+              @change="update('color', color.id)"
+            >
+            <span class="color-swatch" :style="{ '--swatch': color.hex }" />
+          </label>
         </div>
-        <div class="eye-controls">
-          <span class="selected-eye" aria-live="polite">{{ selectedName }}</span>
+      </fieldset>
+
+      <fieldset class="visual-fieldset">
+        <legend class="sr-only">形状与眼神</legend>
+        <div class="visual-heading">
+          <div class="visual-tabs" role="tablist" aria-label="外观选项" @keydown="switchTab">
+            <button
+              v-for="item in [
+                { id: 'shape', name: '形状' },
+                { id: 'eyes', name: '眼神' },
+              ] as const"
+              :id="`appearance-${item.id}`"
+              :key="item.id"
+              type="button"
+              role="tab"
+              :data-tab="item.id"
+              :aria-selected="tab === item.id"
+              :tabindex="tab === item.id ? 0 : -1"
+              aria-controls="appearance-options"
+              @click="tab = item.id"
+            >
+              {{ item.name }}
+            </button>
+          </div>
           <button
+            v-if="!mobile"
             type="button"
             class="random-eyes"
             :aria-label="tab === 'shape' ? '随机形状' : '随机眼神'"
@@ -178,72 +190,67 @@ function switchTab(event: KeyboardEvent): void {
             :disabled="disabled"
             @click="randomizeSelection"
           >
-            <Icon name="rotate" :size="14" />
+            <Icon name="rotate" :size="14" />{{ tab === 'shape' ? '随机形状' : '随机眼神' }}
           </button>
-          <label class="follow-state">
+        </div>
+
+        <div
+          v-if="tab === 'shape'"
+          id="appearance-options"
+          class="shape-options"
+          role="tabpanel"
+          aria-labelledby="appearance-shape"
+        >
+          <label
+            v-for="item in BOT_SHAPES"
+            :key="item.id"
+            class="shape-choice"
+            :title="item.name"
+          >
             <input
-              type="checkbox"
-              role="switch"
-              aria-label="表情跟随状态"
-              :checked="appearance.followState"
+              type="radio"
+              name="bot-shape"
+              :aria-label="item.name"
+              :checked="appearance.shape === item.id"
               :disabled="disabled"
-              @change="handleFollowStateChange"
+              @change="update('shape', item.id)"
             >
-            <span class="switch-track" aria-hidden="true" />
-            <span>随状态</span>
+            <BotAvatar :appearance="{ ...appearance, shape: item.id, style: 'flat' }" state="idle" static />
+            <span>{{ item.name }}</span>
           </label>
         </div>
-      </div>
 
-      <div
-        v-if="tab === 'shape'"
-        id="appearance-options"
-        class="shape-options"
-        role="tabpanel"
-        aria-labelledby="appearance-shape"
-      >
-        <label
-          v-for="item in BOT_SHAPES"
-          :key="item.id"
-          class="shape-choice"
-          :title="item.name"
+        <div
+          v-else
+          id="appearance-options"
+          class="shape-options eye-options"
+          role="tabpanel"
+          aria-labelledby="appearance-eyes"
         >
-          <input
-            type="radio"
-            name="bot-shape"
-            :aria-label="item.name"
-            :checked="appearance.shape === item.id"
-            :disabled="disabled"
-            @change="update('shape', item.id)"
+          <label
+            v-for="item in BOT_EYES"
+            :key="item.id"
+            class="shape-choice eye-choice"
+            :title="item.name"
           >
-          <BotAvatar :appearance="{ ...appearance, shape: item.id }" state="idle" static />
-        </label>
-      </div>
-
-      <div
-        v-else
-        id="appearance-options"
-        class="shape-options eye-options"
-        role="tabpanel"
-        aria-labelledby="appearance-eyes"
-      >
-        <label
-          v-for="item in BOT_EYES"
-          :key="item.id"
-          class="shape-choice eye-choice"
-          :title="item.name"
-        >
-          <input
-            type="radio"
-            name="bot-eyes"
-            :aria-label="item.name"
-            :checked="appearance.eyes === item.id"
-            :disabled="disabled"
-            @change="update('eyes', item.id)"
-          >
-          <BotAvatar :appearance="{ ...appearance, eyes: item.id }" state="idle" static />
-        </label>
-      </div>
-    </fieldset>
+            <input
+              type="radio"
+              name="bot-eyes"
+              :aria-label="item.name"
+              :checked="appearance.eyes === item.id"
+              :disabled="disabled"
+              @change="update('eyes', item.id)"
+            >
+            <BotAvatar :appearance="{ ...appearance, eyes: item.id, style: 'flat', followState: false }" state="idle" static />
+            <span>{{ item.name }}</span>
+          </label>
+        </div>
+      </fieldset>
+    </div>
+    <label v-if="mobile" class="follow-state">
+      <span>随状态切换眼神</span>
+      <input type="checkbox" role="switch" :checked="appearance.followState" :disabled="disabled" @change="handleFollowStateChange">
+      <span class="switch-track" aria-hidden="true" />
+    </label>
   </div>
 </template>

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import BotAvatar from '@/components/bot/BotAvatar.vue'
+import BotRoutines from '@/components/bot/BotRoutines.vue'
 import BotTurnBody from '@/components/chat/BotTurnBody.vue'
 import ChatPanel from '@/components/chat/ChatPanel.vue'
 import UserInputCard from '@/components/chat/UserInputCard.vue'
@@ -12,7 +13,7 @@ import WorkspaceFiles from '@/components/workspace/WorkspaceFiles.vue'
 import { setCsrfProvider } from '@/api/client'
 import { syncChatLogScrollbarVar } from '@/utils/chatTurn'
 import { formatSidebarPreview, formatTaskState } from '@/utils/format'
-import type { Bot, SessionInfo } from '@/types'
+import type { Bot, Routine, SessionInfo } from '@/types'
 
 const sampleBot: Bot = {
   id: 'b1',
@@ -57,7 +58,7 @@ describe('Vue components', () => {
     expect(wrapper.find('svg').exists()).toBe(true)
   })
 
-  it('renders ChatPanel empty state and emits send on suggestion + submit', async () => {
+  it('renders ChatPanel empty state and emits send from the composer', async () => {
     const wrapper = mount(ChatPanel, {
       props: {
         bot: sampleBot,
@@ -68,13 +69,15 @@ describe('Vue components', () => {
       },
     })
 
-    expect(wrapper.text()).toContain('新对话')
-    expect(wrapper.find('textarea#chat-message').attributes('maxlength')).toBeUndefined()
+    expect(wrapper.text()).toContain('研究助手')
+    const composer = wrapper.get('textarea#chat-message')
+    expect(composer.attributes('maxlength')).toBeUndefined()
     expect(wrapper.text()).not.toContain('字上限')
-    await wrapper.find('.suggestions button').trigger('click')
-    expect(wrapper.emitted('update:draft')?.[0]?.[0]).toContain('起草')
 
-    await wrapper.setProps({ draft: '字'.repeat(2500) })
+    const draft = '字'.repeat(2500)
+    await composer.setValue(draft)
+    expect(wrapper.emitted('update:draft')?.[0]?.[0]).toBe(draft)
+    await wrapper.setProps({ draft })
     await wrapper.find('form.chat-compose').trigger('submit')
     expect(wrapper.emitted('send')).toHaveLength(1)
   })
@@ -125,7 +128,8 @@ describe('Vue components', () => {
         filteredBots: [sampleBot],
         activeBot: 'b1',
         search: '',
-        isNarrow: false,
+        globalPage: 'chat',
+        canManageSettings: true,
         view: 'dashboard',
         locking: false,
         status: '已连接',
@@ -146,7 +150,8 @@ describe('Vue components', () => {
     expect(wrapper.text()).not.toContain('/ 3')
     expect(wrapper.find('.sidebar-trash-btn').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('回收站')
-    expect(wrapper.find('.sidebar-foot').text()).toContain('本机工作区')
+    expect(wrapper.find('.sidebar-foot').text()).toContain('管理员')
+    expect(wrapper.find('.global-rail [aria-current="page"]').text()).toBe('对话')
   })
 
   it('renders stacked conversational progress bubbles without legacy process or claim copy', () => {
@@ -246,6 +251,49 @@ describe('Vue components', () => {
     expect(wrapper.emitted('submitted')).toHaveLength(1)
   })
 
+  it('directs users to Bot chat without offering manual routine creation', async () => {
+    const fetchMock = vi.fn(async () => Response.json([]))
+    vi.stubGlobal('fetch', fetchMock)
+    const global = mount(GlobalRoutinesView, { props: { bots: [sampleBot] } })
+    const perBot = mount(BotRoutines, { props: { bot: sampleBot } })
+    await flushPromises()
+    expect(global.text()).toContain('在 Bot 对话中说明要做的事和触发时间')
+    expect(perBot.text()).toContain('在此 Bot 的对话中说明任务和触发时间')
+    expect(global.find('form, .routine-create').exists()).toBe(false)
+    expect(perBot.find('form, .routine-panel .section-header button').exists()).toBe(false)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    global.unmount()
+    perBot.unmount()
+  })
+
+  it('refreshes a Bot-created reminder and opens its execution result', async () => {
+    let items: Routine[] = []
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(items)))
+    const wrapper = mount(GlobalRoutinesView, { props: { bots: [sampleBot], revision: 0 } })
+    await flushPromises()
+
+    const runAt = Math.floor(Date.now() / 1000) + 30
+    const item: Routine = {
+      id: 'r1', bot_id: 'b1', name: '提醒我', goal: '任务完毕', site: '',
+      kind: 'reminder', schedule: 'once', run_at: runAt, enabled: true, next_at: runAt,
+    }
+    items = [item]
+    await wrapper.setProps({ revision: 1 })
+    await flushPromises()
+    expect(wrapper.get('.global-routine-card').text()).toContain('已启用')
+    expect(wrapper.get('.global-routine-card').text()).toContain('任务完毕')
+
+    items = [{ ...item, enabled: false, next_at: 0, run_at: runAt - 60, last_task: 'task-1' }]
+    await wrapper.setProps({ revision: 2 })
+    await flushPromises()
+    const card = wrapper.get('.global-routine-card')
+    expect(card.text()).toContain('已触发')
+    expect(card.text()).not.toContain('启用')
+    await card.get('.text-button').trigger('click')
+    expect(wrapper.emitted('task')).toEqual([[{ id: 'task-1', bot_id: 'b1' }]])
+    wrapper.unmount()
+  })
+
   it('GlobalRoutinesView and GlobalFilesView aggregate items across all active bots', async () => {
     const secondBot: Bot = {
       id: 'b2',
@@ -268,7 +316,8 @@ describe('Vue components', () => {
             { status: 200 },
           )
         }
-        if (url.endsWith('/api/all-files')) {
+        if (url.includes('/api/all-files')) {
+          const source = url.endsWith('?source_bot=b2')
           return new Response(
             JSON.stringify([
               {
@@ -302,7 +351,7 @@ describe('Vue components', () => {
                 created_at: '2026-11-24T11:00:00Z',
                 download_url: '/api/bots/b2/files/download?path=reports%2Fq1.csv',
               },
-            ]),
+            ].filter((item) => !source || item.id.startsWith('ws:b2:'))),
             { status: 200 },
           )
         }
@@ -311,12 +360,13 @@ describe('Vue components', () => {
     )
 
     const routinesWrapper = mount(GlobalRoutinesView, {
-      props: { bots: [sampleBot, secondBot], session: sampleSession },
+      props: { bots: [sampleBot, secondBot] },
     })
     await flushPromises()
     expect(routinesWrapper.text()).toContain('早报巡检')
     expect(routinesWrapper.text()).toContain('夜盘归档')
-    expect(routinesWrapper.text()).toContain('共 2 个例程 · 1 个运行中')
+    expect(routinesWrapper.findAll('.global-routine-card')).toHaveLength(2)
+    expect(routinesWrapper.findAll('.global-routine-status [data-state="succeeded"]')).toHaveLength(1)
 
     // Filter to second bot only
     const botTabs = routinesWrapper.findAll('.global-filter-pill')
@@ -325,7 +375,7 @@ describe('Vue components', () => {
     expect(routinesWrapper.text()).toContain('夜盘归档')
     routinesWrapper.unmount()
 
-    const filesWrapper = mount(GlobalFilesView)
+    const filesWrapper = mount(GlobalFilesView, { props: { bots: [sampleBot, secondBot] } })
     await flushPromises()
     expect(filesWrapper.text()).toContain('wireframe.png')
     expect(filesWrapper.text()).toContain('网页截图 · example.com.jpg')
@@ -345,6 +395,29 @@ describe('Vue components', () => {
     expect(filesWrapper.find('.global-files-card').exists()).toBe(true)
     expect(filesWrapper.findAll('.global-file-row')).toHaveLength(3)
     filesWrapper.unmount()
+
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    const mobileFiles = mount(GlobalFilesView, { props: { bots: [sampleBot, secondBot] } })
+    await flushPromises()
+    expect(mobileFiles.findAll('.global-file-row')).toHaveLength(3)
+    expect(mobileFiles.find('.view-mode-switch').exists()).toBe(false)
+    expect(mobileFiles.findAll('.global-files-rows :is(button, a)')).toHaveLength(3)
+    await mobileFiles.get('button[aria-label="预览 wireframe.png"]').trigger('click')
+    expect(document.body.querySelector('.lightbox-stage img')?.getAttribute('src')).toBe('/api/chat-images/1')
+    document.body.querySelector<HTMLButtonElement>('.lightbox-close')?.click()
+    await flushPromises()
+    const sourcePicker = mobileFiles.get('button[aria-label="筛选文件来源"]')
+    expect(sourcePicker.text()).toContain('全部 Bot')
+    await sourcePicker.trigger('click')
+    const options = mobileFiles.findAll('[role="option"]')
+    await options[2].trigger('click')
+    await flushPromises()
+    expect(fetch).toHaveBeenCalledWith('/api/all-files?source_bot=b2', expect.anything())
+    expect(mobileFiles.findAll('.global-file-row')).toHaveLength(1)
+    const download = mobileFiles.get('a[aria-label="下载 reports/q1.csv"]')
+    expect(download.attributes('download')).toBe('q1.csv')
+    expect(download.attributes('href')).toBe('/api/bots/b2/files/download?path=reports%2Fq1.csv')
+    mobileFiles.unmount()
   })
 
   it('DarkSelect opens custom dark menu with groups, picks option, and forwards keyboard/native updates', async () => {

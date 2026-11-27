@@ -85,6 +85,7 @@ func TestChatThroughHTTPQueueAndResponses(t *testing.T) {
 		expectedTools := map[string]bool{
 			"report_task_progress":   true,
 			"request_user_input":     true,
+			"create_botora_schedule": true,
 			"get_host_status":        true,
 			"host_list":              true,
 			"host_glob":              true,

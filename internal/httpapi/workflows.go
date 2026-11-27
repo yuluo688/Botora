@@ -9,7 +9,6 @@ import (
 	"unicode/utf8"
 
 	"bothub/internal/botid"
-	"bothub/internal/sites"
 	"bothub/internal/store"
 	"bothub/internal/workspace"
 	"bothub/internal/xpost"
@@ -20,7 +19,6 @@ func (a *API) workflowRoutes(m *http.ServeMux) {
 	m.HandleFunc("PUT /api/bots/{bot}/memory", a.auth(a.memory))
 	m.HandleFunc("GET /api/routines", a.auth(a.allRoutines))
 	m.HandleFunc("GET /api/bots/{bot}/routines", a.auth(a.routines))
-	m.HandleFunc("POST /api/bots/{bot}/routines", a.auth(a.routines))
 	m.HandleFunc("PATCH /api/bots/{bot}/routines/{routine}", a.auth(a.routine))
 	m.HandleFunc("DELETE /api/bots/{bot}/routines/{routine}", a.auth(a.routine))
 	m.HandleFunc("POST /api/tasks/{id}/handoff", a.auth(a.handoff))
@@ -176,60 +174,19 @@ func (a *API) routines(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	if !a.requireBot(w, r, bot) {
 		return
 	}
-	if r.Method == http.MethodGet {
-		list, err := a.db.Routines(bot)
-		if err != nil {
-			a.fail(w, r, err, "")
-			return
-		}
-		jsonOut(w, 200, list)
-		return
-	}
-	var in struct {
-		Name   string `json:"name"`
-		Goal   string `json:"goal"`
-		Site   string `json:"site"`
-		Zone   string `json:"zone"`
-		At     string `json:"at"`
-		Source string `json:"source_task"`
-		Lesson string `json:"lesson_task"`
-	}
-	if decode(w, r, &in) != nil {
-		a.problem(w, r, 400, "invalid_request", "例程格式无效", nil)
-		return
-	}
-	in.Name, in.Goal = strings.TrimSpace(in.Name), strings.TrimSpace(in.Goal)
-	derived := in.Source != "" || in.Lesson != ""
-	if !validText(in.Name, 40) || len(in.Zone) > 80 || (!derived && !validText(in.Goal, 1000)) || (derived && (len(in.Source)+len(in.Lesson) != 48 || in.Source != "" && in.Lesson != "" || in.Goal != "" || in.Site != "")) {
-		a.problem(w, r, 400, "invalid_request", "请填写例程名称、目标与时区", nil)
-		return
-	}
-	if in.Site != "" {
-		site, ok := sites.PublicWeb(in.Site)
-		if !ok {
-			a.problem(w, r, 400, "invalid_site", "请输入公开 HTTPS 网址", nil)
-			return
-		}
-		in.Site = site.URL
-	}
-	if !a.tasks.ChatEnabled() || ((in.Site != "" || derived) && !a.tasks.ChatOpenEnabled()) {
-		a.problem(w, r, 409, "chat_disabled", "例程需要对话模型，公开浏览例程还需要可用的浏览器", nil)
-		return
-	}
-	item, err := a.db.AddRoutine(store.Routine{BotID: bot, Name: in.Name, Goal: in.Goal, Site: in.Site, Zone: in.Zone, At: in.At, Source: in.Source, Lesson: in.Lesson}, time.Now())
-	if errors.Is(err, store.ErrSchedule) {
-		a.problem(w, r, 400, "invalid_schedule", err.Error(), nil)
-		return
-	}
+	list, err := a.db.Routines(bot)
 	if err != nil {
 		a.fail(w, r, err, "")
 		return
 	}
-	jsonOut(w, 201, item)
+	jsonOut(w, 200, list)
 }
 
 func (a *API) routine(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	bot, id := r.PathValue("bot"), r.PathValue("routine")
+	if !a.requireBot(w, r, bot) {
+		return
+	}
 	if r.Method == http.MethodDelete {
 		if err := a.db.DeleteRoutine(bot, id); err != nil {
 			a.fail(w, r, err, "")
@@ -246,6 +203,10 @@ func (a *API) routine(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		return
 	}
 	item, err := a.db.ToggleRoutine(bot, id, *in.Enabled, time.Now())
+	if errors.Is(err, store.ErrSchedule) {
+		a.problem(w, r, 400, "invalid_schedule", err.Error(), nil)
+		return
+	}
 	if err != nil {
 		a.fail(w, r, err, "")
 		return

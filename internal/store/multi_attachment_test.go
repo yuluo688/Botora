@@ -72,5 +72,16 @@ func TestAttachmentMigrationAndAtomicCommit(t *testing.T) {
 	if len(thread.Turns) != 2 || len(thread.Turns[1].Attachments) != 2 || thread.Turns[1].Attachments[1].Name != "two.txt" {
 		t.Fatal("incorrect metadata", thread)
 	}
+	files, err := s.TaskAttachmentInfos(t.Context(), "b1", job.ID)
+	if err != nil || len(files) != 2 || files[0].Position != 0 || files[1].Position != 1 || files[1].Name != "two.txt" {
+		t.Fatal("incorrect task attachments", files, err)
+	}
+	if err := s.DeleteChatMessage("b1", job.ID, "assistant"); err != nil {
+		t.Fatal(err)
+	}
+	files, err = s.TaskAttachmentInfos(t.Context(), "b1", job.ID)
+	if err != nil || len(files) != 0 {
+		t.Fatal("deleted reply attachment metadata visible in task detail", files, err)
+	}
 	t.Log("schema 16 legacy attachment preserved; invalid second attachment rolls back reply and first file; two-file commit succeeds")
 }

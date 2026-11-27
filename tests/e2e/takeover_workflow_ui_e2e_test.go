@@ -113,7 +113,7 @@ func TestTakeoverWorkflowThroughUI(t *testing.T) {
 	defer closePanel()
 	downloads := t.TempDir()
 	goal := "打开 " + site.URL + "，请我接管并确认，然后交付截图。"
-	if err := chromedp.Do(panel, chromedp.EmulateViewport(1280, 900), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`), chromedp.WaitVisible(`.takeover-card button`), chromedp.Click(`.takeover-card button`), chromedp.WaitVisible(`canvas`), pollJS(`document.querySelector('.view-head')?.textContent.includes('由你控制')`)); err != nil {
+	if err := chromedp.Do(panel, chromedp.EmulateViewport(1280, 900), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`), chromedp.WaitVisible(`.takeover-card button`), chromedp.Click(`.takeover-card button`), chromedp.WaitVisible(`canvas`), pollJS(`document.querySelector('.view-head')?.textContent.includes('由你控制')`)); err != nil {
 		t.Fatal("takeover UI", err)
 	}
 	thread, err := db.Conversation("b1", 0)

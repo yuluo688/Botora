@@ -51,28 +51,30 @@ export interface UpdateBotUIPayload {
   model_id?: string
 }
 
-export interface Routine {
+export type RoutineKind = 'bot' | 'reminder'
+export type RoutineSchedule = 'once' | 'daily' | 'weekly' | 'interval'
+
+export interface RoutineTiming {
+  schedule?: RoutineSchedule
+  at?: string
+  zone?: string
+  run_at?: number
+  interval_seconds?: number
+  weekdays?: number[]
+}
+
+export interface Routine extends RoutineTiming {
   id: string
   bot_id: string
   name: string
   goal: string
   site: string
-  zone: string
-  at: string
+  kind?: RoutineKind
   enabled: boolean
   next_at: number
   last_task?: string
   source_task?: string
   expected_url?: string
-  lesson_task?: string
-}
-
-export interface CreateRoutinePayload {
-  name: string
-  goal?: string
-  at: string
-  zone: string
-  source_task?: string
   lesson_task?: string
 }
 

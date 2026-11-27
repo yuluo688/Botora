@@ -1,35 +1,48 @@
-/* OpenBot borderless dark craft + BotHub sage-lime identity (Figma V3 tokens). */
+@font-face {
+  font-family: Inter;
+  src: url('../assets/fonts/InterVariable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+/* Botora · 界面重设计 */
 :root {
-  font: 500 14px/1.6 Inter, "Segoe UI", "Microsoft YaHei", sans-serif;
-  color: #f0f1ee;
-  background: #151618;
+  font: 400 14px/1.5 Inter, "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  color: var(--text);
+  background: var(--main);
   color-scheme: dark;
-  --text: #f0f1ee;
-  --rail: #0e0f11;
-  --sidebar: #111214;
-  --main: #151618;
-  --surface: #1b1c1f;
-  --surface-elevated: #22252a;
-  --tile: #202226;
-  --tile-hover: #26292e;
-  --line: #2b2d31;
-  --line-strong: #363940;
-  --muted: #a2a6ad;
-  --faint: #71767e;
-  --accent: #bedf9c;
-  --accent-hover: #cce9b0;
-  --accent-soft: #252f21;
-  --accent-soft-strong: #2b3826;
+  --text: #f2f4ed;
+  --rail: #191d19;
+  --sidebar: #191d19;
+  --main: #131614;
+  --surface: #1c211d;
+  --surface-elevated: #232923;
+  --tile: #232923;
+  --tile-hover: #2b332b;
+  --line: #292f29;
+  --line-strong: #343e35;
+  --menu: #202620;
+  --menu-line: #3a453b;
+  --muted: #bbc4b9;
+  --faint: #89968a;
+  --accent: #d0fda2;
+  --accent-hover: #ddffbc;
+  --accent-soft: #2c3c28;
+  --accent-soft-strong: #2c3c28;
   --accent-border: #526447;
-  --accent-ink: #172016;
-  --ok-soft: #1e3026;
-  --ok-text: #95d9ac;
+  --accent-ink: #182315;
+  --ok-soft: #2c3c28;
+  --ok-text: #a6dbab;
   --danger-soft: #382426;
-  --danger-text: #f1a5a5;
-  --warn-soft: #352c20;
-  --warn-text: #f1c882;
-  --side-width: 216px;
-  --thread-width: 760px;
+  --danger-text: #f7b0ab;
+  --warn-soft: #392e20;
+  --warn-text: #f1ca89;
+  --info-soft: #2a3448;
+  --info-text: #b7caf6;
+  --paper: #f6f7f1;
+  --paper-ink: #20291f;
+  --side-width: 244px;
+  --thread-width: 712px;
   --thread-gutter: 24px;
-  --head-height: 58px;
+  --head-height: 64px;
 }

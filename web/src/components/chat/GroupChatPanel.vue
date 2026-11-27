@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import {
   deleteGroupMessage,
   getGroupConversation,
@@ -15,12 +15,14 @@ import { useComposerImages } from '@/composables/useComposerImages'
 import { useContextMenu } from '@/composables/useContextMenu'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import { useToast } from '@/composables/useToast'
-import { formatErrorMessage, formatMessageDividerTime, shouldShowMessageTime } from '@/utils/format'
+import { formatFileSize, getFileBadgeInfo } from '@/utils/fileTypes'
+import { formatErrorMessage, formatMessageClock, formatMessageDividerTime, shouldShowMessageTime } from '@/utils/format'
 import { syncChatLogScrollbarVar } from '@/utils/chatTurn'
 import { isHttpsUrl } from '@/utils/url'
 import BotTurnBody from './BotTurnBody.vue'
 import ComposerAttachmentBar from './ComposerAttachmentBar.vue'
 import ScreenshotAttachment from './ScreenshotAttachment.vue'
+import SubmissionWarning from './SubmissionWarning.vue'
 import UserAttachmentList from './UserAttachmentList.vue'
 import UserInputCard from './UserInputCard.vue'
 import type {
@@ -74,6 +76,7 @@ const emit = defineEmits<{
 
 const messageMenu = useContextMenu<GroupMessage>()
 const isCoarsePointer = useMediaQuery('(pointer: coarse)')
+const isNarrow = useMediaQuery('(max-width: 850px)')
 const { toast: notice, showToast } = useToast(2000)
 
 const composerImages = useComposerImages(4, showToast)
@@ -100,6 +103,7 @@ const mentionOpen = ref(false)
 const mentionQuery = ref('')
 const mentionStart = ref(-1)
 const mentionIndex = ref(0)
+const mentionListId = useId()
 
 let scrollObserver: ResizeObserver | undefined
 
@@ -138,6 +142,7 @@ const hasDraftInput = computed(() =>
 const isStopMode = computed(() =>
   Boolean(
     isDiscussing.value &&
+      !isNarrow.value &&
       !hasDraftInput.value &&
       props.session.chat &&
       !props.submission?.busy &&
@@ -196,6 +201,10 @@ function buildActions(msg: GroupMessage): ContextMenuItem[] {
   ]
 }
 
+function messageMenuTitle(msg: GroupMessage): string {
+  return msg.sender_type === 'user' ? '你的消息' : `${findBot(msg.sender_bot_id)?.name || '成员'} · 回复`
+}
+
 async function runMessageAction(id: string, msg: GroupMessage): Promise<void> {
   if (id === 'delete') {
     deleteTarget.value = msg
@@ -215,7 +224,7 @@ async function runMessageAction(id: string, msg: GroupMessage): Promise<void> {
   }
   try {
     await navigator.clipboard.writeText(msg.body || '')
-    showToast('已复制')
+    showToast('已复制到剪贴板')
   } catch {
     showToast('无法访问剪贴板，请选择文本复制。')
   }
@@ -271,8 +280,7 @@ function openImageLightbox(images: ChatImageInfo[], index: number): void {
 function handleInputUpdate(): void {
   const el = composer.value
   if (!el) return
-  const pos = el.selectionStart ?? text.value.length
-  const before = text.value.slice(0, pos)
+  const before = el.value.slice(0, el.selectionStart)
   const atPos = before.lastIndexOf('@')
   if (atPos >= 0 && (atPos === 0 || /\s/.test(before[atPos - 1]))) {
     const query = before.slice(atPos + 1)
@@ -307,6 +315,29 @@ function selectMention(bot: Bot): void {
     return
   }
   insertMention(bot.name)
+}
+
+function toggleMentionPicker(): void {
+  const field = composer.value
+  if (!field) return
+  if (mentionOpen.value) {
+    mentionOpen.value = false
+    field.focus()
+    return
+  }
+  const before = text.value.slice(0, field.selectionStart)
+  const after = text.value.slice(field.selectionEnd)
+  const separator = before && !/\s$/.test(before) ? ' ' : ''
+  mentionStart.value = before.length + separator.length
+  mentionQuery.value = ''
+  mentionIndex.value = 0
+  mentionOpen.value = true
+  text.value = `${before}${separator}@${after}`
+  void nextTick(() => {
+    field.focus()
+    const position = mentionStart.value + 1
+    field.setSelectionRange(position, position)
+  })
 }
 
 function insertMention(botName: string): void {
@@ -496,7 +527,7 @@ watch(
   >
     <div v-if="composerImages.dragging.value && session.chat" class="drop-overlay">
       <Icon name="attachment" :size="28" />
-      <strong>松开即可上传附件到群聊（图片最多 4 张，文件最多 8 个）</strong>
+      <strong>松开上传附件</strong>
     </div>
 
     <div
@@ -525,13 +556,6 @@ watch(
           </div>
           <h2>{{ group.name }}</h2>
           <p v-if="group.topic" class="muted preserve empty-role">{{ group.topic }}</p>
-          <p v-else class="muted">
-            {{
-              group.mode === 'discuss'
-                ? `群内 ${members.length} 个 Bot 将围绕主题自动轮流讨论，或用 @ 指定成员发言。`
-                : `使用 @成员名称 点名特定 Bot 发言，Bot 之间也可通过 @ 互相接力。`
-            }}
-          </p>
           <div v-if="session.chat" class="suggestions">
             <button type="button" @click="suggest('请各位从各自角度讨论一下这个问题，并给出可落地的方案：')">
               发起多角度讨论
@@ -604,9 +628,10 @@ watch(
               role="group"
               tabindex="0"
               :title="formatMessageDividerTime(msg.created_at)"
-              @contextmenu="messageMenu.open($event, buildActions(msg), '消息操作', msg)"
-              @keydown="messageMenu.keyboard($event, buildActions(msg), '消息操作', msg)"
-              @pointerdown="messageMenu.start($event, buildActions(msg), '消息操作', msg)"
+              aria-haspopup="menu"
+              @contextmenu="messageMenu.open($event, buildActions(msg), messageMenuTitle(msg), msg)"
+              @keydown="messageMenu.keyboard($event, buildActions(msg), messageMenuTitle(msg), msg)"
+              @pointerdown="messageMenu.start($event, buildActions(msg), messageMenuTitle(msg), msg)"
               @pointermove="messageMenu.move"
               @pointerup="messageMenu.cancel"
               @pointercancel="messageMenu.cancel"
@@ -638,9 +663,10 @@ watch(
               class="assistant-message message-hover-wrap assistant"
               role="group"
               tabindex="0"
-              @contextmenu="messageMenu.open($event, buildActions(msg), '消息操作', msg)"
-              @keydown="messageMenu.keyboard($event, buildActions(msg), '消息操作', msg)"
-              @pointerdown="messageMenu.start($event, buildActions(msg), '消息操作', msg)"
+              aria-haspopup="menu"
+              @contextmenu="messageMenu.open($event, buildActions(msg), messageMenuTitle(msg), msg)"
+              @keydown="messageMenu.keyboard($event, buildActions(msg), messageMenuTitle(msg), msg)"
+              @pointerdown="messageMenu.start($event, buildActions(msg), messageMenuTitle(msg), msg)"
               @pointermove="messageMenu.move"
               @pointerup="messageMenu.cancel"
               @pointercancel="messageMenu.cancel"
@@ -654,9 +680,7 @@ watch(
                   static
                 />
                 <strong>{{ findBot(msg.sender_bot_id)?.name || msg.sender_bot_id || 'Bot' }}</strong>
-                <span v-if="findBot(msg.sender_bot_id)?.role" class="group-role-tag">
-                  {{ findBot(msg.sender_bot_id)?.role }}
-                </span>
+                <time class="group-message-clock" :datetime="msg.created_at">{{ formatMessageClock(msg.created_at) }}</time>
                 <div v-if="msg.body" class="message-hover-actions inline">
                   <button type="button" title="复制" @click.stop="runMessageAction('copy', msg)">
                     <Icon name="copy" :size="13" />
@@ -746,7 +770,7 @@ watch(
                 </span>
                 <span>
                   <strong>{{ file.name }}</strong>
-                  <small>群聊交付 · {{ Math.ceil(file.size / 1024) }} KB</small>
+                  <small>{{ getFileBadgeInfo(file).label }} · {{ formatFileSize(file.size) }}</small>
                 </span>
                 <Icon name="download" :size="16" />
               </a>
@@ -780,37 +804,49 @@ watch(
           </button>
         </div>
 
-        <div v-if="submission?.error" role="alert" class="error send-error">
-          <p>发送失败：{{ submission.error }}</p>
-          <button type="button" :disabled="submission?.busy" @click="emit('retry-send')">
-            重试
-          </button>
-          <button type="button" :disabled="submission?.busy" @click="emit('abandon-send')">
-            放弃
-          </button>
+        <SubmissionWarning
+          v-if="submission?.error"
+          :submission="submission"
+          :draft="draft"
+          :can-send="session.chat"
+          @retry="emit('retry-send')"
+          @abandon="emit('abandon-send')"
+        />
+
+        <div v-if="mentionOpen && filteredMentionBots.length" class="mention-popover">
+          <p :id="`${mentionListId}-title`">{{ isNarrow ? '选择群成员' : '点名成员' }}</p>
+          <div :id="mentionListId" role="listbox" :aria-labelledby="`${mentionListId}-title`">
+            <button
+              v-for="(m, idx) in filteredMentionBots"
+              :key="m.id"
+              type="button"
+              role="option"
+              :aria-selected="idx === mentionIndex"
+              :class="{ active: idx === mentionIndex }"
+              @mousedown.prevent
+              @click="selectMention(m)"
+            >
+              <BotAvatar :id="m.id" :appearance="m.appearance" state="idle" static />
+              <span class="mention-person">
+                <strong>{{ m.name }}</strong>
+                <small v-if="m.role">{{ m.role }}</small>
+              </span>
+              <Icon v-if="idx === mentionIndex" :name="isNarrow ? 'check' : 'at'" :size="16" />
+            </button>
+          </div>
         </div>
 
-        <div v-if="mentionOpen && filteredMentionBots.length" class="mention-popover" role="listbox">
-          <button
-            v-for="(m, idx) in filteredMentionBots"
-            :key="m.id"
-            type="button"
-            role="option"
-            :aria-selected="idx === mentionIndex"
-            :class="{ active: idx === mentionIndex }"
-            @mousedown.prevent="selectMention(m)"
-          >
-            <BotAvatar :id="m.id" :appearance="m.appearance" state="idle" static />
-            <span>
-              <strong>{{ m.name }}</strong>
-              <small>{{ m.role || '通用助手' }}</small>
-            </span>
+        <div v-if="isDiscussing && isNarrow" class="mobile-group-run">
+          <span class="badge" data-state="running">讨论中</span>
+          <button type="button" :disabled="controlBusy || !controlsActive" @click="handleStop">
+            <Icon name="stop" :size="14" />{{ controlBusy ? '停止中…' : '停止讨论' }}
           </button>
         </div>
 
         <form class="chat-compose" @submit.prevent="send">
           <div v-if="quote" class="quote-strip">
-            <span class="quote-badge">引用消息</span>
+            <Icon name="quote" :size="14" />
+            <span class="sr-only">引用消息</span>
             <span class="quote-excerpt">{{ quote }}</span>
             <button type="button" aria-label="取消引用" @click="quote = null">
               <Icon name="close" :size="12" />
@@ -830,7 +866,7 @@ watch(
               v-model="text"
               rows="1"
               :disabled="!session.chat"
-              placeholder="输入消息，输入 @ 可点名 Bot，支持粘贴或拖放文件…"
+              :placeholder="isNarrow ? '发送消息…' : '输入消息，或用 @ 点名 Bot'"
               @input="handleInputUpdate"
               @keydown="onKeyDown"
               @paste="composerImages.onPaste"
@@ -854,17 +890,19 @@ watch(
               @click="imageInput?.click()"
             >
               <Icon name="attachment" :size="15" />
-              <span>附件</span>
             </button>
-            <span class="composer-hint">
-              {{
-                isStopMode
-                  ? '未输入时点击右侧可停止讨论'
-                  : group.mode === 'discuss'
-                    ? '自由互聊 · 自主收敛或手动停止'
-                    : '仅 @ 触发回复'
-              }}
-            </span>
+            <button
+              type="button"
+              class="composer-tool-btn mobile-mention-trigger"
+              aria-label="选择群成员"
+              :aria-controls="mentionOpen && filteredMentionBots.length ? mentionListId : undefined"
+              :aria-expanded="Boolean(mentionOpen && filteredMentionBots.length)"
+              :disabled="!session.chat || !members.length"
+              @mousedown.prevent
+              @click="toggleMentionPicker"
+            >
+              <Icon name="at" :size="17" />
+            </button>
             <button
               :type="isStopMode ? 'button' : 'submit'"
               class="send-button"
@@ -911,6 +949,8 @@ watch(
   <ContextMenu
     v-if="messageMenu.menu.value"
     :menu="messageMenu.menu.value"
+    :wide="messageMenu.menu.value.data.sender_type === 'user'"
+    mobile-title="消息操作"
     @close="messageMenu.close()"
     @action="handleMenuAction"
   />

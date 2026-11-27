@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   createWorkspaceDirectory,
   listWorkspaceFiles,
@@ -7,9 +7,12 @@ import {
   saveWorkspaceTextCopy,
   uploadWorkspaceFile,
 } from '@/api'
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Icon from '@/components/common/Icon.vue'
 import MarkdownText from '@/components/common/MarkdownText.vue'
-import { formatErrorMessage } from '@/utils/format'
+import { useConfirmation } from '@/composables/useConfirmation'
+import { formatFileSize } from '@/utils/fileTypes'
+import { formatErrorMessage, formatSidebarTime } from '@/utils/format'
 import type {
   Bot,
   WorkspaceDraft,
@@ -37,6 +40,7 @@ const props = withDefaults(
 )
 
 const path = ref(props.drafts[props.bot.id]?.folder || '')
+const { confirmation, requestConfirmation, resolveConfirmation } = useConfirmation()
 const entries = ref<WorkspaceFileEntry[]>([])
 const error = ref('')
 const loading = ref(false)
@@ -48,6 +52,8 @@ const picker = ref<HTMLInputElement | null>(null)
 const editingBusy = ref(false)
 const preview = ref<FilePreview | null>(null)
 const directoryForm = ref(false)
+const directoryInput = ref<HTMLInputElement | null>(null)
+const editorGutter = ref<HTMLElement | null>(null)
 
 let generation = 0
 let downloadCleanupTimer: ReturnType<typeof setTimeout> | undefined
@@ -60,6 +66,9 @@ const editText = computed({
     if (draft.value) draft.value.text = value
   },
 })
+const lineNumbers = computed(() =>
+  editText.value.split('\n').map((_, index) => index + 1).join('\n'),
+)
 const copyName = computed({
   get: () => draft.value?.name || '',
   set: (value: string) => {
@@ -78,6 +87,21 @@ const parentPath = (): string =>
 const isBusy = computed(
   () => loading.value || uploading.value || creating.value || editingBusy.value,
 )
+
+async function toggleDirectoryForm(): Promise<void> {
+  directoryForm.value = !directoryForm.value
+  if (directoryForm.value) {
+    preview.value = null
+    await nextTick()
+    directoryInput.value?.focus()
+  }
+}
+
+function syncEditorGutter(event: Event): void {
+  if (editorGutter.value && event.currentTarget instanceof HTMLTextAreaElement) {
+    editorGutter.value.scrollTop = event.currentTarget.scrollTop
+  }
+}
 
 onBeforeUnmount(() => {
   generation += 1
@@ -285,9 +309,18 @@ async function saveCopy(): Promise<void> {
   }
 }
 
-function closeEdit(): void {
-  if (dirty.value && !window.confirm('编辑内容尚未保存，确定丢弃草稿吗？')) return
-  delete props.drafts[props.bot.id]
+async function closeEdit(): Promise<void> {
+  const botId = props.bot.id
+  const currentDraft = draft.value
+  if (dirty.value && !(await requestConfirmation({
+    title: '丢弃文件草稿',
+    text: '关闭后会丢弃尚未保存的编辑。',
+    confirm: '丢弃草稿',
+    icon: 'file',
+  }))) return
+  if (props.bot.id === botId && draft.value === currentDraft) {
+    delete props.drafts[botId]
+  }
 }
 
 function downloadDraft(): void {
@@ -326,10 +359,10 @@ function downloadDraft(): void {
     <div class="files-toolbar">
       <nav class="file-breadcrumb" aria-label="文件路径">
         <button type="button" :disabled="!!editingPath" @click="load(''); preview = null">
-          workspace
+          <Icon name="folder" :size="16" /> 根目录
         </button>
         <template v-if="path">
-          <span>›</span>
+          <Icon name="chevron" :size="13" />
           <button type="button" :disabled="!!editingPath" @click="load(parentPath()); preview = null">
             {{ path }}
           </button>
@@ -354,16 +387,20 @@ function downloadDraft(): void {
           <Icon name="refresh" :size="12" />
         </button>
         <button
+          class="new-directory-button"
           type="button"
+          aria-label="新建目录"
+          title="新建目录"
+          :disabled="isBusy || !!editingPath"
           :aria-expanded="directoryForm"
-          @click="directoryForm = !directoryForm"
+          @click="toggleDirectoryForm"
         >
-          <Icon name="folder" :size="14" />
-          新建目录
+          <Icon name="plus" :size="15" />
+          <span>新建目录</span>
         </button>
-        <label class="upload-button accent" for="workspace-upload">
+        <label class="upload-button" for="workspace-upload">
           <Icon name="upload" :size="13" />
-          上传文件
+          上传
         </label>
         <input
           id="workspace-upload"
@@ -381,9 +418,15 @@ function downloadDraft(): void {
       class="workspace-actions directory-form"
       @submit.prevent="createDirectory"
     >
-      <label for="workspace-new-directory">新目录名称</label>
+      <div class="directory-form-head">
+        <label for="workspace-new-directory"><Icon name="folder" :size="16" /> 新建目录</label>
+        <button class="icon-button" type="button" aria-label="关闭新建目录" @click="directoryForm = false">
+          <Icon name="close" :size="14" />
+        </button>
+      </div>
       <input
         id="workspace-new-directory"
+        ref="directoryInput"
         v-model="directoryName"
         type="text"
         maxlength="80"
@@ -391,9 +434,12 @@ function downloadDraft(): void {
         :disabled="isBusy || !!editingPath"
         required
       >
-      <button type="submit" :disabled="isBusy || !!editingPath || !directoryName">
-        新建目录
-      </button>
+      <div class="directory-form-actions">
+        <button type="button" @click="directoryForm = false">取消</button>
+        <button class="accent" type="submit" :disabled="isBusy || !!editingPath || !directoryName">
+          创建目录
+        </button>
+      </div>
     </form>
 
     <p v-if="uploading" role="status">正在上传…</p>
@@ -401,7 +447,13 @@ function downloadDraft(): void {
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <p v-else-if="loading" role="status">正在加载…</p>
 
-    <div class="file-browser" :class="{ 'has-active-preview': Boolean(preview || editingPath) }">
+    <div
+      class="file-browser"
+      :class="{
+        'has-active-preview': Boolean(preview || editingPath),
+        'has-markdown-preview': !!preview && /\.md$/i.test(preview.name) && !editingPath,
+      }"
+    >
       <div class="file-list-panel">
         <header>
           <span>名称</span>
@@ -414,7 +466,7 @@ function downloadDraft(): void {
             :key="entry.path"
             :class="{ selected: entry.path === preview?.path }"
           >
-            <Icon :name="entry.directory ? 'folder' : 'file'" :size="17" />
+            <Icon :name="entry.directory ? 'folder' : /\.md$/i.test(entry.name) ? 'markdown' : 'file'" :size="17" />
             <button
               v-if="entry.directory"
               type="button"
@@ -442,13 +494,19 @@ function downloadDraft(): void {
               >
                 {{ entry.name }}
               </a>
-              <small>{{ Math.ceil((entry.size ?? 0) / 1024) }} KB</small>
+              <small v-if="entry.size !== undefined">
+                {{ formatFileSize(entry.size) }}<template v-if="entry.updated_at"> · {{ formatSidebarTime(entry.updated_at) }}</template>
+              </small>
             </template>
+            <Icon
+              :name="entry.path === preview?.path ? 'down' : 'chevron'"
+              class="file-row-indicator"
+              :size="13"
+            />
           </li>
         </ul>
         <div class="file-limit">
           <strong><Icon name="info" :size="13" /> 每个文件最大 8 MiB</strong>
-          <p>编辑后另存副本，不覆盖原件。</p>
         </div>
       </div>
 
@@ -462,8 +520,28 @@ function downloadDraft(): void {
           >
             <Icon name="left" :size="13" /> 文件列表
           </button>
-          <Icon name="file" :size="17" />
           <strong>{{ preview?.name || '文件预览' }}</strong>
+          <template v-if="preview">
+            <button
+              type="button"
+              class="icon-button preview-edit"
+              title="编辑副本"
+              aria-label="编辑副本"
+              :disabled="editingBusy"
+              @click="editPreview"
+            >
+              <Icon name="edit" :size="15" />
+            </button>
+            <a
+              class="icon-button preview-download"
+              :href="`/api/bots/${bot.id}/files/download?path=${encodeURIComponent(preview.path)}`"
+              title="下载原文件"
+              aria-label="下载原文件"
+              download
+            >
+              <Icon name="download" :size="15" />
+            </a>
+          </template>
         </header>
         <template v-if="preview">
           <MarkdownText
@@ -492,7 +570,6 @@ function downloadDraft(): void {
               下载原文件
             </a>
           </footer>
-          <p class="muted small">编辑后另存为新文件。</p>
         </template>
         <div v-else class="file-preview-empty">
           <Icon name="file" :size="30" />
@@ -507,18 +584,13 @@ function downloadDraft(): void {
       >
         <header>
           <Icon name="edit" :size="16" />
-          <strong>{{ editingPath }}</strong>
+          <strong>编辑副本</strong>
+          <button type="button" class="icon-button" aria-label="关闭编辑" :disabled="editingBusy" @click="closeEdit">
+            <Icon name="close" :size="16" />
+            <span class="sr-only">关闭编辑</span>
+          </button>
         </header>
-        <p class="muted small">32 KiB 以内 UTF-8 文本；另存新文件。草稿刷新后会丢失。</p>
-        <p v-if="dirty" role="status" class="small">有未保存的编辑</p>
-        <label for="workspace-edit-text">文本内容</label>
-        <textarea
-          id="workspace-edit-text"
-          v-model="editText"
-          rows="10"
-          :disabled="editingBusy"
-        />
-        <label for="workspace-copy-name">副本名称（.txt 或 .md）</label>
+        <label for="workspace-copy-name">副本名称</label>
         <input
           id="workspace-copy-name"
           v-model="copyName"
@@ -526,14 +598,34 @@ function downloadDraft(): void {
           :disabled="editingBusy"
           required
         >
+        <div class="workspace-edit-caption">
+          <label for="workspace-edit-text">文本内容</label>
+          <small v-if="dirty" role="status">有未保存的编辑</small>
+        </div>
+        <div class="workspace-editor-content">
+          <pre ref="editorGutter" aria-hidden="true">{{ lineNumbers }}</pre>
+          <textarea
+            id="workspace-edit-text"
+            v-model="editText"
+            rows="10"
+            wrap="off"
+            :disabled="editingBusy"
+            spellcheck="false"
+            @scroll="syncEditorGutter"
+          />
+        </div>
+        <p class="muted small">UTF-8 · 最多 32 KiB</p>
         <footer>
-          <button class="accent" type="submit" :disabled="editingBusy || !copyName">
-            保存副本
-          </button>
-          <button type="button" @click="downloadDraft">下载草稿</button>
-          <button type="button" :disabled="editingBusy" @click="closeEdit">关闭编辑</button>
+          <button type="button" @click="downloadDraft"><Icon name="download" :size="15" /> 下载草稿</button>
+          <button class="accent" type="submit" :disabled="editingBusy || !copyName">保存副本</button>
         </footer>
       </form>
     </div>
+    <ConfirmDialog
+      v-if="confirmation"
+      v-bind="confirmation"
+      @confirm="resolveConfirmation(true)"
+      @close="resolveConfirmation(false)"
+    />
   </section>
 </template>

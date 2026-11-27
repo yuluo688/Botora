@@ -125,7 +125,7 @@ func (a *API) allWorkspaceFiles(w http.ResponseWriter, r *http.Request, _ authIn
 }
 
 func (a *API) allUnifiedFiles(w http.ResponseWriter, r *http.Request, _ authInfo) {
-	list, err := a.db.AllUnifiedFiles()
+	list, err := a.db.AllUnifiedFiles(r.URL.Query().Get("source_bot"))
 	if err != nil {
 		a.fail(w, r, err, "")
 		return

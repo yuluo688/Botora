@@ -160,10 +160,11 @@ describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
 
     await dirtyWrapper.find('[aria-label="关闭应用设置"]').trigger('click')
     expect(dirtyWrapper.emitted('close')).toBeUndefined()
-    expect(dirtyWrapper.find('.settings-discard-bar').exists()).toBe(true)
+    expect(document.querySelector('.confirm-dialog h2')?.textContent).toBe('放弃未保存的设置？')
 
-    await dirtyWrapper.find('.settings-discard-actions button:first-child').trigger('click')
-    expect(dirtyWrapper.find('.settings-discard-bar').exists()).toBe(false)
+    document.querySelector<HTMLButtonElement>('.confirm-dialog footer button:first-child')?.click()
+    await flushPromises()
+    expect(document.querySelector('.confirm-dialog')).toBeNull()
 
     await dirtyWrapper.find('.settings-footer-actions button:not(#save-app-settings)').trigger('click')
     expect(dirtyWrapper.find('.settings-dirty-badge').exists()).toBe(false)
@@ -255,7 +256,8 @@ describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
     // Probe models
     await wrapper.find('.provider-probe-btn').trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('连通成功 · 42ms')
+    expect(wrapper.text()).toContain('连接成功')
+    expect(wrapper.text()).toContain('42 ms')
     expect(wrapper.text()).toContain('deepseek-chat')
     expect(wrapper.text()).toContain('deepseek-reasoner')
 
@@ -390,7 +392,7 @@ describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('ping')
 
-    const saveMcpBtn = wrapper.findAll('button').find((b) => b.text().includes('保存 MCP 配置'))
+    const saveMcpBtn = wrapper.findAll('button').find((b) => b.text().includes('保存服务'))
     await saveMcpBtn!.trigger('click')
     await flushPromises()
     expect(savedBodies).toHaveLength(1)

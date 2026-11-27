@@ -22,7 +22,6 @@ import (
 	"bothub/internal/provider"
 	"bothub/internal/store"
 	"bothub/internal/tasks"
-	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
 
@@ -158,29 +157,19 @@ func TestWorkspaceRestoreAfterServiceRestart(t *testing.T) {
 		t.Fatal("restore without confirmation made request")
 	}
 	call("POST", "/bots/b1/workspace/restore", map[string]any{"revision": strings.Repeat("0", 48), "confirm": true}, nil, 409)
-	// Drive the actual Vue application in a separate Chrome session, including
-	// the native confirmation dialog rather than stubbing window.confirm.
+	// Drive the actual Vue application and its confirmation dialogs.
 	opts := append(chromedp.DefaultExecAllocatorOptions[:len(chromedp.DefaultExecAllocatorOptions):len(chromedp.DefaultExecAllocatorOptions)], chromedp.Flag("no-proxy-server", true))
 	alloc, stop := chromedp.NewExecAllocator(ctx, opts...)
 	defer stop()
 	panel, closePanel := chromedp.NewContext(alloc)
 	defer closePanel()
-	var accept atomic.Bool
-	dialogs := make(chan string, 2)
-	dialogErrors := make(chan error, 2)
-	_ = chromedp.Listen(panel, func(event any) {
-		if dialog, ok := event.(*page.EventJavascriptDialogOpening); ok {
-			dialogs <- dialog.Message
-			go func() { dialogErrors <- chromedp.Do(panel, handleJSDialog(accept.Load())) }()
-		}
-	})
 	run := func(actions ...chromedp.Action[chromedp.Void]) {
 		t.Helper()
 		if e := chromedp.Do(panel, actions...); e != nil {
 			t.Fatal(e)
 		}
 	}
-	run(chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button`), chromedp.WaitVisible(`.header-inspector`), chromedp.Click(`.header-inspector`), chromedp.WaitVisible(`.bot-screen`), chromedp.WaitVisible(chromedp.Search(`//button[contains(.,'重新打开这些标签')]`)))
+	run(chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`.header-inspector`), chromedp.Click(`.header-inspector`), chromedp.WaitVisible(`.bot-screen`), chromedp.WaitVisible(chromedp.Search(`//button[contains(.,'重新打开这些标签')]`)))
 	panelText, err := chromedp.Run(panel, chromedp.Text(`.bot-screen`))
 	if err != nil {
 		t.Fatal(err)
@@ -191,64 +180,34 @@ func TestWorkspaceRestoreAfterServiceRestart(t *testing.T) {
 	if visits.Load() != before {
 		t.Fatal("UI accessed site before confirmation")
 	}
-	clickRestore := func() {
+	confirm := func(trigger chromedp.Action[chromedp.Void], message, choice string) {
 		t.Helper()
-		run(chromedp.Click(chromedp.Search(`//button[contains(.,'重新打开这些标签')]`)))
-		select {
-		case message := <-dialogs:
-			if !strings.Contains(message, "重新访问") {
-				t.Fatalf("unexpected confirmation: %s", message)
-			}
-		case <-ctx.Done():
-			t.Fatal("confirmation not displayed")
+		run(trigger, chromedp.WaitVisible(`.confirm-dialog[open]`))
+		body, err := chromedp.Run(panel, chromedp.Text(`.confirm-dialog[open]`))
+		if err != nil || !strings.Contains(body, message) {
+			t.Fatalf("unexpected confirmation: %q %v", body, err)
 		}
-		select {
-		case e := <-dialogErrors:
-			if e != nil {
-				t.Fatal(e)
-			}
-		case <-ctx.Done():
-			t.Fatal("dialog did not close")
-		}
+		run(chromedp.Click(chromedp.Search(`//dialog[@open and contains(@class,'confirm-dialog')]//footer/button[normalize-space(.)='`+choice+`']`)),
+			chromedp.WaitNotPresent(`.confirm-dialog`))
 	}
-	clickRestore()
+	restore := chromedp.Click(chromedp.Search(`//button[contains(.,'重新打开这些标签')]`))
+	confirm(restore, "重新访问", "取消")
 	if visits.Load() != before {
 		t.Fatal("cancelled confirmation accessed the site")
 	}
-	accept.Store(true)
-	clickRestore()
+	confirm(restore, "重新访问", "重新打开")
 	run(chromedp.WaitVisible(chromedp.Search(`//button[contains(.,'接管浏览器')]`)), chromedp.Click(chromedp.Search(`//button[contains(.,'接管浏览器')]`)), chromedp.WaitVisible(`canvas[aria-label="当前接管画面"]`), pollJS(`document.querySelector('.view-head')?.textContent.includes('由你控制')`))
 	modelCallsBeforeScreenshot := calls.Load()
 	downloads := t.TempDir()
 	run(allowDownloads(downloads))
-	accept.Store(false)
 	run(chromedp.Click(chromedp.Search(`//div[contains(@class,'view-head')]//button[contains(.,'更多')]`)),
-		chromedp.WaitVisible(`.save-frame`),
-		chromedp.Click(`.save-frame`))
-	select {
-	case message := <-dialogs:
-		if !strings.Contains(message, "可能包含登录") {
-			t.Fatal("missing screenshot privacy warning", message)
-		}
-	case <-ctx.Done():
-		t.Fatal("screenshot confirmation missing")
-	}
-	if err := <-dialogErrors; err != nil {
-		t.Fatal(err)
-	}
+		chromedp.WaitVisible(`.save-frame`))
+	const screenshotNotice = "截图可能含个人信息。\n文件仅保存到本机。"
+	confirm(chromedp.Click(`.save-frame`), screenshotNotice, "取消")
 	if files, err := os.ReadDir(downloads); err != nil || len(files) != 0 {
 		t.Fatalf("cancelled screenshot downloaded: %v %v", files, err)
 	}
-	accept.Store(true)
-	run(chromedp.Click(`.save-frame`))
-	select {
-	case <-dialogs:
-	case <-ctx.Done():
-		t.Fatal("screenshot confirmation missing")
-	}
-	if err := <-dialogErrors; err != nil {
-		t.Fatal(err)
-	}
+	confirm(chromedp.Click(`.save-frame`), screenshotNotice, "保存截图")
 	path := filepath.Join(downloads, "bothub-browser-screen.jpg")
 	var image []byte
 	for {

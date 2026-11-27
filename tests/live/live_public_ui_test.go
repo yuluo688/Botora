@@ -75,7 +75,7 @@ func TestLivePublicScreenshotThroughUI(t *testing.T) {
 	defer closePanel()
 	downloads := t.TempDir()
 	const goal = "打开 https://example.com/，读取页面标题和正文，截取当前页面并附在回复中。不要操作其他网站。"
-	if err := chromedp.Do(panel, chromedp.EmulateViewport(1280, 900), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`)); err != nil {
+	if err := chromedp.Do(panel, chromedp.EmulateViewport(1280, 900), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`)); err != nil {
 		t.Fatal(err)
 	}
 	var turn store.ChatTurn

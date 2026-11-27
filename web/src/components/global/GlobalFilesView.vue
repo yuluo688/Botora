@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { listAllUnifiedFiles } from '@/api'
+import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
 import ImageLightbox, { type LightboxImageItem } from '@/components/common/ImageLightbox.vue'
+import { useMediaQuery } from '@/composables/useMediaQuery'
 import { classifyFileCategory, getFileBadgeInfo, type FileCategory } from '@/utils/fileTypes'
 import { formatErrorMessage, formatSidebarTime } from '@/utils/format'
-import type { UnifiedFileItem } from '@/types'
+import type { Bot, UnifiedFileItem } from '@/types'
+
+const props = defineProps<{ bots: Bot[] }>()
 
 const emit = defineEmits<{
   back: []
@@ -18,12 +22,22 @@ const loading = ref(false)
 const error = ref('')
 const search = ref('')
 const filterCategory = ref<FileCategory>('all')
+const selectedBot = ref('')
+const sourceBot = computed(() =>
+  props.bots.some((bot) => bot.id === selectedBot.value) ? selectedBot.value : '',
+)
+const sourceOptions = computed(() => [
+  { value: '', label: '全部 Bot' },
+  ...props.bots.map((bot) => ({ value: bot.id, label: bot.name })),
+])
+const isNarrow = useMediaQuery('(max-width: 850px)')
 const viewMode = ref<ViewMode>('masonry')
 const lightboxIndex = ref(-1)
 const bodyRef = ref<HTMLElement | null>(null)
 const columnCount = ref(4)
 
 let resizeObserver: ResizeObserver | null = null
+let request = 0
 
 function updateColumnCount(width: number): void {
   if (width >= 980) {
@@ -153,17 +167,24 @@ function openPreview(item: UnifiedFileItem): void {
 }
 
 async function load(): Promise<void> {
-  if (loading.value) return
+  const marker = ++request
   loading.value = true
   error.value = ''
   try {
-    items.value = await listAllUnifiedFiles()
+    const files = await listAllUnifiedFiles(sourceBot.value)
+    if (marker === request) items.value = files
   } catch (err) {
-    error.value = formatErrorMessage(err)
+    if (marker === request) error.value = formatErrorMessage(err)
   } finally {
-    loading.value = false
+    if (marker === request) loading.value = false
   }
 }
+
+watch(sourceBot, () => {
+  items.value = []
+  lightboxIndex.value = -1
+  void load()
+}, { immediate: true })
 
 onMounted(() => {
   syncColumns()
@@ -176,10 +197,10 @@ onMounted(() => {
   } else if (typeof window !== 'undefined') {
     window.addEventListener('resize', syncColumns)
   }
-  void load()
 })
 
 onBeforeUnmount(() => {
+  request += 1
   resizeObserver?.disconnect()
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', syncColumns)
@@ -199,7 +220,6 @@ onBeforeUnmount(() => {
         >
           <Icon name="back" />
         </button>
-        <Icon name="folder" :size="18" class="hub-head-icon" />
         <h2 id="global-files-title">所有文件</h2>
       </div>
 
@@ -209,12 +229,12 @@ onBeforeUnmount(() => {
           <input
             v-model="search"
             type="search"
-            placeholder="搜索文件名…"
+            placeholder="搜索文件名或路径"
             aria-label="搜索全部文件"
           >
         </div>
 
-        <div class="view-mode-switch" role="group" aria-label="切换展示方式">
+        <div v-if="!isNarrow" class="view-mode-switch" role="group" aria-label="切换展示方式">
           <button
             type="button"
             class="view-mode-btn"
@@ -265,6 +285,17 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
+    <div v-if="bots.length && (isNarrow || sourceBot)" class="global-file-source">
+      <label for="global-files-source">来源</label>
+      <DarkSelect
+        id="global-files-source"
+        :model-value="sourceBot"
+        :options="sourceOptions"
+        aria-label="筛选文件来源"
+        @update:model-value="selectedBot = $event"
+      />
+    </div>
+
     <div ref="bodyRef" class="global-hub-body global-files-gallery-body">
       <p v-if="error" class="error small" role="alert">{{ error }}</p>
 
@@ -274,7 +305,30 @@ onBeforeUnmount(() => {
 
       <div v-else-if="!filteredItems.length" class="global-hub-empty">
         <Icon name="folder" :size="24" class="muted" />
-        <p>{{ search.trim() ? '没有匹配的文件' : '暂无文件' }}</p>
+        <p>{{ search.trim() || sourceBot ? '没有匹配的文件' : '暂无文件' }}</p>
+      </div>
+
+      <div v-else-if="isNarrow" class="global-files-card">
+        <div class="global-files-rows">
+          <component
+            :is="isPreviewable(item) ? 'button' : 'a'"
+            v-for="item in filteredItems"
+            :key="item.id"
+            class="global-file-row mobile-file-entry"
+            :type="isPreviewable(item) ? 'button' : undefined"
+            :href="isPreviewable(item) ? undefined : item.download_url"
+            :download="isPreviewable(item) ? undefined : item.name"
+            :aria-label="`${isPreviewable(item) ? '预览' : '下载'} ${displayName(item)}`"
+            @click="openPreview(item)"
+          >
+            <Icon :name="isPreviewable(item) ? 'image' : 'file'" :size="17" />
+            <span class="global-file-info">
+              <span class="global-file-path">{{ displayName(item) }}</span>
+              <span class="global-file-meta">{{ formatSize(item.size) }}</span>
+            </span>
+            <Icon name="chevron" :size="15" />
+          </component>
+        </div>
       </div>
 
       <div
@@ -297,11 +351,11 @@ onBeforeUnmount(() => {
                 @click="openPreview(item)"
               >
                 <img :src="item.preview_url" :alt="item.name" loading="lazy">
-                <span class="global-masonry-overlay">
-                  <span class="global-masonry-overlay-name">{{ displayName(item) }}</span>
-                  <span class="global-masonry-overlay-meta">{{ buildCaption(item) }}</span>
-                </span>
               </button>
+              <div class="global-masonry-caption">
+                <strong>{{ displayName(item) }}</strong>
+                <small>{{ buildCaption(item) }}</small>
+              </div>
               <a
                 class="global-masonry-dl"
                 :href="item.download_url"

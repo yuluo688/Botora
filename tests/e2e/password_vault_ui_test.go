@@ -177,10 +177,10 @@ func TestPasswordVaultUIAndBotSignIn(t *testing.T) {
 	}
 	run(setDeviceMetrics(1280, 800, false), chromedp.Navigate(origin),
 		chromedp.WaitVisible(`#setup-password`), chromedp.SendKeys(`#setup-password`, "fixture panel pass"),
-		chromedp.SendKeys(`#confirm-password`, "fixture panel pass"), chromedp.Click(`.login form button`),
-		chromedp.WaitVisible(`.global-rail [aria-label="应用设置"]`), chromedp.Click(`.global-rail [aria-label="应用设置"]`),
-		chromedp.Click(chromedp.Search(`//nav[@aria-label='设置分类']/button[normalize-space(.)='密码库']`)),
-		chromedp.WaitVisible(`.website-login-list`),
+		chromedp.SendKeys(`#confirm-password`, "fixture panel pass"), chromedp.Click(`.login form button[type="submit"]`),
+		chromedp.WaitVisible(`.sidebar-head button[aria-label="应用设置"]`), chromedp.Click(`.sidebar-head button[aria-label="应用设置"]`),
+		chromedp.Click(chromedp.Search(`//nav[@aria-label='设置分类']/button[contains(.,'密码库')]`)),
+		chromedp.WaitVisible(`section[aria-label="密码库"] .settings-panel-head`),
 		chromedp.Click(chromedp.Search(`//section[@aria-label='密码库']//button[contains(.,'新增凭据')]`)),
 		chromedp.SendKeys(`#vault-name`, "站点登录"),
 		chromedp.SendKeys(`#vault-login-url`, site.URL+"/login"),
@@ -189,13 +189,13 @@ func TestPasswordVaultUIAndBotSignIn(t *testing.T) {
 		chromedp.SendKeys(`#vault-username`, account),
 		chromedp.SendKeys(`#vault-password`, sitePassword),
 		chromedp.Click(`.website-login-form button[type="submit"]`),
-		pollJS(`document.querySelector('.website-login-list')?.textContent.includes('站点登录') && !document.querySelector('#vault-password')`))
+		pollJS(`document.querySelector('table[aria-label="登录凭据"]')?.textContent.includes('站点登录') && !document.querySelector('#vault-password')`))
 	capture("bothub-password-vault-desktop.png")
 
 	run(setDeviceMetrics(390, 844, true),
-		chromedp.Click(`.website-login-card:first-child .settings-inline-tools button`),
+		chromedp.Click(`table[aria-label="登录凭据"] tbody tr:first-child .settings-table-controls button:last-child`),
 		pollJS(`document.querySelector('#vault-password')?.type === 'password' && document.querySelector('#vault-password').value === '' &&
-			document.querySelector('.app-settings-nav').scrollWidth <= document.querySelector('.app-settings-nav').clientWidth &&
+			!document.querySelector('.app-settings-nav') && document.querySelector('#app-settings-title')?.textContent === '编辑凭据' &&
 			document.querySelector('.app-settings-main').scrollWidth <= document.querySelector('.app-settings-main').clientWidth &&
 			document.querySelector('.app-settings').getBoundingClientRect().right <= innerWidth`))
 	capture("bothub-password-vault-mobile.png")

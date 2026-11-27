@@ -20,12 +20,23 @@ export function formatTimeShort(value?: string): string {
   return date.toLocaleTimeString('zh-CN', { hour: 'numeric', minute: '2-digit' })
 }
 
+const messageClock = new Intl.DateTimeFormat('zh-CN', {
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+})
+
+export function formatMessageClock(value: string): string {
+  const date = new Date(value)
+  return Number.isNaN(date.valueOf()) ? '' : messageClock.format(date)
+}
+
 export function formatMessageDividerTime(value?: string, nowInput?: Date): string {
   if (!value) return ''
   const date = new Date(value)
   if (Number.isNaN(date.valueOf())) return ''
   const now = nowInput ?? new Date()
-  const time = date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+  const time = messageClock.format(date)
   const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).valueOf()
   const diffDays = Math.round((dayStart(now) - dayStart(date)) / 86_400_000)
 

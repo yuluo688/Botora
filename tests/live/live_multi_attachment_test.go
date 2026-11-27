@@ -92,7 +92,7 @@ func TestLiveModelMultipleWorkspaceFilesThroughUI(t *testing.T) {
 	defer closePanel()
 	downloads := t.TempDir()
 	goal := "请把当前 Bot 工作区中已有的 docs/alpha.bin 和 docs/beta.txt 两个原文件都作为附件发给我下载，不要生成、改写或合并文件。"
-	if err = chromedp.Do(panel, chromedp.EmulateViewport(1280, 900), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`)); err != nil {
+	if err = chromedp.Do(panel, chromedp.EmulateViewport(1280, 900), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`)); err != nil {
 		t.Fatal(err)
 	}
 	var turn store.ChatTurn

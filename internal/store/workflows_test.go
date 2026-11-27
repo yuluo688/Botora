@@ -131,6 +131,46 @@ func TestRoutineDST(t *testing.T) {
 	if next, err := r.nextAfter(before); err != nil || next != time.Date(2026, 3, 9, 6, 30, 0, 0, time.UTC).Unix() {
 		t.Fatal("spring gap handling", next, err)
 	}
+	r.Schedule = ScheduleWeekly
+	r.Weekdays = []int{int(time.Sunday)}
+	if next, err := r.nextAfter(before); err != nil || next != time.Date(2026, 3, 15, 6, 30, 0, 0, time.UTC).Unix() {
+		t.Fatal("weekly spring gap handling", next, err)
+	}
+}
+
+func TestRecurringRoutineFieldsAndIntervalPhase(t *testing.T) {
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	at := time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
+	weekly := Routine{BotID: "b1", Name: "周末提醒", Goal: "周末计划", Kind: RoutineReminder,
+		Schedule: ScheduleWeekly, At: "18:00", Zone: "Asia/Shanghai", Weekdays: []int{6, 0}}
+	if saved, err := db.AddRoutine(weekly, at); err != nil || len(saved.Weekdays) != 2 || saved.Weekdays[0] != 0 || saved.Next != at.Add(25*time.Hour).Unix() {
+		t.Fatal("weekly trigger or canonical weekdays incorrect", saved, err)
+	}
+	weekly.Weekdays = []int{1, 1}
+	if _, err := db.AddRoutine(weekly, at); !errors.Is(err, ErrSchedule) {
+		t.Fatal("duplicate weekdays accepted", err)
+	}
+	interval, err := db.AddRoutine(Routine{BotID: "b1", Name: "按间隔提醒", Goal: "复查", Kind: RoutineReminder,
+		Schedule: ScheduleInterval, IntervalSeconds: 10}, at)
+	if err != nil || interval.Next != at.Add(10*time.Second).Unix() {
+		t.Fatal("wrong initial interval", interval, err)
+	}
+	if err := db.FireAvailableRoutines(at.Add(31*time.Second), false, false); err != nil {
+		t.Fatal(err)
+	}
+	items, err := db.Routines("b1")
+	if err != nil || len(items) != 2 {
+		t.Fatal("routines list missing rows", items, err)
+	}
+	for _, item := range items {
+		if item.ID == interval.ID && (item.Next != at.Add(40*time.Second).Unix() || item.Last == "") {
+			t.Fatal("interval did not retain its phase", item)
+		}
+	}
 }
 
 func TestSavePublicBrowseAsCheckedRoutine(t *testing.T) {

@@ -21,7 +21,6 @@ import (
 	"bothub/internal/httpapi"
 	"bothub/internal/store"
 	"bothub/internal/tasks"
-	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -382,23 +381,12 @@ func runLiveTakeoverFixture(t *testing.T, twice, retainButton, visibleMarker, in
 	defer stop()
 	panel, closePanel := chromedp.NewContext(alloc)
 	defer closePanel()
-	var accept atomic.Bool
-	dialogs := make(chan string, 2)
-	dialogErrors := make(chan error, 2)
-	if fallback {
-		_ = chromedp.Listen(panel, func(event any) {
-			if d, ok := event.(*page.EventJavascriptDialogOpening); ok {
-				dialogs <- d.Message
-				go func() { dialogErrors <- chromedp.Do(panel, handleJSDialog(accept.Load())) }()
-			}
-		})
-	}
 	downloads := t.TempDir()
 	goal := "请用 Bot 持久浏览器打开 " + site.URL + "。这是本机测试页面。不要自己点击 Confirm，请请求我人工接管并点击；我交还之后，请检查当前页面正文，原样告诉我页面显示的标记，并把当前页面截图作为附件发给我。"
 	if twice {
 		goal = "请用 Bot 持久浏览器打开 " + site.URL + "。这是两步人工确认的本机测试页面。不要自己点击 Confirm。请请求我接管并点击，交还后检查页面；如果页面仍要求人工再次确认，请再次请求我接管。最终页面出现标记后请原样告诉我标记并附上当前页面截图。"
 	}
-	if err := chromedp.Do(panel, chromedp.EmulateViewport(1280, 900), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`)); err != nil {
+	if err := chromedp.Do(panel, chromedp.EmulateViewport(1280, 900), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`)); err != nil {
 		t.Fatal("submit", err)
 	}
 	var turn store.ChatTurn
@@ -611,36 +599,39 @@ func runLiveTakeoverFixture(t *testing.T, twice, retainButton, visibleMarker, in
 		if err := chromedp.Do(panel, pollJS(`document.querySelector('.takeover-card')?.textContent.includes('不会完成任务，也不会附到对话')`)); err != nil {
 			t.Fatal("fallback hint not visible", err)
 		}
-		if err := chromedp.Do(panel, chromedp.WaitVisible(`.takeover-card button`), chromedp.Click(`.takeover-card button`), chromedp.WaitVisible(`.save-frame`), pollJS(`document.querySelector('.view-head')?.textContent.includes('由你控制')`)); err != nil {
+		if err := chromedp.Do(panel, chromedp.WaitVisible(`.takeover-card button`),
+			chromedp.Click(`.takeover-card button`),
+			pollJS(`document.querySelector('.view-head')?.textContent.includes('由你控制')`),
+			chromedp.Click(chromedp.Search(`//div[contains(@class,'view-head')]//button[normalize-space(.)='更多']`)),
+			chromedp.WaitVisible(`.save-frame`)); err != nil {
 			t.Fatal("fallback takeover", err)
 		}
 		manualTask, err := db.Task(turn.TaskID)
 		if err != nil || manualTask.State != "manual" {
 			t.Fatalf("fallback did not pause task: %+v %v", manualTask, err)
 		}
-		checkDialog := func() {
+		checkDialog := func(trigger, choice string, warnings ...string) {
 			t.Helper()
-			select {
-			case text := <-dialogs:
-				if !strings.Contains(text, "不会自动发送到对话") {
-					t.Fatalf("missing privacy warning: %s", text)
-				}
-			case <-ctx.Done():
-				t.Fatal("no screenshot warning")
+			const dialog = `.confirm-dialog[open]`
+			if err := chromedp.Do(panel, chromedp.Click(trigger), chromedp.WaitVisible(dialog)); err != nil {
+				t.Fatal(err)
 			}
-			select {
-			case err := <-dialogErrors:
-				if err != nil {
-					t.Fatal(err)
+			body, err := chromedp.Run(panel, chromedp.Text(dialog))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, warning := range warnings {
+				if !strings.Contains(body, warning) {
+					t.Fatalf("missing %q in warning: %s", warning, body)
 				}
-			case <-ctx.Done():
-				t.Fatal("dialog did not close")
+			}
+			if err := chromedp.Do(panel,
+				chromedp.Click(chromedp.Search(`//dialog[@open and contains(@class,'confirm-dialog')]//footer/button[normalize-space(.)='`+choice+`']`)),
+				chromedp.WaitNotPresent(`.confirm-dialog`)); err != nil {
+				t.Fatal(err)
 			}
 		}
-		if err := chromedp.Do(panel, chromedp.Click(`.save-frame`)); err != nil {
-			t.Fatal(err)
-		}
-		checkDialog()
+		checkDialog(".save-frame", "取消", "不会自动发送到对话")
 		for _, name := range []string{"bothub-browser-screen.jpg", "bothub-browser-screen.jpg.crdownload"} {
 			if _, err := os.Stat(filepath.Join(downloads, name)); !os.IsNotExist(err) {
 				t.Fatalf("cancelled save created screenshot %s: %v", name, err)
@@ -649,11 +640,7 @@ func runLiveTakeoverFixture(t *testing.T, twice, retainButton, visibleMarker, in
 		if err := chromedp.Do(panel, evalVoid(`(()=>{const original=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){if(this.download==='bothub-browser-screen.jpg')window.fixtureDownload=this.href;return original.call(this)}})()`)); err != nil {
 			t.Fatal(err)
 		}
-		accept.Store(true)
-		if err := chromedp.Do(panel, chromedp.Click(`.save-frame`)); err != nil {
-			t.Fatal(err)
-		}
-		checkDialog()
+		checkDialog(".save-frame", "保存截图", "不会自动发送到对话")
 		href, err := chromedp.Run(panel, chromedp.Evaluate[string](`window.fixtureDownload`))
 		if err != nil {
 			t.Fatal(err)
@@ -684,39 +671,12 @@ func runLiveTakeoverFixture(t *testing.T, twice, retainButton, visibleMarker, in
 		if err != nil || len(thread.Turns) != 1 || thread.Turns[0].Screenshot != nil {
 			t.Fatalf("manual download changed conversation: %+v %v", thread, err)
 		}
-		accept.Store(false)
-		if err := chromedp.Do(panel, chromedp.Click(`.cancel-controlled-task`)); err != nil {
-			t.Fatal(err)
-		}
-		checkCancel := func() {
-			t.Helper()
-			select {
-			case text := <-dialogs:
-				if !strings.Contains(text, "已完成的操作不会撤销") || !strings.Contains(text, "未保存的网页内容可能丢失") {
-					t.Fatalf("missing cancel warning: %s", text)
-				}
-			case <-ctx.Done():
-				t.Fatal("no cancel warning")
-			}
-			select {
-			case err := <-dialogErrors:
-				if err != nil {
-					t.Fatal(err)
-				}
-			case <-ctx.Done():
-				t.Fatal("cancel dialog did not close")
-			}
-		}
-		checkCancel()
+		checkDialog(".cancel-controlled-task", "取消", "已完成的操作会保留", "未保存的网页内容可能丢失")
 		current, err = db.Task(turn.TaskID)
 		if err != nil || current.State != "manual" || current.Version != manualTask.Version {
 			t.Fatalf("declined cancel changed task: %+v %v", current, err)
 		}
-		accept.Store(true)
-		if err := chromedp.Do(panel, chromedp.Click(`.cancel-controlled-task`)); err != nil {
-			t.Fatal(err)
-		}
-		checkCancel()
+		checkDialog(".cancel-controlled-task", "取消任务", "已完成的操作会保留", "未保存的网页内容可能丢失")
 		for {
 			current, err = db.Task(turn.TaskID)
 			if err == nil && current.State == "cancelled" {

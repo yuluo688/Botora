@@ -86,7 +86,23 @@ func TestLiveModelWorkspaceAttachmentThroughChatUI(t *testing.T) {
 	defer closePanel()
 	downloads := t.TempDir()
 	goal := "请把当前 Bot 工作区里已有的 docs/report.bin 原文件作为附件发给我下载，不要自己生成或改写文件。"
-	if err = chromedp.Do(panel, chromedp.EmulateViewport(1280, 900), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button`), chromedp.WaitVisible(`.header-inspector`), chromedp.Click(`.header-inspector`), chromedp.Click(`[data-tab="files"]`), chromedp.WaitVisible(`.workspace-files`), chromedp.Click(chromedp.Search(`//section[contains(@class,'workspace-files')]//button[contains(.,'docs/')]`)), pollJS(`document.querySelector('.workspace-files')?.textContent.includes('当前位置：docs') && !document.querySelector('#workspace-upload')?.disabled`), chromedp.SetUploadFiles(`#workspace-upload`, []string{input}), pollJS(`document.querySelector('.workspace-files')?.textContent.includes('上传完成')`), pollJS(`Array.from(document.querySelectorAll('.workspace-files a[download]')).some(a => a.textContent.includes('report.bin'))`)); err != nil {
+	if err = chromedp.Do(panel,
+		chromedp.EmulateViewport(1280, 900),
+		allowDownloads(downloads),
+		chromedp.Navigate(origin),
+		chromedp.WaitVisible(`#password`),
+		chromedp.SendKeys(`#password`, "fixture-password"),
+		chromedp.Click(`.login form button[type="submit"]`),
+		chromedp.WaitVisible(`.header-inspector`),
+		evalVoid(`if (document.querySelector('.header-inspector')?.getAttribute('aria-expanded') !== 'true') document.querySelector('.header-inspector')?.click()`),
+		chromedp.Click(`[data-tab="files"]`),
+		chromedp.WaitVisible(`.workspace-files`),
+		chromedp.Click(chromedp.Search(`//div[contains(@class,'file-list-panel')]//button[normalize-space(.)='docs']`)),
+		pollJS(`document.querySelector('.file-breadcrumb button:last-of-type')?.textContent.trim() === 'docs' && !document.querySelector('#workspace-upload')?.disabled`),
+		chromedp.SetUploadFiles(`#workspace-upload`, []string{input}),
+		pollJS(`document.querySelector('.workspace-files')?.textContent.includes('上传完成')`),
+		pollJS(`Array.from(document.querySelectorAll('.workspace-files a[download]')).some(a => a.textContent.includes('report.bin'))`),
+	); err != nil {
 		t.Fatal(err)
 	}
 	uploaded, err := os.ReadFile(filepath.Join(dir, "bots", "b1", "workspace", "docs", "report.bin"))

@@ -36,6 +36,7 @@ import AuthScreen, { type AuthSubmitPayload } from '@/components/auth/AuthScreen
 import BotAvatar from '@/components/bot/BotAvatar.vue'
 import BotFormDialog from '@/components/bot/BotFormDialog.vue'
 import BotManagePanel from '@/components/bot/BotManagePanel.vue'
+import ChatModelPicker from '@/components/chat/ChatModelPicker.vue'
 import ChatPanel from '@/components/chat/ChatPanel.vue'
 import GroupChatPanel from '@/components/chat/GroupChatPanel.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
@@ -49,7 +50,6 @@ import GlobalFilesView from '@/components/global/GlobalFilesView.vue'
 import GlobalRoutinesView from '@/components/global/GlobalRoutinesView.vue'
 import TokenUsageView from '@/components/global/TokenUsageView.vue'
 import BotSidebar from '@/components/layout/BotSidebar.vue'
-import GlobalRail from '@/components/layout/GlobalRail.vue'
 import MobileNav from '@/components/layout/MobileNav.vue'
 import ApplicationSettings from '@/components/settings/ApplicationSettings.vue'
 import TaskDetailView from '@/components/task/TaskDetail.vue'
@@ -62,6 +62,7 @@ import {
   LIVE_WORKSPACE_REVISION,
 } from '@/constants/taskStates'
 import { useBrowserControl, type ControlActionKind } from '@/composables/useBrowserControl'
+import { useConfirmation } from '@/composables/useConfirmation'
 import { useContextMenu } from '@/composables/useContextMenu'
 import { useEventSync } from '@/composables/useEventSync'
 import { useMediaQuery } from '@/composables/useMediaQuery'
@@ -96,6 +97,8 @@ import {
 } from '@/types'
 
 type InspectorTabId = 'screen' | 'files' | 'manage'
+type GlobalPage = 'chat' | 'routines' | 'files' | 'usage'
+type BotDialogTab = 'profile' | 'appearance' | 'permissions'
 
 const inspectorTabs = [
   { id: 'screen', name: '画面', icon: 'screen' },
@@ -135,7 +138,7 @@ const groupInspectorView = ref<'overview' | 'member'>('overview')
 const groupInspectorMemberId = ref('')
 const manageMounted = ref(false)
 const fullWorkspace = ref(false)
-const globalPage = ref<'chat' | 'routines' | 'files' | 'usage'>('chat')
+const globalPage = ref<GlobalPage>('chat')
 const manageSection = ref<'profile' | 'preferences' | 'routines'>('profile')
 
 const drafts = ref<Record<string, string>>({})
@@ -149,6 +152,7 @@ const search = ref('')
 const mobilePane = ref<'list' | 'chat' | 'inspector'>('chat')
 const sidebarOpen = ref(true)
 const isNarrow = useMediaQuery('(max-width: 850px)')
+const mobileModelOpen = ref(false)
 const inspectorContent = ref<HTMLDivElement | null>(null)
 
 const botDialog = ref<InstanceType<typeof BotFormDialog> | null>(null)
@@ -180,10 +184,10 @@ const defaultModelLabel = computed(() => {
 const headerModelOptions = computed(() =>
   buildModelSelectOptions(
     modelProviders.value,
-    defaultModelLabel.value,
-    '默认',
-    defaultModelId.value ? `默认 · ${defaultModelId.value}` : '默认',
-  ),
+    '',
+    '使用全局默认模型',
+    defaultModelId.value || '默认',
+  ).map((option) => option.value ? option : { ...option, icon: 'sparkle' as const }),
 )
 
 async function loadModelProviders(): Promise<void> {
@@ -225,7 +229,10 @@ const workspaceError = ref('')
 
 const botMenu = useContextMenu<Bot>()
 const groupMenu = useContextMenu<ChatGroup>()
+const accountMenu = useContextMenu()
+const { confirmation, requestConfirmation, resolveConfirmation } = useConfirmation()
 const { toast, showToast: notify } = useToast(3000)
+const routineRevision = ref(0)
 
 let sessionCycle = 0
 let botRequest: CreateBotPayload | null = null
@@ -247,6 +254,12 @@ const syncState = useEventSync({
     message.value = msg
   },
   onCloseViewer: () => control.closeViewer(),
+  onReminder: (text) => {
+    const chars = Array.from(text)
+    const summary = chars.length > 80 ? `${chars.slice(0, 80).join('')}…` : text
+    notify(`定时提醒：${summary}`)
+  },
+  onRoutineChange: () => { routineRevision.value += 1 },
 })
 
 const {
@@ -283,6 +296,7 @@ const control = reactive(
     bumpSelection,
     sync,
     scheduleSync,
+    requestConfirmation,
     notifyMessage: (msg) => {
       message.value = msg
     },
@@ -381,31 +395,37 @@ const groupStatus = computed(() => {
 const isBusyBot = (bot?: Bot): boolean =>
   (bot?.queued ?? 0) > 0 || BUSY_BOT_STATES.has(bot?.task?.state ?? '')
 
-function hasUnsavedWork(): boolean {
+const unsavedFileDrafts = computed(() =>
+  Object.values(fileDrafts.value).filter((draft) => draft.text !== draft.original || Boolean(draft.name)),
+)
+
+function hasPendingSend(): boolean {
   return (
-    Object.values(fileDrafts.value).some(
-      (draft) => draft.text !== draft.original || Boolean(draft.name),
-    ) ||
     Object.values(submissions.value).some((item) => item.busy || Boolean(item.error)) ||
     Object.values(groupSubmissions.value).some((item) => item.busy || Boolean(item.error))
   )
 }
 
 function fileDraftBeforeUnload(event: BeforeUnloadEvent): void {
-  if (hasUnsavedWork()) {
+  if (unsavedFileDrafts.value.length || hasPendingSend()) {
     event.preventDefault()
     event.returnValue = ''
   }
 }
 
-function botActions(bot: Bot): ContextMenuItem[] {
+function botActions(bot: Bot, fromChat = false): ContextMenuItem[] {
   return [
+    ...(fromChat && isNarrow.value && modelProviders.value.length
+      ? [{ id: 'model', label: '切换对话模型', icon: 'sparkle' as const }]
+      : []),
     { id: 'pin', label: bot.pinned ? '取消置顶' : '置顶', icon: 'pin' },
     { id: 'rename', label: '重命名', icon: 'rename' },
-    { separator: true },
     { id: 'workspace', label: '打开工作区', icon: 'workspace' },
     { id: 'settings', label: 'Bot 设置', icon: 'settings' },
     { id: 'routines', label: '定时例程', icon: 'routines' },
+    ...(fromChat && isNarrow.value
+      ? [{ id: 'logout', label: '退出登录', icon: 'logout' as const }]
+      : []),
     { separator: true },
     {
       id: 'delete',
@@ -422,6 +442,15 @@ async function handleBotMenuAction(id: string): Promise<void> {
   const bot = botMenu.menu.value?.data
   if (!bot) return
   try {
+    if (id === 'logout') {
+      botMenu.close()
+      await logout()
+      return
+    }
+    if (id === 'model') {
+      mobileModelOpen.value = true
+      return
+    }
     if (id === 'pin') {
       const saved = await updateBotUI(bot.id, { pinned: !bot.pinned })
       Object.assign(bot, saved)
@@ -434,7 +463,7 @@ async function handleBotMenuAction(id: string): Promise<void> {
     }
     selectBot(bot.id)
     if (id === 'rename') {
-      showBotDialog(true)
+      showBotDialog(true, 'profile', true)
       return
     }
     if (id === 'settings') {
@@ -478,12 +507,15 @@ async function removeBot(): Promise<void> {
   }
 }
 
-function groupActions(group: ChatGroup): ContextMenuItem[] {
+function groupActions(group: ChatGroup, fromChat = false): ContextMenuItem[] {
   const running = group.active_run?.state === 'running'
   return [
     { id: 'pin', label: group.pinned ? '取消置顶' : '置顶群聊', icon: 'pin' },
     { id: 'edit', label: '编辑成员与话题', icon: 'edit' },
     ...(running ? [{ id: 'stop', label: '停止当前讨论', icon: 'stop' as const }] : []),
+    ...(fromChat && isNarrow.value
+      ? [{ id: 'logout', label: '退出登录', icon: 'logout' as const }]
+      : []),
     { separator: true },
     {
       id: 'delete',
@@ -500,6 +532,11 @@ async function handleGroupMenuAction(id: string): Promise<void> {
   const group = groupMenu.menu.value?.data
   if (!group) return
   try {
+    if (id === 'logout') {
+      groupMenu.close()
+      await logout()
+      return
+    }
     if (id === 'pin') {
       const saved = await updateGroupUI(group.id, { pinned: !group.pinned })
       Object.assign(group, saved)
@@ -557,9 +594,22 @@ async function removeGroup(): Promise<void> {
 }
 
 function openTokenUsage(): void {
-  globalPage.value = 'usage'
+  navigateGlobal('usage')
+}
+
+function navigateGlobal(page: GlobalPage): void {
+  globalPage.value = page
   fullWorkspace.value = false
   mobilePane.value = 'chat'
+}
+
+function openAccountMenu(event: MouseEvent): void {
+  accountMenu.open(event, [{ id: 'logout', label: '退出登录', icon: 'logout' }], '账户操作', null)
+}
+
+function handleAccountMenuAction(id: string): void {
+  accountMenu.close()
+  if (id === 'logout') void logout()
 }
 
 function openWorkspace(tab: InspectorTabId): void {
@@ -588,6 +638,7 @@ function globalShortcut(event: KeyboardEvent): void {
     !appSettings.value &&
     !botMenu.menu.value &&
     !groupMenu.menu.value &&
+    !accountMenu.menu.value &&
     !deleteTarget.value &&
     !groupDeleteTarget.value &&
     !document.querySelector('dialog[open], .lightbox-backdrop, .context-menu')
@@ -696,6 +747,9 @@ function signedOut(): void {
   message.value = ''
   botDialog.value?.close()
   groupDialog.value?.close()
+  accountMenu.close()
+  mobileModelOpen.value = false
+  resolveConfirmation(false)
   botRequest = null
   groupRequest = null
   groupDeleteTarget.value = null
@@ -709,20 +763,33 @@ function signedOut(): void {
 }
 
 async function logout(): Promise<void> {
-  if (
-    Object.values(fileDrafts.value).some(
-      (draft) => draft.text !== draft.original || Boolean(draft.name),
-    ) &&
-    !window.confirm('有未保存的文件编辑草稿。退出登录会丢弃草稿，确定退出吗？')
-  ) {
-    return
+  if (!auth.value || confirmation.value) return
+  const cycle = sessionCycle
+  const [draft, ...otherDrafts] = unsavedFileDrafts.value
+  if (draft) {
+    const fileName = draft.name || draft.path.split('/').at(-1) || draft.path
+    const confirmed = await requestConfirmation({
+      title: isNarrow.value ? '退出并丢弃草稿' : '退出登录？',
+      text: isNarrow.value
+        ? '退出登录会丢弃未保存的文件编辑。'
+        : otherDrafts.length
+          ? '有多个文件包含未保存的更改，退出后会丢失。'
+          : `「${fileName}」有未保存的更改，退出后会丢失。`,
+      confirm: '退出登录',
+      icon: 'logout',
+    })
+    if (!confirmed || cycle !== sessionCycle) return
   }
-  if (
-    (Object.values(submissions.value).some((item) => item.busy || Boolean(item.error)) ||
-      Object.values(groupSubmissions.value).some((item) => item.busy || Boolean(item.error))) &&
-    !window.confirm('有发送结果尚未确认的消息。退出后无法继续以相同请求确认，可能导致重复执行，确定退出吗？')
-  ) {
-    return
+  if (hasPendingSend()) {
+    const confirmed = await requestConfirmation({
+      title: isNarrow.value ? '退出待确认的会话' : '退出登录？',
+      text: isNarrow.value
+        ? '退出后无法确认消息发送结果。\n再次发送可能重复执行。'
+        : '退出后将无法继续确认已发出的消息。再次发送可能重复执行。',
+      confirm: '退出登录',
+      icon: 'logout',
+    })
+    if (!confirmed || cycle !== sessionCycle) return
   }
   stopEvents()
   try {
@@ -750,9 +817,11 @@ async function sendMessage(
   bot: string,
   retry = false,
   media: string[] | { imageIds?: string[]; fileIds?: string[] } = [],
+  resendText?: string,
 ): Promise<void> {
   const previous = submissions.value[bot]
-  const draft = retry ? previous?.sentDraft : (drafts.value[bot] ?? '')
+  const draft = retry ? previous?.sentDraft : (resendText ?? drafts.value[bot] ?? '')
+  const preserveDraft = retry ? Boolean(previous?.preserveDraft) : resendText !== undefined
   const trimmed = draft?.trim() ?? ''
   const passedImages = Array.isArray(media) ? media : (media.imageIds ?? [])
   const passedFiles = Array.isArray(media) ? [] : (media.fileIds ?? [])
@@ -783,6 +852,7 @@ async function sendMessage(
   submissions.value[bot] = {
     request,
     sentDraft: draft,
+    preserveDraft,
     busy: true,
     error: '',
     accepted: previous?.accepted || '',
@@ -791,8 +861,8 @@ async function sendMessage(
   try {
     const sent = await sendChatMessage(bot, request)
     if (cycle !== sessionCycle) return
-    if (drafts.value[bot] === draft) drafts.value[bot] = ''
-    submissions.value[bot] = { accepted: sent.id }
+    if (!preserveDraft && drafts.value[bot] === draft) drafts.value[bot] = ''
+    submissions.value[bot] = { accepted: sent.id, preserveDraft }
     void sync()
   } catch (err) {
     if (cycle !== sessionCycle) return
@@ -808,14 +878,18 @@ async function sendMessage(
   }
 }
 
-function abandonSend(bot: string): void {
+async function abandonSend(bot: string): Promise<void> {
   const entry = submissions.value[bot]
-  if (!entry?.error) return
-  if (
-    !window.confirm('这条消息可能已经提交，放弃确认后再次发送可能重复执行。确定放弃确认吗？')
-  ) {
-    return
-  }
+  if (!entry?.error || entry.busy) return
+  const confirmed = await requestConfirmation({
+    title: isNarrow.value ? '放弃确认发送结果' : '放弃确认原消息？',
+    text: isNarrow.value
+      ? '消息可能已经提交。\n再次发送可能让 Bot 重复执行。'
+      : '原消息可能已提交。再次发送可能重复执行。',
+    confirm: '放弃确认',
+    icon: 'info',
+  })
+  if (!confirmed || submissions.value[bot] !== entry || !entry.error || entry.busy) return
   submissions.value[bot] = { accepted: entry.accepted || '' }
 }
 
@@ -881,14 +955,18 @@ async function sendGroupChatMessage(
   }
 }
 
-function abandonGroupSend(groupId: string): void {
+async function abandonGroupSend(groupId: string): Promise<void> {
   const entry = groupSubmissions.value[groupId]
-  if (!entry?.error) return
-  if (
-    !window.confirm('这条群聊消息可能已经提交，放弃确认后再次发送可能重复触发。确定放弃确认吗？')
-  ) {
-    return
-  }
+  if (!entry?.error || entry.busy) return
+  const confirmed = await requestConfirmation({
+    title: isNarrow.value ? '放弃确认群聊发送' : '放弃确认群聊消息？',
+    text: isNarrow.value
+      ? '群聊消息可能已经提交。\n再次发送可能重复触发讨论。'
+      : '原消息可能已提交。再次发送可能重复触发。',
+    confirm: '放弃确认',
+    icon: 'info',
+  })
+  if (!confirmed || groupSubmissions.value[groupId] !== entry || !entry.error || entry.busy) return
   groupSubmissions.value[groupId] = { accepted: entry.accepted || '' }
 }
 
@@ -1002,6 +1080,11 @@ function home(tab: InspectorTabId = inspectorTab.value): void {
   void sync()
 }
 
+function closeTaskDetail(): void {
+  if (activeMode.value === 'group' && groupInspectorView.value === 'overview') showGroupInspectorOverview()
+  else home('screen')
+}
+
 function showGroupInspectorOverview(): void {
   if (control.locking || view.value === 'control') return
   groupInspectorView.value = 'overview'
@@ -1063,6 +1146,7 @@ function handleAttention(): void {
 function returnToChat(): void {
   mobilePane.value = 'chat'
   fullWorkspace.value = false
+  if (view.value === 'control') control.wideViewer = false
   if (!isNarrow.value) sidebarOpen.value = false
 }
 
@@ -1167,7 +1251,7 @@ async function continueCurrentGroupRun(): Promise<void> {
   }
 }
 
-function showBotDialog(edit = false): void {
+function showBotDialog(edit = false, tab: BotDialogTab = 'profile', focusName = false): void {
   if (edit && !currentBot.value) return
   editing.value = edit
   botName.value = edit && currentBot.value ? currentBot.value.name : ''
@@ -1181,7 +1265,7 @@ function showBotDialog(edit = false): void {
   appearance.value = normalizeAppearance(
     edit && currentBot.value ? currentBot.value.appearance : {},
   )
-  botDialog.value?.showModal()
+  botDialog.value?.showModal(tab, focusName)
 }
 
 async function saveBot(): Promise<void> {
@@ -1261,17 +1345,29 @@ async function action(
 }
 
 async function restoreWorkspace(candidates: WorkspaceRestore): Promise<void> {
+  if (control.locking || !candidates.revision) return
+  const bot = activeBot.value
+  const marker = selection.value
+  const confirmed = await requestConfirmation({
+    title: isNarrow.value ? '重新访问站点' : '重新打开已保存页面？',
+    text: isNarrow.value
+      ? '将重新打开已保存的站点。\n表单、历史和页面状态无法恢复。'
+      : '将重新访问这些网站。网页表单、历史记录和页面状态无法恢复。',
+    confirm: '重新打开',
+    icon: isNarrow.value ? 'globe' : 'refresh',
+    tone: 'primary',
+  })
   if (
+    !confirmed ||
     control.locking ||
-    !candidates?.revision ||
-    !window.confirm('重新访问列出的站点？这会向网站发送请求；未保存的表单、历史和页面状态不能恢复。')
+    marker !== selection.value ||
+    bot !== activeBot.value ||
+    workspace.value?.restore_candidates?.revision !== candidates.revision
   ) {
     return
   }
   control.locking = true
   workspaceError.value = ''
-  const marker = selection.value
-  const bot = activeBot.value
   try {
     await restoreWorkspacePages(bot, candidates.revision)
   } catch (err) {
@@ -1330,8 +1426,7 @@ function handleProfileUpdated(saved: Bot): void {
 function handleResend(value: string): void {
   const id = currentBot.value?.id
   if (!id) return
-  updateDraft(id, value)
-  void sendMessage(id)
+  void sendMessage(id, false, [], value)
 }
 
 function handleDraftChange(value: string): void {
@@ -1402,28 +1497,16 @@ onBeforeUnmount(() => {
     :data-mobile="mobilePane"
     :class="{
       'workspace-hub-mode': globalPage !== 'chat' && view !== 'control',
+      'workspace-group': activeMode === 'group',
       'expanded-workspace': globalPage === 'chat' && fullWorkspace && view !== 'control',
       'inspector-closed': !sidebarOpen && view !== 'control',
       'in-control': view === 'control',
       'viewer-wide':
         view === 'control' &&
-        (control.publicFrame || control.interactiveWeb) &&
+        (control.publicFrame || control.interactiveWeb || control.hostDesktop) &&
         control.wideViewer,
     }"
   >
-    <GlobalRail
-      :global-page="globalPage"
-      :active-mode="activeMode"
-      :view="view"
-      :session="auth"
-      @chat="globalPage = 'chat'; fullWorkspace = false; mobilePane = 'chat'"
-      @routines="globalPage = 'routines'; fullWorkspace = false"
-      @files="globalPage = 'files'; fullWorkspace = false"
-      @usage="openTokenUsage"
-      @settings="appSettings = true"
-      @logout="logout"
-    />
-
     <BotSidebar
       :bots="bots"
       :filtered-bots="filteredBots"
@@ -1433,7 +1516,8 @@ onBeforeUnmount(() => {
       :active-group="activeGroup"
       :active-mode="activeMode"
       :search="search"
-      :is-narrow="isNarrow"
+      :global-page="globalPage"
+      :can-manage-settings="Boolean(auth.settings)"
       :view="view"
       :locking="control.locking"
       :status="status"
@@ -1451,35 +1535,36 @@ onBeforeUnmount(() => {
       :on-group-menu-keyboard="groupMenu.keyboard"
       :on-group-menu-press-start="groupMenu.start"
       @update:search="search = $event"
-      @close-mobile="mobilePane = 'chat'"
       @create="showBotDialog()"
       @create-group="showGroupDialog()"
       @select="selectBot"
       @select-group="selectGroup"
-      @open-routines="globalPage = 'routines'; mobilePane = 'chat'"
-      @open-files="globalPage = 'files'; mobilePane = 'chat'"
+      @navigate="navigateGlobal"
+      @settings="appSettings = true"
+      @account="openAccountMenu"
     />
 
     <main class="chat-pane">
       <GlobalRoutinesView
         v-if="globalPage === 'routines'"
         :bots="bots"
-        :session="auth"
-        :initial-bot-id="currentBot?.id"
+        :revision="routineRevision"
         @back="globalPage = 'chat'; mobilePane = 'list'"
         @open-bot="selectBot($event)"
         @task="openChatTask($event)"
       />
       <GlobalFilesView
         v-else-if="globalPage === 'files'"
+        :bots="bots"
         @back="globalPage = 'chat'; mobilePane = 'list'"
       />
       <TokenUsageView
         v-else-if="globalPage === 'usage'"
+        :bots="bots"
         @back="globalPage = 'chat'; mobilePane = 'chat'"
       />
       <template v-else>
-      <header class="chat-head">
+      <header class="chat-head" :class="{ 'group-chat-head': activeMode === 'group' }">
         <button
           class="icon-button mobile-only"
           type="button"
@@ -1488,11 +1573,14 @@ onBeforeUnmount(() => {
           :disabled="view === 'control' || control.locking"
           @click="mobilePane = 'list'"
         >
-          <Icon name="list" />
+          <Icon name="back" />
         </button>
 
         <template v-if="activeMode === 'group' && currentGroup">
-          <span class="group-avatar-stack head-group-avatars" aria-hidden="true">
+          <span class="group-row-avatar mobile-only head-group-glyph" aria-hidden="true">
+            <Icon name="users" :size="18" />
+          </span>
+          <span class="group-avatar-stack head-group-avatars desktop-only" aria-hidden="true">
             <BotAvatar
               v-for="member in currentGroupMembers.slice(0, 3)"
               :id="member.id"
@@ -1505,8 +1593,7 @@ onBeforeUnmount(() => {
           <div class="chat-heading">
             <h1 id="chat-title" tabindex="-1">{{ currentGroup.name }}</h1>
             <span class="chat-context">
-              {{ currentGroupMembers.length }} 位成员 ·
-              {{ groupStatus || (currentGroup.mode === 'discuss' ? '自由互聊模式' : '@ 触发模式') }}
+              {{ currentGroupMembers.length }} 位成员
             </span>
           </div>
           <div class="chat-head-actions">
@@ -1530,14 +1617,14 @@ onBeforeUnmount(() => {
               :aria-expanded="inspectorVisible"
               @click="toggleInspector"
             >
-              <Icon name="panel" :size="17" /> 群协作
+              <Icon name="panel" :size="17" /><span>群协作</span>
             </button>
             <button
               v-if="view !== 'control'"
               class="icon-button"
               type="button"
               aria-label="群聊更多操作"
-              @click="groupMenu.open($event, groupActions(currentGroup), '群聊操作', currentGroup)"
+              @click="groupMenu.open($event, groupActions(currentGroup, true), currentGroup.name, currentGroup)"
             >
               <Icon name="more" :size="16" />
             </button>
@@ -1552,7 +1639,7 @@ onBeforeUnmount(() => {
             :state="activeTask?.state"
           />
           <div class="chat-heading">
-            <h1 id="chat-title" tabindex="-1">{{ currentBot?.name || 'BotHub' }}</h1>
+            <h1 id="chat-title" tabindex="-1">{{ currentBot?.name || 'Botora' }}</h1>
             <button
               v-if="returnGroupId && groups.some((g) => g.id === returnGroupId)"
               type="button"
@@ -1568,6 +1655,7 @@ onBeforeUnmount(() => {
               v-if="currentBot && modelProviders.length && view !== 'control'"
               class="bot-model-pill"
             >
+              <Icon class="bot-model-mark" name="sparkle" :size="15" />
               <DarkSelect
                 :model-value="currentBot.model_provider_id && currentBot.model_id ? `${currentBot.model_provider_id}\0${currentBot.model_id}` : ''"
                 :options="headerModelOptions"
@@ -1602,14 +1690,14 @@ onBeforeUnmount(() => {
               :aria-expanded="inspectorVisible"
               @click="toggleInspector"
             >
-              <Icon name="panel" :size="17" /> 工作区
+              <Icon name="panel" :size="17" /><span>工作区</span>
             </button>
             <button
               v-if="currentBot && view !== 'control'"
               class="icon-button"
               type="button"
               aria-label="Bot 更多操作"
-              @click="botMenu.open($event, botActions(currentBot), 'Bot 操作', currentBot)"
+              @click="botMenu.open($event, botActions(currentBot, true), currentBot.name, currentBot)"
             >
               <Icon name="more" :size="16" />
             </button>
@@ -1622,8 +1710,9 @@ onBeforeUnmount(() => {
         class="chat-connection"
         role="status"
       >
-        {{ syncError || '实时连接已断开，正在重连。' }}
-        <button v-if="syncError" class="text-button" type="button" @click="sync()">
+        <Icon name="refresh" :size="15" />
+        <span>{{ syncError || '实时连接断开' }}</span>
+        <button type="button" @click="startEvents">
           重试
         </button>
       </div>
@@ -1694,7 +1783,7 @@ onBeforeUnmount(() => {
       />
       <div v-else-if="!syncError" class="no-bots">
         <Icon name="bot" :size="40" />
-        <h2>新建 Bot</h2>
+        <h2>新建第一个 Bot</h2>
         <button type="button" class="accent" @click="showBotDialog()">
           <Icon name="plus" :size="14" />新建 Bot
         </button>
@@ -1711,24 +1800,24 @@ onBeforeUnmount(() => {
       class="inspector"
       :aria-label="activeMode === 'group' ? '群协作与工作区' : 'Bot 工作区'"
     >
-      <header class="inspector-head">
+      <header v-if="view !== 'control'" class="inspector-head">
         <button
           class="icon-button mobile-only"
           type="button"
-          aria-label="返回对话"
-          @click="returnToChat"
+          :aria-label="view === 'detail' ? '返回工作区' : '返回对话'"
+          @click="view === 'detail' ? closeTaskDetail() : returnToChat()"
         >
           <Icon name="back" />
         </button>
         <div class="inspector-heading">
           <h2 id="workspace-title" tabindex="-1">
             {{
-              view === 'control'
-                ? '人工接管'
+              view === 'detail' && isNarrow
+                ? '任务详情'
                 : activeMode === 'group' && currentGroup
                   ? fullWorkspace
                     ? `${currentGroup.name} · ${groupInspectorView === 'overview' ? '群协作' : currentBot?.name || '成员工作区'}`
-                    : '群协作与工作区'
+                    : '群协作'
                   : fullWorkspace && currentBot
                     ? `${currentBot.name} · ${inspectorTabs.find((t) => t.id === inspectorTab)?.name}`
                     : '工作区'
@@ -1736,16 +1825,24 @@ onBeforeUnmount(() => {
           </h2>
         </div>
         <button
-          v-if="view !== 'control' && fullWorkspace"
+          v-if="view === 'dashboard'"
+          class="icon-button mobile-only"
+          type="button"
+          aria-label="工作区更多操作"
+          @click="openAccountMenu"
+        >
+          <Icon name="more" :size="16" />
+        </button>
+        <button
+          v-if="fullWorkspace"
           class="text-button desktop-only inspector-back-btn"
           type="button"
           title="退出全屏工作区（Esc）"
           @click="fullWorkspace = false"
         >
-          <Icon name="back" :size="13" /> 返回对话 (Esc)
+          <Icon name="back" :size="13" /> 返回对话
         </button>
         <button
-          v-if="view !== 'control'"
           class="icon-button desktop-only"
           type="button"
           :title="fullWorkspace ? '缩小工作区' : '展开工作区'"
@@ -1755,7 +1852,6 @@ onBeforeUnmount(() => {
           <Icon name="expand" :size="15" />
         </button>
         <button
-          v-if="view !== 'control'"
           class="icon-button desktop-only"
           type="button"
           title="收起工作区"
@@ -1766,7 +1862,7 @@ onBeforeUnmount(() => {
         </button>
       </header>
 
-      <nav v-if="view !== 'control' && activeMode === 'group' && currentGroup" class="inspector-tabs" aria-label="群工作区分区">
+      <nav v-if="view !== 'control' && !(view === 'detail' && isNarrow) && activeMode === 'group' && currentGroup && (groupInspectorView === 'member' || view === 'detail' || isNarrow)" class="inspector-tabs" aria-label="群工作区分区">
         <button
           data-tab="group"
           type="button"
@@ -1795,7 +1891,7 @@ onBeforeUnmount(() => {
           <Icon name="folder" :size="16" />成员文件
         </button>
       </nav>
-      <nav v-else-if="view !== 'control'" class="inspector-tabs" aria-label="工作区分区">
+      <nav v-else-if="view !== 'control' && !(view === 'detail' && isNarrow) && activeMode !== 'group'" class="inspector-tabs" aria-label="工作区分区">
         <button
           v-for="tab in inspectorTabs"
           :key="tab.id"
@@ -1875,13 +1971,13 @@ onBeforeUnmount(() => {
           v-show="view === 'dashboard' && inspectorTab === 'manage' && (activeMode === 'bot' || groupInspectorView === 'member')"
           v-model:section="manageSection"
           :bot="currentBot"
-          :session="auth"
           :task-state="activeTask?.state"
+          :routine-revision="routineRevision"
           :providers="modelProviders"
           :mcp-servers="availableMCPServers"
           :skills="availableSkills"
           :default-model-label="defaultModelLabel"
-          @appearance="showBotDialog(true)"
+          @appearance="showBotDialog(true, 'appearance')"
           @updated="handleProfileUpdated"
           @task="openTask"
         />
@@ -1894,7 +1990,8 @@ onBeforeUnmount(() => {
           :locking="control.locking"
           :message="message"
           :login-read="control.loginRead"
-          @back="activeMode === 'group' && groupInspectorView === 'overview' ? showGroupInspectorOverview() : home('screen')"
+          :is-narrow="isNarrow"
+          @back="closeTaskDetail"
           @retry="message = ''; sync()"
           @action="action($event)"
           @task="openTask"
@@ -1904,62 +2001,59 @@ onBeforeUnmount(() => {
           v-if="view === 'control'"
           :control="control"
           :task="task"
+          :bot="currentBot"
           :session="auth"
           :is-narrow="isNarrow"
+          @back="returnToChat"
           @refresh="sync"
-        />
+        >
+          <template #actions>
+            <footer class="control-row handback">
+              <template v-if="control.loginRead">
+                <button type="button" :disabled="control.locking" @click="action('cancel')">
+                  取消任务
+                </button>
+                <button
+                  type="button"
+                  class="accent authorize-login-read"
+                  :disabled="control.locking || !control.controllable"
+                  @click="action('authorize-login-read')"
+                >
+                  授权读取并继续任务
+                </button>
+              </template>
+              <template v-else>
+                <button
+                  v-if="!control.savedReview && task"
+                  type="button"
+                  class="cancel-controlled-task"
+                  :disabled="control.locking"
+                  @click="action('cancel')"
+                >
+                  取消任务
+                </button>
+                <button
+                  type="button"
+                  class="accent"
+                  :disabled="control.locking"
+                  @click="action('release')"
+                >
+                  <Icon name="play" :size="14" />
+                  {{
+                    control.locking
+                      ? '处理中…'
+                      : control.savedReview === LIVE_WORKSPACE_REVISION
+                        ? '交还 Bot'
+                        : control.savedReview
+                          ? '结束复查'
+                          : releaseButtonLabel(task)
+                  }}
+                </button>
+              </template>
+            </footer>
+          </template>
+        </RemoteViewer>
       </div>
-
-      <footer v-if="view === 'control'" class="control-row handback">
-        <template v-if="control.loginRead">
-          <button type="button" :disabled="control.locking" @click="action('cancel')">
-            取消任务
-          </button>
-          <button
-            type="button"
-            class="accent authorize-login-read"
-            :disabled="control.locking || !control.controllable"
-            @click="action('authorize-login-read')"
-          >
-            授权读取并继续任务
-          </button>
-        </template>
-        <template v-else>
-          <small class="muted">{{
-            control.savedReview === LIVE_WORKSPACE_REVISION
-              ? '你正在操作 Bot 的浏览器'
-              : control.savedReview
-                ? '复查不会重跑原任务'
-                : '交还前 Bot 保持暂停'
-          }}</small>
-          <button
-            v-if="!control.savedReview && task"
-            type="button"
-            class="cancel-controlled-task"
-            :disabled="control.locking"
-            @click="action('cancel')"
-          >
-            取消任务
-          </button>
-          <button
-            type="button"
-            class="accent"
-            :disabled="control.locking"
-            @click="action('release')"
-          >
-            <Icon name="play" :size="14" />
-            {{
-              control.locking
-                ? '处理中…'
-                : control.savedReview === LIVE_WORKSPACE_REVISION
-                  ? '交还 Bot'
-                  : control.savedReview
-                    ? '结束复查'
-                    : releaseButtonLabel(task)
-            }}
-          </button>
-        </template>
-      </footer>
     </aside>
 
     <BotFormDialog
@@ -2009,10 +2103,33 @@ onBeforeUnmount(() => {
       @action="handleGroupMenuAction"
     />
 
+    <ContextMenu
+      v-if="accountMenu.menu.value"
+      :menu="accountMenu.menu.value"
+      @close="accountMenu.close()"
+      @action="handleAccountMenuAction"
+    />
+
+    <ChatModelPicker
+      v-if="mobileModelOpen && isNarrow && currentBot"
+      :options="headerModelOptions"
+      :value="currentBot.model_provider_id && currentBot.model_id ? `${currentBot.model_provider_id}\0${currentBot.model_id}` : ''"
+      @change="switchBotModel"
+      @close="mobileModelOpen = false"
+    />
+
+    <ConfirmDialog
+      v-if="confirmation"
+      v-bind="confirmation"
+      @confirm="resolveConfirmation(true)"
+      @close="resolveConfirmation(false)"
+    />
+
     <ConfirmDialog
       v-if="deleteTarget"
       title="删除 Bot"
-      :text="`删除「${deleteTarget.name}」？将从列表移除并停止定时例程。`"
+      :text="`删除「${deleteTarget.name}」？\n它将从列表移除，定时例程会停止。`"
+      :icon="isNarrow ? 'bot' : 'delete'"
       :busy="deleteBusy"
       :error="deleteError"
       @close="deleteTarget = null"
@@ -2022,7 +2139,8 @@ onBeforeUnmount(() => {
     <ConfirmDialog
       v-if="groupDeleteTarget"
       title="删除群聊"
-      :text="`删除群聊「${groupDeleteTarget.name}」？群内协作记录将从列表移除。`"
+      :text="`删除「${groupDeleteTarget.name}」？\n群内协作记录将从列表移除。`"
+      icon="users"
       :busy="groupDeleteBusy"
       :error="groupDeleteError"
       @close="groupDeleteTarget = null"
@@ -2036,7 +2154,7 @@ onBeforeUnmount(() => {
       :view="view"
       :current-bot="currentBot"
       :session="auth"
-      :usage-open="globalPage === 'usage'"
+      :global-page="globalPage"
       @update:mobile-pane="globalPage = 'chat'; mobilePane = $event"
       @inspector="globalPage = 'chat'; sidebarOpen = true; mobilePane = 'inspector'"
       @usage="openTokenUsage"

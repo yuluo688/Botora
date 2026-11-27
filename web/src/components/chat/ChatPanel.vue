@@ -19,6 +19,7 @@ import {
   shouldShowMessageTime,
 } from '@/utils/format'
 import { isHttpsUrl } from '@/utils/url'
+import { formatFileSize, getFileBadgeInfo } from '@/utils/fileTypes'
 import {
   buildDisplayNotices,
   isActiveTaskState,
@@ -27,7 +28,9 @@ import {
 } from '@/utils/chatTurn'
 import BotTurnBody from './BotTurnBody.vue'
 import ComposerAttachmentBar from './ComposerAttachmentBar.vue'
+import EditMessageDialog from './EditMessageDialog.vue'
 import ScreenshotAttachment from './ScreenshotAttachment.vue'
+import SubmissionWarning from './SubmissionWarning.vue'
 import UserAttachmentList from './UserAttachmentList.vue'
 import UserInputCard from './UserInputCard.vue'
 import type {
@@ -101,6 +104,7 @@ const deleted = ref<Set<string>>(new Set())
 const deleteTarget = ref<MessageContextData | null>(null)
 const deleteBusy = ref(false)
 const deleteError = ref('')
+const editTarget = ref<ChatTurn | null>(null)
 const stoppingTask = ref(false)
 
 const composer = ref<HTMLTextAreaElement | null>(null)
@@ -126,6 +130,9 @@ const text = computed({
 })
 
 const canSend = computed(() => Boolean(props.session.chat || props.session.chat_open))
+const canResend = computed(() =>
+  canSend.value && props.controlsActive && !props.submission?.busy && !props.submission?.error,
+)
 const urlOnly = computed(() => !props.session.chat && Boolean(props.session.chat_open))
 
 const hasUploadingImage = computed(() =>
@@ -242,15 +249,19 @@ function buildActions(turn: ChatTurn, role: MessageRole): ContextMenuItem[] {
 }
 
 function openContext(e: MouseEvent, turn: ChatTurn, role: MessageRole): void {
-  messageMenu.open(e, buildActions(turn, role), '消息操作', { turn, role })
+  messageMenu.open(e, buildActions(turn, role), messageMenuTitle(role), { turn, role })
 }
 
 function handleMessageKey(e: KeyboardEvent, turn: ChatTurn, role: MessageRole): void {
-  messageMenu.keyboard(e, buildActions(turn, role), '消息操作', { turn, role })
+  messageMenu.keyboard(e, buildActions(turn, role), messageMenuTitle(role), { turn, role })
 }
 
 function handleMessagePress(e: PointerEvent, turn: ChatTurn, role: MessageRole): void {
-  messageMenu.start(e, buildActions(turn, role), '消息操作', { turn, role })
+  messageMenu.start(e, buildActions(turn, role), messageMenuTitle(role), { turn, role })
+}
+
+function messageMenuTitle(role: MessageRole): string {
+  return role === 'user' ? '你的消息' : `${props.bot.name} · 回复`
 }
 
 async function runMessageAction(id: string, data: MessageContextData): Promise<void> {
@@ -269,10 +280,7 @@ async function runMessageAction(id: string, data: MessageContextData): Promise<v
     return
   }
   if (id === 'edit') {
-    text.value = value
-    quote.value = null
-    await nextTick()
-    composer.value?.focus()
+    editTarget.value = turn
     return
   }
   if (id === 'retry') {
@@ -281,10 +289,16 @@ async function runMessageAction(id: string, data: MessageContextData): Promise<v
   }
   try {
     await navigator.clipboard.writeText(value)
-    showToast('已复制')
+    showToast('已复制到剪贴板')
   } catch {
     showToast('无法访问剪贴板，请选择消息文本复制。')
   }
+}
+
+function resendEditedMessage(value: string): void {
+  if (!canResend.value || !editTarget.value) return
+  editTarget.value = null
+  emit('resend', value)
 }
 
 async function handleMenuAction(id: string): Promise<void> {
@@ -383,7 +397,7 @@ watch(
   () => props.submission?.accepted,
   (id) => {
     if (id) {
-      composerImages.clearAll()
+      if (!props.submission?.preserveDraft) composerImages.clearAll()
       showLatest()
     }
   },
@@ -440,11 +454,6 @@ function onEnter(event: KeyboardEvent): void {
   send()
 }
 
-function suggest(prompt: string): void {
-  if (!text.value.trim()) text.value = prompt
-  void nextTick(() => composer.value?.focus())
-}
-
 async function loadOlder(): Promise<void> {
   const before = cursor.value ?? props.conversation?.next_before
   if (!before || loadingOlder.value) return
@@ -481,7 +490,7 @@ async function loadOlder(): Promise<void> {
   >
     <div v-if="composerImages.dragging.value && session.chat" class="drop-overlay">
       <Icon name="attachment" :size="28" />
-      <strong>松开即可上传附件（图片最多 4 张，文件最多 8 个）</strong>
+      <strong>松开上传附件</strong>
     </div>
 
     <div
@@ -500,38 +509,7 @@ async function loadOlder(): Promise<void> {
         <p v-if="!conversation" class="muted">正在同步对话…</p>
         <div v-else-if="!turns.length" class="chat-empty">
           <BotAvatar :id="bot.id" :appearance="bot.appearance" :state="bot.task?.state" />
-          <h2>{{ session.chat ? '新对话' : urlOnly ? '打开公开网页' : '配置对话模型' }}</h2>
-          <p v-if="bot.role" class="muted preserve empty-role">{{ bot.role }}</p>
-          <p v-else-if="urlOnly" class="muted">
-            在下方粘贴一个公开 HTTPS 网址。配置模型后，就能用自然语言交办任务。
-          </p>
-          <p v-else class="muted">启用模型后即可发送消息。</p>
-          <div v-if="session.chat" class="suggestions">
-            <button type="button" @click="suggest('帮我起草一份简短的中文说明。')">
-              起草一份说明
-            </button>
-            <button
-              v-if="session.desktop_editor"
-              type="button"
-              @click="suggest('在隔离编辑器写一份说明：')"
-            >
-              在隔离编辑器写作
-            </button>
-            <button
-              v-else
-              type="button"
-              @click="suggest('帮我把以下内容整理为行动清单：\n')"
-            >
-              整理行动清单
-            </button>
-            <button
-              v-if="bots.length > 1"
-              type="button"
-              @click="suggest('先问问其他协作成员的意见，再给我汇总结论：')"
-            >
-              跨 Bot 协作商讨
-            </button>
-          </div>
+          <h2>{{ session.chat ? bot.name : urlOnly ? '打开公开网页' : '配置对话模型' }}</h2>
         </div>
 
         <button
@@ -726,6 +704,18 @@ async function loadOlder(): Promise<void> {
             @submitted="emit('refresh')"
           />
 
+          <button
+            v-if="turn.steps?.length && !isDeleted(turn, 'assistant')"
+            class="chat-process"
+            type="button"
+            :disabled="!controlsActive"
+            @click="emit('task', { id: turn.task_id, bot_id: bot.id })"
+          >
+            <span class="chat-process-icon"><Icon :name="turn.state === 'succeeded' ? 'check' : 'clock'" :size="15" /></span>
+            <span class="chat-process-status">{{ turn.progress || taskState(turn) }}</span>
+            <span class="chat-process-action">查看过程 <Icon name="chevron" :size="13" /></span>
+          </button>
+
           <div v-if="isHttpsUrl(turn.authorized_source_url)" class="chat-artifact">
             <a :href="turn.authorized_source_url" target="_blank" rel="noreferrer">
               打开授权核对的原网页 ↗
@@ -799,7 +789,7 @@ async function loadOlder(): Promise<void> {
                 </span>
                 <span>
                   <strong>{{ file.name }}</strong>
-                  <small>对话附件 · {{ Math.ceil(file.size / 1024) }} KB</small>
+                  <small>{{ getFileBadgeInfo(file).label }} · {{ formatFileSize(file.size) }}</small>
                 </span>
                 <Icon name="download" :size="16" />
               </a>
@@ -821,40 +811,33 @@ async function loadOlder(): Promise<void> {
         </button>
 
         <div v-if="!session.chat" class="model-offline">
-          <span>{{ urlOnly ? '仅支持发送单个公开网址（HTTPS）' : '尚未配置对话模型' }}</span>
+          <span><Icon name="sliders" :size="15" />{{ urlOnly ? '仅支持发送单个公开网址（HTTPS）' : '尚未配置对话模型' }}</span>
           <button
             v-if="session.settings"
             type="button"
-            class="text-button"
+            class="accent"
             :disabled="!controlsActive"
             @click="emit('settings')"
           >
-            配置模型 <Icon name="arrowRight" :size="12" />
+            配置模型
           </button>
         </div>
-        <div v-if="submission?.error" role="alert" class="error send-error">
-          <p>
-            发送结果未确认：{{ submission.error }}。消息可能已经提交；重试会使用同一请求，不会自动重发。刷新或退出后无法继续确认，请先核对对话。
-          </p>
-          <p class="preserve">待确认消息：{{ submission.request?.text }}</p>
-          <button
-            type="button"
-            :disabled="!canSend || submission?.busy"
-            @click="emit('retry-send')"
-          >
-            重试确认原消息
-          </button>
-          <button type="button" :disabled="submission?.busy" @click="emit('abandon-send')">
-            放弃确认
-          </button>
-        </div>
+        <SubmissionWarning
+          v-if="submission?.error"
+          :submission="submission"
+          :draft="draft"
+          :can-send="canSend"
+          @retry="emit('retry-send')"
+          @abandon="emit('abandon-send')"
+        />
         <p v-else-if="pendingSync" role="status" class="muted small send-feedback">
           消息已提交，正在同步到对话…
         </p>
 
         <form class="chat-compose" @submit.prevent="send">
           <div v-if="quote" class="quote-strip">
-            <span class="quote-badge">{{ quote.role === 'user' ? '引用 · 你的消息' : '引用 · Bot 回复' }}</span>
+            <Icon name="quote" :size="14" />
+            <span class="sr-only">{{ quote.role === 'user' ? '引用你的消息' : '引用 Bot 回复' }}</span>
             <span class="quote-excerpt">{{ quote.text }}</span>
             <button type="button" aria-label="取消引用" @click="quote = null">
               <Icon name="close" :size="12" />
@@ -874,13 +857,7 @@ async function loadOlder(): Promise<void> {
               v-model="text"
               rows="1"
               :disabled="!canSend"
-              :placeholder="
-                urlOnly
-                  ? '粘贴公开 HTTPS 网址…'
-                  : botBusy
-                    ? `向 ${bot.name} 补充要求，或发送附件…`
-                    : `发消息给 ${bot.name}…（支持粘贴或拖放文件）`
-              "
+              :placeholder="urlOnly ? '粘贴公开 HTTPS 网址…' : botBusy ? '补充要求…' : '发送消息…'"
               aria-describedby="composer-help"
               @keydown.enter="onEnter"
               @paste="composerImages.onPaste"
@@ -905,11 +882,7 @@ async function loadOlder(): Promise<void> {
               @click="imageInput?.click()"
             >
               <Icon name="attachment" :size="15" />
-              <span>附件</span>
             </button>
-            <span class="composer-hint">
-              {{ isStopMode ? '未输入时点击右侧可停止' : '' }}
-            </span>
             <button
               :type="isStopMode ? 'button' : 'submit'"
               class="send-button"
@@ -950,16 +923,7 @@ async function loadOlder(): Promise<void> {
           </div>
         </form>
 
-        <div id="composer-help" class="composer-help">
-          <span
-            v-if="session.chat"
-            class="composer-privacy"
-            title="消息会发给已配置的模型；搜索只提交搜索词。"
-          >
-            勿输入密码、密钥或隐私信息
-          </span>
-          <span v-if="session.chat" class="composer-keys">Enter 发送 · Shift + Enter 换行 · 支持粘贴或拖放文件</span>
-        </div>
+        <p id="composer-help" class="sr-only">Enter 发送，Shift + Enter 换行。支持粘贴或拖放附件。</p>
       </div>
     </div>
   </section>
@@ -967,6 +931,8 @@ async function loadOlder(): Promise<void> {
   <ContextMenu
     v-if="messageMenu.menu.value"
     :menu="messageMenu.menu.value"
+    :wide="messageMenu.menu.value.data.role === 'user'"
+    mobile-title="消息操作"
     @close="messageMenu.close()"
     @action="handleMenuAction"
   />
@@ -978,6 +944,13 @@ async function loadOlder(): Promise<void> {
     :error="deleteError"
     @close="deleteTarget = null"
     @confirm="deleteMessage"
+  />
+  <EditMessageDialog
+    v-if="editTarget"
+    :text="editTarget.prompt"
+    :can-send="canResend"
+    @close="editTarget = null"
+    @send="resendEditedMessage"
   />
   <ImageLightbox
     v-if="lightbox"

@@ -9,17 +9,17 @@ import BotAvatar from './BotAvatar.vue'
 import BotExtensionsPicker from './BotExtensionsPicker.vue'
 import BotPreferences from './BotPreferences.vue'
 import BotRoutines from './BotRoutines.vue'
-import type { Bot, HostControlLevel, MCPServer, ModelProvider, SessionInfo, SkillItem, TaskState } from '@/types'
+import type { Bot, HostControlLevel, MCPServer, ModelProvider, SkillItem, TaskState } from '@/types'
 
 const props = withDefaults(
   defineProps<{
     bot: Bot
-    session: SessionInfo
     taskState?: TaskState
     providers?: ModelProvider[]
     mcpServers?: MCPServer[]
     skills?: SkillItem[]
     defaultModelLabel?: string
+    routineRevision?: number
   }>(),
   {
     taskState: undefined,
@@ -50,7 +50,16 @@ const profileSkillIds = ref<string[]>([])
 const profileBusy = ref(false)
 const profileNotice = ref('')
 
-const hostControlOptions = [...HOST_CONTROL_OPTIONS]
+const hostControlOptions = HOST_CONTROL_OPTIONS.map(({ value, label }) => ({
+  value,
+  label,
+  triggerLabel: label.split('（', 1)[0],
+}))
+const permissionNote = computed(() => ({
+  standard: '桌面键鼠与敏感操作需确认',
+  full: '常规桌面、文件和应用操作免确认',
+  off: '禁止宿主机控制',
+})[profileHostControl.value])
 
 const profileModelOptions = computed(() =>
   buildModelSelectOptions(props.providers, props.defaultModelLabel, '使用全局默认'),
@@ -147,7 +156,7 @@ async function saveProfile(): Promise<void> {
         :aria-pressed="section === 'profile'"
         @click="section = 'profile'"
       >
-        <Icon name="bot" :size="15" />Bot 资料
+        <Icon name="bot" :size="15" />资料
       </button>
       <button
         type="button"
@@ -168,31 +177,28 @@ async function saveProfile(): Promise<void> {
     <div class="manage-body">
       <section v-show="section === 'profile'" class="panel bot-profile">
         <div class="profile-heading">
-          <h3>Bot 资料</h3>
-          <button type="button" @click="emit('appearance')">外观设置</button>
+          <BotAvatar :id="bot.id" :appearance="bot.appearance" :state="taskState" />
+          <h3>{{ bot.name }}</h3>
+          <button type="button" @click="emit('appearance')"><Icon name="edit" :size="15" />外观设置</button>
         </div>
         <form @submit.prevent="saveProfile">
-          <label for="profile-name">名称</label>
-          <input id="profile-name" v-model="profileName" maxlength="40" required>
-          <template v-if="providers.length">
+          <label class="modal-field">
+            <span>名称</span>
+            <input id="profile-name" v-model="profileName" maxlength="40" required>
+          </label>
+          <div v-if="providers.length" class="modal-field">
             <label for="profile-model">使用模型</label>
-            <DarkSelect
-              id="profile-model"
-              v-model="profileModelKey"
-              :options="profileModelOptions"
-              aria-label="使用模型"
-            />
-          </template>
-          <label for="profile-role">分工</label>
-          <textarea id="profile-role" v-model="profileRole" maxlength="500" rows="3" />
-          <p class="muted small">分工会发送给模型，不影响工具权限。</p>
-          <label for="profile-host-control">电脑控制权限</label>
-          <DarkSelect
-            id="profile-host-control"
-            v-model="profileHostControl"
-            :options="hostControlOptions"
-            aria-label="电脑控制权限"
-          />
+            <DarkSelect id="profile-model" v-model="profileModelKey" :options="profileModelOptions" aria-label="使用模型" />
+          </div>
+          <label class="modal-field">
+            <span>分工</span>
+            <textarea id="profile-role" v-model="profileRole" maxlength="500" rows="3" />
+          </label>
+          <div class="modal-field">
+            <label for="profile-host-control">电脑控制权限</label>
+            <DarkSelect id="profile-host-control" v-model="profileHostControl" :options="hostControlOptions" aria-label="电脑控制权限" />
+            <small>{{ permissionNote }}</small>
+          </div>
           <BotExtensionsPicker
             v-model:mcp-ids="profileMcpIds"
             v-model:skill-ids="profileSkillIds"
@@ -210,7 +216,7 @@ async function saveProfile(): Promise<void> {
         v-if="section === 'routines'"
         :key="`routines-${bot.id}`"
         :bot="bot"
-        :session="session"
+        :revision="routineRevision"
         @task="emit('task', $event)"
       />
       <BotPreferences

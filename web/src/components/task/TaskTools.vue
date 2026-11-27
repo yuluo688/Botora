@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { createBotRoutine, handoffTask, listTaskPublications } from '@/api'
+import { handoffTask, listTaskPublications } from '@/api'
 import DarkSelect from '@/components/common/DarkSelect.vue'
+import Icon from '@/components/common/Icon.vue'
 import { formatErrorMessage } from '@/utils/format'
 import type { Bot, Publication, SessionInfo, TaskDetail } from '@/types'
 
@@ -20,8 +21,9 @@ const goal = ref('')
 const items = ref<Publication[]>([])
 const error = ref('')
 const busy = ref(false)
-const routine = ref({ name: '', at: '09:00', zone: 'Asia/Shanghai' })
-const routineNotice = ref('')
+const canHandoff = computed(() =>
+  props.session.chat && props.bots.length > 1 && !props.task.handoff_parent && !props.task.handoff_child,
+)
 
 const handoffOptions = computed(() => [
   { value: '', label: '请选择' },
@@ -70,15 +72,6 @@ async function send(): Promise<void> {
   emit('task', child)
 }
 
-async function saveRoutine(): Promise<void> {
-  const result = await createBotRoutine(props.task.bot_id, {
-    ...routine.value,
-    goal: routine.value.name,
-    source_task: props.task.id,
-  })
-  routineNotice.value = `已保存「${result.name}」，可在对应 Bot 的例程列表中暂停。`
-}
-
 onMounted(() => {
   void run(refresh)
   timer = setInterval(() => {
@@ -95,7 +88,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="panel diagnostics">
+  <section
+    v-if="task.handoff_parent || task.handoff_child || canHandoff || items.length || error"
+    class="panel diagnostics task-tools"
+  >
     <h2>任务交付</h2>
     <button
       v-if="task.handoff_parent"
@@ -111,44 +107,8 @@ onBeforeUnmount(() => {
     >
       查看交接任务
     </button>
-    <details
-      v-if="
-        (task.kind === 'chat' || task.automate) &&
-        task.browse_artifact_url &&
-        session.chat &&
-        session.chat_open
-      "
-    >
-      <summary>把本次公开浏览保存为每日例程</summary>
-      <p class="muted note">
-        保留目标和最后页面检查点
-        <code class="digest">{{ task.browse_artifact_url }}</code>，不记录坐标、输入、画面或账号。
-      </p>
-      <form @submit.prevent="run(saveRoutine)">
-        <label for="save-routine-name">例程名称</label>
-        <input
-          id="save-routine-name"
-          v-model="routine.name"
-          maxlength="40"
-          :disabled="busy"
-          required
-        >
-        <label for="save-routine-at">每日时间</label>
-        <input id="save-routine-at" v-model="routine.at" type="time" :disabled="busy" required>
-        <label for="save-routine-zone">时区</label>
-        <input
-          id="save-routine-zone"
-          v-model="routine.zone"
-          maxlength="80"
-          :disabled="busy"
-          required
-        >
-        <button :disabled="busy || !!routineNotice">保存例程</button>
-        <p v-if="routineNotice" role="status">{{ routineNotice }}</p>
-      </form>
-    </details>
-    <details v-if="session.chat && bots.length > 1 && !task.handoff_parent && !task.handoff_child">
-      <summary>交接给另一 Bot</summary>
+    <details v-if="canHandoff">
+      <summary><Icon name="bot" :size="15" /> 交接给 Bot</summary>
       <p class="muted note">
         接手 Bot 收到目标和本任务回答的节选，不会继承工具权限或账号。
       </p>
@@ -164,7 +124,7 @@ onBeforeUnmount(() => {
         />
         <label for="handoff-goal">交接目标</label>
         <textarea id="handoff-goal" v-model="goal" maxlength="1000" rows="2" required :disabled="busy" />
-        <button :disabled="busy">提交交接</button>
+        <button class="accent" :disabled="busy">提交交接</button>
       </form>
     </details>
     <details v-if="items.length">

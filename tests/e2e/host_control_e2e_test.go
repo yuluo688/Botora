@@ -266,7 +266,7 @@ func TestHostControlWaitHeartbeatAndImageResizeE2E(t *testing.T) {
 		chromedp.WaitVisible(`#setup-password`),
 		chromedp.SendKeys(`#setup-password`, password),
 		chromedp.SendKeys(`#confirm-password`, password),
-		chromedp.Click(`.login form button`),
+		chromedp.Click(`.login form button[type="submit"]`),
 		chromedp.WaitVisible(`#chat-message`),
 	)
 	step("open new bot dialog",
@@ -278,6 +278,7 @@ func TestHostControlWaitHeartbeatAndImageResizeE2E(t *testing.T) {
 		chromedp.SendKeys(`#bot-name`, "电脑控制专员"),
 	)
 	step("open host_control select",
+		chromedp.Click(chromedp.Search(`//dialog[@open]//nav[@aria-label='Bot 设置分类']/button[normalize-space(.)='权限']`)),
 		chromedp.WaitVisible(`dialog.bot-dialog button.dark-select-trigger[aria-label="电脑控制权限"]`),
 		chromedp.Click(`dialog.bot-dialog button.dark-select-trigger[aria-label="电脑控制权限"]`),
 	)
@@ -318,20 +319,46 @@ func TestHostControlWaitHeartbeatAndImageResizeE2E(t *testing.T) {
 	step("wait 15s heartbeat in UI",
 		pollJS(`document.querySelector('.bot-live-text')?.textContent?.includes('正在等待模型或工具响应（已耗时') && !document.querySelector('.working-banner') && document.querySelector('form.chat-compose .send-button.is-stop') !== null`, chromedp.WithPollingTimeout(28*time.Second)),
 	)
-	step("wait 1080p result and download via adapted markdown link",
+	step("wait 1080p result and adapted markdown link",
 		pollJS(`document.body.textContent.includes('已将你上传的图片转换为 1920×1080 并作为附件返回') && document.querySelector('.chat-bubble.reply a.markdown-download-link')?.textContent === '下载 1080p 图片' && document.querySelectorAll('.chat-artifact a[download]').length === 1`, chromedp.WithPollingTimeout(35*time.Second)),
-		pollJS(`(() => {
-			const img = document.querySelector('.user-image-grid')?.getBoundingClientRect();
-			const prompt = document.querySelector('.chat-bubble.prompt')?.getBoundingClientRect();
-			const bot = document.querySelector('.assistant-message')?.getBoundingClientRect();
-			const reply = document.querySelector('.chat-bubble.reply')?.getBoundingClientRect();
-			const art = document.querySelector('.chat-artifact')?.getBoundingClientRect();
-			if (!img || !prompt || !bot || !reply || !art) return false;
-			const g1 = Math.round(prompt.top - img.bottom);
-			const g2 = Math.round(bot.top - prompt.bottom);
-			const g3 = Math.round(art.top - reply.bottom);
-			return Math.abs(g1 - 10) <= 1 && Math.abs(g2 - 10) <= 1 && Math.abs(g3 - 10) <= 1 && document.documentElement.scrollWidth <= document.documentElement.clientWidth;
-		})()`, chromedp.WithPollingTimeout(5*time.Second)),
+	)
+	type messageLayout struct {
+		ImageGap, ReplyGap, ProcessGap, ArtifactGap, ExpectedReplyGap, Overflow int
+		HasProcess, Ready                                                       bool
+	}
+	layout, err := chromedp.Run(panel, chromedp.Evaluate[messageLayout](`(() => {
+		const turn = document.querySelector('.chat-bubble.reply a.markdown-download-link')?.closest('.chat-turn');
+		const box = selector => turn?.querySelector(selector)?.getBoundingClientRect();
+		const image = box('.user-image-grid');
+		const prompt = box('.chat-bubble.prompt');
+		const botNode = turn?.querySelector('.assistant-message');
+		const bot = botNode?.getBoundingClientRect();
+		const reply = box('.chat-bubble.reply');
+		const process = box('.chat-process');
+		const artifact = box('.chat-artifact:has(a[download])');
+		if (!image || !prompt || !bot || !reply || !artifact) return {Ready: false};
+		return {
+			Ready: true,
+			HasProcess: Boolean(process),
+			ImageGap: Math.round(prompt.top - image.bottom),
+			ReplyGap: Math.round(bot.top - prompt.bottom),
+			ExpectedReplyGap: 10 + Math.round(parseFloat(getComputedStyle(botNode).marginTop)),
+			ProcessGap: process ? Math.round(process.top - reply.bottom) : 0,
+			ArtifactGap: Math.round(artifact.top - (process || reply).bottom),
+			Overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+		};
+	})()`))
+	if err != nil {
+		t.Fatalf("measure message and artifact spacing: %v", err)
+	}
+	near := func(actual, expected int) bool {
+		return actual >= expected-1 && actual <= expected+1
+	}
+	if !layout.Ready || !near(layout.ImageGap, 10) || !near(layout.ReplyGap, layout.ExpectedReplyGap) ||
+		layout.HasProcess && !near(layout.ProcessGap, 10) || !near(layout.ArtifactGap, 10) || layout.Overflow > 0 {
+		t.Fatalf("unexpected message and artifact layout: %+v", layout)
+	}
+	step("download via adapted markdown link",
 		chromedp.Click(`.chat-bubble.reply a.markdown-download-link`),
 	)
 
@@ -624,7 +651,7 @@ func TestHostControlFullCapabilitiesE2E(t *testing.T) {
 		chromedp.WaitVisible(`#setup-password`),
 		chromedp.SendKeys(`#setup-password`, password),
 		chromedp.SendKeys(`#confirm-password`, password),
-		chromedp.Click(`.login form button`),
+		chromedp.Click(`.login form button[type="submit"]`),
 		chromedp.WaitVisible(`#chat-message`),
 	)
 

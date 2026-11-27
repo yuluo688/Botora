@@ -9,7 +9,7 @@ import ScreenshotAttachment from '@/components/chat/ScreenshotAttachment.vue'
 import ScreenPreview from '@/components/workspace/ScreenPreview.vue'
 import { useBrowserControl } from '@/composables/useBrowserControl'
 import { normalizeAppearance } from '@/utils/avatarSvg'
-import type { Bot, SessionInfo, TaskDetail, Workspace } from '@/types'
+import type { Bot, TaskDetail, Workspace } from '@/types'
 
 const baseBot: Bot = {
   id: 'b1',
@@ -19,19 +19,6 @@ const baseBot: Bot = {
   queued: 0,
   appearance: { color: 'teal', shape: 'round', style: 'volume', eyes: 'natural' },
   pinned: false,
-}
-
-const session: SessionInfo = {
-  csrf: 'csrf-token',
-  settings: true,
-  password_minimum: 8,
-  chat: true,
-  chat_open: true,
-  x_account_id: '',
-  github_login: false,
-  workspace_patches: false,
-  desktop_editor: false,
-  browser_login_url: '',
 }
 
 afterEach(() => {
@@ -89,7 +76,6 @@ describe('Host desktop UI & bot permissions', () => {
     const manage = mount(BotManagePanel, {
       props: {
         bot: baseBot,
-        session,
         section: 'profile',
       },
     })
@@ -208,6 +194,7 @@ describe('Host desktop UI & bot permissions', () => {
           scheduleSync: () => {},
           notifyMessage: () => {},
           onWorkspaceError: () => {},
+          requestConfirmation: async () => true,
         })
         return () => null
       },

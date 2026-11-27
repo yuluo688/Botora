@@ -11,8 +11,9 @@ export function listAllWorkspaceFiles(): Promise<BotWorkspaceFiles[]> {
   return apiRequest<BotWorkspaceFiles[]>('/files')
 }
 
-export function listAllUnifiedFiles(): Promise<UnifiedFileItem[]> {
-  return apiRequest<UnifiedFileItem[]>('/all-files')
+export function listAllUnifiedFiles(sourceBot = ''): Promise<UnifiedFileItem[]> {
+  const query = sourceBot ? `?source_bot=${encodeURIComponent(sourceBot)}` : ''
+  return apiRequest<UnifiedFileItem[]>(`/all-files${query}`)
 }
 
 export function listWorkspaceFiles(botId: string, path = ''): Promise<WorkspaceFileEntry[]> {

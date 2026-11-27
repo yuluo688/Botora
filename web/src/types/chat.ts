@@ -84,6 +84,7 @@ export interface MessageSubmissionRequest {
 export interface MessageSubmissionState {
   request?: MessageSubmissionRequest
   sentDraft?: string
+  preserveDraft?: boolean
   busy?: boolean
   error?: string
   accepted: string

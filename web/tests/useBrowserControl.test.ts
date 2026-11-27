@@ -75,6 +75,7 @@ describe('useBrowserControl stability behavior', () => {
           scheduleSync: vi.fn(),
           notifyMessage: vi.fn(),
           onWorkspaceError: vi.fn(),
+          requestConfirmation: async () => true,
         })
         return {}
       },

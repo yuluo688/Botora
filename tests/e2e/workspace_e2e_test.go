@@ -280,7 +280,7 @@ func TestBotWorkspaceSwitchesVerifiedPages(t *testing.T) {
 	panel, closePanel := chromedp.NewContext(alloc, chromedp.WithErrorf(func(string, ...any) {}))
 	defer closePanel()
 	if err := chromedp.Do(panel, setDeviceMetrics(390, 844, true), chromedp.Navigate(origin),
-		chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, password), chromedp.Click(`.login form button`),
+		chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, password), chromedp.Click(`.login form button[type="submit"]`),
 		chromedp.WaitVisible(`.header-inspector`), chromedp.Click(`.header-inspector`),
 		chromedp.WaitVisible(`.bot-screen .workspace-actions .accent`), chromedp.Click(`.bot-screen .workspace-actions .accent`),
 		chromedp.WaitVisible(`.viewer canvas`), chromedp.Click(`.workspace-tabs > span:nth-child(2) > button:first-child`),

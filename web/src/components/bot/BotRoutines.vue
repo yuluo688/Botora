@@ -1,19 +1,24 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import {
-  createBotRoutine,
   deleteBotRoutine,
   listBotRoutines,
   toggleBotRoutine,
 } from '@/api'
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Icon from '@/components/common/Icon.vue'
 import { formatErrorMessage } from '@/utils/format'
-import { isHttpsUrl } from '@/utils/url'
-import type { Bot, CreateRoutinePayload, Routine, SessionInfo } from '@/types'
+import {
+  routineExpired,
+  routineNeedsAddress,
+  routineScheduleLabel,
+  routineStatus,
+} from '@/utils/routines'
+import type { Bot, Routine } from '@/types'
 
 const props = defineProps<{
   bot: Bot
-  session: SessionInfo
+  revision?: number
 }>()
 
 const emit = defineEmits<{
@@ -22,18 +27,11 @@ const emit = defineEmits<{
 
 const items = ref<Routine[]>([])
 const ready = ref(false)
-const adding = ref(false)
 const busy = ref(false)
 const error = ref('')
-const form = ref<CreateRoutinePayload>({
-  name: '',
-  goal: '',
-  at: '09:00',
-  zone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai',
-})
-
-const needsAddress = (item: Routine): boolean =>
-  Boolean(item.site && !isHttpsUrl(item.site) && !item.lesson_task)
+const deleteTarget = ref<Routine | null>(null)
+const deleteError = ref('')
+let listRequest = 0
 
 async function run(fn: () => Promise<void>): Promise<void> {
   if (busy.value) return
@@ -49,16 +47,16 @@ async function run(fn: () => Promise<void>): Promise<void> {
 }
 
 async function load(): Promise<void> {
-  items.value = await listBotRoutines(props.bot.id)
-  ready.value = true
-}
-
-async function create(): Promise<void> {
-  await createBotRoutine(props.bot.id, form.value)
-  form.value.name = ''
-  form.value.goal = ''
-  adding.value = false
-  await load()
+  const request = ++listRequest
+  try {
+    const result = await listBotRoutines(props.bot.id)
+    if (request === listRequest) {
+      items.value = result
+      ready.value = true
+    }
+  } catch (err) {
+    if (request === listRequest) throw err
+  }
 }
 
 async function toggle(item: Routine): Promise<void> {
@@ -66,14 +64,29 @@ async function toggle(item: Routine): Promise<void> {
   await load()
 }
 
-async function remove(item: Routine): Promise<void> {
-  if (!window.confirm(`删除例程「${item.name}」？已派发的任务不会取消。`)) return
-  await deleteBotRoutine(props.bot.id, item.id)
-  await load()
+async function confirmRemove(): Promise<void> {
+  const item = deleteTarget.value
+  if (!item || busy.value) return
+  busy.value = true
+  deleteError.value = ''
+  try {
+    await deleteBotRoutine(props.bot.id, item.id)
+    items.value = items.value.filter(({ id }) => id !== item.id)
+    deleteTarget.value = null
+    await load().catch((err) => { error.value = formatErrorMessage(err) })
+  } catch (err) {
+    deleteError.value = formatErrorMessage(err)
+  } finally {
+    busy.value = false
+  }
 }
 
 onMounted(() => {
   void run(load)
+})
+
+watch(() => props.revision, () => {
+  void load().catch((err) => { error.value = formatErrorMessage(err) })
 })
 </script>
 
@@ -81,67 +94,55 @@ onMounted(() => {
   <section class="routine-panel" aria-labelledby="routine-title">
     <div class="section-header">
       <h2 id="routine-title">定时例程</h2>
-      <button
-        v-if="session.chat"
-        type="button"
-        :aria-expanded="adding"
-        :disabled="busy"
-        @click="adding = !adding"
-      >
-        {{ adding ? '收起表单' : '新建例程' }}
-      </button>
     </div>
     <p v-if="!ready && busy" role="status" class="muted small">正在加载例程…</p>
-    <p v-if="ready && !items.length && !adding" class="muted small">
-      {{ session.chat ? '设置每天自动执行的任务。' : '配置对话模型后可新建例程。' }}
+    <p v-if="ready && !items.length" class="muted small">
+      暂无定时例程。在此 Bot 的对话中说明任务和触发时间。
     </p>
     <details v-for="item in items" :key="item.id" class="routine-item">
       <summary>
         <Icon name="clock" :size="17" />
         <span>
           <strong>{{ item.name }}</strong>
-          <small>{{
-            needsAddress(item)
-              ? '旧站点例程 · 不再运行'
-              : item.enabled
-                ? `每天 ${item.at} · ${item.zone}`
-                : '已暂停'
-          }}</small>
+          <small v-if="item.enabled">{{ routineScheduleLabel(item) }}</small>
+          <small v-else>{{ routineStatus(item).label }}</small>
         </span>
+        <Icon class="routine-disclosure-icon" name="chevron" :size="14" />
       </summary>
-      <p v-if="needsAddress(item)" class="muted small">
-        记录仍保留。请新建例程，在目标中写明公开 HTTPS 网址。
+      <p v-if="routineNeedsAddress(item)" class="muted small">
+        旧站点地址已停用。可在对话中提供公开 HTTPS 网址，请 Bot 创建新例程。
       </p>
       <p class="small preserve">{{ item.goal }}</p>
+      <p v-if="item.zone" class="muted small">{{ item.zone }}</p>
       <footer>
-        <button type="button" :disabled="busy" @click="run(() => toggle(item))">
+        <button v-if="!routineExpired(item)" type="button" :disabled="busy" @click="run(() => toggle(item))">
           {{ item.enabled ? '暂停' : '启用' }}
         </button>
-        <button type="button" :disabled="busy" @click="run(() => remove(item))">删除</button>
         <button
           v-if="item.last_task"
           type="button"
           @click="emit('task', { id: item.last_task, bot_id: bot.id })"
         >
-          查看上次结果
+          <Icon name="external" :size="14" />上次结果
+        </button>
+        <button class="icon-button routine-delete" type="button" aria-label="删除例程" :disabled="busy" @click="deleteError = ''; deleteTarget = item">
+          <Icon name="delete" :size="15" />
         </button>
       </footer>
     </details>
-    <form v-if="adding" class="routine-form" @submit.prevent="run(create)">
-      <label for="routine-name">名称</label>
-      <input id="routine-name" v-model.trim="form.name" maxlength="40" required>
-      <label for="routine-goal">要交办的事</label>
-      <textarea id="routine-goal" v-model.trim="form.goal" maxlength="1000" rows="2" required />
-      <label for="routine-at">每日时间</label>
-      <input id="routine-at" v-model="form.at" type="time" required>
-      <label for="routine-zone">时区</label>
-      <input id="routine-zone" v-model.trim="form.zone" maxlength="80" required>
-      <p class="muted small">错过的执行不会补跑。例程不会发帖。</p>
-      <button class="accent" :disabled="busy">保存例程</button>
-    </form>
     <p v-if="error" class="error" role="alert">
       {{ error }}
       <button v-if="!ready" type="button" @click="run(load)">重试</button>
     </p>
+    <ConfirmDialog
+      v-if="deleteTarget"
+      title="删除 Bot 例程"
+      :text="`删除「${deleteTarget.name}」？\n已经派发的任务会继续。`"
+      icon="clock"
+      :busy="busy"
+      :error="deleteError"
+      @confirm="confirmRemove"
+      @close="deleteTarget = null"
+    />
   </section>
 </template>

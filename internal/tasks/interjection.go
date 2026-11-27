@@ -25,7 +25,8 @@ func (s *Service) SubmitMessageWithImages(bot, owner, key, text string, imageIDs
 // attachments, routing plain text follow-ups through active run interjection.
 func (s *Service) SubmitMessageWithMedia(bot, owner, key, text string, imageIDs, fileIDs []string, modelEnabled bool, directURL string) (store.Task, error) {
 	s.mu.Lock()
-	if !s.closing && modelEnabled && len(imageIDs) == 0 && len(fileIDs) == 0 && strings.TrimSpace(text) != "" {
+	// A standalone scheduling request needs the normal tool-enabled chat path.
+	if !s.closing && modelEnabled && len(imageIDs) == 0 && len(fileIDs) == 0 && strings.TrimSpace(text) != "" && !nativeScheduleRequest(text) {
 		for _, r := range s.active {
 			if r.t.BotID != bot || r.t.Kind != store.KindChat || (r.t.State != "running" && r.t.State != "manual" && r.t.State != "waiting_user") {
 				continue

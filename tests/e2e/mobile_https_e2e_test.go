@@ -60,7 +60,15 @@ func TestMobileWorkspaceBehindHTTPSProxy(t *testing.T) {
 				t.Error("manual session cookie did not persist")
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			fmt.Fprintf(w, `<title>人工提交</title><main><a href=%q target="_blank" style="position:absolute;inset:180px auto auto 0;width:400px;height:60px">继续浏览另一站</a></main><script>if (!sessionStorage.didSubmit) {sessionStorage.didSubmit='1'; alert('提交完成')}</script>`, otherPage)
+			fmt.Fprintf(w, `<title>人工提交</title>
+<main><a href=%q target="_blank" style="position:absolute;inset:180px auto auto 0;width:400px;height:60px">继续浏览另一站</a></main>
+<script>
+if (!sessionStorage.didSubmit) {
+  sessionStorage.didSubmit = '1';
+  alert('提交完成');
+}
+document.body.style.background = '#26be5e';
+</script>`, otherPage)
 			return
 		}
 		if r.Method != "GET" || r.Host != host || r.URL.RequestURI() != "/mobile-trial" {
@@ -243,7 +251,7 @@ func TestMobileWorkspaceBehindHTTPSProxy(t *testing.T) {
 	}
 	run(setDeviceMetrics(390, 844, true), chromedp.Navigate(origin+"/#setup="+setupToken),
 		chromedp.WaitVisible(`#setup-password`), chromedp.SendKeys(`#setup-password`, password), chromedp.SendKeys(`#confirm-password`, password),
-		chromedp.Click(`.login form button`), chromedp.WaitVisible(`#chat-message`))
+		chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`))
 	cookies, err := chromedp.Run(panel, func(c context.Context, t *chromedp.Target) ([]*network.Cookie, error) {
 		res, err := cdp.Call(c, t, network.GetCookies, network.GetCookiesParams{URLs: []string{origin}})
 		return res.Cookies, err
@@ -268,11 +276,13 @@ func TestMobileWorkspaceBehindHTTPSProxy(t *testing.T) {
 	// On desktop, the same public stream can use the main area without
 	// recycling the control lease or stretching its coordinate space.
 	run(setDeviceMetrics(1280, 820, false),
-		chromedp.WaitVisible(`.view-head button[aria-pressed="false"]`),
-		chromedp.Click(`.view-head button[aria-pressed="false"]`),
-		pollJS(`(() => { const c = document.querySelector('.viewer canvas'); const r = c.getBoundingClientRect(); return r.width > 600 && Math.abs(r.width/r.height - 16/9) < .02 && !!document.querySelector('.viewer-wide') })()`),
-		chromedp.Click(`.view-head button[aria-pressed="true"]`),
-		setDeviceMetrics(390, 844, true),
+		chromedp.WaitVisible(`.browser-layout-toggle[aria-pressed="false"]`),
+		chromedp.Click(`.browser-layout-toggle[aria-pressed="false"]`),
+		pollJS(`(() => { const c = document.querySelector('.viewer canvas'); const r = c.getBoundingClientRect(); return r.width > 600 && Math.abs(r.width/r.height - 16/9) < .02 && !!document.querySelector('.viewer-wide') })()`))
+	run(chromedp.Click(`.browser-layout-toggle[aria-pressed="true"]`),
+		setDeviceMetrics(390, 844, true))
+	returnToControl := chromedp.Search(`//header[contains(@class,'chat-head')]//button[normalize-space(.)='返回接管']`)
+	run(chromedp.WaitVisible(returnToControl), chromedp.Click(returnToControl),
 		pollJS(`(() => { const c = document.querySelector('.viewer canvas'); const r = c.getBoundingClientRect(); return c.width === 960 && c.height === 540 && r.width > 0 && r.width <= 390 && Math.abs(r.width/r.height - 16/9) < .02 })()`))
 	work, err := svc.Workspace("b1", "")
 	if err != nil || work.Task == nil || work.Task.State != "manual" {
@@ -280,9 +290,22 @@ func TestMobileWorkspaceBehindHTTPSProxy(t *testing.T) {
 	}
 	tap := func(x, y float64) chromedp.Action[chromedp.Void] {
 		return chromedp.Func(func(c context.Context, t *chromedp.Target) error {
-			p, err := chromedp.Evaluate[struct{ X, Y float64 }](fmt.Sprintf(`(() => {const el=document.querySelector('.viewer canvas'); el.scrollIntoView({block:'center'}); const r=el.getBoundingClientRect(); return {x:r.left+r.width*%f/%d,y:r.top+r.height*%f/%d}})()`, x, browser.PublicWidth, y, browser.PublicHeight))(c, t)
+			p, err := chromedp.Evaluate[struct {
+				X, Y   float64
+				Target string
+			}](fmt.Sprintf(`(() => {
+				const el = document.querySelector('.viewer canvas')
+				el.scrollIntoView({block:'center'})
+				const r = el.getBoundingClientRect()
+				const x = r.left + r.width * %f / %d
+				const y = r.top + r.height * %f / %d
+				return {x, y, target: document.elementFromPoint(x, y)?.tagName || ''}
+			})()`, x, browser.PublicWidth, y, browser.PublicHeight))(c, t)
 			if err != nil {
 				return err
+			}
+			if p.Target != "CANVAS" {
+				return fmt.Errorf("remote touch at %.1f, %.1f hits %q instead of the takeover canvas", p.X, p.Y, p.Target)
 			}
 			_, err = cdp.Call(c, t, cdpinput.DispatchTouchEvent, cdpinput.DispatchTouchEventParams{
 				Type:        cdpinput.DispatchTouchEventTypeTouchStart,
@@ -296,7 +319,8 @@ func TestMobileWorkspaceBehindHTTPSProxy(t *testing.T) {
 		TouchPoints: []*cdpinput.TouchPoint{},
 	})
 	run(chromedp.WaitVisible(`.browser-toolbar`))
-	run(chromedp.Click(chromedp.Search(`//div[contains(@class,'view-head')]//button[contains(.,'输入文字')]`)), chromedp.WaitVisible(`.input-row input`))
+	run(chromedp.Click(`.viewer-tool-text`), chromedp.WaitVisible(`.input-row input`),
+		pollJS(`document.querySelector('.viewer .controls').getBoundingClientRect().bottom <= document.querySelector('.viewer-tool-text').getBoundingClientRect().top`))
 	run(tap(120, 200), lift, chromedp.SendKeys(`.input-row input`, manualInput), chromedp.Click(`.input-row button`))
 	run(tap(495, 205), lift, chromedp.WaitVisible(`.browser-dialog`),
 		pollJS(`document.querySelector('.browser-address input')?.value.endsWith('/manual-result?origin=manual')`),
@@ -304,6 +328,13 @@ func TestMobileWorkspaceBehindHTTPSProxy(t *testing.T) {
 	if posts.Load() != 1 {
 		t.Fatal("manual JS form did not submit exactly once", posts.Load())
 	}
+	// The dialog-close packet can arrive before the first refreshed canvas frame.
+	// Wait for the fixture's post-alert color to reach the displayed frame.
+	run(pollJS(`(() => {
+		const canvas = document.querySelector('.viewer canvas')
+		const [r, g, b] = canvas.getContext('2d').getImageData(Math.floor(canvas.width * .8), Math.floor(canvas.height * .5), 1, 1).data
+		return r < 80 && g > 150 && b > 50 && b < 140
+	})()`))
 	run(tap(95, 200), lift, pollJS(`document.querySelector('.browser-address input')?.value === `+fmt.Sprintf("%q", otherPage)))
 	if crossSite.Load() != 1 {
 		t.Fatal("manual cross-site link did not navigate", crossSite.Load())
@@ -317,7 +348,8 @@ func TestMobileWorkspaceBehindHTTPSProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	run(pollJS(`document.querySelector('.view-head strong')?.textContent.includes('连接中断 · 任务仍暂停')`),
-		chromedp.WaitNotVisible(`.viewer canvas`), chromedp.WaitNotPresent(`.save-frame`))
+		chromedp.WaitNotVisible(`.viewer canvas`), chromedp.WaitNotPresent(`.save-frame`),
+		chromedp.WaitVisible(`.viewer-reconnect-card .reconnect-button`))
 	paused := func() {
 		t.Helper()
 		task, err := db.Task(id)

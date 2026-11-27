@@ -448,7 +448,7 @@ func TestWorkspaceDeliveryContinuesAcrossModelSwitchAndRestart(t *testing.T) {
 	panel, closePanel := chromedp.NewContext(alloc, chromedp.WithErrorf(func(string, ...any) {}))
 	defer closePanel()
 	if err := chromedp.Do(panel, setDeviceMetrics(390, 844, true), chromedp.Navigate(origin),
-		chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, password), chromedp.Click(`.login form button`),
+		chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, password), chromedp.Click(`.login form button[type="submit"]`),
 		chromedp.WaitVisible(`.chat-log .screenshot-attachment`),
 		pollJS(fmt.Sprintf(`(() => { const f = document.querySelector('.chat-log .screenshot-attachment'); const image = f?.querySelector('img'); return image?.naturalWidth === %d && image.naturalHeight === %d && image.getBoundingClientRect().width > image.getBoundingClientRect().height && f.textContent.includes('不是之前的画面') && f.querySelector('.screenshot-preview')?.target === '_blank' && f.querySelector('a[download]')?.href.endsWith('?download=1') && document.documentElement.scrollWidth <= 390 })()`, browser.PublicWidth, browser.PublicHeight))); err != nil {
 		t.Fatal("mobile-width chat did not show the saved capture and download link", err)

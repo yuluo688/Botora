@@ -23,13 +23,13 @@ func (s *Service) XAccount() string {
 
 func (s *Service) schedule() {
 	defer s.wg.Done()
-	tick := time.NewTicker(5 * time.Second)
+	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for s.ctx.Err() == nil {
 		s.mu.Lock()
-		if s.ChatEnabled() {
-			if err := s.db.FireRoutines(time.Now(), s.ChatOpenEnabled()); err != nil {
-				slog.Warn("routine scheduler could not commit tick")
+		if !s.closing {
+			if err := s.db.FireAvailableRoutines(time.Now(), s.ChatEnabled(), s.ChatOpenEnabled()); err != nil {
+				slog.Warn("routine scheduler could not commit tick", "error", err)
 			}
 		}
 		s.mu.Unlock()

@@ -61,7 +61,7 @@ func TestLiveModelTextAttachmentThroughChatUI(t *testing.T) {
 	defer closePanel()
 	downloads := t.TempDir()
 	const goal = "请生成名为 checklist.md 的 Markdown 文件作为附件供我下载，内容请包含标题“检查清单”和一条事项“核对文件内容”；不要只在聊天中展示。"
-	if err := chromedp.Do(panel, allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`)); err != nil {
+	if err := chromedp.Do(panel, allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`)); err != nil {
 		t.Fatal(err)
 	}
 	var turn store.ChatTurn

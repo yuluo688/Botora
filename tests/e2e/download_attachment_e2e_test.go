@@ -206,7 +206,7 @@ func TestBrowserDownloadDeliveredToOriginalConversation(t *testing.T) {
 	defer stop()
 	panel, closePanel := chromedp.NewContext(alloc)
 	defer closePanel()
-	if err := chromedp.Do(panel, chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button`), chromedp.WaitVisible(`.chat-artifact a[download]`), pollJS(`document.querySelector('.chat-artifact a[download]')?.textContent.includes('report.txt')`)); err != nil {
+	if err := chromedp.Do(panel, chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`.chat-artifact a[download]`), pollJS(`document.querySelector('.chat-artifact a[download]')?.textContent.includes('report.txt')`)); err != nil {
 		t.Fatal("UI did not display attachment:", err)
 	}
 	uiData, err := chromedp.Run(panel, chromedp.Evaluate[string](`fetch(document.querySelector('.chat-artifact a[download]').href).then(r => r.text())`, chromedp.EvalAwaitPromise))

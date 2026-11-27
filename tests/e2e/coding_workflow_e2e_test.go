@@ -395,7 +395,7 @@ func main() {
 		chromedp.WaitVisible(`#setup-password`),
 		chromedp.SendKeys(`#setup-password`, password),
 		chromedp.SendKeys(`#confirm-password`, password),
-		chromedp.Click(`.login form button`),
+		chromedp.Click(`.login form button[type="submit"]`),
 		chromedp.WaitVisible(`#chat-message`),
 	)
 

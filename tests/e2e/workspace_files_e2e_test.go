@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -171,14 +170,12 @@ func TestWorkspaceFilesThroughUI(t *testing.T) {
 	defer stop()
 	panel, closePanel := chromedp.NewContext(alloc)
 	defer closePanel()
-	var acceptDialog atomic.Bool
-	acceptDialog.Store(true)
 	dialogs := make(chan *page.EventJavascriptDialogOpening, 10)
 	dialogErrors := make(chan error, 10)
 	_ = chromedp.Listen(panel, func(event any) {
 		if dialog, ok := event.(*page.EventJavascriptDialogOpening); ok {
 			dialogs <- dialog
-			go func() { dialogErrors <- chromedp.Do(panel, handleJSDialog(acceptDialog.Load())) }()
+			go func() { dialogErrors <- chromedp.Do(panel, handleJSDialog(false)) }()
 		}
 	})
 	downloads := t.TempDir()
@@ -187,7 +184,7 @@ func TestWorkspaceFilesThroughUI(t *testing.T) {
 	if err := os.WriteFile(input, fixture, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Do(panel, chromedp.EmulateViewport(1440, 900), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button`), chromedp.WaitVisible(`.header-inspector`), evalVoid(`if (document.querySelector('.header-inspector')?.getAttribute('aria-expanded') !== 'true') document.querySelector('.header-inspector')?.click()`), chromedp.WaitVisible(`[data-tab="files"]`), chromedp.Click(`[data-tab="files"]`), chromedp.WaitVisible(`.workspace-files`), chromedp.Click(chromedp.Search(`//section[contains(@class,'workspace-files')]//button[normalize-space(.)='docs']`)), chromedp.WaitVisible(chromedp.Search(`//section[contains(@class,'workspace-files')]//button[normalize-space(.)='report.txt']`)), chromedp.Click(chromedp.Search(`//section[contains(@class,'workspace-files')]//button[normalize-space(.)='report.txt']`)), chromedp.WaitVisible(`.file-preview a[download]`), chromedp.Click(`.file-preview a[download]`)); err != nil {
+	if err := chromedp.Do(panel, chromedp.EmulateViewport(1440, 900), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`.header-inspector`), evalVoid(`if (document.querySelector('.header-inspector')?.getAttribute('aria-expanded') !== 'true') document.querySelector('.header-inspector')?.click()`), chromedp.WaitVisible(`[data-tab="files"]`), chromedp.Click(`[data-tab="files"]`), chromedp.WaitVisible(`.workspace-files`), chromedp.Click(chromedp.Search(`//section[contains(@class,'workspace-files')]//button[normalize-space(.)='docs']`)), chromedp.WaitVisible(chromedp.Search(`//section[contains(@class,'workspace-files')]//button[normalize-space(.)='report.txt']`)), chromedp.Click(chromedp.Search(`//section[contains(@class,'workspace-files')]//button[normalize-space(.)='report.txt']`)), chromedp.WaitVisible(`.file-preview a[download]`), chromedp.Click(`.file-preview a[download]`)); err != nil {
 		t.Fatal(err)
 	}
 	for {
@@ -209,7 +206,7 @@ func TestWorkspaceFilesThroughUI(t *testing.T) {
 		t.Fatal("other Bot file visible")
 	}
 	// Drafts stay in memory, keyed by Bot, through remounts and tab changes.
-	if err := chromedp.Do(panel, chromedp.Click(chromedp.Search(`//div[contains(@class,'file-preview')]//button[contains(.,'编辑副本')]`)), chromedp.WaitVisible(`#workspace-edit-text`), chromedp.SetValue(`#workspace-edit-text`, "unsaved draft"), chromedp.SendKeys(`#workspace-copy-name`, "draft.txt"), pollJS(`document.querySelector('.workspace-text-editor')?.textContent.includes('有未保存的编辑')`)); err != nil {
+	if err := chromedp.Do(panel, chromedp.Click(chromedp.Search(`//div[contains(@class,'file-preview')]//footer//button[contains(.,'编辑副本')]`)), chromedp.WaitVisible(`#workspace-edit-text`), chromedp.SetValue(`#workspace-edit-text`, "unsaved draft"), chromedp.SendKeys(`#workspace-copy-name`, "draft.txt"), pollJS(`document.querySelector('.workspace-text-editor')?.textContent.includes('有未保存的编辑')`)); err != nil {
 		t.Fatal("prepare draft", err)
 	}
 	if err := chromedp.Do(panel, chromedp.Click(chromedp.Search(`//nav[contains(@class,'bot-list')]//button[.//strong[text()='Second']]`))); err != nil {
@@ -221,26 +218,28 @@ func TestWorkspaceFilesThroughUI(t *testing.T) {
 	if err := chromedp.Do(panel, chromedp.Click(chromedp.Search(`//nav[contains(@class,'bot-list')]//button[.//strong[text()='通用助手']]`)), chromedp.Click(`[data-tab="files"]`), chromedp.WaitVisible(`#workspace-edit-text`), pollJS(`document.querySelector('#workspace-edit-text')?.value === 'unsaved draft' && document.querySelector('#workspace-copy-name')?.value === 'draft.txt' && document.querySelector('.file-breadcrumb')?.textContent.includes('docs')`)); err != nil {
 		t.Fatal(err)
 	}
-	acceptDialog.Store(false)
-	if err := chromedp.Do(panel, chromedp.Click(chromedp.Search(`//form[contains(@class,'workspace-text-editor')]//button[contains(.,'关闭编辑')]`))); err != nil {
-		t.Fatal(err)
+	closeDraft := func(choice string) {
+		t.Helper()
+		if err := chromedp.Do(panel,
+			chromedp.Click(`.workspace-text-editor [aria-label="关闭编辑"]`),
+			chromedp.WaitVisible(`.confirm-dialog[open]`),
+			pollJS(`document.querySelector('.confirm-dialog[open] h2')?.textContent === '丢弃文件草稿'`),
+			chromedp.Click(chromedp.Search(`//dialog[@open and contains(@class,'confirm-dialog')]//footer/button[normalize-space(.)='`+choice+`']`)),
+			chromedp.WaitNotPresent(`.confirm-dialog`),
+		); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if dialog := <-dialogs; dialog.Type != page.DialogTypeConfirm || !strings.Contains(dialog.Message, "丢弃草稿") {
-		t.Fatalf("unexpected dialog: %+v", dialog)
-	}
-	if err := <-dialogErrors; err != nil {
-		t.Fatal(err)
-	}
+	closeDraft("取消")
 	if err := chromedp.Do(panel, pollJS(`document.querySelector('#workspace-edit-text')?.value === 'unsaved draft'`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Do(panel, chromedp.Click(`[aria-label="退出登录"]`)); err != nil {
-		t.Fatal(err)
-	}
-	if dialog := <-dialogs; dialog.Type != page.DialogTypeConfirm || !strings.Contains(dialog.Message, "退出登录") {
-		t.Fatalf("unexpected logout dialog: %+v", dialog)
-	}
-	if err := <-dialogErrors; err != nil {
+	if err := chromedp.Do(panel, chromedp.Click(`[aria-label="账户操作"]`),
+		chromedp.Click(chromedp.Search(`//button[@role="menuitem" and contains(.,"退出登录")]`)),
+		chromedp.WaitVisible(`.confirm-dialog[open]`),
+		pollJS(`document.querySelector('.confirm-dialog[open] h2')?.textContent === '退出登录？'`),
+		chromedp.Click(chromedp.Search(`//dialog[@open and contains(@class,'confirm-dialog')]//footer/button[normalize-space(.)='取消']`)),
+		chromedp.WaitNotPresent(`.confirm-dialog`)); err != nil {
 		t.Fatal(err)
 	}
 	if err := chromedp.Do(panel, pollJS(`document.querySelector('#workspace-edit-text')?.value === 'unsaved draft'`)); err != nil {
@@ -264,16 +263,7 @@ func TestWorkspaceFilesThroughUI(t *testing.T) {
 	if err := chromedp.Do(panel, pollJS(`document.querySelector('#workspace-edit-text')?.value === 'unsaved draft'`)); err != nil {
 		t.Fatal(err)
 	}
-	acceptDialog.Store(true)
-	if err := chromedp.Do(panel, chromedp.Click(chromedp.Search(`//form[contains(@class,'workspace-text-editor')]//button[contains(.,'关闭编辑')]`))); err != nil {
-		t.Fatal(err)
-	}
-	if dialog := <-dialogs; dialog.Type != page.DialogTypeConfirm {
-		t.Fatalf("unexpected dialog: %+v", dialog)
-	}
-	if err := <-dialogErrors; err != nil {
-		t.Fatal(err)
-	}
+	closeDraft("丢弃草稿")
 	// Delay the save response, switch away and edit again before it returns.
 	runRace := func(step string, actions ...chromedp.Action[chromedp.Void]) {
 		if err := chromedp.Do(panel, actions...); err != nil {
@@ -282,8 +272,8 @@ func TestWorkspaceFilesThroughUI(t *testing.T) {
 	}
 	runRace("open-editor",
 		chromedp.Click(chromedp.Search(`//section[contains(@class,'workspace-files')]//button[normalize-space(.)='report.txt']`)),
-		chromedp.WaitVisible(chromedp.Search(`//div[contains(@class,'file-preview')]//button[contains(.,'编辑副本')]`)),
-		chromedp.Click(chromedp.Search(`//div[contains(@class,'file-preview')]//button[contains(.,'编辑副本')]`)),
+		chromedp.WaitVisible(chromedp.Search(`//div[contains(@class,'file-preview')]//footer//button[contains(.,'编辑副本')]`)),
+		chromedp.Click(chromedp.Search(`//div[contains(@class,'file-preview')]//footer//button[contains(.,'编辑副本')]`)),
 		chromedp.WaitVisible(`#workspace-edit-text`),
 		chromedp.SetValue(`#workspace-edit-text`, "saved first version"),
 		chromedp.SendKeys(`#workspace-copy-name`, "race.txt"),
@@ -304,16 +294,8 @@ func TestWorkspaceFilesThroughUI(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(dir, "bots", "b1", "workspace", "docs", "race.txt")); err != nil || string(data) != "saved first version" {
 		t.Fatalf("race copy: %q %v", data, err)
 	}
-	if err := chromedp.Do(panel, chromedp.Click(chromedp.Search(`//form[contains(@class,'workspace-text-editor')]//button[contains(.,'关闭编辑')]`))); err != nil {
-		t.Fatal(err)
-	}
-	if dialog := <-dialogs; dialog.Type != page.DialogTypeConfirm {
-		t.Fatalf("unexpected dialog: %+v", dialog)
-	}
-	if err := <-dialogErrors; err != nil {
-		t.Fatal(err)
-	}
-	if err := chromedp.Do(panel, chromedp.Click(chromedp.Search(`//section[contains(@class,'workspace-files')]//button[normalize-space(.)='report.txt']`)), chromedp.WaitVisible(chromedp.Search(`//div[contains(@class,'file-preview')]//button[contains(.,'编辑副本')]`)), chromedp.Click(chromedp.Search(`//div[contains(@class,'file-preview')]//button[contains(.,'编辑副本')]`)), chromedp.WaitVisible(`#workspace-edit-text`), chromedp.SetValue(`#workspace-edit-text`, "edited in UI\n"), chromedp.SendKeys(`#workspace-copy-name`, "edited.txt"), chromedp.Click(chromedp.Search(`//form[contains(@class,'workspace-text-editor')]//button[@type='submit']`)), pollJS(`document.querySelector('.workspace-files')?.textContent.includes('编辑副本已保存')`)); err != nil {
+	closeDraft("丢弃草稿")
+	if err := chromedp.Do(panel, chromedp.Click(chromedp.Search(`//section[contains(@class,'workspace-files')]//button[normalize-space(.)='report.txt']`)), chromedp.WaitVisible(chromedp.Search(`//div[contains(@class,'file-preview')]//footer//button[contains(.,'编辑副本')]`)), chromedp.Click(chromedp.Search(`//div[contains(@class,'file-preview')]//footer//button[contains(.,'编辑副本')]`)), chromedp.WaitVisible(`#workspace-edit-text`), chromedp.SetValue(`#workspace-edit-text`, "edited in UI\n"), chromedp.SendKeys(`#workspace-copy-name`, "edited.txt"), chromedp.Click(chromedp.Search(`//form[contains(@class,'workspace-text-editor')]//button[@type='submit']`)), pollJS(`document.querySelector('.workspace-files')?.textContent.includes('编辑副本已保存')`)); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "bots", "b1", "workspace", "docs", "edited.txt")); err != nil || string(data) != "edited in UI\n" {
@@ -325,7 +307,7 @@ func TestWorkspaceFilesThroughUI(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "bots", "b2", "workspace", "docs", "edited.txt")); !os.IsNotExist(err) {
 		t.Fatal("copy in other Bot", err)
 	}
-	if err := chromedp.Do(panel, chromedp.Click(chromedp.Search(`//div[contains(@class,'file-preview')]//button[contains(.,'编辑副本')]`)), chromedp.WaitVisible(`#workspace-edit-text`)); err != nil {
+	if err := chromedp.Do(panel, chromedp.Click(chromedp.Search(`//div[contains(@class,'file-preview')]//footer//button[contains(.,'编辑副本')]`)), chromedp.WaitVisible(`#workspace-edit-text`)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "bots", "b1", "workspace", "docs", "report.txt"), []byte("concurrent change"), 0600); err != nil {
@@ -352,22 +334,14 @@ func TestWorkspaceFilesThroughUI(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "bots", "b1", "workspace", "docs", "report-draft.txt")); !os.IsNotExist(err) {
 		t.Fatal("draft download wrote workspace", err)
 	}
-	if err := chromedp.Do(panel, chromedp.Click(chromedp.Search(`//form[contains(@class,'workspace-text-editor')]//button[contains(.,'关闭编辑')]`))); err != nil {
-		t.Fatal(err)
-	}
-	if dialog := <-dialogs; dialog.Type != page.DialogTypeConfirm {
-		t.Fatalf("unexpected dialog: %+v", dialog)
-	}
-	if err := <-dialogErrors; err != nil {
-		t.Fatal(err)
-	}
+	closeDraft("丢弃草稿")
 	if _, err := os.Stat(filepath.Join(dir, "bots", "b1", "workspace", "docs", "stale.txt")); !os.IsNotExist(err) {
 		t.Fatal("stale copy created", err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "bots", "b1", "workspace", "docs", "report.txt"), []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Do(panel, chromedp.Click(chromedp.Search(`//div[contains(@class,'workspace-actions')]//button[contains(.,'新建目录')]`)), chromedp.WaitVisible(`#workspace-new-directory`), chromedp.SendKeys(`#workspace-new-directory`, "reports"), chromedp.Click(chromedp.Search(`//form[.//input[@id='workspace-new-directory']]//button`)), pollJS(`document.querySelector('.workspace-files')?.textContent.includes('已创建目录 reports')`), pollJS(`Array.from(document.querySelectorAll('.workspace-files .file-list-panel li button')).some(b => b.textContent.trim() === 'reports')`)); err != nil {
+	if err := chromedp.Do(panel, chromedp.Click(chromedp.Search(`//div[contains(@class,'workspace-actions')]//button[contains(.,'新建目录')]`)), chromedp.WaitVisible(`#workspace-new-directory`), chromedp.SendKeys(`#workspace-new-directory`, "reports"), chromedp.Click(chromedp.Search(`//form[.//input[@id='workspace-new-directory']]//button[@type='submit']`)), pollJS(`document.querySelector('.workspace-files')?.textContent.includes('已创建目录 reports')`), pollJS(`Array.from(document.querySelectorAll('.workspace-files .file-list-panel li button')).some(b => b.textContent.trim() === 'reports')`)); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Stat(filepath.Join(dir, "bots", "b1", "workspace", "docs", "reports")); err != nil || !info.IsDir() {
@@ -376,7 +350,7 @@ func TestWorkspaceFilesThroughUI(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "bots", "b2", "workspace", "docs", "reports")); !os.IsNotExist(err) {
 		t.Fatal("directory appeared in other Bot", err)
 	}
-	if err := chromedp.Do(panel, chromedp.SendKeys(`#workspace-new-directory`, "reports"), chromedp.Click(chromedp.Search(`//form[.//input[@id='workspace-new-directory']]//button`)), pollJS(`document.querySelector('.workspace-files [role="alert"]')?.textContent.includes('不会覆盖')`)); err != nil {
+	if err := chromedp.Do(panel, chromedp.SendKeys(`#workspace-new-directory`, "reports"), chromedp.Click(chromedp.Search(`//form[.//input[@id='workspace-new-directory']]//button[@type='submit']`)), pollJS(`document.querySelector('.workspace-files [role="alert"]')?.textContent.includes('不会覆盖')`)); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "bots", "b1", "workspace", "docs", "report.txt")); err != nil || string(data) != content {

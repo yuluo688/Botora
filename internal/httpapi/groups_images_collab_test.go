@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -350,6 +351,20 @@ func TestAllRoutinesAndAllWorkspaceFilesEndpoints(t *testing.T) {
 		}
 	}
 
+	for _, path := range []string{"/api/routines", "/api/bots/b1/routines"} {
+		request := httptest.NewRequest(http.MethodPost, origin+path,
+			strings.NewReader(`{"name":"测试提醒","goal":"复查","kind":"reminder","schedule":"once","delay_seconds":30}`))
+		request.AddCookie(&http.Cookie{Name: cookie, Value: session})
+		request.Header.Set("Origin", origin)
+		request.Header.Set("X-CSRF-Token", csrf)
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		h.ServeHTTP(response, request)
+		if response.Code != http.StatusNotFound {
+			t.Fatalf("POST %s: direct routine creation is exposed: %d (%s)", path, response.Code, response.Body.String())
+		}
+	}
+
 	var routines []store.Routine
 	getJSON("/api/routines", &routines)
 	if len(routines) != 2 || routines[0].BotID == routines[1].BotID {
@@ -374,15 +389,6 @@ func TestAllUnifiedFilesEndpoint(t *testing.T) {
 	const session = "012345678901234567890123456789012345678901234567"
 	const csrf = "csrf-token"
 
-	m, err := provider.NewResponses(provider.Config{
-		Endpoint: "https://models.example/v1/responses",
-		Model:    "unified-files-test",
-		Protocol: "responses",
-		APIKey:   "key",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	db, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -432,9 +438,7 @@ func TestAllUnifiedFilesEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc := tasks.New(t.Context(), db, nil, tasks.Options{ProductionModel: m})
-	defer svc.Close()
-	h := New(db, svc, origin)
+	h := New(db, nil, origin)
 
 	reqAll := httptest.NewRequest("GET", origin+"/api/all-files", nil)
 	reqAll.AddCookie(&http.Cookie{Name: cookie, Value: session})
@@ -454,8 +458,10 @@ func TestAllUnifiedFilesEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	byName := map[string]store.UnifiedFileItem{}
+	byID := map[string]store.UnifiedFileItem{}
 	for _, it := range unified {
 		byName[it.Name] = it
+		byID[it.ID] = it
 	}
 	for _, expected := range []string{"summary.txt", "mock.png", "user-chat.png", "group-photo.png", "report.pdf"} {
 		if _, ok := byName[expected]; !ok {
@@ -467,6 +473,37 @@ func TestAllUnifiedFilesEndpoint(t *testing.T) {
 	}
 	if byName["report.pdf"].Kind != "file" {
 		t.Fatalf("expected pdf kind=file, got %+v", byName["report.pdf"])
+	}
+
+	for _, tc := range []struct {
+		botID string
+		names []string
+	}{
+		{"b1", []string{"mock.png", "user-chat.png", "report.pdf"}},
+		{b2.ID, []string{"summary.txt"}},
+		{"missing-bot", nil},
+	} {
+		filteredReq := httptest.NewRequest("GET", origin+"/api/all-files?source_bot="+url.QueryEscape(tc.botID), nil)
+		filteredReq.AddCookie(&http.Cookie{Name: cookie, Value: session})
+		filteredRec := httptest.NewRecorder()
+		h.ServeHTTP(filteredRec, filteredReq)
+		var filtered []store.UnifiedFileItem
+		if err := json.Unmarshal(filteredRec.Body.Bytes(), &filtered); err != nil || filteredRec.Code != 200 {
+			t.Fatalf("filter %q: %d %s (%v)", tc.botID, filteredRec.Code, filteredRec.Body.String(), err)
+		}
+		expected := make(map[string]bool, len(tc.names))
+		for _, name := range tc.names {
+			expected[name] = true
+		}
+		if len(filtered) != len(expected) {
+			t.Fatalf("filter %q: got %+v, want %v", tc.botID, filtered, tc.names)
+		}
+		for _, item := range filtered {
+			if !expected[item.Name] || item != byID[item.ID] {
+				t.Fatalf("filter %q changed or included an unrelated file: %+v", tc.botID, item)
+			}
+			delete(expected, item.Name)
+		}
 	}
 
 	reqInline := httptest.NewRequest("GET", origin+byName["mock.png"].PreviewURL, nil)

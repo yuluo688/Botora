@@ -44,8 +44,10 @@ func TestAssistantHostToolsScopeAndDirectExecution(t *testing.T) {
 
 	// Restricted or authorized-read tasks must not expose host tools.
 	a.restricted = true
-	if got := a.tools(1); len(got) != 0 {
-		t.Fatalf("restricted task exposed tools: %d", len(got))
+	for name := range testToolsMap(t, a) {
+		if strings.HasPrefix(name, "host_") || name == "get_host_status" || name == "request_host_takeover" {
+			t.Fatalf("restricted task exposed host tool %s", name)
+		}
 	}
 	a.restricted = false
 	a.loginView.URL = "https://example.org/doc"

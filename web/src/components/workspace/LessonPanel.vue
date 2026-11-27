@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import Icon from '@/components/common/Icon.vue'
 import { teachAction } from '@/api'
 import { formatErrorMessage } from '@/utils/format'
 import type { LessonPanelState, TaskDetail } from '@/types'
@@ -89,9 +90,14 @@ watch(
 </script>
 
 <template>
-  <details class="panel diagnostics">
-    <summary>示教公开浏览</summary>
-    <p class="muted note">
+  <details class="panel diagnostics viewer-lesson">
+    <summary>
+      <Icon :name="notice ? 'check' : panel.recording ? 'clock' : 'play'" :size="15" />
+      示教公开浏览
+      <span v-if="panel.recording" class="badge">{{ panel.steps?.length ?? 0 }} / 6 步</span>
+      <Icon class="lesson-chevron" name="down" :size="13" />
+    </summary>
+    <p v-if="!panel.recording && !notice" class="muted note">
       开始会返回此站的起始页。只保存以下按钮确认过的链接和滚动方向，不记坐标、输入、画面或登录资料。
     </p>
     <p v-if="notice" role="status">{{ notice }}</p>
@@ -99,16 +105,17 @@ watch(
     <button
       v-if="!panel.recording && !task.lesson && !notice"
       type="button"
+      class="accent lesson-start"
       :disabled="!connected || busy"
       @click="doAction('start')"
     >
-      开始示教
+      <Icon name="play" :size="14" /> 开始示教
     </button>
     <template v-if="panel.recording">
-      <p class="digest">
-        <code>{{ panel.url }}</code> · {{ panel.steps?.length ?? 0 }}/6 步
+      <p class="digest lesson-address">
+        <Icon name="globe" :size="14" /> <code>{{ panel.url }}</code>
       </p>
-      <footer>
+      <div class="lesson-scroll">
         <button
           type="button"
           :disabled="!connected || busy || (panel.steps?.length ?? 0) >= 6"
@@ -123,8 +130,8 @@ watch(
         >
           向下滚动
         </button>
-      </footer>
-      <ul>
+      </div>
+      <ul class="lesson-links">
         <li v-for="link in panel.links" :key="link.url">
           <button
             type="button"
@@ -133,11 +140,16 @@ watch(
             :disabled="!connected || busy || (panel.steps?.length ?? 0) >= 6"
             @click="doAction('open', link.url)"
           >
-            {{ link.label }}
+            <Icon name="globe" :size="14" />
+            <span>{{ link.label }}</span>
+            <Icon name="chevron" :size="13" />
           </button>
         </li>
       </ul>
-      <footer>
+      <footer class="lesson-actions">
+        <button class="text-button" type="button" :disabled="!connected || busy" @click="doAction('discard')">
+          丢弃
+        </button>
         <button
           type="button"
           class="accent"
@@ -145,9 +157,6 @@ watch(
           @click="doAction('save')"
         >
           保存已核对步骤
-        </button>
-        <button type="button" :disabled="!connected || busy" @click="doAction('discard')">
-          丢弃
         </button>
       </footer>
     </template>

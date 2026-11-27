@@ -16,13 +16,10 @@ const emit = defineEmits<{
   <div v-if="items.length" class="composer-images">
     <template v-for="item in items" :key="item.localId">
       <div
-        v-if="item.kind === 'image'"
+        v-if="item.kind === 'image' && !item.uploading && !item.error"
         class="composer-image-chip"
-        :class="{ failed: Boolean(item.error) }"
       >
         <img :src="item.previewUrl" :alt="item.name">
-        <span v-if="item.uploading" class="composer-image-status">上传中…</span>
-        <span v-else-if="item.error" class="composer-image-status error">失败</span>
         <button
           type="button"
           class="composer-image-remove"
@@ -37,13 +34,19 @@ const emit = defineEmits<{
         class="composer-file-chip"
         :class="{ failed: Boolean(item.error) }"
       >
-        <span class="file-ext-badge compact" :data-tone="getFileBadgeInfo({ name: item.name }).tone">
+        <Icon
+          v-if="item.kind === 'image' || item.uploading || item.error"
+          :name="item.kind === 'image' ? 'image' : 'file'"
+          class="composer-file-icon"
+          :size="16"
+        />
+        <span v-else class="file-ext-badge compact" :data-tone="getFileBadgeInfo({ name: item.name }).tone">
           {{ getFileBadgeInfo({ name: item.name }).label }}
         </span>
         <div class="composer-file-meta">
           <span class="composer-file-name" :title="item.name">{{ item.name }}</span>
           <span v-if="item.uploading" class="composer-file-state">上传中…</span>
-          <span v-else-if="item.error" class="composer-file-state error">失败</span>
+          <span v-else-if="item.error" class="composer-file-state error">上传失败</span>
           <span v-else class="composer-file-state">{{ formatFileSize(item.size) }}</span>
         </div>
         <button

@@ -3,12 +3,12 @@ import { computed, ref } from 'vue'
 import BotAvatar from '@/components/bot/BotAvatar.vue'
 import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
+import type { Bot } from '@/types'
 
 const GROUP_MODE_OPTIONS = [
-  { value: 'discuss', label: '自由互聊（Bot 自主讨论，直至结论收敛或手动停止）' },
-  { value: 'mention', label: '仅 @ 触发（点名或互相 @ 时回复）' },
+  { value: 'discuss', label: '自由互聊（Bot 自主讨论，直至结论收敛或手动停止）', triggerLabel: '自由互聊' },
+  { value: 'mention', label: '仅 @ 触发（点名或互相 @ 时回复）', triggerLabel: '仅 @ 触发' },
 ] as const
-import type { Bot } from '@/types'
 
 const props = withDefaults(
   defineProps<{
@@ -70,74 +70,65 @@ defineExpose({ showModal, close })
     aria-labelledby="group-dialog-title"
     @cancel="handleCancel"
   >
-    <header class="section-header">
-      <h2 id="group-dialog-title">{{ editing ? '群聊设置' : '新建群聊' }}</h2>
-      <button
-        type="button"
-        class="icon-button"
-        aria-label="关闭"
-        :disabled="saving"
-        @click="close"
-      >
-        <Icon name="close" />
+    <header class="section-header modal-header">
+      <div class="modal-title">
+        <span class="modal-glyph"><Icon name="users" :size="18" /></span>
+        <h2 id="group-dialog-title">{{ editing ? '群聊设置' : '新建群聊' }}</h2>
+      </div>
+      <button type="button" class="icon-button" aria-label="关闭" :disabled="saving" @click="close">
+        <Icon name="close" :size="16" />
       </button>
     </header>
 
     <form class="group-settings" @submit.prevent="emit('save')">
-      <label for="group-name">群聊名称</label>
-      <input
-        id="group-name"
-        v-model="name"
-        maxlength="40"
-        placeholder="例如：产品与技术评审组"
-        :disabled="saving"
-        required
-      >
+      <div class="group-form-content">
+        <div class="group-form-fields">
+          <label class="modal-field">
+            <span>群聊名称</span>
+            <input id="group-name" v-model="name" maxlength="40" :disabled="saving" required>
+          </label>
+          <div class="modal-field">
+            <label for="group-mode">协作模式</label>
+            <DarkSelect id="group-mode" v-model="mode" :options="GROUP_MODE_OPTIONS" aria-label="协作模式" :disabled="saving" />
+          </div>
+        </div>
+        <label class="modal-field">
+          <span>讨论主题（可选）</span>
+          <textarea id="group-topic" v-model="topic" maxlength="500" rows="2" :disabled="saving" />
+        </label>
 
-      <label for="group-topic">讨论主题或协作说明</label>
-      <textarea
-        id="group-topic"
-        v-model="topic"
-        maxlength="500"
-        rows="2"
-        placeholder="例如：研究资料、推敲文案、交叉复核结论"
-        :disabled="saving"
-      />
-
-      <label for="group-mode">协作模式</label>
-      <DarkSelect
-        id="group-mode"
-        v-model="mode"
-        :options="GROUP_MODE_OPTIONS"
-        aria-label="协作模式"
-        :disabled="saving"
-      />
-
-      <label>选择群成员（至少 2 个 Bot）</label>
-      <div class="group-member-picker">
-          <button
-            v-for="bot in bots"
-            :key="bot.id"
-            type="button"
-            class="group-member-option"
-            :class="{ selected: memberIds.includes(bot.id) }"
-            :aria-label="bot.role ? `${bot.name}（${bot.role}）` : bot.name"
-            :aria-pressed="memberIds.includes(bot.id)"
-            :disabled="saving"
-            @click="toggleMember(bot.id)"
-          >
-            <BotAvatar :id="bot.id" :appearance="bot.appearance" state="idle" static />
-            <span>
-              <strong>{{ bot.name }}</strong>
-              <small>{{ bot.role || '默认分工' }}</small>
-            </span>
-            <Icon v-if="memberIds.includes(bot.id)" name="check" :size="14" />
-          </button>
+        <div class="group-members-form">
+          <div class="group-members-form-head">
+            <h3>群成员</h3>
+            <span aria-live="polite">至少 2 位 · 已选 {{ memberIds.length }} 位</span>
+          </div>
+          <div class="group-member-picker">
+            <button
+              v-for="bot in bots"
+              :key="bot.id"
+              type="button"
+              class="group-member-option"
+              :class="{ selected: memberIds.includes(bot.id) }"
+              :aria-label="bot.role ? bot.name + '（' + bot.role + '）' : bot.name"
+              :aria-pressed="memberIds.includes(bot.id)"
+              :disabled="saving"
+              @click="toggleMember(bot.id)"
+            >
+              <BotAvatar :id="bot.id" :appearance="bot.appearance" state="idle" static />
+              <span>
+                <strong>{{ bot.name }}</strong>
+                <small v-if="bot.role">{{ bot.role }}</small>
+              </span>
+              <span class="group-member-tick" aria-hidden="true">
+                <Icon v-if="memberIds.includes(bot.id)" name="check" :size="12" />
+              </span>
+            </button>
+          </div>
+        </div>
       </div>
-      <p v-if="!validCount" class="muted small role-note">请至少选择 2 个 Bot 加入群聊。</p>
-      <p v-if="error" role="alert" class="error">{{ error }}</p>
 
-      <footer class="create-actions">
+      <footer class="create-actions modal-actions">
+        <p v-if="error" role="alert" class="error">{{ error }}</p>
         <button type="button" :disabled="saving" @click="close">取消</button>
         <button class="accent" :disabled="saving || !validCount || !name.trim()">
           {{ editing ? '保存设置' : '创建群聊' }}

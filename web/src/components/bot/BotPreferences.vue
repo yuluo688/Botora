@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Icon from '@/components/common/Icon.vue'
 import { onMounted, ref } from 'vue'
 import { getBotMemory, listBotLessons, saveBotMemory } from '@/api'
 import { formatErrorMessage } from '@/utils/format'
@@ -49,41 +50,36 @@ async function save(): Promise<void> {
   notice.value = '已保存记忆'
 }
 
-function handleToggle(event: Event): void {
-  const details = event.currentTarget as HTMLDetailsElement | null
-  if (details?.open && !ready.value) {
-    void run(load)
-  }
-}
-
 onMounted(() => {
   void run(load)
 })
 </script>
 
 <template>
-  <details open class="panel diagnostics bot-preferences" @toggle="handleToggle">
-    <summary>长期偏好与示教</summary>
-    <details v-if="lessons.length">
-      <summary>已保存的示教</summary>
-      <ul>
-        <li v-for="item in lessons" :key="item.task_id">
-          <button type="button" @click="emit('task', { id: item.task_id })">
-            {{ item.site }} · {{ new Date(item.created_at).toLocaleString('zh-CN') }}
-          </button>
-        </li>
-      </ul>
-    </details>
+  <section class="panel bot-preferences">
     <button v-if="!ready && !busy" type="button" @click="run(load)">加载偏好</button>
-    <template v-if="ready">
-      <form @submit.prevent="run(save)">
-        <label for="bot-memory">长期偏好</label>
-        <textarea id="bot-memory" v-model="memory" maxlength="1200" rows="3" :disabled="busy" />
-        <p class="muted note">仅对当前 Bot 生效，会随任务发送给模型。请勿填写密钥。</p>
-        <button :disabled="busy">保存记忆</button>
-      </form>
-    </template>
+    <form v-if="ready" @submit.prevent="run(save)">
+      <label for="bot-memory">长期偏好</label>
+      <div class="preference-input">
+        <textarea id="bot-memory" v-model="memory" maxlength="1200" rows="5" :disabled="busy" />
+        <span aria-hidden="true">{{ memory.length }} / 1200</span>
+      </div>
+      <p class="muted small">偏好会随任务发送给模型，请勿填写密钥。</p>
+      <footer>
+        <span v-if="notice" role="status">{{ notice }}</span>
+        <button type="submit" class="accent" :disabled="busy">保存记忆</button>
+      </footer>
+    </form>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
-    <p v-if="notice" role="status">{{ notice }}</p>
-  </details>
+    <section v-if="lessons.length" class="preference-lessons">
+      <h3>已保存的示教</h3>
+      <div class="preference-lesson-list">
+        <button v-for="item in lessons" :key="item.task_id" type="button" @click="emit('task', { id: item.task_id })">
+          <Icon name="globe" :size="17" />
+          <span><strong>{{ item.site }}</strong><small>{{ new Date(item.created_at).toLocaleString('zh-CN') }}</small></span>
+          <Icon name="chevron" :size="14" />
+        </button>
+      </div>
+    </section>
+  </section>
 </template>

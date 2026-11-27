@@ -1,7 +1,6 @@
 import type {
   Bot,
   CreateBotPayload,
-  CreateRoutinePayload,
   HostControlLevel,
   Routine,
   SavedLesson,
@@ -63,10 +62,6 @@ export function listAllRoutines(): Promise<Routine[]> {
 
 export function listBotRoutines(botId: string): Promise<Routine[]> {
   return apiRequest<Routine[]>(`/bots/${botId}/routines`)
-}
-
-export function createBotRoutine(botId: string, payload: CreateRoutinePayload): Promise<Routine> {
-  return apiRequest<Routine>(`/bots/${botId}/routines`, 'POST', payload)
 }
 
 export function toggleBotRoutine(

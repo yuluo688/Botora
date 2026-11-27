@@ -68,9 +68,21 @@ const status = computed(() => {
   if (live.value) return props.workspace?.can_release ? '人工控制' : '浏览器已打开'
   if (task.value?.state === 'manual') return '人工控制'
   if (task.value?.state === 'pausing') return '正在移交控制权'
-  if (task.value?.state === 'waiting_user') return '等待回复'
+  if (task.value?.state === 'waiting_user') {
+    return props.workspace?.can_takeover ? '等待人工' : '等待回复'
+  }
   if (task.value) return '运行中'
   return savedStatus[props.workspace?.saved_state ?? ''] || '空闲'
+})
+
+const takeoverLabel = computed(() => {
+  if (props.opening) return '正在连接…'
+  if (props.locked) return '处理中…'
+  if (live.value) return '接管浏览器'
+  if (saved.value) return '接管已保存页面'
+  if (props.workspace?.login_read_url) return '接管并登录'
+  const target = hostDesktopOnly.value ? '桌面' : hasWebPages.value ? '浏览器' : 'Bot'
+  return `${task.value?.state === 'manual' ? '重新' : ''}接管${target === 'Bot' ? ' Bot' : target}`
 })
 
 const syncVisibility = (): void => {
@@ -158,13 +170,6 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="bot-screen" :aria-label="`${bot.name}的工作区`">
-    <header class="section-header">
-      <h2>{{ hasHostDesktop ? (hasWebPages ? '工作区画面' : '电脑桌面') : '浏览器画面' }}</h2>
-      <span v-if="workspace" class="badge" :data-state="task?.state || 'idle'">
-        {{ status }}
-      </span>
-    </header>
-
     <section v-if="workspace?.restore_candidates" class="panel">
       <strong>上次浏览器的恢复候选</strong>
       <p class="muted small">
@@ -187,120 +192,123 @@ onBeforeUnmount(() => {
       </button>
     </section>
 
-    <div
-      v-if="workspace?.can_takeover || opening || workspace?.can_release || task"
-      class="workspace-actions"
-    >
-      <button
-        v-if="workspace?.can_takeover || opening"
-        class="accent"
-        :disabled="locked"
-        type="button"
-        @click="emit('takeover', entry)"
-      >
-        <Icon name="hand" :size="14" />
-        {{
-          opening
-            ? '正在连接…'
-            : locked
-              ? '处理中…'
-              : live
-                ? '接管浏览器'
-                : saved
-                  ? '接管已保存页面'
-                  : workspace?.login_read_url
-                    ? '接管并登录'
-                    : hostDesktopOnly
-                      ? task?.state === 'manual'
-                        ? '重新接管桌面'
-                        : '接管桌面'
-                      : task?.state === 'manual'
-                        ? '重新接管 Bot'
-                        : '接管 Bot'
-        }}
-      </button>
-      <button
-        v-if="workspace?.can_release && !workspace?.login_read_url"
-        :disabled="locked"
-        type="button"
-        @click="emit('release', entry)"
-      >
-        {{ live ? '交还 Bot' : saved ? '结束复查' : releaseButtonLabel(task) }}
-      </button>
-      <button
-        v-if="task"
-        class="text-button"
-        :disabled="locked"
-        type="button"
-        @click="emit('task', task)"
-      >
-        当前任务 <Icon name="arrowRight" :size="12" />
-      </button>
-    </div>
-
-    <div v-if="pages.length" class="screen-tile">
-      <img v-if="image" :src="image" alt="当前浏览器画面（只读预览）">
-      <p v-else class="muted small">
-        <Icon name="screen" :size="20" />
-        {{
-          live
-            ? '接管后可见当前页面'
-            : saved
-              ? '接管时重新打开并核对'
-              : workspace?.login_read_url ||
-                  ['profile', 'desktop'].includes(task?.kind ?? '') ||
-                  task?.state === 'manual'
-                ? '接管后可见'
-                : '暂无预览'
-        }}
-      </p>
-    </div>
-
-    <ul v-if="pages.length" class="workspace-pages" aria-label="可控页面">
-      <li v-for="p in pages" :key="p.id" :title="p.url || p.title">
-        <span>
-          <strong>{{ p.title || p.url }}</strong>
-          <small v-if="p.url" class="muted">{{ p.url }}</small>
+    <div class="screen-layout">
+      <header class="section-header screen-status">
+        <h2>{{ hasHostDesktop ? (hasWebPages ? '工作区画面' : '电脑桌面') : '浏览器画面' }}</h2>
+        <span v-if="workspace" class="badge" :data-state="task?.state || 'idle'">
+          {{ status }}
         </span>
-        <small v-if="p.id === workspace?.selected_page" class="badge">当前</small>
-      </li>
-    </ul>
+      </header>
 
-    <div v-else class="panel workspace-placeholder">
-      <Icon name="screen" :size="26" />
-      <strong>{{ workspace ? '暂无可接管的画面' : '正在同步画面…' }}</strong>
-      <p v-if="workspace" class="muted small">
-        Bot 打开可控页面后，画面和接管按钮会显示在这里。
-      </p>
+      <div v-if="pages.length" class="screen-preview">
+        <header class="screen-address">
+          <Icon :name="selectedHostDesktop ? 'screen' : 'globe'" :size="14" />
+          <span>{{ pages.find((p) => p.id === workspace?.selected_page)?.url || pages[0]?.title || '浏览器画面' }}</span>
+        </header>
+        <div class="screen-tile">
+          <img v-if="image" :src="image" alt="当前浏览器画面（只读预览）">
+          <p v-else class="muted small">
+            <Icon name="screen" :size="20" />
+            {{
+              live
+                ? '接管后可见当前页面'
+                : saved
+                  ? '接管时重新打开并核对'
+                  : workspace?.login_read_url ||
+                      ['profile', 'desktop'].includes(task?.kind ?? '') ||
+                      task?.state === 'manual'
+                    ? '接管后可见'
+                    : '暂无预览'
+            }}
+          </p>
+        </div>
+      </div>
+      <div v-else class="workspace-placeholder">
+        <Icon name="screen" :size="26" />
+        <strong>{{ workspace ? '暂无可接管的画面' : '正在同步画面…' }}</strong>
+      </div>
+
+      <div
+        v-if="workspace?.can_takeover || opening || workspace?.can_release || task"
+        class="workspace-actions"
+      >
+        <button
+          v-if="workspace?.can_takeover || opening"
+          class="accent"
+          :disabled="locked"
+          type="button"
+          @click="emit('takeover', entry)"
+        >
+          <Icon name="hand" :size="14" />
+          {{ takeoverLabel }}
+        </button>
+        <button
+          v-if="workspace?.can_release && !workspace?.login_read_url"
+          :disabled="locked"
+          type="button"
+          @click="emit('release', entry)"
+        >
+          {{ live ? '交还 Bot' : saved ? '结束复查' : releaseButtonLabel(task) }}
+        </button>
+        <button
+          v-if="task"
+          class="text-button screen-task-link"
+          :disabled="locked"
+          type="button"
+          @click="emit('task', task)"
+        >
+          <Icon name="arrowRight" :size="12" /> 当前任务
+        </button>
+      </div>
+
+      <aside v-if="pages.length" class="screen-pages" aria-label="可控页面">
+        <h3>{{ hostDesktopOnly ? '电脑桌面' : '浏览器标签页' }}</h3>
+        <ul class="workspace-pages">
+          <li
+            v-for="p in pages"
+            :key="p.id"
+            :title="p.url || p.title"
+            :class="{ 'current-page': p.id === workspace?.selected_page }"
+            :aria-current="p.id === workspace?.selected_page ? 'true' : undefined"
+          >
+            <Icon :name="p.host_desktop ? 'screen' : 'globe'" :size="15" />
+            <span>
+              <strong>{{ p.title || p.url }}</strong>
+              <small v-if="p.url && p.title" class="muted">{{ p.url }}</small>
+            </span>
+            <i v-if="p.id === workspace?.selected_page" class="current-page-dot" aria-hidden="true" />
+          </li>
+        </ul>
+      </aside>
+
+      <footer
+        v-if="
+          workspace?.can_clear ||
+          (image && pages.some((p) => p.id === workspace?.selected_page && (p.public_frame || p.host_desktop)))
+        "
+        class="workspace-actions"
+      >
+        <button
+          v-if="workspace?.can_clear"
+          class="text-button"
+          :disabled="locked"
+          type="button"
+          @click="emit('clear', saved)"
+        >
+          清空已保存页面
+        </button>
+        <a
+          v-if="image && pages.some((p) => p.id === workspace?.selected_page && (p.public_frame || p.host_desktop))"
+          class="save-preview text-button"
+          :href="image"
+          :download="selectedHostDesktop ? 'bothub-host-screen.jpg' : 'bothub-public-page.jpg'"
+        >
+          保存预览截图
+        </a>
+      </footer>
     </div>
 
     <p v-if="error" role="alert" class="error small workspace-empty">{{ error }}</p>
-
-    <footer
-      v-if="
-        workspace?.can_clear ||
-        (image && pages.some((p) => p.id === workspace?.selected_page && (p.public_frame || p.host_desktop)))
-      "
-      class="workspace-actions"
-    >
-      <button
-        v-if="workspace?.can_clear"
-        class="text-button"
-        :disabled="locked"
-        type="button"
-        @click="emit('clear', saved)"
-      >
-        清空已保存页面
-      </button>
-      <a
-        v-if="image && pages.some((p) => p.id === workspace?.selected_page && (p.public_frame || p.host_desktop))"
-        class="save-preview text-button"
-        :href="image"
-        :download="selectedHostDesktop ? 'bothub-host-screen.jpg' : 'bothub-public-page.jpg'"
-      >
-        保存预览截图
-      </a>
-    </footer>
 
     <p v-if="workspace?.login_read_url" class="muted small workspace-address">
       需要你正常登录；原任务仅可读取 {{ workspace.login_read_url }}。

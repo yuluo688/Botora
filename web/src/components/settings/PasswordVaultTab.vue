@@ -8,12 +8,13 @@ import { ApiError, type Bot, type WebsiteLogin } from '@/types'
 import { formatErrorMessage } from '@/utils/format'
 
 const props = defineProps<{ bots: Bot[] }>()
-const emit = defineEmits<{ dirtyChange: [dirty: boolean]; busyChange: [busy: boolean]; expired: [] }>()
+const emit = defineEmits<{ close: []; subpage: [title: string]; dirtyChange: [dirty: boolean]; busyChange: [busy: boolean]; expired: [] }>()
 
 const items = ref<WebsiteLogin[]>([])
 const editing = ref<WebsiteLogin | null>(null)
 const draft = ref<{ name: string; loginURL: string; botID: string; username: string; password: string } | null>(null)
 const updateAccount = ref(false)
+const passwordVisible = ref(false)
 const deleteTarget = ref<WebsiteLogin | null>(null)
 const loading = ref(false)
 const loaded = ref(false)
@@ -39,6 +40,9 @@ const canSave = computed(() => draft.value &&
 
 watch(dirty, (value) => emit('dirtyChange', value))
 watch(busy, (value) => emit('busyChange', value))
+watch([draft, editing], () => {
+  emit('subpage', draft.value ? (editing.value ? '编辑凭据' : '新增凭据') : '')
+})
 
 function failure(err: unknown): string {
   if (err instanceof ApiError && err.status === 401) emit('expired')
@@ -68,6 +72,7 @@ function openForm(item: WebsiteLogin | null): void {
     password: '',
   }
   updateAccount.value = false
+  passwordVisible.value = false
   error.value = notice.value = ''
 }
 
@@ -76,6 +81,7 @@ function closeForm(): void {
   draft.value = null
   editing.value = null
   updateAccount.value = false
+  passwordVisible.value = false
   error.value = ''
 }
 
@@ -126,94 +132,110 @@ onMounted(() => void load())
 </script>
 
 <template>
-  <div class="settings-panel-head">
-    <h3>{{ draft ? (editing ? '编辑凭据' : '新增凭据') : '密码库' }}</h3>
-    <button
-      v-if="!draft && loaded"
-      type="button"
-      class="accent"
-      :disabled="!bots.length || busy"
-      @click="openForm(null)"
-    >
-      <Icon name="plus" :size="14" /> 新增凭据
-    </button>
+  <div v-if="draft" class="settings-subpage-head">
+    <button type="button" class="icon-button settings-back-btn" aria-label="返回密码库" :disabled="busy" @click="closeForm"><Icon name="left" :size="18" /></button>
+    <h3>{{ editing ? '编辑凭据' : '新增凭据' }}</h3>
+  </div>
+  <div v-else class="settings-panel-head">
+    <h3>登录凭据</h3>
+    <button v-if="loaded" type="button" class="accent" :disabled="!bots.length || busy" @click="openForm(null)"><Icon name="plus" :size="14" />新增凭据</button>
   </div>
 
   <p v-if="error" class="error small" role="alert">{{ error }}</p>
   <p v-else-if="notice" class="settings-notice small" role="status">{{ notice }}</p>
-  <form v-if="draft" class="settings-fields website-login-form" autocomplete="off" @submit.prevent="save">
-    <div class="settings-field">
-      <label for="vault-name">名称</label>
-      <input id="vault-name" v-model="draft.name" :disabled="busy" maxlength="80" placeholder="例如 公司工单系统" required>
+  <form v-if="draft" class="website-login-form" autocomplete="off" @submit.prevent="save">
+    <div class="settings-form-columns">
+      <section class="modal-card">
+        <h4>授权范围</h4>
+        <div class="modal-card-content">
+          <div class="settings-grid-2">
+            <label class="modal-field">
+              <span>名称</span>
+              <input id="vault-name" v-model="draft.name" :disabled="busy" maxlength="80" required>
+            </label>
+            <div class="modal-field">
+              <label for="vault-bot">授权 Bot</label>
+              <DarkSelect id="vault-bot" v-model="draft.botID" :options="botOptions" :disabled="busy" placeholder="选择 Bot" />
+            </div>
+          </div>
+          <label class="modal-field">
+            <span>登录页地址</span>
+            <input id="vault-login-url" v-model="draft.loginURL" :disabled="busy" type="url" maxlength="2048" placeholder="https://example.com/login" required>
+          </label>
+          <p class="settings-hint">只匹配网站、端口和路径。</p>
+        </div>
+      </section>
+      <section class="modal-card">
+        <h4>登录信息</h4>
+        <div class="modal-card-content">
+          <label v-if="editing && !scopeChanged" class="website-login-check">
+            <input v-model="updateAccount" type="checkbox" :disabled="busy">更新登录账号
+          </label>
+          <label v-if="requiresPassword" class="modal-field">
+            <span>登录账号（选填）</span>
+            <input id="vault-username" v-model="draft.username" :disabled="busy" maxlength="512" autocomplete="off">
+          </label>
+          <div class="modal-field">
+            <label for="vault-password">登录密码</label>
+            <div class="input-with-action">
+              <input
+                id="vault-password"
+                v-model="draft.password"
+                :disabled="busy"
+                :required="requiresPassword"
+                :placeholder="requiresPassword ? '输入密码' : '留空保留当前密码'"
+                :type="passwordVisible ? 'text' : 'password'"
+                maxlength="1024"
+                autocomplete="new-password"
+              >
+              <button type="button" class="input-visibility-btn" :aria-label="passwordVisible ? '隐藏登录密码' : '显示登录密码'" @click="passwordVisible = !passwordVisible">
+                {{ passwordVisible ? '隐藏' : '显示' }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
-    <div class="settings-field">
-      <label for="vault-login-url">登录页地址</label>
-      <input
-        id="vault-login-url"
-        v-model="draft.loginURL"
-        :disabled="busy"
-        type="url"
-        maxlength="2048"
-        placeholder="https://example.com/login"
-        required
-      >
-      <p class="settings-hint muted">匹配当前页面的网站、端口和路径。查询参数和片段不会保存。</p>
-    </div>
-    <div class="settings-field">
-      <label for="vault-bot">授权 Bot</label>
-      <DarkSelect id="vault-bot" v-model="draft.botID" :options="botOptions" :disabled="busy" placeholder="选择可使用此凭据的 Bot" />
-    </div>
-    <label v-if="editing && !scopeChanged" class="website-login-check">
-      <input v-model="updateAccount" type="checkbox" :disabled="busy"> 更新登录账号
-    </label>
-    <div v-if="requiresPassword" class="settings-field">
-      <label for="vault-username">登录账号（选填）</label>
-      <input id="vault-username" v-model="draft.username" :disabled="busy" maxlength="512" autocomplete="off">
-    </div>
-    <div class="settings-field">
-      <label for="vault-password">登录密码</label>
-      <input
-        id="vault-password"
-        v-model="draft.password"
-        :disabled="busy"
-        :required="requiresPassword"
-        :placeholder="requiresPassword ? '' : '留空保留当前密码'"
-        type="password"
-        maxlength="1024"
-        autocomplete="new-password"
-      >
-    </div>
-    <div class="settings-footer-actions">
-      <button type="button" :disabled="busy" @click="closeForm">取消</button>
-      <button type="submit" class="accent" :disabled="busy || !canSave">{{ busy ? '保存中…' : '保存凭据' }}</button>
-    </div>
+    <footer class="settings-footer">
+      <div class="settings-footer-actions">
+        <button type="button" :disabled="busy" @click="closeForm">取消</button>
+        <button type="submit" class="accent" :disabled="busy || !canSave">{{ busy ? '保存中…' : '保存凭据' }}</button>
+      </div>
+    </footer>
   </form>
 
   <template v-else>
-    <p class="settings-hint muted">授权的 Bot 可以用加密保存的凭据提交匹配的网页登录表单。密码库只向模型报告操作结果。</p>
     <div v-if="loading" class="settings-state-card" role="status"><p>正在读取密码库…</p></div>
-    <button v-else-if="!loaded" type="button" @click="load">重新读取</button>
+    <div v-else-if="!loaded" class="settings-state-card"><button type="button" @click="load">重新读取</button></div>
     <div v-else-if="!items.length" class="settings-state-card">
       <p class="muted">{{ bots.length ? '还没有保存的登录凭据。' : '创建 Bot 后即可授权它使用登录凭据。' }}</p>
     </div>
-    <ul v-else class="website-login-list">
-      <li v-for="item in items" :key="item.id" class="website-login-card">
-        <div>
-          <strong>{{ item.name }}</strong>
-          <p class="muted small">{{ item.login_url }}</p>
-          <p class="muted small">授权给 {{ item.bot_name }}{{ item.bot_archived ? '（已删除，授权暂停）' : '' }}</p>
-        </div>
-        <div class="settings-inline-tools">
-          <button type="button" :disabled="busy" @click="openForm(item)">编辑</button>
-          <button type="button" class="danger-button" :disabled="busy" @click="deleteError = ''; deleteTarget = item">删除</button>
-        </div>
-      </li>
-    </ul>
+    <div v-else class="settings-table">
+      <table aria-label="登录凭据">
+        <thead><tr><th>名称</th><th>登录页地址</th><th>授权 Bot</th><th>操作</th></tr></thead>
+        <tbody>
+          <tr v-for="item in items" :key="item.id">
+            <th scope="row">{{ item.name }}</th>
+            <td><span class="settings-cell-text" :title="item.login_url">{{ item.login_url }}</span></td>
+            <td>{{ item.bot_name }}<small v-if="item.bot_archived" class="muted">授权暂停</small></td>
+            <td class="settings-table-controls">
+              <button type="button" class="text-button settings-danger-action" :disabled="busy" @click="deleteError = ''; deleteTarget = item">删除</button>
+              <button type="button" :disabled="busy" @click="openForm(item)">编辑</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <footer class="settings-footer">
+      <div class="settings-footer-actions"><button type="button" :disabled="busy" @click="emit('close')">完成</button></div>
+    </footer>
   </template>
   <ConfirmDialog
     v-if="deleteTarget"
     title="删除登录凭据"
-    :text="`删除「${deleteTarget.name}」将撤销这条凭据的自动登录授权。`"
+    :text="'删除「' + deleteTarget.name + '」将撤销这条凭据的自动登录授权。'"
+    confirm="删除凭据"
+    icon="lock"
     :busy="busy"
     :error="deleteError"
     @close="deleteTarget = null"

@@ -1,5 +1,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
 import { cancelTask, runWorkspaceAction } from '@/api'
+import type { ConfirmationRequest } from '@/composables/useConfirmation'
 import { formatErrorMessage } from '@/utils/format'
 import { extractHostname } from '@/utils/url'
 import type {
@@ -32,6 +33,7 @@ export interface UseBrowserControlOptions {
   sync: () => Promise<void>
   scheduleSync: () => void
   notifyMessage: (msg: string) => void
+  requestConfirmation: ConfirmationRequest
   onWorkspaceError: (msg: string) => void
 }
 
@@ -374,59 +376,77 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     ws.send(JSON.stringify({ kind: 'select_page', seq: ++seq, page_id: id }))
   }
 
-  function closePage(page: WorkspacePage): void {
-    if (
-      !page.shared_browser ||
-      pages.value.length <= 1 ||
-      !controllable.value ||
-      switchingPage.value ||
-      locking.value ||
-      teaching.value ||
-      ws?.readyState !== WebSocket.OPEN
-    ) {
-      return
-    }
-    if (
-      !window.confirm(
-        `关闭标签“${page.title || '浏览器页面'}”？未保存的页面内容可能丢失。`,
-      )
-    ) {
-      return
-    }
+  async function closePage(page: WorkspacePage): Promise<void> {
+    const socket = ws
+    const canClose = () =>
+      socket?.readyState === WebSocket.OPEN &&
+      socket === ws &&
+      pages.value.length > 1 &&
+      pages.value.some((current) => current.id === page.id && current.shared_browser) &&
+      controllable.value &&
+      !switchingPage.value &&
+      !locking.value &&
+      !teaching.value
+    if (!socket || !canClose()) return
+    cancelGesture()
+    const confirmed = await options.requestConfirmation({
+      title: options.isNarrow.value ? '关闭浏览器标签' : `关闭「${page.title || '浏览器页面'}」？`,
+      text: options.isNarrow.value
+        ? `关闭「${page.title || '浏览器页面'}」？\n未保存的页面内容可能丢失。`
+        : '此标签页中未保存的内容可能丢失。',
+      confirm: '关闭标签',
+      icon: 'close',
+    })
+    if (!confirmed || !canClose()) return
     cancelGesture()
     switchingPage.value = page.id
     latest = null
     paintEpoch += 1
     controllable.value = false
     controlHint.value = ''
-    ws.send(JSON.stringify({ kind: 'close_page', seq: ++seq, page_id: page.id }))
+    socket.send(JSON.stringify({ kind: 'close_page', seq: ++seq, page_id: page.id }))
   }
 
-  function saveFrame(): void {
+  async function saveFrame(): Promise<void> {
+    const image = frame?.jpeg
+    const socket = ws
+    const page = pageID.value
+    const desktop = hostDesktop.value
+    const browser = interactiveWeb.value
     if (
-      (!publicFrame.value && !interactiveWeb.value && !hostDesktop.value) ||
-      !frame?.jpeg ||
+      (!publicFrame.value && !browser && !desktop) ||
+      !image ||
       !controllable.value ||
       switchingPage.value ||
-      ws?.readyState !== WebSocket.OPEN
+      socket?.readyState !== WebSocket.OPEN
     ) {
       return
     }
-    if (
-      (interactiveWeb.value || hostDesktop.value) &&
-      !window.confirm(
-        hostDesktop.value
-          ? '截图包含当前宿主机电脑桌面画面。确定保存当前画面到本机？截图不会自动发送到对话。'
-          : '截图可能包含登录状态、个人信息或验证码。确定保存当前画面到本机？截图不会自动发送到对话。',
-      )
-    ) {
-      return
+    if (browser || desktop) {
+      cancelGesture()
+      const confirmed = await options.requestConfirmation({
+        title: desktop ? '保存桌面截图' : '保存浏览器截图',
+        text: desktop
+          ? '截图包含当前电脑桌面。\n文件仅保存到本机。'
+          : '截图可能含个人信息。\n文件仅保存到本机。',
+        confirm: '保存截图',
+        icon: 'download',
+        tone: 'primary',
+      })
+      if (
+        !confirmed ||
+        socket !== ws ||
+        socket.readyState !== WebSocket.OPEN ||
+        page !== pageID.value ||
+        !controllable.value ||
+        switchingPage.value
+      ) return
     }
     const link = document.createElement('a')
-    link.href = `data:image/jpeg;base64,${frame.jpeg}`
-    link.download = hostDesktop.value
+    link.href = `data:image/jpeg;base64,${image}`
+    link.download = desktop
       ? 'bothub-host-screen.jpg'
-      : interactiveWeb.value
+      : browser
         ? 'bothub-browser-screen.jpg'
         : 'bothub-public-page.jpg'
     link.click()
@@ -611,19 +631,34 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     const revision =
       entryRevision || (options.view.value === 'control' ? savedReview.value : '')
     if ((!targetEntry && !revision) || locking.value) return
-    if (
-      kind === 'clear' &&
-      !window.confirm('清空已保存页面？对话和已交付的内容不会删除。')
-    ) {
-      return
-    }
-    if (
-      kind === 'cancel' &&
-      !window.confirm(
-        '确定取消这项任务？任务不会继续执行，已完成的操作不会撤销；接管页面可能关闭，未保存的网页内容可能丢失。',
-      )
-    ) {
-      return
+    const marker = options.selection.value
+    const bot = options.activeBot.value
+    if (kind === 'clear' || kind === 'cancel') {
+      cancelGesture()
+      const confirmed = await options.requestConfirmation(kind === 'clear'
+        ? {
+            title: '清空已保存页面',
+            text: '清空当前 Bot 的已保存页面？\n对话和交付文件会保留。',
+            confirm: '清空页面',
+            icon: 'delete',
+          }
+        : {
+            title: '取消任务',
+            text: '任务会停止，已完成的操作保留。\n未保存的网页内容可能丢失。',
+            confirm: '取消任务',
+            icon: 'stop',
+          })
+      const currentTask = options.task.value?.id === targetEntry?.id
+        ? options.task.value
+        : options.workspace.value?.task
+      if (
+        !confirmed ||
+        locking.value ||
+        marker !== options.selection.value ||
+        bot !== options.activeBot.value ||
+        (kind === 'clear' && entryRevision !== options.workspace.value?.saved_revision) ||
+        (kind === 'cancel' && currentTask?.id === targetEntry?.id && currentTask?.version !== targetEntry?.version)
+      ) return
     }
 
     locking.value = true
@@ -632,8 +667,6 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     controlHint.value = ''
     options.onWorkspaceError('')
 
-    const marker = options.selection.value
-    const bot = options.activeBot.value
     try {
       let changed: TaskActionResult
       if (kind === 'cancel') {

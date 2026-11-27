@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { getTokenUsage } from '@/api'
+import BotAvatar from '@/components/bot/BotAvatar.vue'
 import Icon from '@/components/common/Icon.vue'
-import type { TokenUsageReport, TokenUsageTotals } from '@/types'
+import type { Bot, TokenUsageReport, TokenUsageTotals } from '@/types'
 import { formatCount, formatErrorMessage } from '@/utils/format'
 import { formatProtocolLabel } from '@/utils/settings'
 
+const props = defineProps<{ bots?: Bot[] }>()
 const emit = defineEmits<{ back: [] }>()
 
 const periods = [
@@ -34,6 +36,7 @@ const breakdown = computed(() => {
     return report.value.by_bot.map((bot) => ({
       key: bot.bot_id,
       name: bot.name,
+      bot: props.bots?.find((entry) => entry.id === bot.bot_id),
       description: bot.archived ? '已删除的 Bot' : '',
       usage: bot,
     }))
@@ -41,6 +44,7 @@ const breakdown = computed(() => {
   return report.value.by_model.map((model) => ({
     key: JSON.stringify([model.provider_id, model.protocol, model.model_id]),
     name: model.model_id,
+    bot: undefined,
     description: [model.provider_name || model.provider_id, formatProtocolLabel(model.protocol)]
       .filter(Boolean)
       .join(' · '),
@@ -86,11 +90,10 @@ watch(days, () => {
         <button class="icon-button mobile-only" type="button" aria-label="返回对话" @click="emit('back')">
           <Icon name="back" />
         </button>
-        <Icon name="grid" :size="18" class="hub-head-icon" />
         <h2 id="token-usage-title">Token 用量</h2>
       </div>
-      <button class="text-button" type="button" :disabled="loading" @click="load">
-        <Icon name="refresh" :size="15" /> 刷新
+      <button class="usage-refresh" type="button" aria-label="刷新 Token 用量" :disabled="loading" @click="load">
+        <Icon name="refresh" :size="15" /> <span>刷新</span>
       </button>
     </header>
 
@@ -119,15 +122,16 @@ watch(days, () => {
             <dd>{{ metricValue(report.total, metric.key) }}</dd>
           </div>
         </dl>
-        <p class="muted small token-usage-caption">
-          用量按服务商实际返回统计。
-          <template v-if="report.total.responses > report.total.reported_responses">
-            {{ formatCount(report.total.responses - report.total.reported_responses) }} 次响应未返回可用的用量数据。
-          </template>
+        <p
+          v-if="report.total.responses > report.total.reported_responses"
+          class="muted small token-usage-caption"
+        >
+          <Icon name="info" :size="13" />
+          {{ formatCount(report.total.responses - report.total.reported_responses) }} 次响应未返回用量
         </p>
 
         <div v-if="!report.total.responses" class="global-hub-empty">
-          <p>此时间范围内暂无统计记录。用量从启用统计后的模型响应开始记录。</p>
+          <p>此时间范围内暂无用量记录</p>
         </div>
         <section v-else class="token-usage-breakdown" aria-label="用量明细">
           <div class="global-hub-pills" role="group" aria-label="明细分组">
@@ -138,14 +142,21 @@ watch(days, () => {
               按模型
             </button>
           </div>
-          <ul class="token-usage-list">
-            <li v-for="row in breakdown" :key="row.key">
+          <div class="token-usage-list">
+            <div class="token-usage-row token-usage-head" aria-hidden="true">
+              <span>{{ groupBy === 'bot' ? 'Bot' : '模型' }}</span>
+              <span v-for="metric in metrics" :key="metric.key">{{ metric.label }}</span>
+            </div>
+            <div v-for="row in breakdown" :key="row.key" class="token-usage-row">
               <div class="token-usage-name">
-                <strong>{{ row.name }}</strong>
-                <small v-if="row.description" class="muted">{{ row.description }}</small>
-                <small v-if="row.usage.responses > row.usage.reported_responses" class="muted">
-                  {{ formatCount(row.usage.responses - row.usage.reported_responses) }} 次未返回用量
-                </small>
+                <BotAvatar v-if="row.bot" class="usage-bot" :id="row.bot.id" :appearance="row.bot.appearance" static />
+                <div>
+                  <strong>{{ row.name }}</strong>
+                  <small v-if="row.description" class="muted">{{ row.description }}</small>
+                  <small v-if="row.usage.responses > row.usage.reported_responses" class="muted">
+                    {{ formatCount(row.usage.responses - row.usage.reported_responses) }} 次未返回用量
+                  </small>
+                </div>
               </div>
               <dl class="token-usage-values">
                 <div v-for="metric in metrics" :key="metric.key">
@@ -153,8 +164,8 @@ watch(days, () => {
                   <dd>{{ metricValue(row.usage, metric.key) }}</dd>
                 </div>
               </dl>
-            </li>
-          </ul>
+            </div>
+          </div>
         </section>
       </template>
     </div>

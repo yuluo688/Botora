@@ -139,6 +139,7 @@ export interface TaskDetail extends Task {
   browse_evidence?: string
   screenshot?: ScreenshotInfo
   reply?: string
+  attachments?: Array<AttachmentInfo & { position: number }>
   lesson?: LessonStep[]
   can_teach?: boolean
   note_sha256?: string

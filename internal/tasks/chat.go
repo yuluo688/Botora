@@ -337,6 +337,9 @@ func (s *Service) chat(r *run, task store.Task) {
 			a.event("history_partial", "较早对话未能全部整理；原文仍可查阅")
 		}
 	}
+	if restricted {
+		history.Runtime = "当前是 Botora 定时任务。请现在执行这条任务说明，根据实际结果在本对话交付。"
+	}
 	lastWorkspaceHandbacks := 0
 	initialGenerationSeen := false
 	for {
@@ -512,13 +515,13 @@ func (s *Service) chat(r *run, task store.Task) {
 		// to actually do the work; never retry after any tool call or handover.
 		r.gate.Lock()
 		s.mu.Lock()
-		retryVisit := err == nil && ctx.Err() == nil && gen == 1 && gen == r.gen && r.t.State == "running" && !restricted && s.browser != nil && a.calls == 0 && explicitVisit(promptGoal)
+		retryVisit := err == nil && ctx.Err() == nil && gen == 1 && gen == r.gen && r.t.State == "running" && s.browser != nil && a.calls == 0 && explicitVisit(promptGoal)
 		s.mu.Unlock()
 		r.gate.Unlock()
 		if retryVisit {
 			a.event("action_retry", "模型未执行网页访问，正在重新尝试")
 			conversation.Runtime = "用户明确要求访问所给网址。上一次回答未调用工具，不是网页观察；请实际调用 open_public_page 并核对，再调用 deliver_public_result；无法访问时调用 report_blocked。不要凭记忆声称已访问。"
-			if interactive && r.opt.WorkspaceProfiles != nil {
+			if interactive && !restricted && r.opt.WorkspaceProfiles != nil {
 				conversation.Runtime = "用户明确要求访问所给网址。上一次回答未调用工具，不是网页观察；请实际调用 open_browser_workspace 并观察页面，无法访问时调用 report_blocked。不要凭记忆声称已访问。"
 			}
 			reply, err = agent.RunAssistant(runCtx, chatModel, conversation, promptGoal, turnTools, turnHandlers...)
@@ -707,7 +710,7 @@ func workspaceResumeRuntime(handbacks int, handback bool) string {
 // request not to visit it. It only prompts the model; normal tool URL checks,
 // browser isolation, cancellation and authorization remain in force.
 func explicitVisit(goal string) bool {
-	if len(sites.ExplicitLinks(goal)) != 1 {
+	if nativeScheduleRequest(goal) || len(sites.ExplicitLinks(goal)) != 1 {
 		return false
 	}
 	s := strings.ToLower(goal)
@@ -783,7 +786,7 @@ func (s *Service) finishAssistantGeneration(a *assistantRun, gen uint64, reply s
 		attachment = nil
 		extras = nil
 	}
-	if blocked == "" {
+	if blocked == "" && !a.restricted {
 		switch {
 		case a.receipt.URL != "":
 			snapshot = saveablePages(r, a.receipt.URL)

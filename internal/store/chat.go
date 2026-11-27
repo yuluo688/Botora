@@ -697,7 +697,7 @@ func (s *Store) taskNotices(taskID string) ([]string, error) {
 func (s *Store) taskSteps(taskID string) ([]Event, error) {
 	rows, err := s.db.Query(`SELECT id,task_id,type,message,time FROM (
 		SELECT id,task_id,type,message,time FROM task_events
-		WHERE task_id=? AND message<>'' AND type NOT IN ('queued','running','succeeded','user_input_prompt','user_input_reply','assistant_notice')
+		WHERE task_id=? AND message<>'' AND type NOT IN ('queued','running','succeeded','user_input_prompt','user_input_reply','assistant_notice','routine_reminder')
 		ORDER BY id DESC LIMIT 64
 	) ORDER BY id ASC`, taskID)
 	if err != nil {

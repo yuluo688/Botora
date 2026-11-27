@@ -82,13 +82,13 @@ func screenshotDisplayName(sourceURL string) string {
 	return "浏览器截图.jpg"
 }
 
-// AllUnifiedFiles aggregates user-sent images, bot deliverables, and workspace files
-// into one chronological list without attributing ownership to user or specific bots.
-func (s *Store) AllUnifiedFiles() ([]UnifiedFileItem, error) {
+// AllUnifiedFiles aggregates files in chronological order. An optional sourceBot
+// filters by the bot's workspace or task without returning attribution metadata.
+func (s *Store) AllUnifiedFiles(sourceBot string) ([]UnifiedFileItem, error) {
 	items := make([]UnifiedFileItem, 0, 32)
 	seen := make(map[string]bool)
-	add := func(item UnifiedFileItem) {
-		if item.ID == "" || seen[item.ID] {
+	add := func(botID string, item UnifiedFileItem) {
+		if item.ID == "" || seen[item.ID] || (sourceBot != "" && sourceBot != botID) {
 			return
 		}
 		seen[item.ID] = true
@@ -97,7 +97,7 @@ func (s *Store) AllUnifiedFiles() ([]UnifiedFileItem, error) {
 	}
 
 	// 1. User-sent images in 1-on-1 conversations
-	chatImgRows, err := s.db.Query(`SELECT ci.id, ci.name, ci.mime_type, ci.width, ci.height, length(ci.data), COALESCE(NULLIF(u.created_at,''), t.created_at)
+	chatImgRows, err := s.db.Query(`SELECT t.bot_id, ci.id, ci.name, ci.mime_type, ci.width, ci.height, length(ci.data), COALESCE(NULLIF(u.created_at,''), t.created_at)
  FROM chat_input_images ci
  JOIN tasks t ON t.id = ci.task_id
  JOIN bots b ON b.id = t.bot_id
@@ -107,15 +107,15 @@ func (s *Store) AllUnifiedFiles() ([]UnifiedFileItem, error) {
 		return nil, err
 	}
 	for chatImgRows.Next() {
-		var id, name, mimeType, createdAt string
+		var botID, id, name, mimeType, createdAt string
 		var width, height int
 		var size int64
-		if err := chatImgRows.Scan(&id, &name, &mimeType, &width, &height, &size, &createdAt); err != nil {
+		if err := chatImgRows.Scan(&botID, &id, &name, &mimeType, &width, &height, &size, &createdAt); err != nil {
 			chatImgRows.Close()
 			return nil, err
 		}
 		imgURL := "/api/chat-images/" + url.PathEscape(id)
-		add(UnifiedFileItem{
+		add(botID, UnifiedFileItem{
 			ID:          "chat-img:" + id,
 			Name:        name,
 			Size:        size,
@@ -152,7 +152,7 @@ func (s *Store) AllUnifiedFiles() ([]UnifiedFileItem, error) {
 			return nil, err
 		}
 		imgURL := "/api/chat-images/" + url.PathEscape(id)
-		add(UnifiedFileItem{
+		add("", UnifiedFileItem{
 			ID:          "chat-img:" + id,
 			Name:        name,
 			Size:        size,
@@ -172,7 +172,7 @@ func (s *Store) AllUnifiedFiles() ([]UnifiedFileItem, error) {
 	groupImgRows.Close()
 
 	// 2b. User-sent general file attachments in 1-on-1 conversations
-	chatFileRows, err := s.db.Query(`SELECT cf.id, cf.name, cf.mime_type, length(cf.data), COALESCE(NULLIF(u.created_at,''), t.created_at)
+	chatFileRows, err := s.db.Query(`SELECT t.bot_id, cf.id, cf.name, cf.mime_type, length(cf.data), COALESCE(NULLIF(u.created_at,''), t.created_at)
  FROM chat_input_files cf
  JOIN tasks t ON t.id = cf.task_id
  JOIN bots b ON b.id = t.bot_id
@@ -182,9 +182,9 @@ func (s *Store) AllUnifiedFiles() ([]UnifiedFileItem, error) {
 		return nil, err
 	}
 	for chatFileRows.Next() {
-		var id, name, mimeType, createdAt string
+		var botID, id, name, mimeType, createdAt string
 		var size int64
-		if err := chatFileRows.Scan(&id, &name, &mimeType, &size, &createdAt); err != nil {
+		if err := chatFileRows.Scan(&botID, &id, &name, &mimeType, &size, &createdAt); err != nil {
 			chatFileRows.Close()
 			return nil, err
 		}
@@ -196,7 +196,7 @@ func (s *Store) AllUnifiedFiles() ([]UnifiedFileItem, error) {
 			mimeType = imgMime
 			preview = dl + "?inline=1"
 		}
-		add(UnifiedFileItem{
+		add(botID, UnifiedFileItem{
 			ID:          "chat-file:" + id,
 			Name:        name,
 			Size:        size,
@@ -237,7 +237,7 @@ func (s *Store) AllUnifiedFiles() ([]UnifiedFileItem, error) {
 			mimeType = imgMime
 			preview = dl + "?inline=1"
 		}
-		add(UnifiedFileItem{
+		add("", UnifiedFileItem{
 			ID:          "chat-file:" + id,
 			Name:        name,
 			Size:        size,
@@ -280,7 +280,7 @@ func (s *Store) AllUnifiedFiles() ([]UnifiedFileItem, error) {
 			kind = "image"
 			preview = dl
 		}
-		add(UnifiedFileItem{
+		add(botID, UnifiedFileItem{
 			ID:          "att:" + taskID + ":0",
 			Name:        name,
 			Size:        size,
@@ -324,7 +324,7 @@ func (s *Store) AllUnifiedFiles() ([]UnifiedFileItem, error) {
 			kind = "image"
 			preview = dl
 		}
-		add(UnifiedFileItem{
+		add(botID, UnifiedFileItem{
 			ID:          "att:" + taskID + ":" + strconvItoa(pos),
 			Name:        name,
 			Size:        size,
@@ -361,7 +361,7 @@ func (s *Store) AllUnifiedFiles() ([]UnifiedFileItem, error) {
 			return nil, err
 		}
 		shotURL := "/api/bots/" + url.PathEscape(botID) + "/tasks/" + url.PathEscape(taskID) + "/screenshot"
-		add(UnifiedFileItem{
+		add(botID, UnifiedFileItem{
 			ID:          "shot:" + taskID,
 			Name:        screenshotDisplayName(sourceURL),
 			Size:        size,
@@ -381,7 +381,7 @@ func (s *Store) AllUnifiedFiles() ([]UnifiedFileItem, error) {
 	shotRows.Close()
 
 	// 6. Patch & desktop note deliverables
-	patchRows, err := s.db.Query(`SELECT t.id, wp.path, length(CAST(wp.diff AS BLOB)), COALESCE(NULLIF(t.updated_at,''), t.created_at)
+	patchRows, err := s.db.Query(`SELECT t.bot_id, t.id, wp.path, length(CAST(wp.diff AS BLOB)), COALESCE(NULLIF(t.updated_at,''), t.created_at)
  FROM work_patches wp
  JOIN tasks t ON t.id = wp.task_id
  JOIN bots b ON b.id = t.bot_id
@@ -391,9 +391,9 @@ func (s *Store) AllUnifiedFiles() ([]UnifiedFileItem, error) {
 		return nil, err
 	}
 	for patchRows.Next() {
-		var taskID, targetPath, createdAt string
+		var botID, taskID, targetPath, createdAt string
 		var size int64
-		if err := patchRows.Scan(&taskID, &targetPath, &size, &createdAt); err != nil {
+		if err := patchRows.Scan(&botID, &taskID, &targetPath, &size, &createdAt); err != nil {
 			patchRows.Close()
 			return nil, err
 		}
@@ -401,7 +401,7 @@ func (s *Store) AllUnifiedFiles() ([]UnifiedFileItem, error) {
 		if targetPath != "" {
 			name = path.Base(targetPath) + ".patch"
 		}
-		add(UnifiedFileItem{
+		add(botID, UnifiedFileItem{
 			ID:          "patch:" + taskID,
 			Name:        name,
 			Size:        size,
@@ -417,7 +417,7 @@ func (s *Store) AllUnifiedFiles() ([]UnifiedFileItem, error) {
 	}
 	patchRows.Close()
 
-	noteRows, err := s.db.Query(`SELECT t.id, length(CAST(dn.content AS BLOB)), COALESCE(NULLIF(t.updated_at,''), t.created_at)
+	noteRows, err := s.db.Query(`SELECT t.bot_id, t.id, length(CAST(dn.content AS BLOB)), COALESCE(NULLIF(t.updated_at,''), t.created_at)
  FROM desktop_notes dn
  JOIN tasks t ON t.id = dn.task_id
  JOIN bots b ON b.id = t.bot_id
@@ -429,13 +429,13 @@ func (s *Store) AllUnifiedFiles() ([]UnifiedFileItem, error) {
 		return nil, err
 	}
 	for noteRows.Next() {
-		var taskID, createdAt string
+		var botID, taskID, createdAt string
 		var size int64
-		if err := noteRows.Scan(&taskID, &size, &createdAt); err != nil {
+		if err := noteRows.Scan(&botID, &taskID, &size, &createdAt); err != nil {
 			noteRows.Close()
 			return nil, err
 		}
-		add(UnifiedFileItem{
+		add(botID, UnifiedFileItem{
 			ID:          "note:" + taskID,
 			Name:        "bothub-note.txt",
 			Size:        size,
@@ -457,6 +457,9 @@ func (s *Store) AllUnifiedFiles() ([]UnifiedFileItem, error) {
 		return nil, err
 	}
 	for _, b := range bots {
+		if sourceBot != "" && sourceBot != b.ID {
+			continue
+		}
 		entries := workspace.ListAllFiles(s.dir, b.ID)
 		for _, entry := range entries {
 			if entry.Directory {
@@ -470,7 +473,7 @@ func (s *Store) AllUnifiedFiles() ([]UnifiedFileItem, error) {
 				kind = "image"
 				preview = dl + "&inline=1"
 			}
-			add(UnifiedFileItem{
+			add(b.ID, UnifiedFileItem{
 				ID:          "ws:" + b.ID + ":" + entry.Path,
 				Name:        entry.Name,
 				Path:        entry.Path,
