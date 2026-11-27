@@ -1,0 +1,88 @@
+Botora Community Source License
+Version 1.1 — November 23, 2026
+
+Copyright (c) 2026 yuluo688 and individual Botora contributors.
+All rights reserved except as expressly licensed below.
+
+IMPORTANT: This is a custom source-available license. It is NOT an OSI-approved open-source license. It permits commercial use of the Software inside a business, but restricts charging for the Software itself, including modified versions and paid software access.
+
+1. DEFINITIONS
+
+"Licensor" means each person or entity that owns copyright in a portion of the Software and makes that portion available under this License. No contributor is assumed to own or control another contributor's copyright.
+
+"Software" means the copyright-protected Botora material expressly provided under this License, excluding separately licensed third-party components.
+
+"Modified Version" means a modification, adaptation, or other derivative work containing copyright-protected material from the Software, regardless of its branding. Independent implementations that do not incorporate protected Botora material are not Modified Versions merely because they have similar functionality.
+
+"Software Commercialization" means directly or indirectly requiring payment in exchange for a license to, a copy of, distribution of, or access to the Software or a Modified Version as a software product. This includes paid downloads, paid applications, paid software subscriptions, paid software licensing, and paid hosted or software-as-a-service access to the Software or a Modified Version. Requiring purchase of another product or service as a condition for access to the Software or a Modified Version counts as Software Commercialization where its substance is payment for the software.
+
+"Professional Services" means bona fide, separately described services such as installation, configuration, integration, training, consulting, development or customization performed for a customer, maintenance, technical support, or infrastructure administration. Merely relabeling a software access fee as a service fee does not make it a Professional Service.
+
+2. PERMITTED USES
+
+Subject to this License, each Licensor grants you a worldwide, non-exclusive, no-charge copyright license, for the duration of the applicable copyright, to use, run, copy, study, modify, and redistribute their licensed portion of the Software, including in Modified Versions, unless the license is terminated under Section 6.
+
+You may use the Software, including Modified Versions, in personal, academic, nonprofit, and commercial organizations, including for internal enterprise operations and revenue-generating work. You may charge for products or outputs you create using the Software, provided you do not charge for the Software or a Modified Version itself.
+
+You may redistribute the Software and Modified Versions free of software license and access charges in source or executable form, subject to Section 4. This License does not impose an automatic duty to publish source code solely because a person modifies the Software. Separate third-party license obligations may still apply.
+
+3. RESTRICTION ON SOFTWARE COMMERCIALIZATION
+
+Without separate written permission from all relevant copyright holders whose rights are implicated, you may not engage in Software Commercialization. For clarity, you must not:
+
+(a) sell, rent, or charge for copies, downloads, licensing, or distribution of the Software or a Modified Version;
+(b) sell a renamed, repackaged, customized, or derivative version as a paid application or software product;
+(c) require a fee for hosted or subscription access to the Software or a Modified Version as software; or
+(d) evade these rules through a required bundle, access fee, or nominally separate charge that is substantively payment for the software.
+
+This restriction does NOT prohibit:
+
+(i) free internal use by businesses, including use in the course of paid business activities;
+(ii) bona fide paid Professional Services, where the customer can obtain the licensed software free of software license and access charges and the payment is genuinely for those services;
+(iii) charging for distinct products, services, or content created using the Software, as opposed to selling access to the Software itself; or
+(iv) free distribution of the Software or a Modified Version in compliance with this License.
+
+If a planned service mixes paid hosting, agent execution, and access to the Software itself, do not assume it qualifies as Professional Services; obtain permission or appropriate legal advice before offering paid software access.
+
+4. REDISTRIBUTION REQUIREMENTS
+
+When distributing the Software or a Modified Version, you must:
+
+(a) include this License and preserve applicable copyright and attribution notices;
+(b) prominently identify the parts you modified or state that the version was modified;
+(c) not imply official sponsorship, approval, or endorsement by the Botora project without authorization; and
+(d) not make a software license or software access payment a condition of receiving the covered Software or Modified Version.
+
+You may not apply contradictory restrictions to the portions covered by this License. This License does not replace or override licenses governing separate third-party components; you are responsible for satisfying their notices and distribution conditions.
+
+5. CONTRIBUTIONS, TRADEMARKS, AND THIRD-PARTY RIGHTS
+
+A contribution intentionally submitted for inclusion in the Botora project, without a separate written agreement, is offered under this License for the contribution's own copyright-protected material. Contributors retain their copyright. Submitting a contribution does NOT transfer its copyright and does NOT automatically grant the project maintainer the right to relicense it under different commercial terms. A contributor must have the authority to submit the material and must identify any material subject to different terms.
+
+This License grants no trademark right beyond truthful identification and lawful attribution. The Botora name, project identity, and branding are not automatically available for endorsement of derivative products.
+
+No express patent license is granted by this License. Any patent permissions must arise from another applicable license or agreement, or from law.
+
+6. TERMINATION AND REINSTATEMENT
+
+Your permissions under this License end automatically if you violate its terms. They are reinstated if you stop the violation and cure it within 30 days after becoming aware of it, unless a relevant Licensor has already commenced legal proceedings regarding that violation. This provision does not waive any claims arising before cure. Compliant recipients of earlier distributions retain the licenses they independently received.
+
+7. NO WARRANTY
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT.
+
+8. LIMITATION OF LIABILITY
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, LICENSORS AND CONTRIBUTORS ARE NOT LIABLE FOR CLAIMS, DAMAGES, OR OTHER LIABILITY ARISING FROM THE SOFTWARE OR ITS USE, WHETHER IN CONTRACT, TORT, OR OTHERWISE.
+
+9. SEPARATE PERMISSIONS AND PREVIOUS RELEASES
+
+A separate commercial permission is valid only for the copyright-protected material covered by the rights of the person or persons who actually grant it, and only to the extent stated in their written permission. Permission from a project maintainer alone does not automatically cover copyrights held by other contributors.
+
+This Version 1.1 applies to material expressly distributed under Version 1.1. It does not retroactively revoke rights previously granted under Version 1.0 or any other applicable license. Where a file is expressly licensed differently, its file-specific license governs that file.
+
+10. INTERPRETATION
+
+If a provision is unenforceable in a particular jurisdiction, the remaining provisions apply to the extent permitted by law. Nothing in this License grants rights to material the Licensor does not own or have authority to license.
+
+For practical explanations and dependency guidance, see docs/LICENSE_POLICY.md and docs/DEPENDENCY_POLICY.md. These documents are informative; this LICENSE is the controlling permission grant.
