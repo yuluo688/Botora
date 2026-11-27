@@ -73,9 +73,11 @@ export function formatSidebarTime(value?: string): string {
   )
 }
 
+const EMPTY_ATTACHMENTS: AttachmentInfo[] = []
+
 export function normalizeAttachments(turn: Pick<ChatTurn, 'attachment' | 'attachments'>): AttachmentInfo[] {
   if (turn.attachments?.length) return turn.attachments
-  return turn.attachment ? [turn.attachment] : []
+  return turn.attachment ? [turn.attachment] : EMPTY_ATTACHMENTS
 }
 
 export function releaseButtonLabel(task?: Pick<Task, 'kind'> | null): string {

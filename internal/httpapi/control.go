@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"bothub/internal/browser"
@@ -12,6 +15,115 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
+
+type controlInput struct {
+	browser.Input
+	PageID string `json:"page_id"`
+}
+
+type controlInputQueue struct {
+	mu     sync.Mutex
+	items  []controlInput
+	ready  chan struct{}
+	closed bool
+}
+
+func newControlInputQueue() *controlInputQueue {
+	return &controlInputQueue{ready: make(chan struct{}, 1)}
+}
+
+func sameControlContext(a, b controlInput) bool {
+	return a.PageID == b.PageID &&
+		a.FrameID == b.FrameID &&
+		a.Navigation == b.Navigation &&
+		a.Viewport == b.Viewport &&
+		a.Target == b.Target
+}
+
+func clampScrollDelta(delta float64) float64 {
+	if math.IsNaN(delta) || math.IsInf(delta, 0) {
+		return delta
+	}
+	return math.Max(-1200, math.Min(1200, delta))
+}
+
+func (q *controlInputQueue) push(in controlInput) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed {
+		return
+	}
+	if n := len(q.items); n > 0 {
+		tail := &q.items[n-1]
+		if sameControlContext(*tail, in) {
+			switch {
+			case (in.Kind == "hover" || in.Kind == "move") && tail.Kind == in.Kind:
+				*tail = in
+				return
+			case in.Kind == "scroll" && tail.Kind == "scroll" && !math.IsNaN(tail.Delta) && !math.IsNaN(in.Delta):
+				merged := clampScrollDelta(tail.Delta + in.Delta)
+				*tail = in
+				tail.Delta = merged
+				return
+			case in.Kind == "text" && tail.Kind == "text" && len(tail.Text)+len(in.Text) <= 512:
+				tail.Seq = in.Seq
+				tail.Text += in.Text
+				return
+			}
+		}
+	}
+	const maxQueuedInputs = 32
+	if len(q.items) >= maxQueuedInputs {
+		if in.Kind == "hover" || in.Kind == "move" {
+			return
+		}
+		for i, item := range q.items {
+			if item.Kind == "hover" || item.Kind == "move" {
+				q.items = append(q.items[:i], q.items[i+1:]...)
+				break
+			}
+		}
+	}
+	q.items = append(q.items, in)
+	select {
+	case q.ready <- struct{}{}:
+	default:
+	}
+}
+
+func (q *controlInputQueue) pop(ctx context.Context) (controlInput, bool) {
+	for {
+		q.mu.Lock()
+		if len(q.items) > 0 {
+			item := q.items[0]
+			copy(q.items, q.items[1:])
+			q.items[len(q.items)-1] = controlInput{}
+			q.items = q.items[:len(q.items)-1]
+			q.mu.Unlock()
+			return item, true
+		}
+		if q.closed {
+			q.mu.Unlock()
+			return controlInput{}, false
+		}
+		q.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return controlInput{}, false
+		case <-q.ready:
+		}
+	}
+}
+
+func (q *controlInputQueue) close() {
+	q.mu.Lock()
+	q.closed = true
+	q.mu.Unlock()
+	select {
+	case q.ready <- struct{}{}:
+	default:
+	}
+}
 
 func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 	if r.Header.Get("Origin") != a.origin {
@@ -56,9 +168,15 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 		_ = conn.Close(websocket.StatusPolicyViolation, "control unavailable")
 		return
 	}
+	defer conn.CloseNow()
 	defer a.tasks.Disconnect(c)
 	ctx, cancel := context.WithCancel(r.Context())
+	var wg sync.WaitGroup
+	inputs := newControlInputQueue()
+	defer wg.Wait()
+	defer inputs.close()
 	defer cancel()
+
 	write := func(v any) error {
 		out, done := context.WithTimeout(ctx, 5*time.Second)
 		defer done()
@@ -78,12 +196,11 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 	type tabUpdate struct {
 		Pages []tasks.WorkspacePage `json:"workspace_pages"`
 	}
-	type controlInput struct {
-		browser.Input
-		PageID string `json:"page_id"`
-	}
-	inputs := make(chan controlInput, 8)
+	var lastInputAt atomic.Int64
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
+		defer inputs.close()
 		defer cancel()
 		for {
 			var in controlInput
@@ -93,83 +210,119 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 			if _, err := a.db.Session(info.owner); err != nil {
 				return
 			}
-			select {
-			case inputs <- in:
-			case <-ctx.Done():
-				return
-			case <-c.Done():
-				return
+			if in.Kind != "hover" {
+				lastInputAt.Store(time.Now().UnixMilli())
 			}
+			inputs.push(in)
 		}
 	}()
 	if bot != "" && write(inputResult{PageID: c.PageID(), PublicFrame: c.PublicFrame(), InteractiveWeb: c.InteractiveWeb(), HostDesktop: c.HostDesktop()}) != nil {
 		return
 	}
+	var lastTabs string
+	prepareTabs := func() (any, bool, error) {
+		if bot == "" {
+			return nil, false, nil
+		}
+		pages, err := a.tasks.RefreshControlTabs(c)
+		if errors.Is(err, tasks.ErrControl) {
+			return nil, false, err
+		}
+		if err != nil || pages == nil {
+			return nil, false, nil
+		}
+		encoded, err := json.Marshal(pages)
+		if err != nil || string(encoded) == lastTabs {
+			return nil, false, err
+		}
+		lastTabs = string(encoded)
+		return tabUpdate{Pages: pages}, true, nil
+	}
+	var lastWeb browser.ManualState
+	prepareWeb := func(force bool) (any, bool) {
+		if !c.InteractiveWeb() {
+			return nil, false
+		}
+		state := c.WebState()
+		if !force && lastWeb == state {
+			return nil, false
+		}
+		lastWeb = state
+		return webUpdate{Web: state}, true
+	}
+	if msg, ok := prepareWeb(true); ok && write(msg) != nil {
+		return
+	}
+	if msg, ok, err := prepareTabs(); err != nil {
+		return
+	} else if ok && write(msg) != nil {
+		return
+	}
+
+	priorityOut := make(chan any, 64)
+	frameCh := make(chan *browser.Frame, 1)
+	frameDone := make(chan struct{}, 1)
+	enqueueMsg := func(v any) bool {
+		select {
+		case priorityOut <- v:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer cancel()
+		for {
+			// Drain priority control receipts and UI state updates ahead of
+			// video frames so slow frame writes never stall input acks.
+			select {
+			case <-ctx.Done():
+				return
+			case msg := <-priorityOut:
+				if write(msg) != nil {
+					return
+				}
+			default:
+				select {
+				case <-ctx.Done():
+					return
+				case msg := <-priorityOut:
+					if write(msg) != nil {
+						return
+					}
+				case frame := <-frameCh:
+					err := write(frame)
+					select {
+					case frameDone <- struct{}{}:
+					default:
+					}
+					if err != nil {
+						return
+					}
+				}
+			}
+		}
+	}()
+
 	heartbeat := time.NewTicker(10 * time.Second)
 	defer heartbeat.Stop()
 	ui := time.NewTicker(140 * time.Millisecond)
 	defer ui.Stop()
-	tabTicker := time.NewTicker(time.Second)
+	tabTicker := time.NewTicker(4 * time.Second)
 	defer tabTicker.Stop()
-	var lastTabs string
-	updateTabs := func() error {
-		if bot == "" {
-			return nil
-		}
-		pages, err := a.tasks.RefreshControlTabs(c)
-		if errors.Is(err, tasks.ErrControl) {
-			return err
-		}
-		if err != nil || pages == nil {
-			return nil
-		}
-		encoded, err := json.Marshal(pages)
-		if err != nil || string(encoded) == lastTabs {
-			return err
-		}
-		lastTabs = string(encoded)
-		return write(tabUpdate{Pages: pages})
-	}
-	var lastWeb browser.ManualState
-	updateWeb := func(force bool) error {
-		if !c.InteractiveWeb() {
-			return nil
-		}
-		state := c.WebState()
-		if !force && lastWeb == state {
-			return nil
-		}
-		lastWeb = state
-		return write(webUpdate{Web: state})
-	}
-	if updateWeb(true) != nil {
-		return
-	}
-	if updateTabs() != nil {
-		return
-	}
-	frameDelivered := false
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-c.Done():
-			return
-		case <-c.CastDone():
-			return
-		case <-ui.C:
-			if updateWeb(false) != nil {
+	wakeUI := make(chan struct{}, 1)
+	wakeTabs := make(chan struct{}, 1)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer cancel()
+		for {
+			in, ok := inputs.pop(ctx)
+			if !ok {
 				return
 			}
-		case <-tabTicker.C:
-			if updateTabs() != nil {
-				return
-			}
-		case <-heartbeat.C:
-			if _, err := a.db.Session(info.owner); err != nil {
-				return
-			}
-		case in := <-inputs:
 			result := inputResult{Seq: in.Seq}
 			var err error
 			if bot != "" && (in.Kind == "select_page" || in.Kind == "close_page") {
@@ -197,19 +350,65 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 			if result.Notice == "" && (in.Kind == "move" || in.Kind == "scroll" || in.Kind == "hover") {
 				continue // High frequency gestures don't need individual receipts.
 			}
-			if write(result) != nil {
+			if !enqueueMsg(result) {
 				return
 			}
-			if result.PageID != "" && updateWeb(true) != nil {
+			if result.PageID != "" {
+				select {
+				case wakeUI <- struct{}{}:
+				default:
+				}
+			}
+			if in.Kind == "close_page" {
+				select {
+				case wakeTabs <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}()
+	frameDelivered := false
+	activeFrames := c.Frames()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.Done():
+			return
+		case <-c.CastDone():
+			return
+		case <-ui.C:
+			if msg, ok := prepareWeb(false); ok && !enqueueMsg(msg) {
 				return
 			}
-			if in.Kind == "close_page" && updateTabs() != nil {
+		case <-wakeUI:
+			if msg, ok := prepareWeb(true); ok && !enqueueMsg(msg) {
 				return
 			}
-		case frame := <-c.Frames():
-			if write(frame) != nil {
+		case <-tabTicker.C:
+			if time.Now().UnixMilli()-lastInputAt.Load() < 1500 {
+				continue
+			}
+			if msg, ok, err := prepareTabs(); err != nil {
+				return
+			} else if ok && !enqueueMsg(msg) {
 				return
 			}
+		case <-wakeTabs:
+			if msg, ok, err := prepareTabs(); err != nil {
+				return
+			} else if ok && !enqueueMsg(msg) {
+				return
+			}
+		case <-heartbeat.C:
+			if _, err := a.db.Session(info.owner); err != nil {
+				return
+			}
+		case <-frameDone:
+			activeFrames = c.Frames()
+		case frame := <-activeFrames:
+			activeFrames = nil
+			frameCh <- frame
 			if !frameDelivered {
 				a.tasks.ControlFrameDelivered(c)
 				frameDelivered = true

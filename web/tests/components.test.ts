@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import BotAvatar from '@/components/bot/BotAvatar.vue'
+import BotPreferences from '@/components/bot/BotPreferences.vue'
 import BotRoutines from '@/components/bot/BotRoutines.vue'
 import BotTurnBody from '@/components/chat/BotTurnBody.vue'
 import ChatPanel from '@/components/chat/ChatPanel.vue'
@@ -512,5 +513,81 @@ describe('Vue components', () => {
     expect(link.attributes('href')).toBe('/api/bots/b3/tasks/task-1080p/attachment')
     expect(link.attributes('download')).toBe('image_1080p.png')
     expect(link.attributes('target')).toBeUndefined()
+  })
+
+  it('BotPreferences loads, saves, and deletes Bot long-term memory with confirmation', async () => {
+    setCsrfProvider(() => 'csrf-mem')
+    let serverMemory = '默认使用中文总结'
+    let failDeleteOnce = true
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      if (url === '/api/bots/b1/memory' && method === 'GET') {
+        return Response.json({ text: serverMemory })
+      }
+      if (url === '/api/bots/b1/lessons' && method === 'GET') {
+        return Response.json([])
+      }
+      if (url === '/api/bots/b1/memory' && method === 'PUT') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { text: string }
+        serverMemory = body.text.trim()
+        return Response.json({ text: serverMemory })
+      }
+      if (url === '/api/bots/b1/memory' && method === 'DELETE') {
+        if (failDeleteOnce) {
+          failDeleteOnce = false
+          return Response.json({ message: '删除记忆失败' }, { status: 500 })
+        }
+        serverMemory = ''
+        return new Response(null, { status: 204 })
+      }
+      return new Response('not found', { status: 404 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mount(BotPreferences, {
+      props: { bot: sampleBot },
+      attachTo: document.body,
+    })
+    await flushPromises()
+
+    const textarea = wrapper.get<HTMLTextAreaElement>('textarea#bot-memory')
+    expect(textarea.element.value).toBe('默认使用中文总结')
+    const deleteBtn = wrapper.get('button.preference-delete')
+    expect(deleteBtn.attributes('disabled')).toBeUndefined()
+
+    await textarea.setValue('使用要点列表输出')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').text()).toBe('已保存记忆')
+    expect(serverMemory).toBe('使用要点列表输出')
+
+    await deleteBtn.trigger('click')
+    const dialog = document.body.querySelector('dialog.confirm-dialog')
+    expect(dialog).not.toBeNull()
+    expect(dialog?.textContent).toContain('删除 Bot 记忆')
+
+    dialog?.querySelector<HTMLButtonElement>('button.danger-button')?.click()
+    await flushPromises()
+    expect(dialog?.querySelector('.error')?.textContent).toContain('删除记忆失败')
+
+    dialog?.querySelector<HTMLButtonElement>('button.danger-button')?.click()
+    await flushPromises()
+
+    expect(document.body.querySelector('dialog.confirm-dialog')).toBeNull()
+    expect(textarea.element.value).toBe('')
+    expect(serverMemory).toBe('')
+    expect(wrapper.get('[role="status"]').text()).toBe('已删除记忆')
+    expect(wrapper.get('button.preference-delete').attributes('disabled')).toBeDefined()
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/bots/b1/memory',
+      expect.objectContaining({
+        method: 'DELETE',
+        headers: expect.objectContaining({ 'X-CSRF-Token': 'csrf-mem' }),
+      }),
+    )
+
+    wrapper.unmount()
   })
 })

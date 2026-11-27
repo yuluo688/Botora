@@ -67,7 +67,7 @@ import { useContextMenu } from '@/composables/useContextMenu'
 import { useEventSync } from '@/composables/useEventSync'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import { useToast } from '@/composables/useToast'
-import { normalizeAppearance } from '@/utils/avatarSvg'
+import { normalizeAppearance, randomAppearance } from '@/utils/avatarSvg'
 import { buildModelSelectOptions, extractProvidersFromSettings } from '@/utils/settings'
 import {
   formatErrorMessage,
@@ -1263,9 +1263,10 @@ function showBotDialog(edit = false, tab: BotDialogTab = 'profile', focusName = 
   botMcpIds.value = edit && currentBot.value ? [...(currentBot.value.mcp_servers ?? [])] : []
   botSkillIds.value = edit && currentBot.value ? [...(currentBot.value.skills ?? [])] : []
   botError.value = ''
-  appearance.value = normalizeAppearance(
-    edit && currentBot.value ? currentBot.value.appearance : {},
-  )
+  appearance.value =
+    edit && currentBot.value
+      ? normalizeAppearance(currentBot.value.appearance)
+      : randomAppearance()
   botDialog.value?.showModal(tab, focusName)
 }
 

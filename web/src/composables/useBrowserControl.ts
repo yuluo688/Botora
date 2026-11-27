@@ -67,6 +67,29 @@ const DESKTOP_EXTRA_KEYS = new Set([
   'F12',
 ])
 
+const utf8Encoder = new TextEncoder()
+
+function utf8Chunks(value: string, maxBytes = 512): string[] {
+  if (!value) return []
+  if (utf8Encoder.encode(value).length <= maxBytes) return [value]
+  const chunks: string[] = []
+  let chunk = ''
+  let bytes = 0
+  for (const ch of value) {
+    const chBytes = utf8Encoder.encode(ch).length
+    if (bytes + chBytes > maxBytes && chunk) {
+      chunks.push(chunk)
+      chunk = ch
+      bytes = chBytes
+    } else {
+      chunk += ch
+      bytes += chBytes
+    }
+  }
+  if (chunk) chunks.push(chunk)
+  return chunks
+}
+
 function isAckPacket(packet: ControlPacket): packet is ControlAckPacket {
   return 'ack' in packet && packet.ack !== undefined
 }
@@ -89,6 +112,8 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
   const controlState = ref('连接中')
   const controlHint = ref('')
   const canvas = ref<HTMLCanvasElement | null>(null)
+  const imeInput = ref<HTMLTextAreaElement | null>(null)
+  const imeStyle = ref<{ left: string; top: string }>({ left: '12px', top: '12px' })
   const typed = ref('')
   const scrolling = ref(false)
   const textControls = ref(false)
@@ -111,7 +136,23 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
   let painting = false
   let paintEpoch = 0
   let gesture: ControlGesture | null = null
-  let lastHover = 0
+  const PASSIVE_THROTTLE_MS = 32
+  const HOVER_THROTTLE_MS = 80
+  const HOVER_DEADZONE_PX = 3
+  const TEXT_BATCH_MS = 24
+
+  let lastHover = -HOVER_THROTTLE_MS
+  let lastHoverPoint: { x: number; y: number } | null = null
+  let lastMove = -PASSIVE_THROTTLE_MS
+  let moveTimer: ReturnType<typeof setTimeout> | null = null
+  let pendingMove: { x: number; y: number } | null = null
+  let lastScroll = -PASSIVE_THROTTLE_MS
+  let scrollTimer: ReturnType<typeof setTimeout> | null = null
+  let pendingScroll: { x: number; y: number; delta: number } | null = null
+  let lastTextSent = -TEXT_BATCH_MS
+  let textTimer: ReturnType<typeof setTimeout> | null = null
+  let pendingText = ''
+  let imeComposing = false
   let disposed = false
 
   const pages = computed<WorkspacePage[]>(() => options.workspace.value?.pages ?? [])
@@ -136,6 +177,9 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
   }
 
   function send(kind: string, data: Record<string, unknown> = {}): void {
+    if (kind !== 'text' && kind !== 'hover' && kind !== 'move' && pendingText) {
+      flushText()
+    }
     if (!frame || switchingPage.value || !ws || ws.readyState !== WebSocket.OPEN) return
     if (ws.bufferedAmount > 24_000 && PASSIVE_KINDS.has(kind)) return
     const { frame_id, navigation, viewport, target_id } = frame
@@ -152,7 +196,105 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     )
   }
 
+  function flushText(): void {
+    if (textTimer !== null) {
+      clearTimeout(textTimer)
+      textTimer = null
+    }
+    const value = pendingText
+    pendingText = ''
+    if (!value || !controllable.value || !frame || switchingPage.value || ws?.readyState !== WebSocket.OPEN) {
+      return
+    }
+    lastTextSent = Date.now()
+    for (const chunk of utf8Chunks(value)) {
+      send('text', { text: chunk })
+    }
+  }
+
+  function queueText(value: string): void {
+    if (!value || !controllable.value || !frame || switchingPage.value || ws?.readyState !== WebSocket.OPEN) {
+      return
+    }
+    if (utf8Encoder.encode(pendingText + value).length > 512) {
+      flushText()
+    }
+    pendingText += value
+    const now = Date.now()
+    const elapsed = now - lastTextSent
+    if (elapsed >= TEXT_BATCH_MS && textTimer === null) {
+      flushText()
+    } else if (textTimer === null) {
+      textTimer = setTimeout(flushText, Math.max(0, TEXT_BATCH_MS - elapsed))
+    }
+  }
+
+  function clearPassiveTimers(): void {
+    if (moveTimer !== null) {
+      clearTimeout(moveTimer)
+      moveTimer = null
+    }
+    pendingMove = null
+    if (scrollTimer !== null) {
+      clearTimeout(scrollTimer)
+      scrollTimer = null
+    }
+    pendingScroll = null
+    if (textTimer !== null) {
+      clearTimeout(textTimer)
+      textTimer = null
+    }
+    pendingText = ''
+    imeComposing = false
+    if (imeInput.value) imeInput.value.value = ''
+    lastHoverPoint = null
+  }
+
+  function flushMove(): void {
+    if (moveTimer !== null) {
+      clearTimeout(moveTimer)
+      moveTimer = null
+    }
+    const pointToSend = pendingMove
+    pendingMove = null
+    if (pointToSend && gesture && !gesture.scroll) {
+      lastMove = Date.now()
+      send('move', pointToSend)
+    }
+  }
+
+  function flushScroll(): void {
+    if (scrollTimer !== null) {
+      clearTimeout(scrollTimer)
+      scrollTimer = null
+    }
+    const scrollToSend = pendingScroll
+    pendingScroll = null
+    if (scrollToSend && frame && !switchingPage.value && !teaching.value) {
+      lastScroll = Date.now()
+      send('scroll', scrollToSend)
+    }
+  }
+
+  function queueScroll(p: { x: number; y: number }, rawDelta: number): void {
+    if (!rawDelta) return
+    const prevDelta = pendingScroll?.delta ?? 0
+    pendingScroll = {
+      x: p.x,
+      y: p.y,
+      delta: Math.max(-1200, Math.min(1200, prevDelta + rawDelta)),
+    }
+    const now = Date.now()
+    const elapsed = now - lastScroll
+    if (elapsed >= PASSIVE_THROTTLE_MS && scrollTimer === null) {
+      flushScroll()
+    } else if (scrollTimer === null) {
+      scrollTimer = setTimeout(flushScroll, Math.max(0, PASSIVE_THROTTLE_MS - elapsed))
+    }
+  }
+
   function cancelGesture(): void {
+    clearPassiveTimers()
     if (gesture) {
       gesture = null
       send('cancel')
@@ -174,8 +316,8 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
         } catch {
           continue
         }
-        await new Promise<number>((resolve) => requestAnimationFrame(resolve))
         if (disposed || epoch !== paintEpoch || !canvas.value) continue
+        if (latest) continue
         if (
           frame &&
           (frame.navigation !== packet.navigation ||
@@ -290,6 +432,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
 
     socket.onclose = () => {
       if (ws !== socket) return
+      clearPassiveTimers()
       ws = null
       socketActive.value = false
       frame = null
@@ -486,8 +629,22 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     ) {
       return
     }
+    if (pendingScroll) flushScroll()
+    lastHoverPoint = null
     const directInput = interactiveWeb.value || hostDesktop.value
-    if (directInput) canvas.value.focus({ preventScroll: true })
+    if (directInput) {
+      const bounds = canvas.value.getBoundingClientRect()
+      if (bounds.width > 0 && bounds.height > 0) {
+        const localX = Math.max(4, Math.min(bounds.width - 8, e.clientX - bounds.left))
+        const localY = Math.max(4, Math.min(bounds.height - 24, e.clientY - bounds.top))
+        imeStyle.value = { left: `${Math.round(localX)}px`, top: `${Math.round(localY)}px` }
+      }
+      if (imeInput.value && e.pointerType !== 'touch') {
+        imeInput.value.focus({ preventScroll: true })
+      } else {
+        canvas.value.focus({ preventScroll: true })
+      }
+    }
     canvas.value.setPointerCapture(e.pointerId)
     const p = point(e)
     gesture = {
@@ -503,27 +660,45 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
   function move(e: PointerEvent): void {
     if (!frame || switchingPage.value || webState.value?.dialog) return
     if (!gesture) {
+      const now = e.timeStamp || Date.now()
       if (
         (interactiveWeb.value || hostDesktop.value) &&
         e.pointerType === 'mouse' &&
-        e.timeStamp - lastHover >= 50
+        now - lastHover >= HOVER_THROTTLE_MS
       ) {
-        lastHover = e.timeStamp
-        send('hover', point(e))
+        const p = point(e)
+        if (
+          !lastHoverPoint ||
+          Math.hypot(p.x - lastHoverPoint.x, p.y - lastHoverPoint.y) >= HOVER_DEADZONE_PX
+        ) {
+          lastHover = now
+          lastHoverPoint = p
+          send('hover', p)
+        }
       }
       return
     }
     if (gesture.id !== e.pointerId) return
     const p = point(e)
     if (!gesture.scroll) {
-      send('move', p)
+      const now = Date.now()
+      const elapsed = now - lastMove
+      if (elapsed >= PASSIVE_THROTTLE_MS && moveTimer === null) {
+        lastMove = now
+        send('move', p)
+      } else {
+        pendingMove = p
+        if (moveTimer === null) {
+          moveTimer = setTimeout(flushMove, Math.max(0, PASSIVE_THROTTLE_MS - elapsed))
+        }
+      }
       return
     }
     const delta = gesture.y - p.y
     if (Math.abs(delta) >= 2) {
       gesture.moved = true
       gesture.y = p.y
-      send('scroll', { ...p, delta })
+      queueScroll(p, delta)
     }
   }
 
@@ -531,22 +706,33 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     if (!frame || !gesture || gesture.id !== e.pointerId) return
     const current = gesture
     gesture = null
+    if (moveTimer !== null) {
+      clearTimeout(moveTimer)
+      moveTimer = null
+    }
+    pendingMove = null
     if (!current.scroll) send('up', point(e))
-    else if (!current.moved && !isReadOnly(options.task.value)) send('tap', point(e))
+    else {
+      if (pendingScroll) flushScroll()
+      if (!current.moved && !isReadOnly(options.task.value)) send('tap', point(e))
+    }
   }
 
   function wheel(e: WheelEvent): void {
     if (frame && !teaching.value) {
-      send('scroll', {
-        ...point(e),
-        delta: Math.max(-1200, Math.min(1200, e.deltaY)),
-      })
+      const rawDelta =
+        e.deltaMode === 1 ? e.deltaY * 40 : e.deltaMode === 2 ? e.deltaY * 800 : e.deltaY
+      queueScroll(point(e), rawDelta)
     }
   }
 
   function sendText(): void {
     if (controllable.value && typed.value) {
-      send('text', { text: typed.value })
+      flushText()
+      lastTextSent = Date.now()
+      for (const chunk of utf8Chunks(typed.value)) {
+        send('text', { text: chunk })
+      }
       typed.value = ''
     }
   }
@@ -611,7 +797,50 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
       send('key', { key: e.key })
     } else if ([...e.key].length === 1) {
       e.preventDefault()
-      send('text', { text: e.key })
+      queueText(e.key)
+    }
+  }
+
+  function handleImeCompositionStart(): void {
+    imeComposing = true
+  }
+
+  function handleImeCompositionEnd(event: CompositionEvent): void {
+    imeComposing = false
+    const el = (event.target as HTMLTextAreaElement | null) ?? imeInput.value
+    const value = el?.value ?? ''
+    if (el) el.value = ''
+    if (value && controllable.value && !webState.value?.dialog) {
+      queueText(value)
+    }
+  }
+
+  function handleImeInput(event: Event): void {
+    if (imeComposing || ('isComposing' in event && (event as InputEvent).isComposing)) {
+      return
+    }
+    const el = (event.target as HTMLTextAreaElement | null) ?? imeInput.value
+    const value = el?.value ?? ''
+    if (el) el.value = ''
+    if (value && controllable.value && !webState.value?.dialog) {
+      queueText(value)
+    }
+  }
+
+  function handleImeKeydown(e: KeyboardEvent): void {
+    if (e.isComposing || e.keyCode === 229 || imeComposing) return
+    if (hostDesktop.value && (e.ctrlKey || e.altKey || e.metaKey)) {
+      sendKey(e)
+      return
+    }
+    if (e.ctrlKey || e.altKey || e.metaKey) return
+    if (
+      e.key === 'Enter' ||
+      e.key === 'Backspace' ||
+      SPECIAL_KEYS.has(e.key) ||
+      (hostDesktop.value && DESKTOP_EXTRA_KEYS.has(e.key))
+    ) {
+      sendKey(e)
     }
   }
 
@@ -767,6 +996,8 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     controlState,
     controlHint,
     canvas,
+    imeInput,
+    imeStyle,
     typed,
     scrolling,
     textControls,
@@ -801,6 +1032,10 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     sendText,
     sendCredential,
     sendKey,
+    handleImeCompositionStart,
+    handleImeCompositionEnd,
+    handleImeInput,
+    handleImeKeydown,
     navigateWeb,
     runAction,
   }

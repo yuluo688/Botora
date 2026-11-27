@@ -115,15 +115,17 @@ func (s *Service) TakeoverSavedWorkspace(ctx context.Context, bot, revision, own
 			_ = s.checkpointWorkspace(checkpointCtx, bot, session)
 			checkpointDone()
 			s.mu.Lock()
-			if !s.closing {
+			keepIdle := !s.closing && s.workspaceIdleMax() > 0
+			if keepIdle {
 				s.retainIdleWorkspaceLocked(bot, session)
 			}
-			closing := s.closing
 			s.idleControl = nil
 			close(r.closed)
 			s.mu.Unlock()
 			s.triggerDispatch()
-			if closing {
+			if keepIdle {
+				s.reclaimIdleWorkspaces("", s.workspaceIdleMax())
+			} else {
 				_ = session.Finish()
 				s.decBrowser()
 			}
@@ -161,6 +163,8 @@ func (s *Service) TakeoverSavedWorkspace(ctx context.Context, bot, revision, own
 	var pageIDs map[string]string
 	selected := saved.Selected
 	if profiles := r.opt.WorkspaceProfiles; profiles != nil {
+		s.reclaimIdleWorkspaces(bot, max(0, s.workspaceIdleMax()-1))
+		s.waitClosingBrowser(setup, bot)
 		addresses := make([]string, len(saved.Pages))
 		for i, p := range saved.Pages {
 			addresses[i] = p.URL

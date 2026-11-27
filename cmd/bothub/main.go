@@ -16,6 +16,7 @@ import (
 	"os/user"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -236,7 +237,8 @@ func run() error {
 		}
 		defer options.LoginProfiles.Close()
 	}
-	options.WorkspaceIdleTTL = envDuration("BOTHUB_WORKSPACE_IDLE", 30*time.Minute)
+	options.WorkspaceIdleTTL = envDuration("BOTHUB_WORKSPACE_IDLE", defaultServeIdleTTL())
+	options.WorkspaceIdleMax = envInt("BOTHUB_WORKSPACE_IDLE_MAX", 1)
 	svc := tasks.New(ctx, db, b, options)
 	defer svc.Close()
 	server := &http.Server{Addr: cfg.Listen, Handler: httpapi.NewApplication(db, svc, cfg.PublicOrigin, setupToken, settings), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, BaseContext: func(_ net.Listener) context.Context { return ctx }}
@@ -278,6 +280,13 @@ func configureRuntimeMemory() {
 	debug.SetMemoryLimit(limit)
 }
 
+func defaultServeIdleTTL() time.Duration {
+	if total := platform.SystemMemoryBytes(); total > 0 && total <= 4<<30 {
+		return 3 * time.Minute
+	}
+	return 10 * time.Minute
+}
+
 func envDuration(key string, fallback time.Duration) time.Duration {
 	raw := strings.TrimSpace(os.Getenv(key))
 	if raw == "" {
@@ -288,4 +297,16 @@ func envDuration(key string, fallback time.Duration) time.Duration {
 		return fallback
 	}
 	return d
+}
+
+func envInt(key string, fallback int) int {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return fallback
+	}
+	return n
 }

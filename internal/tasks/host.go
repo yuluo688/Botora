@@ -83,7 +83,7 @@ func (a *assistantRun) appendHostTools(gen uint64, out []tool.BaseTool) []tool.B
 	}
 	return append(out,
 		newGatedTool(a, gen, "get_host_status",
-			"Read host OS, CPU, memory, disks, uptime, top memory processes, user, and Bot workspace.",
+			"Read host OS, CPU, memory, disks, uptime, top memory processes (each Chromium browser spawns multiple renderer/GPU subprocesses), user, and Bot workspace.",
 			func(ctx context.Context, _ hostEmptyInput) (any, error) {
 				st, err := host.GetStatus(ctx, a.botWorkspaceDir())
 				if err != nil {

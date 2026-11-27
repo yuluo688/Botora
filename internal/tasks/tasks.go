@@ -27,7 +27,10 @@ import (
 var ErrControl = errors.New("当前没有可用的控制权")
 var errFenced = errors.New("执行代次已撤销")
 
-const defaultWorkspaceIdleTTL = 30 * time.Minute
+const (
+	defaultWorkspaceIdleTTL = 30 * time.Minute
+	defaultWorkspaceIdleMax = 1
+)
 
 type Busy struct{ BotID string }
 
@@ -56,6 +59,7 @@ type Options struct {
 	Workspace               string
 	Desktop                 *desktop.Runner
 	WorkspaceIdleTTL        time.Duration
+	WorkspaceIdleMax        int
 }
 
 func ModelKey(providerID, modelID string) string {
@@ -84,27 +88,30 @@ type XPublisher interface {
 }
 
 type Service struct {
-	ctx           context.Context
-	cancel        context.CancelFunc
-	db            *store.Store
-	browser       *browser.Manager
-	opt           atomic.Pointer[Options]
-	mu            sync.Mutex
-	screenMu      sync.Mutex
-	active        map[string]*run
-	idleBrowsers  map[string]*browser.ProfileSession // one retained workspace per Bot
-	idleTimers    map[string]*time.Timer
-	idleControl   *run // a manually reopened public workspace, outside the worker pool
-	lease         *lease
-	wg            sync.WaitGroup
-	closing       bool
-	browserActive atomic.Int64
-	modelActive   atomic.Int64
-	desktopActive atomic.Int64
-	bg            *host.BgManager
-	resumedInputs map[string]resumedInput
-	wakeDispatch  chan struct{}
-	wakePublish   chan struct{}
+	ctx             context.Context
+	cancel          context.CancelFunc
+	db              *store.Store
+	browser         *browser.Manager
+	opt             atomic.Pointer[Options]
+	mu              sync.Mutex
+	screenMu        sync.Mutex
+	active          map[string]*run
+	idleBrowsers    map[string]*browser.ProfileSession // one retained workspace per Bot
+	idleTimers      map[string]*time.Timer
+	idleOrder       map[string]int64
+	idleSeq         int64
+	closingBrowsers map[string]chan struct{}
+	idleControl     *run // a manually reopened public workspace, outside the worker pool
+	lease           *lease
+	wg              sync.WaitGroup
+	closing         bool
+	browserActive   atomic.Int64
+	modelActive     atomic.Int64
+	desktopActive   atomic.Int64
+	bg              *host.BgManager
+	resumedInputs   map[string]resumedInput
+	wakeDispatch    chan struct{}
+	wakePublish     chan struct{}
 }
 
 type hostApproval struct {
@@ -157,16 +164,18 @@ type run struct {
 func New(ctx context.Context, db *store.Store, b *browser.Manager, opt Options) *Service {
 	c, cancel := context.WithCancel(ctx)
 	s := &Service{
-		ctx:          c,
-		cancel:       cancel,
-		db:           db,
-		browser:      b,
-		active:       make(map[string]*run),
-		idleBrowsers: make(map[string]*browser.ProfileSession),
-		idleTimers:   make(map[string]*time.Timer),
-		bg:           host.NewBgManager(),
-		wakeDispatch: make(chan struct{}, 1),
-		wakePublish:  make(chan struct{}, 1),
+		ctx:             c,
+		cancel:          cancel,
+		db:              db,
+		browser:         b,
+		active:          make(map[string]*run),
+		idleBrowsers:    make(map[string]*browser.ProfileSession),
+		idleTimers:      make(map[string]*time.Timer),
+		idleOrder:       make(map[string]int64),
+		closingBrowsers: make(map[string]chan struct{}),
+		bg:              host.NewBgManager(),
+		wakeDispatch:    make(chan struct{}, 1),
+		wakePublish:     make(chan struct{}, 1),
 	}
 	s.opt.Store(s.prepare(opt))
 	s.wg.Add(3)
@@ -185,6 +194,13 @@ func (s *Service) prepare(opt Options) *Options {
 			opt.WorkspaceIdleTTL = prev.WorkspaceIdleTTL
 		} else {
 			opt.WorkspaceIdleTTL = defaultWorkspaceIdleTTL
+		}
+	}
+	if opt.WorkspaceIdleMax == 0 {
+		if prev := s.opt.Load(); prev != nil && prev.WorkspaceIdleMax != 0 {
+			opt.WorkspaceIdleMax = prev.WorkspaceIdleMax
+		} else {
+			opt.WorkspaceIdleMax = defaultWorkspaceIdleMax
 		}
 	}
 	if opt.FixtureModel != nil {
@@ -238,6 +254,7 @@ func (s *Service) Close() {
 	s.idleTimers = nil
 	retained := s.idleBrowsers
 	s.idleBrowsers = nil
+	s.idleOrder = nil
 	s.revoke()
 	s.cancel()
 	s.mu.Unlock()
@@ -287,6 +304,17 @@ func (s *Service) workspaceIdleTTL() time.Duration {
 	return opt.WorkspaceIdleTTL
 }
 
+func (s *Service) workspaceIdleMax() int {
+	opt := s.opt.Load()
+	if opt == nil || opt.WorkspaceIdleMax == 0 {
+		return defaultWorkspaceIdleMax
+	}
+	if opt.WorkspaceIdleMax < 0 {
+		return 0
+	}
+	return opt.WorkspaceIdleMax
+}
+
 // retainIdleWorkspaceLocked saves a live workspace session and arms its idle eviction timer.
 // Callers must hold s.mu.
 func (s *Service) retainIdleWorkspaceLocked(bot string, session *browser.ProfileSession) {
@@ -296,10 +324,15 @@ func (s *Service) retainIdleWorkspaceLocked(bot string, session *browser.Profile
 	if s.idleTimers == nil {
 		s.idleTimers = make(map[string]*time.Timer)
 	}
+	if s.idleOrder == nil {
+		s.idleOrder = make(map[string]int64)
+	}
 	if prev := s.idleTimers[bot]; prev != nil {
 		prev.Stop()
 		delete(s.idleTimers, bot)
 	}
+	s.idleSeq++
+	s.idleOrder[bot] = s.idleSeq
 	s.idleBrowsers[bot] = session
 	if ttl := s.workspaceIdleTTL(); ttl > 0 && !s.closing {
 		var timer *time.Timer
@@ -315,9 +348,100 @@ func (s *Service) takeIdleWorkspaceLocked(bot string) *browser.ProfileSession {
 		t.Stop()
 		delete(s.idleTimers, bot)
 	}
+	delete(s.idleOrder, bot)
 	session := s.idleBrowsers[bot]
 	delete(s.idleBrowsers, bot)
 	return session
+}
+
+func (s *Service) popOldestIdleWorkspaceLocked(excludeBot string) (string, *browser.ProfileSession) {
+	var bestBot string
+	var bestSeq int64
+	for bot := range s.idleBrowsers {
+		if bot == excludeBot {
+			continue
+		}
+		seq := s.idleOrder[bot]
+		if bestBot == "" || seq < bestSeq || (seq == bestSeq && bot < bestBot) {
+			bestBot, bestSeq = bot, seq
+		}
+	}
+	if bestBot == "" {
+		return "", nil
+	}
+	return bestBot, s.takeIdleWorkspaceLocked(bestBot)
+}
+
+func (s *Service) beginClosingBrowserLocked(bot string) chan struct{} {
+	if s.closingBrowsers == nil {
+		s.closingBrowsers = make(map[string]chan struct{})
+	}
+	ch := make(chan struct{})
+	s.closingBrowsers[bot] = ch
+	return ch
+}
+
+func (s *Service) finishIdleSession(bot string, session *browser.ProfileSession, doneCh chan struct{}) {
+	defer s.wg.Done()
+	defer func() {
+		if doneCh != nil {
+			s.mu.Lock()
+			if s.closingBrowsers[bot] == doneCh {
+				delete(s.closingBrowsers, bot)
+			}
+			s.mu.Unlock()
+			close(doneCh)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	_ = s.checkpointWorkspace(ctx, bot, session)
+	cancel()
+	session.Close()
+	s.decBrowser()
+	debug.FreeOSMemory()
+}
+
+func (s *Service) waitClosingBrowser(ctx context.Context, bot string) {
+	for {
+		s.mu.Lock()
+		ch := s.closingBrowsers[bot]
+		s.mu.Unlock()
+		if ch == nil {
+			return
+		}
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func (s *Service) reclaimIdleWorkspaces(excludeBot string, keepMax int) {
+	for {
+		s.mu.Lock()
+		if s.closing {
+			s.mu.Unlock()
+			return
+		}
+		idleCount := len(s.idleBrowsers)
+		if excludeBot != "" && s.idleBrowsers[excludeBot] != nil {
+			idleCount--
+		}
+		if idleCount <= keepMax {
+			s.mu.Unlock()
+			return
+		}
+		victimBot, victim := s.popOldestIdleWorkspaceLocked(excludeBot)
+		if victim == nil {
+			s.mu.Unlock()
+			return
+		}
+		doneCh := s.beginClosingBrowserLocked(victimBot)
+		s.wg.Add(1)
+		s.mu.Unlock()
+		s.finishIdleSession(victimBot, victim, doneCh)
+	}
 }
 
 func (s *Service) evictIdleWorkspace(bot string, expected *browser.ProfileSession, expectedTimer *time.Timer) {
@@ -328,15 +452,11 @@ func (s *Service) evictIdleWorkspace(bot string, expected *browser.ProfileSessio
 	}
 	delete(s.idleBrowsers, bot)
 	delete(s.idleTimers, bot)
+	delete(s.idleOrder, bot)
+	doneCh := s.beginClosingBrowserLocked(bot)
 	s.wg.Add(1)
 	s.mu.Unlock()
-	defer s.wg.Done()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	_ = s.checkpointWorkspace(ctx, bot, expected)
-	cancel()
-	expected.Close()
-	s.decBrowser()
-	debug.FreeOSMemory()
+	s.finishIdleSession(bot, expected, doneCh)
 }
 
 func (s *Service) ChatEnabled() bool {

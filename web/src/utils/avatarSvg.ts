@@ -27,6 +27,18 @@ export function normalizeAppearance(
   }
 }
 
+export function randomAppearance(): NormalizedBotAppearance {
+  const pick = <T,>(items: ReadonlyArray<T>): T =>
+    items[Math.floor(Math.random() * items.length)]!
+  return {
+    color: pick(BOT_COLORS).id,
+    shape: pick(BOT_SHAPES).id,
+    style: pick(BOT_EFFECTS).id,
+    eyes: pick(BOT_EYES).id,
+    followState: true,
+  }
+}
+
 export function resolveEyes(
   eyes: BotEyeId = 'natural',
   state: BotMotionState = 'idle',

@@ -40,11 +40,33 @@ func (a *assistantRun) openWorkspace(ctx context.Context, args map[string]string
 	}
 	a.gateError = ""
 	if a.workspaceSession == nil {
-		a.s.incBrowser()
-		session, err := a.r.opt.WorkspaceProfiles.OpenWorkspace(ctx, a.r.t.BotID, target)
-		if err != nil {
+		var closed *browser.ProfileSession
+		a.s.mu.Lock()
+		session := a.s.takeIdleWorkspaceLocked(a.r.t.BotID)
+		a.s.mu.Unlock()
+		if session != nil {
+			select {
+			case <-session.Done():
+				closed = session
+				session = nil
+			default:
+			}
+		}
+		if closed != nil {
+			_ = closed.Finish()
 			a.s.decBrowser()
-			return nil, err
+		}
+		reused := session != nil
+		if !reused {
+			a.s.reclaimIdleWorkspaces(a.r.t.BotID, max(0, a.s.workspaceIdleMax()-1))
+			a.s.waitClosingBrowser(ctx, a.r.t.BotID)
+			a.s.incBrowser()
+			var err error
+			session, err = a.r.opt.WorkspaceProfiles.OpenWorkspace(ctx, a.r.t.BotID, target)
+			if err != nil {
+				a.s.decBrowser()
+				return nil, err
+			}
 		}
 		a.workspaceSession = session
 		a.s.mu.Lock()
@@ -53,6 +75,12 @@ func (a *assistantRun) openWorkspace(ctx context.Context, args map[string]string
 		a.r.pages = []controlPage{{WorkspacePage: WorkspacePage{ID: id, Title: "Bot 浏览器", URL: target, InteractiveWeb: true, SharedBrowser: true}, page: session.Page}}
 		a.r.page, a.r.focus, a.r.assistantWeb, a.r.workspaceWeb = session.Page, id, true, true
 		a.s.mu.Unlock()
+		if reused {
+			if err := a.workspaceSession.WorkspaceNavigate(ctx, target); err != nil {
+				a.workspaceObservation = ""
+				return nil, err
+			}
+		}
 	} else if err := a.workspaceSession.WorkspaceNavigate(ctx, target); err != nil {
 		a.workspaceObservation = ""
 		return nil, err

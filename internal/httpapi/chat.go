@@ -90,15 +90,43 @@ func (a *API) createBot(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		a.problem(w, r, 400, "invalid_request", "请填写 Bot 名称（1–40 字符）、分工（最多 500 字符）和请求编号", nil)
 		return
 	}
-	appearance := store.DefaultBotAppearance()
-	if in.Appearance != nil {
-		if !in.Appearance.Valid() {
-			a.problem(w, r, 400, "invalid_request", "头像选项无效", nil)
+	key := strings.TrimSpace(in.Key)
+	if in.Appearance != nil && !in.Appearance.Valid() {
+		a.problem(w, r, 400, "invalid_request", "头像选项无效", nil)
+		return
+	}
+	if existing, savedRole, savedApp, found, err := a.db.FindBotRequest(key); err != nil {
+		a.fail(w, r, err, "")
+		return
+	} else if found {
+		if existing.Name != in.Name || savedRole != in.Role || existing.Archived ||
+			(in.Appearance != nil && !in.Appearance.Normalized().Equal(savedApp)) {
+			a.problem(w, r, 409, "conflict", "请求编号已用于另一次新建 Bot", nil)
 			return
 		}
-		appearance = *in.Appearance
+		jsonOut(w, 201, existing)
+		return
 	}
-	b, err := a.db.CreateBot(strings.TrimSpace(in.Key), in.Name, in.Role, appearance)
+
+	appearance := store.RandomBotAppearance()
+	if in.Appearance != nil {
+		appearance = in.Appearance.Normalized()
+	}
+	var providerID, modelID string
+	if in.ModelProviderID != nil && in.ModelID != nil {
+		providerID, modelID = *in.ModelProviderID, *in.ModelID
+	}
+	effectiveRole, welcome := in.Role, ""
+	if a.tasks != nil {
+		effectiveRole, welcome = a.tasks.PrepareBotProfile(r.Context(), in.Name, in.Role, providerID, modelID)
+	} else {
+		if effectiveRole == "" {
+			effectiveRole = store.GenerateDefaultRole(in.Name)
+		}
+		welcome = store.DefaultBotWelcome(in.Name, effectiveRole)
+	}
+
+	b, created, err := a.db.CreateBotWithRequest(key, in.Name, in.Role, effectiveRole, appearance)
 	if errors.Is(err, store.ErrConflict) {
 		a.problem(w, r, 409, "conflict", "请求编号已用于另一次新建 Bot", nil)
 		return
@@ -107,20 +135,23 @@ func (a *API) createBot(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		a.chatError(w, r, err)
 		return
 	}
-	if in.ModelProviderID != nil && *in.ModelProviderID != "" {
-		if updated, uErr := a.db.UpdateBotModel(b.ID, *in.ModelProviderID, *in.ModelID); uErr == nil {
-			b = updated
+	if created {
+		if in.ModelProviderID != nil && *in.ModelProviderID != "" {
+			if updated, uErr := a.db.UpdateBotModel(b.ID, *in.ModelProviderID, *in.ModelID); uErr == nil {
+				b = updated
+			}
 		}
-	}
-	if in.MCPServers != nil || in.Skills != nil {
-		if updated, uErr := a.db.UpdateBotExtensions(b.ID, in.MCPServers, in.Skills); uErr == nil {
-			b = updated
+		if in.MCPServers != nil || in.Skills != nil {
+			if updated, uErr := a.db.UpdateBotExtensions(b.ID, in.MCPServers, in.Skills); uErr == nil {
+				b = updated
+			}
 		}
-	}
-	if in.HostControl != nil {
-		if updated, uErr := a.db.UpdateBotHostControl(b.ID, *in.HostControl); uErr == nil {
-			b = updated
+		if in.HostControl != nil {
+			if updated, uErr := a.db.UpdateBotHostControl(b.ID, *in.HostControl); uErr == nil {
+				b = updated
+			}
 		}
+		_ = a.db.SaveBotWelcome(b.ID, welcome)
 	}
 	jsonOut(w, 201, b)
 }

@@ -79,3 +79,66 @@ func TestTaskHistoryIncludesDiagnosticsAndUsesScopedCursor(t *testing.T) {
 		t.Fatal("cursor escaped Bot", err)
 	}
 }
+
+func TestRandomAppearanceRoleAndWelcomeMessage(t *testing.T) {
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	seen := map[string]bool{}
+	for range 20 {
+		a := RandomBotAppearance()
+		if !a.Valid() {
+			t.Fatalf("invalid random appearance: %+v", a)
+		}
+		seen[appearanceJSON(a)] = true
+	}
+	if len(seen) < 2 {
+		t.Fatalf("expected randomized appearances to vary, got %d unique", len(seen))
+	}
+
+	role := GenerateDefaultRole("前端设计助手")
+	if role == "" || role == "前端设计助手" {
+		t.Fatalf("unexpected generated role: %q", role)
+	}
+	bot, created, err := db.CreateBotWithRequest("req-welcome-1", "前端设计助手", "", role, RandomBotAppearance())
+	if err != nil || !created || bot.Role != role {
+		t.Fatalf("CreateBotWithRequest failed: bot=%+v created=%v err=%v", bot, created, err)
+	}
+	welcome := DefaultBotWelcome(bot.Name, bot.Role)
+	if err := db.SaveBotWelcome(bot.ID, welcome); err != nil {
+		t.Fatal(err)
+	}
+	// Duplicate call stays idempotent.
+	if err := db.SaveBotWelcome(bot.ID, "ignored duplicate"); err != nil {
+		t.Fatal(err)
+	}
+
+	conv, err := db.Conversation(bot.ID, 0)
+	if err != nil || len(conv.Turns) != 1 || conv.Turns[0].Prompt != "" || conv.Turns[0].Reply != welcome {
+		t.Fatalf("unexpected welcome conversation: %+v err=%v", conv, err)
+	}
+	bots, err := db.Bots()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, b := range bots {
+		if b.ID == bot.ID && b.Preview != "" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected welcome preview in Bots(): %+v", bots)
+	}
+
+	if err := db.DeleteChatMessage(bot.ID, conv.Turns[0].TaskID, "assistant"); err != nil {
+		t.Fatal(err)
+	}
+	afterDel, err := db.Conversation(bot.ID, 0)
+	if err != nil || len(afterDel.Turns) != 0 {
+		t.Fatalf("expected deleted welcome turn to be removed cleanly, got %+v err=%v", afterDel, err)
+	}
+}

@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import BotAvatar from '@/components/bot/BotAvatar.vue'
-import { BOT_COLORS, BOT_SHAPES } from '@/constants/appearance'
-import { creatureSVG, normalizeAppearance, resolveEyes } from '@/utils/avatarSvg'
+import { BOT_COLORS, BOT_EFFECTS, BOT_EYES, BOT_SHAPES } from '@/constants/appearance'
+import { creatureSVG, normalizeAppearance, randomAppearance, resolveEyes } from '@/utils/avatarSvg'
 
 describe('bot appearance helpers', () => {
   it('normalizes invalid or missing appearance properties to safe defaults', () => {
@@ -196,5 +196,25 @@ describe('bot appearance helpers', () => {
       rafSpy.mockRestore()
       cancelSpy.mockRestore()
     }
+  })
+
+  it('randomAppearance picks valid appearance presets and varies across calls', () => {
+    const colorIds = new Set(BOT_COLORS.map((c) => c.id))
+    const shapeIds = new Set(BOT_SHAPES.map((s) => s.id))
+    const effectIds = new Set(BOT_EFFECTS.map((e) => e.id))
+    const eyeIds = new Set(BOT_EYES.map((e) => e.id))
+
+    const seen = new Set<string>()
+    for (let i = 0; i < 24; i++) {
+      const picked = randomAppearance()
+      expect(colorIds.has(picked.color)).toBe(true)
+      expect(shapeIds.has(picked.shape)).toBe(true)
+      expect(effectIds.has(picked.style)).toBe(true)
+      expect(eyeIds.has(picked.eyes)).toBe(true)
+      expect(picked.followState).toBe(true)
+      expect(normalizeAppearance(picked)).toEqual(picked)
+      seen.add(JSON.stringify(picked))
+    }
+    expect(seen.size).toBeGreaterThan(1)
   })
 })

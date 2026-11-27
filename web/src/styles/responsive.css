@@ -505,6 +505,14 @@
     display: none;
   }
 
+  .bot-model-pill {
+    margin-inline-start: 8px;
+  }
+
+  .bot-model-pill .dark-select.variant-pill .dark-select-menu {
+    max-width: min(380px, calc(100vw - 96px));
+  }
+
   .chat-head-actions {
     gap: 2px;
   }

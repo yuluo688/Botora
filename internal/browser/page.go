@@ -28,6 +28,7 @@ type Page struct {
 	close               func()
 	cast                atomic.Pointer[Cast]
 	nav                 atomic.Uint64
+	docNav              atomic.Uint64
 	view                atomic.Uint64
 	stream              chan struct{}
 	width, height       int
@@ -74,6 +75,7 @@ func (g *Group) attachTab(ctx context.Context, id target.ID, width, height int) 
 		case *page.EventFrameNavigated:
 			if v.Frame.ParentID == "" {
 				main = v.Frame.ID
+				p.docNav.Add(1)
 				p.nav.Add(1)
 				if cast := p.cast.Load(); cast != nil {
 					cast.requestSync()
@@ -88,7 +90,7 @@ func (g *Group) attachTab(ctx context.Context, id target.ID, width, height int) 
 			}
 		case *page.EventScreencastFrame:
 			if cast := p.cast.Load(); cast != nil {
-				item := rawFrame{v, p.nav.Load()}
+				item := rawFrame{v, p.nav.Load(), p.docNav.Load()}
 				select {
 				case cast.raw <- item:
 				case <-cast.ctx.Done():

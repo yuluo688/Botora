@@ -49,6 +49,22 @@ func (s *Store) SaveMemory(bot, text string) (string, error) {
 	return saved, err
 }
 
+// DeleteMemory clears a Bot's saved long-term memory.
+func (s *Store) DeleteMemory(bot string) error {
+	res, err := s.db.Exec(`UPDATE bots SET memory='' WHERE id=? AND archived=0`, bot)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
 func (s *Store) SubmitProfile(bot, key string) (Task, error) {
 	return s.submit(key, Task{BotID: bot, Goal: "GitHub · 人工登录会话", Site: "github", Tabs: 1, Kind: KindProfile})
 }

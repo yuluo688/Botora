@@ -343,3 +343,38 @@ func TestPublicationFencing(t *testing.T) {
 		t.Fatal("ignored X cooling window", err)
 	}
 }
+
+func TestDeleteMemory(t *testing.T) {
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	b, err := db.CreateBot("mem-del", "记忆助手", "测试记忆删除", DefaultBotAppearance())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SaveMemory(b.ID, "回复尽量简短"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteMemory(b.ID); err != nil {
+		t.Fatal("delete memory failed:", err)
+	}
+	got, err := db.Memory(b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "" {
+		t.Fatalf("expected empty memory after delete, got %q", got)
+	}
+	if err := db.DeleteMemory("missing-bot"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected ErrNoRows for missing bot, got %v", err)
+	}
+	if _, err := db.ArchiveBot(b.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteMemory(b.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected ErrNoRows for archived bot, got %v", err)
+	}
+}

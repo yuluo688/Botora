@@ -490,3 +490,64 @@ func testSharedWorkspaceTakeoverAndReturn(t *testing.T, direct bool) {
 	a.s.decBrowser()
 	a.s.takeIdleWorkspaceLocked("b1")
 }
+
+func TestOpenWorkspaceReusesRetainedIdleBrowser(t *testing.T) {
+	if os.Getenv("BOTHUB_E2E") != "1" {
+		t.Skip("requires Chromium")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `<title>Page %s</title><p>%s</p>`, r.URL.Path, r.URL.Path)
+	}))
+	defer site.Close()
+
+	a1 := newTestAssistant(t)
+	dir := t.TempDir()
+	if err := os.MkdirAll(dir+"/bots/b1", 0700); err != nil {
+		t.Fatal(err)
+	}
+	manager := browser.New(ctx, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", time.Second)
+	defer manager.Close()
+	profiles, err := browser.NewDirectWorkspaceProfiles(ctx, dir, os.Getenv("BOTHUB_BROWSER_EXECUTABLE"), "unused", manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer profiles.Close()
+
+	a1.s.ctx, a1.s.browser = ctx, manager
+	a1.s.active = map[string]*run{a1.r.t.ID: a1.r}
+	a1.r.ctx, a1.r.cancel = context.WithCancel(ctx)
+	a1.r.opt = &Options{WorkspaceProfiles: profiles, WorkspaceIdleTTL: time.Minute, WorkspaceIdleMax: 1}
+	a1.s.opt.Store(a1.r.opt)
+	if _, err := a1.openWorkspace(ctx, map[string]string{"target": site.URL + "/first"}); err != nil {
+		t.Fatal(err)
+	}
+	firstPage := a1.workspaceSession.Page
+	a1.close()
+	delete(a1.s.active, a1.r.t.ID)
+
+	// New assistant turn on the same bot calling openWorkspace directly must reuse firstPage.
+	a2 := &assistantRun{
+		s: a1.s,
+		r: &run{t: a1.r.t, ctx: ctx, gen: 1, opt: a1.r.opt},
+	}
+	a2.s.active[a2.r.t.ID] = a2.r
+	defer func() {
+		a2.close()
+		delete(a2.s.active, a2.r.t.ID)
+		if idle := a2.s.takeIdleWorkspaceLocked("b1"); idle != nil {
+			_ = idle.Finish()
+			a2.s.decBrowser()
+		}
+	}()
+	if _, err := a2.openWorkspace(ctx, map[string]string{"target": site.URL + "/second"}); err != nil {
+		t.Fatal(err)
+	}
+	if a2.workspaceSession == nil || a2.workspaceSession.Page != firstPage || a2.s.Usage().BrowserSessions != 1 {
+		t.Fatalf("expected retained page reuse with 1 browser session, got session=%v usage=%+v", a2.workspaceSession, a2.s.Usage())
+	}
+	if !strings.Contains(a2.workspaceView.Text, "/second") {
+		t.Fatalf("reused browser did not navigate: %+v", a2.workspaceView)
+	}
+}

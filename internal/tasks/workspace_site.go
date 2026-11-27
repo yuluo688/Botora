@@ -97,6 +97,8 @@ func (s *Service) openTaskWorkspace(r *run, task store.Task, owner *assistantRun
 		owner.workspaceSession = session
 		return session.WorkspaceNavigate(r.ctx, task.Site)
 	}
+	s.reclaimIdleWorkspaces(task.BotID, max(0, s.workspaceIdleMax()-1))
+	s.waitClosingBrowser(r.ctx, task.BotID)
 	s.incBrowser()
 	session, err := r.opt.WorkspaceProfiles.OpenWorkspace(r.ctx, task.BotID, task.Site)
 	if err != nil {

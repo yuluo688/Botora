@@ -53,6 +53,8 @@ func (s *Service) RestoreWorkspace(ctx context.Context, bot, revision string) er
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
+	s.reclaimIdleWorkspaces(bot, max(0, s.workspaceIdleMax()-1))
+	s.waitClosingBrowser(openCtx, bot)
 	bounded, done := context.WithTimeout(openCtx, 55*time.Second)
 	session, err := profiles.RestoreWorkspace(bounded, bot, browser.WorkspaceRestore{Origins: saved.Origins, Selected: saved.Selected, Omitted: saved.Omitted})
 	done()
@@ -65,6 +67,7 @@ func (s *Service) RestoreWorkspace(ctx context.Context, bot, revision string) er
 	}
 	s.mu.Unlock()
 	if valid {
+		s.reclaimIdleWorkspaces("", s.workspaceIdleMax())
 		s.triggerDispatch()
 	}
 	if !valid {

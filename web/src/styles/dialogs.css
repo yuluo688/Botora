@@ -2878,6 +2878,7 @@ button.danger-button:hover:not(:disabled) {
 .manage-panels .bot-profile footer,
 .bot-preferences footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
@@ -2886,11 +2887,47 @@ button.danger-button:hover:not(:disabled) {
   border-top: 1px solid var(--line);
 }
 
-.manage-panels .bot-profile footer button,
-.bot-preferences footer button {
+.manage-panels .bot-profile footer button {
   min-width: 112px;
   height: 40px;
   margin-left: auto;
+}
+
+.bot-preferences footer .preference-notice {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.bot-preferences .preference-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.bot-preferences .preference-actions button {
+  min-width: 112px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.bot-preferences .preference-delete {
+  color: var(--danger-text);
+  border-color: color-mix(in srgb, var(--danger-text) 28%, var(--line-strong));
+  background: transparent;
+}
+
+.bot-preferences .preference-delete:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger-text) 45%, var(--line-strong));
+  color: var(--danger-text);
 }
 
 .manage-panels .bot-preferences {

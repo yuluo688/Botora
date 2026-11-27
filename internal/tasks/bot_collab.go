@@ -54,7 +54,11 @@ func (a *assistantRun) listCollaboratorBots(_ context.Context, _ map[string]stri
 		}
 		out = append(out, member{ID: b.ID, Name: b.Name, Role: b.Role})
 	}
-	return map[string]any{"bots": out, "note": "仅返回同一工作台内的其他可用 Bot。"}, nil
+	return map[string]any{
+		"self_bot_id": a.r.t.BotID,
+		"bots":        out,
+		"note":        "仅返回同一工作台内的其他可用 Bot；创建群聊时也可传入你自己的 self_bot_id。",
+	}, nil
 }
 
 func (a *assistantRun) askOtherBot(ctx context.Context, args map[string]string) (any, error) {

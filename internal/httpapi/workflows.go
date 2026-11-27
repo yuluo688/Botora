@@ -17,6 +17,7 @@ import (
 func (a *API) workflowRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/bots/{bot}/memory", a.auth(a.memory))
 	m.HandleFunc("PUT /api/bots/{bot}/memory", a.auth(a.memory))
+	m.HandleFunc("DELETE /api/bots/{bot}/memory", a.auth(a.memory))
 	m.HandleFunc("GET /api/routines", a.auth(a.allRoutines))
 	m.HandleFunc("GET /api/bots/{bot}/routines", a.auth(a.routines))
 	m.HandleFunc("PATCH /api/bots/{bot}/routines/{routine}", a.auth(a.routine))
@@ -134,6 +135,18 @@ func validText(text string, max int) bool {
 }
 
 func (a *API) memory(w http.ResponseWriter, r *http.Request, _ authInfo) {
+	bot := r.PathValue("bot")
+	if !a.requireBot(w, r, bot) {
+		return
+	}
+	if r.Method == http.MethodDelete {
+		if err := a.db.DeleteMemory(bot); err != nil {
+			a.chatError(w, r, err)
+			return
+		}
+		w.WriteHeader(204)
+		return
+	}
 	var text string
 	var err error
 	if r.Method == http.MethodPut {
@@ -149,9 +162,9 @@ func (a *API) memory(w http.ResponseWriter, r *http.Request, _ authInfo) {
 			a.problem(w, r, 400, "invalid_request", "记忆不超过 1200 字符", nil)
 			return
 		}
-		text, err = a.db.SaveMemory(r.PathValue("bot"), text)
+		text, err = a.db.SaveMemory(bot, text)
 	} else {
-		text, err = a.db.Memory(r.PathValue("bot"))
+		text, err = a.db.Memory(bot)
 	}
 	if err != nil {
 		a.chatError(w, r, err)

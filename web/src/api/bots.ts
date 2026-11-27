@@ -52,6 +52,10 @@ export function saveBotMemory(botId: string, text: string): Promise<{ text: stri
   return apiRequest<{ text: string }>(`/bots/${botId}/memory`, 'PUT', { text })
 }
 
+export function deleteBotMemory(botId: string): Promise<void> {
+  return apiRequest<void>(`/bots/${botId}/memory`, 'DELETE')
+}
+
 export function listBotLessons(botId: string): Promise<SavedLesson[]> {
   return apiRequest<SavedLesson[]>(`/bots/${botId}/lessons`)
 }

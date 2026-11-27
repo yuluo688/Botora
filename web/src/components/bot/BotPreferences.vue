@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Icon from '@/components/common/Icon.vue'
 import { onMounted, ref } from 'vue'
-import { getBotMemory, listBotLessons, saveBotMemory } from '@/api'
+import { deleteBotMemory, getBotMemory, listBotLessons, saveBotMemory } from '@/api'
 import { formatErrorMessage } from '@/utils/format'
 import type { Bot, SavedLesson } from '@/types'
 
@@ -14,11 +15,14 @@ const emit = defineEmits<{
 }>()
 
 const memory = ref('')
+const savedMemory = ref('')
 const ready = ref(false)
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
 const lessons = ref<SavedLesson[]>([])
+const deleteOpen = ref(false)
+const deleteError = ref('')
 
 async function run(fn: () => Promise<void>): Promise<void> {
   if (busy.value) return
@@ -40,6 +44,7 @@ async function load(): Promise<void> {
     listBotLessons(props.bot.id),
   ])
   memory.value = saved.text
+  savedMemory.value = saved.text
   lessons.value = examples
   ready.value = true
 }
@@ -47,7 +52,35 @@ async function load(): Promise<void> {
 async function save(): Promise<void> {
   const saved = await saveBotMemory(props.bot.id, memory.value)
   memory.value = saved.text
+  savedMemory.value = saved.text
   notice.value = '已保存记忆'
+}
+
+function requestDelete(): void {
+  if (busy.value) return
+  error.value = ''
+  notice.value = ''
+  deleteError.value = ''
+  deleteOpen.value = true
+}
+
+async function confirmDelete(): Promise<void> {
+  if (busy.value) return
+  busy.value = true
+  deleteError.value = ''
+  error.value = ''
+  notice.value = ''
+  try {
+    await deleteBotMemory(props.bot.id)
+    memory.value = ''
+    savedMemory.value = ''
+    deleteOpen.value = false
+    notice.value = '已删除记忆'
+  } catch (err) {
+    deleteError.value = formatErrorMessage(err)
+  } finally {
+    busy.value = false
+  }
 }
 
 onMounted(() => {
@@ -66,8 +99,19 @@ onMounted(() => {
       </div>
       <p class="muted small">偏好会随任务发送给模型，请勿填写密钥。</p>
       <footer>
-        <span v-if="notice" role="status">{{ notice }}</span>
-        <button type="submit" class="accent" :disabled="busy">保存记忆</button>
+        <span v-if="notice" class="preference-notice" role="status">{{ notice }}</span>
+        <div class="preference-actions">
+          <button
+            type="button"
+            class="preference-delete"
+            :disabled="busy || (!savedMemory && !memory)"
+            @click="requestDelete"
+          >
+            <Icon name="delete" :size="14" />
+            删除记忆
+          </button>
+          <button type="submit" class="accent" :disabled="busy">保存记忆</button>
+        </div>
       </footer>
     </form>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
@@ -81,5 +125,15 @@ onMounted(() => {
         </button>
       </div>
     </section>
+    <ConfirmDialog
+      v-if="deleteOpen"
+      title="删除 Bot 记忆"
+      :text="`确认删除「${bot.name}」的长期记忆？\n删除后，新任务将不再附带这些长期偏好。`"
+      confirm="删除记忆"
+      :busy="busy"
+      :error="deleteError"
+      @confirm="confirmDelete"
+      @close="deleteOpen = false"
+    />
   </section>
 </template>

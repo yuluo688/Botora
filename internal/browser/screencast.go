@@ -15,13 +15,15 @@ import (
 )
 
 type rawFrame struct {
-	event *page.EventScreencastFrame
-	nav   uint64
+	event  *page.EventScreencastFrame
+	nav    uint64
+	docNav uint64
 }
 
 type Frame struct {
 	ID         uint64 `json:"frame_id"`
 	Navigation uint64 `json:"navigation"`
+	docNav     uint64 `json:"-"`
 	Viewport   uint64 `json:"viewport"`
 	Target     string `json:"target_id"`
 	Width      int    `json:"width"`
@@ -107,7 +109,7 @@ func (p *Page) Start(ctx context.Context) (*Cast, error) {
 			stop()
 			return err == nil
 		}
-		emitFrame := func(data []byte, nav uint64) {
+		emitFrame := func(data []byte, nav, docNav uint64) {
 			cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
 			if err != nil {
 				return
@@ -116,6 +118,7 @@ func (p *Page) Start(ctx context.Context) (*Cast, error) {
 			f := &Frame{
 				ID:         id,
 				Navigation: nav,
+				docNav:     docNav,
 				Viewport:   viewport,
 				Target:     string(target.TargetID),
 				Width:      cfg.Width,
@@ -131,6 +134,8 @@ func (p *Page) Start(ctx context.Context) (*Cast, error) {
 			}
 			cast.Frames <- f
 		}
+		const minAckInterval = 75 * time.Millisecond
+		var lastAck time.Time
 		// Ensure SPA pushState/replaceState or static pages receive a frame matching
 		// the latest p.nav even when Chrome's compositor suppresses idle repaints.
 		syncTimer := time.NewTimer(250 * time.Millisecond)
@@ -144,6 +149,29 @@ func (p *Page) Start(ctx context.Context) (*Cast, error) {
 			}
 			syncTimer.Reset(delay)
 		}
+		paceAck := func() bool {
+			if lastAck.IsZero() {
+				return true
+			}
+			wait := minAckInterval - time.Since(lastAck)
+			if wait <= 0 {
+				return true
+			}
+			timer := time.NewTimer(wait)
+			defer timer.Stop()
+			for {
+				select {
+				case <-c.Done():
+					return false
+				case sessionID := <-cast.acks:
+					_ = ackSession(sessionID)
+				case <-cast.sync:
+					armSync(80 * time.Millisecond)
+				case <-timer.C:
+					return true
+				}
+			}
+		}
 		for {
 			select {
 			case <-c.Done():
@@ -151,16 +179,17 @@ func (p *Page) Start(ctx context.Context) (*Cast, error) {
 			case sessionID := <-cast.acks:
 				_ = ackSession(sessionID)
 			case <-cast.sync:
-				armSync(150 * time.Millisecond)
+				armSync(80 * time.Millisecond)
 			case <-syncTimer.C:
 				latest := cast.latest.Load()
 				navNow := p.nav.Load()
+				docNavNow := p.docNav.Load()
 				if latest != nil && latest.Navigation == navNow {
 					continue
 				}
-				data, err := p.captureScaled(c, 900*time.Millisecond, 68, w)
+				data, err := p.captureScaled(c, 900*time.Millisecond, 60, w)
 				if errors.Is(err, errFrameTooLarge) {
-					data, err = p.captureScaled(c, 900*time.Millisecond, 50, w)
+					data, err = p.captureScaled(c, 900*time.Millisecond, 44, w)
 				}
 				if err != nil {
 					if c.Err() != nil {
@@ -170,11 +199,26 @@ func (p *Page) Start(ctx context.Context) (*Cast, error) {
 					continue
 				}
 				if p.nav.Load() != navNow {
-					armSync(120 * time.Millisecond)
+					armSync(80 * time.Millisecond)
 					continue
 				}
-				emitFrame(data, navNow)
+				emitFrame(data, navNow, docNavNow)
 			case raw := <-cast.raw:
+				if raw.nav != p.nav.Load() {
+					if !ackSession(raw.event.SessionID) {
+						if c.Err() != nil {
+							return
+						}
+						continue
+					}
+					lastAck = time.Now()
+					armSync(80 * time.Millisecond)
+					continue
+				}
+				emitFrame(raw.event.Data, raw.nav, raw.docNav)
+				if !paceAck() {
+					return
+				}
 				if !ackSession(raw.event.SessionID) {
 					// Frames can be invalidated when a live page navigates.
 					// A late ack for the old surface must not end control.
@@ -183,17 +227,13 @@ func (p *Page) Start(ctx context.Context) (*Cast, error) {
 					}
 					continue
 				}
-				if raw.nav != p.nav.Load() {
-					armSync(150 * time.Millisecond)
-					continue
-				}
-				emitFrame(raw.event.Data, raw.nav)
+				lastAck = time.Now()
 			}
 		}
 	}()
 	err := p.run(ctx, 2*time.Second, cdpDo(page.StartScreencast, page.StartScreencastParams{
 		Format:        page.StartScreencastFormatJpeg,
-		Quality:       new(int64(68)),
+		Quality:       new(int64(48)),
 		MaxWidth:      int64(w),
 		MaxHeight:     int64(h),
 		EveryNthFrame: 1,

@@ -145,6 +145,49 @@ func (s *Store) CompleteChat(id string, version int, reply string) (Task, error)
 	return s.completeChat(id, version, reply, "", "", "", nil)
 }
 
+// SaveBotWelcome records an initial proactive assistant message for a newly created Bot.
+func (s *Store) SaveBotWelcome(botID, body string) error {
+	body = strings.TrimSpace(body)
+	if body == "" || !utf8.ValidString(body) || strings.ContainsRune(body, 0) {
+		return nil
+	}
+	key := "internal:welcome:" + botID
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var convID string
+	if err = tx.QueryRow(`SELECT c.id FROM conversations c JOIN bots b ON b.id=c.bot_id WHERE b.id=? AND b.archived=0`, botID).Scan(&convID); err != nil {
+		return err
+	}
+	var existing int
+	err = tx.QueryRow(`SELECT 1 FROM tasks WHERE client_request_id=?`, key).Scan(&existing)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+
+	ts := now()
+	taskID := ID()
+	if _, err = tx.Exec(`INSERT INTO tasks(id,bot_id,client_request_id,goal,kind,state,version,run_id,message,created_at,updated_at,site,tabs,automate,manual_profile)
+		VALUES(?,?,?,?,?, 'succeeded', 1, '', '已发送首条问候消息', ?, ?, '', 0, 0, 0)`,
+		taskID, botID, key, "", KindChat, ts, ts); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT INTO chat_messages(conversation_id,task_id,role,body,created_at) VALUES(?,?, 'user', '', ?),(?,?, 'assistant', ?, ?)`,
+		convID, taskID, ts, convID, taskID, body, ts); err != nil {
+		return err
+	}
+	if err = event(tx, taskID, "succeeded", "Bot 已主动向你打招呼"); err != nil {
+		return err
+	}
+	return s.commitEvents(tx)
+}
+
 func (s *Store) CompleteBrowse(id string, version int, reply, url string, workspace *BrowserWorkspace) (Task, error) {
 	return s.completeChat(id, version, reply, "", "", url, workspace)
 }

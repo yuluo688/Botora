@@ -1,9 +1,12 @@
 package store
 
 import (
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"math/big"
 	"slices"
+	"strings"
 )
 
 type BotAppearance struct {
@@ -14,20 +17,101 @@ type BotAppearance struct {
 	FollowState *bool  `json:"followState,omitempty"`
 }
 
+var (
+	validBotColors = []string{
+		"blue", "sky", "teal", "mint", "lime", "yellow", "orange", "red", "pink",
+		"navy", "indigo", "purple", "lavender", "blush", "crimson", "caramel", "sand", "silver",
+	}
+	validBotShapes = []string{
+		"square", "round", "capsule", "triangle", "hexagon", "flower",
+		"droplet", "cloud", "diamond", "shield", "cat", "star",
+	}
+	validBotStyles = []string{"flat", "volume"}
+	validBotEyes   = []string{
+		"natural", "round", "bean", "slim", "dot", "focused", "curious", "happy",
+		"sleepy", "surprised", "wink", "sideeye", "sparkle", "playful", "calm", "concerned",
+	}
+)
+
 func DefaultBotAppearance() BotAppearance {
 	return BotAppearance{Color: "blue", Shape: "square", Style: "volume", Eyes: "natural"}
 }
+
+func randomPick(options []string) string {
+	n, err := rand.Int(rand.Reader, big.NewInt(int64(len(options))))
+	if err != nil {
+		return options[0]
+	}
+	return options[int(n.Int64())]
+}
+
+// RandomBotAppearance picks a valid randomized appearance across color, shape, style, and eyes.
+func RandomBotAppearance() BotAppearance {
+	return BotAppearance{
+		Color: randomPick(validBotColors),
+		Shape: randomPick(validBotShapes),
+		Style: randomPick(validBotStyles),
+		Eyes:  randomPick(validBotEyes),
+	}
+}
+
 func (a BotAppearance) Valid() bool {
-	return slices.Contains([]string{
-		"blue", "sky", "teal", "mint", "lime", "yellow", "orange", "red", "pink",
-		"navy", "indigo", "purple", "lavender", "blush", "crimson", "caramel", "sand", "silver",
-	}, a.Color) &&
-		slices.Contains([]string{
-			"square", "round", "capsule", "triangle", "hexagon", "flower",
-			"droplet", "cloud", "diamond", "shield", "cat", "star",
-		}, a.Shape) &&
-		slices.Contains([]string{"flat", "volume"}, a.Style) &&
-		slices.Contains([]string{"natural", "round", "bean", "slim", "dot", "focused", "curious", "happy", "sleepy", "surprised", "wink", "sideeye", "sparkle", "playful", "calm", "concerned"}, a.Eyes)
+	return slices.Contains(validBotColors, a.Color) &&
+		slices.Contains(validBotShapes, a.Shape) &&
+		slices.Contains(validBotStyles, a.Style) &&
+		slices.Contains(validBotEyes, a.Eyes)
+}
+
+// GenerateDefaultRole produces a Chinese role description from a Bot name when none is supplied.
+func GenerateDefaultRole(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "通用 AI 助手，协助你解答问题、整理资料并完成日常任务。"
+	}
+	lower := strings.ToLower(name)
+	for _, rule := range []struct {
+		keywords []string
+		role     string
+	}{
+		{[]string{"前端", "ui", "界面", "页面", "css", "vue", "react"}, "负责前端页面开发、组件设计与交互样式优化，输出清晰可维护的实现方案。"},
+		{[]string{"后端", "服务端", "接口", "api", "架构", "数据库"}, "负责后端服务架构、接口设计、数据建模与性能稳定性优化。"},
+		{[]string{"代码", "编程", "开发", "程序", "审查", "review"}, "负责代码编写、技术方案设计与代码审查，排查缺陷并提升可维护性。"},
+		{[]string{"测试", "qa", "质量", "验收"}, "负责测试用例设计、回归验证、边界问题排查与质量评估。"},
+		{[]string{"设计", "视觉", "美工", "创意"}, "负责视觉风格构思、界面排版建议与创意设计方案梳理。"},
+		{[]string{"文案", "写作", "撰稿", "编辑", "润色", "内容"}, "负责文案撰写、结构梳理、语言润色与多风格内容创作。"},
+		{[]string{"翻译", "英语", "日语", "外语"}, "负责多语言准确翻译、地道润色与语境术语核对。"},
+		{[]string{"调研", "研究", "情报", "检索", "搜索", "新闻", "早报"}, "负责公开信息检索、资料核对整理与结构化调研总结。"},
+		{[]string{"数据", "分析", "统计", "报表", "excel"}, "负责数据整理分析、指标拆解与清晰可读的结论汇总。"},
+		{[]string{"运维", "部署", "服务器", "监控"}, "负责服务器配置诊断、部署排查、日志分析与系统稳定性维护。"},
+		{[]string{"产品", "策划", "需求", "规划"}, "负责需求拆解、方案策划、流程梳理与跨角色协作推进。"},
+		{[]string{"法务", "合同", "合规"}, "负责合同条款梳理、合规风险提示与条文要点整理（仅供参考）。"},
+		{[]string{"财务", "记账", "报销", "预算"}, "负责账目分类汇总、预算核算与费用明细整理。"},
+	} {
+		for _, kw := range rule.keywords {
+			if strings.Contains(lower, kw) {
+				return fmtRoleWithName(name, rule.role)
+			}
+		}
+	}
+	return "以「" + name + "」为定位的专属 AI 助手，围绕相关主题提供信息梳理、问题解答与任务执行协助。"
+}
+
+func fmtRoleWithName(name, base string) string {
+	return "作为「" + name + "」，" + base
+}
+
+// DefaultBotWelcome builds the Bot's initial proactive greeting message to the user.
+func DefaultBotWelcome(name, role string) string {
+	name = strings.TrimSpace(name)
+	role = strings.TrimSpace(role)
+	if name == "" {
+		name = "新助手"
+	}
+	if role != "" {
+		role = strings.TrimRight(role, "。.") + "。"
+		return "你好！我是「" + name + "」。" + role + "\n现在已经准备就绪，请问有什么需要我帮你的吗？"
+	}
+	return "你好！我是「" + name + "」，已经准备就绪。请问有什么需要我帮你的吗？"
 }
 func (a BotAppearance) Normalized() BotAppearance {
 	if !a.Valid() {
@@ -44,6 +128,10 @@ func parseAppearance(raw string) BotAppearance {
 	_ = json.Unmarshal([]byte(raw), &a)
 	return a.Normalized()
 }
+func (a BotAppearance) Equal(other BotAppearance) bool {
+	return sameAppearance(a, other)
+}
+
 func sameAppearance(a, b BotAppearance) bool { return appearanceJSON(a) == appearanceJSON(b) }
 
 func (s *Store) Bot(id string) (Bot, error) {
@@ -232,6 +320,11 @@ func (s *Store) DeleteChatMessage(bot, task, role string) error {
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return sql.ErrNoRows
+	}
+	if role == "assistant" {
+		if _, err = tx.Exec(`UPDATE chat_messages SET deleted=1 WHERE task_id=? AND role='user' AND body='' AND EXISTS(SELECT 1 FROM tasks WHERE id=? AND client_request_id LIKE 'internal:welcome:%')`, task, task); err != nil {
+			return err
+		}
 	}
 	if _, err = tx.Exec(`DELETE FROM conversation_summaries WHERE conversation_id=(SELECT id FROM conversations WHERE bot_id=?)`, bot); err != nil {
 		return err

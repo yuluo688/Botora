@@ -203,7 +203,7 @@ defineExpose({ showModal, close })
 
               <label class="modal-field">
                 <span>分工</span>
-                <textarea id="bot-role" v-model="role" maxlength="500" rows="3" :disabled="saving" />
+                <textarea id="bot-role" v-model="role" maxlength="500" rows="3" placeholder="选填；留空将根据名称自动生成" :disabled="saving" />
               </label>
             </div>
           </section>

@@ -392,6 +392,16 @@ func (s *Service) startControlCapture(c *Control, p controlPage) error {
 // only updates the list: focus/capture change exclusively via SelectControlPage.
 func (s *Service) RefreshControlTabs(c *Control) ([]WorkspacePage, error) {
 	r := c.l.r
+	s.mu.Lock()
+	if !s.validControl(c) {
+		s.mu.Unlock()
+		return nil, ErrControl
+	}
+	if r.workspaceSession == nil || !r.workspaceWeb {
+		s.mu.Unlock()
+		return nil, nil
+	}
+	s.mu.Unlock()
 	r.gate.Lock()
 	defer r.gate.Unlock()
 	s.mu.Lock()

@@ -35,7 +35,12 @@ func (p *Page) Apply(ctx context.Context, cast *Cast, m Input, pt *Pointer) erro
 		return nil
 	}
 	f := cast.latest.Load()
-	if f == nil || p.cast.Load() != cast || m.FrameID == 0 || m.FrameID > f.ID || m.Target != f.Target || m.Navigation != p.nav.Load() || m.Navigation != f.Navigation || m.Viewport != f.Viewport {
+	sameSurface := f != nil && p.cast.Load() == cast && m.FrameID != 0 && m.FrameID <= f.ID && m.Target == f.Target && m.Viewport == f.Viewport
+	sameNav := sameSurface && m.Navigation == p.nav.Load() && m.Navigation == f.Navigation
+	if m.Kind == "text" || m.Kind == "backspace" {
+		sameNav = sameSurface && f.docNav == p.docNav.Load()
+	}
+	if !sameNav {
 		p.Reset(pt)
 		return errors.New("页面已变化，请等待新画面")
 	}
@@ -96,7 +101,7 @@ func (p *Page) Apply(ctx context.Context, cast *Cast, m Input, pt *Pointer) erro
 	default:
 		return errors.New("不支持该输入类型")
 	}
-	if err := p.run(ctx, 750*time.Millisecond, actions...); err != nil {
+	if err := p.run(ctx, 2*time.Second, actions...); err != nil {
 		p.Reset(pt)
 		return err
 	}

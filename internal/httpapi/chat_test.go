@@ -112,6 +112,8 @@ func TestChatThroughHTTPQueueAndResponses(t *testing.T) {
 			"list_collaborator_bots": true,
 			"ask_other_bot":          true,
 			"delegate_to_bot":        true,
+			"create_bot":             true,
+			"create_group":           true,
 			"get_delegated_task":     true,
 			"report_blocked":         true,
 		}
@@ -314,7 +316,7 @@ func TestChatThroughHTTPQueueAndResponses(t *testing.T) {
 	if thread.Turns[0].Reply != "回执：第一路" || thread.Turns[1].Reply != "回执：续问" || await("b2", 1).Turns[0].Reply != "回执：第二路" || await("b3", 1).Turns[0].Reply != "回执：第三路" {
 		t.Fatal("replies did not match their tasks")
 	}
-	if c := await("b4", 1); c.Turns[0].Reply != "回执：第四路" {
+	if c := await("b4", 2); c.Turns[0].Prompt != "" || !strings.Contains(c.Turns[0].Reply, "独立工作") || c.Turns[1].Reply != "回执：第四路" {
 		t.Fatal("the next available worker did not run the new Bot", c)
 	}
 	es, _ := db.Events(firstTask.ID, 0)

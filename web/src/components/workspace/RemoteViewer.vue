@@ -28,6 +28,10 @@ function bindCanvas(el: Element | ComponentPublicInstance | null): void {
   props.control.canvas = el instanceof HTMLCanvasElement ? el : null
 }
 
+function bindImeInput(el: Element | ComponentPublicInstance | null): void {
+  props.control.imeInput = el instanceof HTMLTextAreaElement ? el : null
+}
+
 function preventImeEnter(event: KeyboardEvent): void {
   if (event.isComposing || event.keyCode === 229) {
     event.preventDefault()
@@ -297,6 +301,21 @@ function toggleCredentialCard(): void {
         </div>
       </section>
       <p v-else-if="!control.hasFrame && !control.switchingPage" class="muted">等待画面…</p>
+      <textarea
+        v-if="control.hasFrame && !control.switchingPage && (control.interactiveWeb || control.hostDesktop) && !control.isReadOnly(task)"
+        :ref="bindImeInput"
+        class="viewer-ime-input"
+        :style="control.imeStyle"
+        aria-hidden="true"
+        tabindex="-1"
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+        @keydown="control.handleImeKeydown"
+        @compositionstart="control.handleImeCompositionStart"
+        @compositionend="control.handleImeCompositionEnd"
+        @input="control.handleImeInput"
+      />
       <canvas
         v-show="control.hasFrame && !control.switchingPage"
         :ref="bindCanvas"
