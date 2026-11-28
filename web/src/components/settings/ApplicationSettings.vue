@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   changeAdminPassword,
   getAppSettings,
@@ -36,30 +36,43 @@ import {
   type ReasoningEffort,
   type SessionInfo,
   type SettingsResponse,
+  type SystemUpdateStatus,
+  type UpdateChannel,
 } from '@/types'
 import MCPSettingsTab from './MCPSettingsTab.vue'
 import PasswordVaultTab from './PasswordVaultTab.vue'
 import SkillSettingsTab from './SkillSettingsTab.vue'
+import SystemUpdateTab from './SystemUpdateTab.vue'
 
-type SettingsTab = 'model' | 'mcp' | 'skills' | 'password' | 'vault'
+type SettingsTab = 'model' | 'mcp' | 'skills' | 'password' | 'vault' | 'update'
 type ModelPage = 'list' | 'edit-provider'
 
 const props = defineProps<{
   session: SessionInfo
   setupModel?: boolean
+  page?: boolean
+  updateStatus?: SystemUpdateStatus | null
+  initialTab?: SettingsTab
 }>()
 
 const emit = defineEmits<{
   close: []
   session: [session: SessionInfo]
   expired: []
+  updateStatus: [status: SystemUpdateStatus]
+  restarting: [version: string]
 }>()
 
 const dialog = ref<HTMLDialogElement | null>(null)
+const pageContainer = ref<HTMLElement | null>(null)
+const portalTarget = computed(() => (props.page ? pageContainer.value : dialog.value))
 const main = ref<HTMLElement | null>(null)
 const continueEditingButton = ref<HTMLButtonElement | null>(null)
 const apiKeyInput = ref<HTMLInputElement | null>(null)
 const customModelInput = ref<HTMLInputElement | null>(null)
+const mcpTab = ref<InstanceType<typeof MCPSettingsTab> | null>(null)
+const skillTab = ref<InstanceType<typeof SkillSettingsTab> | null>(null)
+const vaultTab = ref<InstanceType<typeof PasswordVaultTab> | null>(null)
 
 const PROTOCOL_OPTIONS = [
   { value: 'responses', label: 'OpenAI Responses' },
@@ -74,11 +87,13 @@ const settingsTabs = [
   { id: 'skills', name: 'Skill 技能', short: 'Skill', icon: 'file' },
   { id: 'password', name: '管理员密码', short: '管理员密码', icon: 'lock' },
   { id: 'vault', name: '密码库', short: '密码库', icon: 'folder' },
+  { id: 'update', name: '系统更新', short: '更新', icon: 'download' },
 ] as const
 
-const activeTab = ref<SettingsTab>('model')
+const activeTab = ref<SettingsTab>(props.initialTab ?? 'model')
 const modelPage = ref<ModelPage>('list')
-const mobile = useMediaQuery('(max-width: 600px)')
+const narrow = useMediaQuery('(max-width: 850px)')
+const mobile = computed(() => Boolean(props.page) || narrow.value)
 const childTitles = reactive({ mcp: '', skills: '', vault: '' })
 const mobileSubpage = computed(() => {
   if (!mobile.value) return null
@@ -91,7 +106,11 @@ const mobileSubpage = computed(() => {
   return null
 })
 const mobileHeader = computed(() => mobileSubpage.value ?? (
-  mobile.value && activeTab.value === 'password' ? { title: '管理员密码', icon: 'lock' } : null
+  mobile.value && activeTab.value === 'password'
+    ? { title: '管理员密码', icon: 'lock' }
+    : mobile.value && activeTab.value === 'update'
+      ? { title: '系统更新', icon: 'download' }
+      : null
 ))
 
 watch(mobileSubpage, async () => {
@@ -105,8 +124,14 @@ const providers = ref<ModelProvider[]>([])
 const mcpServers = ref<MCPServer[]>([])
 const skillsTabVisited = ref(false)
 const vaultTabVisited = ref(false)
+const updateTabVisited = ref(props.initialTab === 'update')
 const vaultDirty = ref(false)
 const vaultBusy = ref(false)
+const updateDirty = ref(false)
+const updateBusy = ref(false)
+const updatePrefsBusy = ref(false)
+const updatePrefsNotice = ref('')
+const updatePrefsError = ref('')
 const mcpDirty = ref(false)
 const skillDirty = ref(false)
 const mcpBusy = ref(false)
@@ -158,6 +183,8 @@ const confirmDiscard = ref(false)
 const confirmDeleteProvider = ref(false)
 
 let closeEmitted = false
+let suppressedCloses = 0
+let pendingLeave: (() => void) | null = null
 
 function snapshotDraft(): ProviderDraftSnapshot {
   return {
@@ -192,7 +219,7 @@ function isDraftModified(): boolean {
 }
 
 const anyBusy = computed(
-  () => loading.value || modelBusy.value || mcpBusy.value || passwordBusy.value || probeBusy.value || vaultBusy.value,
+  () => loading.value || modelBusy.value || mcpBusy.value || passwordBusy.value || probeBusy.value || vaultBusy.value || updateBusy.value || updatePrefsBusy.value,
 )
 
 const isModelDirty = computed(() => {
@@ -215,7 +242,7 @@ const isPasswordDirty = computed(() =>
 )
 
 const hasUnsavedChanges = computed(
-  () => isModelDirty.value || isPasswordDirty.value || mcpDirty.value || skillDirty.value || vaultDirty.value,
+  () => isModelDirty.value || isPasswordDirty.value || mcpDirty.value || skillDirty.value || vaultDirty.value || updateDirty.value,
 )
 
 watch(hasUnsavedChanges, (dirty) => {
@@ -288,11 +315,29 @@ function emitCloseOnce(): void {
   emit('close')
 }
 
+function closeDialogSilently(): void {
+  if (dialog.value?.open) {
+    suppressedCloses += 1
+    dialog.value.close()
+  }
+}
+
 function handleNativeClose(): void {
+  if (suppressedCloses > 0) {
+    suppressedCloses -= 1
+    return
+  }
   emitCloseOnce()
 }
 
+function cancelDiscard(): void {
+  confirmDiscard.value = false
+  pendingLeave = null
+}
+
 function forceClose(): void {
+  const afterLeave = pendingLeave
+  pendingLeave = null
   confirmDiscard.value = false
   confirmDeleteProvider.value = false
   resetPasswordVisibility()
@@ -300,24 +345,47 @@ function forceClose(): void {
   next.value = ''
   confirmPassword.value = ''
   if (dialog.value?.open) {
-    dialog.value.close()
-    queueMicrotask(emitCloseOnce)
+    closeDialogSilently()
+    queueMicrotask(() => {
+      if (afterLeave) afterLeave()
+      else emitCloseOnce()
+    })
   } else {
-    dialog.value?.close?.()
-    emitCloseOnce()
+    if (afterLeave) afterLeave()
+    else emitCloseOnce()
   }
 }
 
-function requestClose(): void {
+function requestLeave(afterLeave?: () => void): void {
   if (anyBusy.value) return
   if (hasUnsavedChanges.value) {
+    pendingLeave = afterLeave ?? null
     confirmDiscard.value = true
     if (mobile.value && mobileSubpage.value) {
+      if (main.value) main.value.scrollTop = 0
       void nextTick(() => continueEditingButton.value?.focus())
     }
     return
   }
+  pendingLeave = afterLeave ?? null
   forceClose()
+}
+
+function requestClose(): void {
+  requestLeave()
+}
+
+function handlePageBack(): void {
+  if (anyBusy.value) return
+  if (!props.setupModel && mobileSubpage.value) {
+    cancelDiscard()
+    if (activeTab.value === 'model' && modelPage.value === 'edit-provider') cancelProviderEdit()
+    else if (activeTab.value === 'mcp') mcpTab.value?.cancelEdit()
+    else if (activeTab.value === 'skills') skillTab.value?.cancelEdit()
+    else if (activeTab.value === 'vault') vaultTab.value?.closeForm()
+    return
+  }
+  requestClose()
 }
 
 function handleCancel(event: Event): void {
@@ -345,6 +413,36 @@ function receive(data: Pick<SettingsResponse, 'settings' | 'session' | 'notice'>
   defaultProviderId.value = data.settings.default_provider_id ?? ''
   defaultModelId.value = data.settings.default_model_id ?? ''
   useDefaultForUnspecified.value = data.settings.use_default_for_unspecified ?? true
+}
+
+async function persistUpdatePreferences(
+  prefs: {
+    update_auto_check: boolean
+    update_auto_download: boolean
+    update_channel: UpdateChannel
+    update_mirror_url: string
+  },
+  noticeText: string,
+): Promise<void> {
+  if (!savedSettings.value || updatePrefsBusy.value) return
+  updatePrefsBusy.value = true
+  updatePrefsError.value = ''
+  updatePrefsNotice.value = ''
+  try {
+    const res = await saveAppSettings({
+      ...savedSettings.value,
+      ...prefs,
+    })
+    receive(res)
+    emit('session', res.session)
+    updateDirty.value = false
+    updatePrefsNotice.value = noticeText
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) emit('expired')
+    else updatePrefsError.value = formatErrorMessage(err)
+  } finally {
+    updatePrefsBusy.value = false
+  }
 }
 
 async function persistMCPServers(nextServers: MCPServer[], noticeText: string): Promise<void> {
@@ -714,6 +812,7 @@ async function updatePassword(): Promise<void> {
 function switchTab(tab: SettingsTab): void {
   activeTab.value = tab
   if (tab === 'vault') vaultTabVisited.value = true
+  if (tab === 'update') updateTabVisited.value = true
   if (tab === 'skills') {
     skillsTabVisited.value = true
   }
@@ -723,57 +822,109 @@ function switchTab(tab: SettingsTab): void {
   }
 }
 
+watch(
+  () => Boolean(props.page),
+  async (isPage) => {
+    if (isPage) {
+      closeDialogSilently()
+      await nextTick()
+      pageContainer.value?.focus({ preventScroll: true })
+    } else {
+      await nextTick()
+      dialog.value?.showModal?.()
+      dialog.value?.focus()
+    }
+  },
+)
+
 onMounted(() => {
-  dialog.value?.showModal?.()
-  dialog.value?.focus()
+  if (props.page) {
+    pageContainer.value?.focus({ preventScroll: true })
+  } else {
+    dialog.value?.showModal?.()
+    dialog.value?.focus()
+  }
   void load()
 })
+
+onBeforeUnmount(() => {
+  closeDialogSilently()
+})
+
+defineExpose({ requestLeave, hasUnsavedChanges })
 </script>
 
 <template>
-  <dialog
-    ref="dialog"
-    class="bot-dialog app-settings"
-    :class="{ 'app-settings-editing': mobileSubpage }"
-    aria-labelledby="app-settings-title"
-    tabindex="-1"
-    @click="handleDialogClick"
-    @cancel="handleCancel"
-    @close="handleNativeClose"
-  >
-    <div class="app-settings-shell">
-      <div class="section-header modal-header">
-        <div class="app-settings-heading modal-title">
-          <span class="modal-glyph"><Icon :name="mobileHeader?.icon ?? (setupModel ? 'sparkle' : 'settings')" :size="18" /></span>
-          <h2 id="app-settings-title">{{ setupModel ? '配置模型 API' : (mobileHeader?.title ?? '应用设置') }}</h2>
-          <span v-if="hasUnsavedChanges && !mobileSubpage" class="badge settings-dirty-badge">未保存更改</span>
-        </div>
-        <button
-          type="button"
-          class="icon-button"
-          aria-label="关闭应用设置"
-          :disabled="anyBusy"
-          @click="requestClose"
-        >
-          <Icon name="close" :size="14" />
-        </button>
-      </div>
+  <div class="app-settings-host" :class="{ 'is-page': page }">
+    <section
+      v-show="page"
+      ref="pageContainer"
+      class="global-hub"
+      :class="{ 'app-settings': page, 'app-settings-page': page, 'app-settings-editing': page && mobileSubpage }"
+      aria-labelledby="app-settings-title"
+      tabindex="-1"
+    />
+    <dialog
+      v-show="!page"
+      ref="dialog"
+      class="bot-dialog"
+      :class="{ 'app-settings': !page, 'app-settings-editing': !page && mobileSubpage }"
+      aria-labelledby="app-settings-title"
+      tabindex="-1"
+      @click="handleDialogClick"
+      @cancel="handleCancel"
+      @close="handleNativeClose"
+    />
 
-    <div class="app-settings-body">
-      <nav v-if="!setupModel && !mobileSubpage" class="app-settings-nav" aria-label="设置分类">
-        <button v-for="item in settingsTabs" :key="item.id" type="button" :aria-pressed="activeTab === item.id" @click="switchTab(item.id)">
-          <Icon :name="item.icon" :size="16" />
-          <span class="settings-tab-full">{{ item.name }}</span><span class="settings-tab-short">{{ item.short }}</span>
-        </button>
-      </nav>
-      <div ref="main" class="app-settings-main">
-        <div v-if="confirmDiscard && mobileSubpage" class="mobile-settings-discard">
-          <p role="alert"><Icon name="info" :size="16" />有尚未保存的设置更改。</p>
-          <div>
-            <button ref="continueEditingButton" type="button" @click="confirmDiscard = false">继续编辑</button>
-            <button type="button" class="warn-button" @click="forceClose">放弃更改</button>
+    <Teleport v-if="portalTarget" :to="portalTarget">
+      <div class="app-settings-shell">
+        <header v-if="page" class="global-hub-head app-settings-page-head">
+          <div class="global-hub-title">
+            <button
+              type="button"
+              class="icon-button"
+              :aria-label="mobileSubpage && !setupModel ? '返回设置列表' : '返回对话'"
+              :disabled="anyBusy"
+              @click="handlePageBack"
+            >
+              <Icon name="back" />
+            </button>
+            <h2 id="app-settings-title">{{ setupModel ? '配置模型 API' : (mobileSubpage?.title ?? '应用设置') }}</h2>
           </div>
+          <span v-if="hasUnsavedChanges && !mobileSubpage" class="badge settings-dirty-badge">未保存更改</span>
+        </header>
+        <div v-else class="section-header modal-header">
+          <div class="app-settings-heading modal-title">
+            <span class="modal-glyph"><Icon :name="mobileHeader?.icon ?? (setupModel ? 'sparkle' : 'settings')" :size="18" /></span>
+            <h2 id="app-settings-title">{{ setupModel ? '配置模型 API' : (mobileHeader?.title ?? '应用设置') }}</h2>
+            <span v-if="hasUnsavedChanges && !mobileSubpage" class="badge settings-dirty-badge">未保存更改</span>
+          </div>
+          <button
+            type="button"
+            class="icon-button"
+            aria-label="关闭应用设置"
+            :disabled="anyBusy"
+            @click="requestClose"
+          >
+            <Icon name="close" :size="14" />
+          </button>
         </div>
+
+        <div class="app-settings-body">
+          <nav v-if="!setupModel && !mobileSubpage" class="app-settings-nav" aria-label="设置分类">
+            <button v-for="item in settingsTabs" :key="item.id" type="button" :aria-pressed="activeTab === item.id" @click="switchTab(item.id)">
+              <Icon :name="item.icon" :size="16" />
+              <span class="settings-tab-full">{{ item.name }}</span><span class="settings-tab-short">{{ item.short }}</span>
+            </button>
+          </nav>
+          <div ref="main" class="app-settings-main">
+            <div v-if="confirmDiscard && mobileSubpage" class="mobile-settings-discard">
+              <p role="alert"><Icon name="info" :size="16" />有尚未保存的设置更改。</p>
+              <div>
+                <button ref="continueEditingButton" type="button" @click="cancelDiscard">继续编辑</button>
+                <button type="button" class="warn-button" @click="forceClose">放弃更改</button>
+              </div>
+            </div>
         <!-- 模型配置主面板 -->
         <section v-show="activeTab === 'model'" class="app-settings-panel" aria-label="模型配置">
           <div v-if="loading && !savedSettings" class="settings-state-card">
@@ -915,7 +1066,7 @@ onMounted(() => {
                 >
                   还原
                 </button>
-                <button v-else type="button" :disabled="modelBusy" @click="requestClose">关闭</button>
+                <button v-else-if="!page" type="button" :disabled="modelBusy" @click="requestClose">关闭</button>
                 <button
                   id="save-app-settings"
                   type="button"
@@ -1163,9 +1314,11 @@ onMounted(() => {
               <Icon name="check" :size="13" /> {{ mcpNotice }}
             </p>
             <MCPSettingsTab
+              ref="mcpTab"
               :servers="mcpServers"
               :saved-servers="savedSettings.mcp_servers ?? []"
               :busy="mcpBusy"
+              :page="Boolean(page)"
               @close="requestClose"
               @subpage="childTitles.mcp = $event"
               @persist="persistMCPServers"
@@ -1178,6 +1331,8 @@ onMounted(() => {
         <section v-show="activeTab === 'skills'" class="app-settings-panel" aria-label="Skill 技能">
           <SkillSettingsTab
             v-if="skillsTabVisited"
+            ref="skillTab"
+            :page="Boolean(page)"
             @close="requestClose"
             @subpage="childTitles.skills = $event"
             @dirty-change="skillDirty = $event"
@@ -1187,6 +1342,8 @@ onMounted(() => {
         <section v-show="activeTab === 'vault'" class="app-settings-panel" aria-label="密码库">
           <PasswordVaultTab
             v-if="vaultTabVisited"
+            ref="vaultTab"
+            :page="Boolean(page)"
             @close="requestClose"
             @subpage="childTitles.vault = $event"
             @dirty-change="vaultDirty = $event"
@@ -1195,10 +1352,29 @@ onMounted(() => {
           />
         </section>
 
+        <section v-show="activeTab === 'update'" class="app-settings-panel" aria-label="系统更新">
+          <SystemUpdateTab
+            v-if="updateTabVisited && savedSettings"
+            :saved-settings="savedSettings"
+            :external-status="updateStatus"
+            :busy="updatePrefsBusy"
+            :prefs-notice="updatePrefsNotice"
+            :prefs-error="updatePrefsError"
+            :page="Boolean(page)"
+            @close="requestClose"
+            @persist="persistUpdatePreferences"
+            @dirty-change="updateDirty = $event"
+            @busy-change="updateBusy = $event"
+            @status="emit('updateStatus', $event)"
+            @restarting="emit('restarting', $event)"
+            @expired="emit('expired')"
+          />
+        </section>
+
         <!-- 管理员密码 -->
         <section v-show="activeTab === 'password'" class="app-settings-panel" aria-label="管理员密码">
           <div class="settings-panel-head">
-            <h3>{{ mobile ? '管理员密码' : '更新管理员密码' }}</h3>
+            <h3>{{ page ? '更新管理员密码' : (mobile ? '管理员密码' : '更新管理员密码') }}</h3>
           </div>
 
           <form class="bot-settings password-settings" autocomplete="off" @submit.prevent="updatePassword">
@@ -1299,7 +1475,7 @@ onMounted(() => {
                 </p>
               </div>
               <div class="settings-footer-actions">
-                <button type="button" :disabled="passwordBusy" @click="requestClose">关闭</button>
+                <button v-if="!page" type="button" :disabled="passwordBusy" @click="requestClose">关闭</button>
                 <button
                   type="submit"
                   class="accent"
@@ -1311,9 +1487,10 @@ onMounted(() => {
             </div>
           </form>
         </section>
+          </div>
+        </div>
       </div>
-    </div>
-    </div>
+    </Teleport>
 
     <ConfirmDialog
       v-if="confirmDiscard && !mobileSubpage"
@@ -1323,7 +1500,7 @@ onMounted(() => {
       cancel="继续编辑"
       icon="info"
       @confirm="forceClose"
-      @close="confirmDiscard = false"
+      @close="cancelDiscard"
     />
     <ConfirmDialog
       v-if="confirmDeleteProvider"
@@ -1334,5 +1511,5 @@ onMounted(() => {
       @confirm="confirmRemoveEditingProvider"
       @close="confirmDeleteProvider = false"
     />
-  </dialog>
+  </div>
 </template>

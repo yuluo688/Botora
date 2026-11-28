@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -29,10 +31,25 @@ type startup struct {
 }
 
 type backend struct {
-	input  io.WriteCloser
-	ready  <-chan startup
-	exited <-chan error
-	stderr *logTail
+	inputMu sync.Mutex
+	input   io.WriteCloser
+	ready   <-chan startup
+	updates <-chan launcher.Ready
+	exited  <-chan error
+	stderr  *logTail
+}
+
+func (b *backend) sendCommand(action string) {
+	b.inputMu.Lock()
+	defer b.inputMu.Unlock()
+	if b.input == nil {
+		return
+	}
+	payload, err := json.Marshal(launcher.Command{Action: action})
+	if err != nil {
+		return
+	}
+	_, _ = b.input.Write(append(payload, '\n'))
 }
 
 type logTail struct {
@@ -139,11 +156,13 @@ func run() error {
 		systray.SetTooltip("Botora 正在启动")
 		openItem := systray.AddMenuItem("打开 Botora", "在默认浏览器中打开 Botora")
 		openItem.Disable()
+		updateItem := systray.AddMenuItem("检查更新…", "检查 Botora 新版本")
+		updateItem.Disable()
 		exitItem := systray.AddMenuItem("退出 Botora", "停止本地服务")
 		go func() {
 			server, err := startBackend(directory, *config)
 			if err == nil {
-				err = overseeBackend(ctx, server, openRequests, openItem, exitItem, *openOnStart)
+				err = overseeBackend(ctx, server, openRequests, openItem, updateItem, exitItem, *openOnStart)
 			}
 			result <- err
 			systray.Quit()
@@ -187,33 +206,73 @@ func startBackend(directory, config string) (*backend, error) {
 	}
 
 	started := make(chan startup, 1)
+	updates := make(chan launcher.Ready, 8)
 	go func() {
 		defer stdout.Close()
-		var ready launcher.Ready
-		err := json.NewDecoder(io.LimitReader(stdout, 4096)).Decode(&ready)
-		started <- startup{origin: ready.Origin, err: err}
-		_, _ = io.Copy(io.Discard, stdout)
+		defer close(updates)
+		scanner := bufio.NewScanner(stdout)
+		scanner.Buffer(make([]byte, 4096), 64<<10)
+		first := true
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line == "" {
+				continue
+			}
+			var msg launcher.Ready
+			err := json.Unmarshal([]byte(line), &msg)
+			if first {
+				first = false
+				started <- startup{origin: msg.Origin, err: err}
+				continue
+			}
+			if err == nil && msg.Type == "update_status" {
+				select {
+				case updates <- msg:
+				default:
+				}
+			}
+		}
+		if first {
+			err := scanner.Err()
+			if err == nil {
+				err = io.EOF
+			}
+			started <- startup{err: err}
+		}
 	}()
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
-	return &backend{input: input, ready: started, exited: exited, stderr: stderr}, nil
+	return &backend{input: input, ready: started, updates: updates, exited: exited, stderr: stderr}, nil
 }
 
-func overseeBackend(ctx context.Context, server *backend, requests <-chan struct{}, openItem, exitItem *systray.MenuItem, openWhenReady bool) error {
-	defer server.input.Close()
+func overseeBackend(ctx context.Context, server *backend, requests <-chan struct{}, openItem, updateItem, exitItem *systray.MenuItem, openWhenReady bool) error {
+	defer func() {
+		server.inputMu.Lock()
+		if server.input != nil {
+			_ = server.input.Close()
+		}
+		server.inputMu.Unlock()
+	}()
 	var origin string
 	var startupErr error
 	stopping := false
+	readyToInstall := false
 	shutdown := ctx.Done()
 	ready := server.ready
+	updates := server.updates
 	stop := func() {
 		stopping = true
 		shutdown = nil
 		openItem.Disable()
+		updateItem.Disable()
 		exitItem.Disable()
 		exitItem.SetTitle("正在退出 Botora")
 		systray.SetTooltip("Botora 正在退出")
-		_ = server.input.Close()
+		server.inputMu.Lock()
+		if server.input != nil {
+			_ = server.input.Close()
+		}
+		server.inputMu.Unlock()
 	}
 	open := func() {
 		if stopping {
@@ -242,13 +301,67 @@ func overseeBackend(ctx context.Context, server *backend, requests <-chan struct
 			origin = update.origin
 			systray.SetTooltip("Botora 正在运行")
 			openItem.Enable()
+			updateItem.Enable()
 			if openWhenReady {
 				open()
+			}
+		case st, ok := <-updates:
+			if !ok {
+				updates = nil
+				continue
+			}
+			if stopping {
+				continue
+			}
+			readyToInstall = st.Ready && st.Version != ""
+			switch st.State {
+			case "checking":
+				updateItem.SetTitle("正在检查更新…")
+				updateItem.Disable()
+			case "downloading":
+				updateItem.SetTitle("正在下载更新…")
+				updateItem.Disable()
+			case "applying":
+				updateItem.SetTitle("正在更新并重启…")
+				updateItem.Disable()
+			case "ready":
+				if st.Version != "" {
+					updateItem.SetTitle("安装更新 v" + st.Version + " 并重启")
+					systray.SetTooltip("Botora 正在运行（新版本 v" + st.Version + " 已就绪）")
+				} else {
+					updateItem.SetTitle("安装更新并重启")
+				}
+				updateItem.Enable()
+			case "available":
+				if st.Version != "" {
+					updateItem.SetTitle("发现新版本 v" + st.Version + "…")
+				} else {
+					updateItem.SetTitle("发现新版本…")
+				}
+				updateItem.Enable()
+			default:
+				updateItem.SetTitle("检查更新…")
+				updateItem.Enable()
+				if origin != "" {
+					systray.SetTooltip("Botora 正在运行")
+				}
 			}
 		case <-requests:
 			open()
 		case <-openItem.ClickedCh:
 			open()
+		case <-updateItem.ClickedCh:
+			if stopping {
+				continue
+			}
+			if readyToInstall {
+				server.sendCommand("apply_update")
+			} else {
+				server.sendCommand("check_update")
+				if origin != "" {
+					open()
+				}
+			}
 		case <-exitItem.ClickedCh:
 			if !stopping {
 				stop()
@@ -256,6 +369,10 @@ func overseeBackend(ctx context.Context, server *backend, requests <-chan struct
 		case <-shutdown:
 			stop()
 		case err := <-server.exited:
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) && exitErr.ExitCode() == launcher.UpdateExitCode {
+				return nil
+			}
 			if stopping && startupErr == nil {
 				return nil
 			}

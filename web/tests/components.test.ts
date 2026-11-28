@@ -10,6 +10,7 @@ import DarkSelect from '@/components/common/DarkSelect.vue'
 import GlobalFilesView from '@/components/global/GlobalFilesView.vue'
 import GlobalRoutinesView from '@/components/global/GlobalRoutinesView.vue'
 import BotSidebar from '@/components/layout/BotSidebar.vue'
+import MobileNav from '@/components/layout/MobileNav.vue'
 import WorkspaceFiles from '@/components/workspace/WorkspaceFiles.vue'
 import { setCsrfProvider } from '@/api/client'
 import { syncChatLogScrollbarVar } from '@/utils/chatTurn'
@@ -157,6 +158,25 @@ describe('Vue components', () => {
     expect(wrapper.text()).not.toContain('回收站')
     expect(wrapper.find('.sidebar-foot').text()).toContain('管理员')
     expect(wrapper.find('.global-rail [aria-current="page"]').text()).toBe('对话')
+  })
+
+  it('highlights the active page tab in MobileNav including settings', async () => {
+    const wrapper = mount(MobileNav, {
+      props: {
+        mobilePane: 'chat',
+        view: 'dashboard',
+        currentBot: sampleBot,
+        session: sampleSession,
+        globalPage: 'settings',
+      },
+    })
+
+    expect(wrapper.get('button[aria-label="应用设置"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.findAll('button[aria-current="page"]')).toHaveLength(1)
+
+    await wrapper.setProps({ globalPage: 'chat', mobilePane: 'list' })
+    expect(wrapper.get('button:first-child').attributes('aria-current')).toBe('page')
+    expect(wrapper.get('button[aria-label="应用设置"]').attributes('aria-current')).toBeUndefined()
   })
 
   it('keeps activity visible for pinned Bots and updates it with task and queue changes', async () => {

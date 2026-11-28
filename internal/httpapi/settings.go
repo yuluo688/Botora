@@ -21,6 +21,7 @@ import (
 	"botora/internal/skill"
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/updater"
 	"botora/internal/xpost"
 	"github.com/cloudwego/eino/components/model"
 )
@@ -34,6 +35,7 @@ type ApplicationSettings struct {
 	origin, dir       string
 	current           appsettings.Settings
 	hook              atomic.Pointer[GitHubHook]
+	updater           *updater.Manager
 	profiles          *browser.Profiles
 	loginProfiles     *browser.Profiles
 	workspaceProfiles *browser.Profiles
@@ -48,6 +50,18 @@ type ApplicationSettings struct {
 func (a *ApplicationSettings) EnableWorkspaceProfiles(p *browser.Profiles, opt *tasks.Options) {
 	a.workspaceProfiles = p
 	opt.WorkspaceProfiles = p
+}
+
+func (a *ApplicationSettings) SetUpdater(u *updater.Manager) {
+	a.mu.Lock()
+	a.updater = u
+	a.mu.Unlock()
+}
+
+func (a *ApplicationSettings) UpdatePreferences() updater.Preferences {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.current.UpdatePrefs()
 }
 
 // EnableBrowserLogin is called before serving, from local deployment config.
@@ -583,6 +597,17 @@ func (a *API) appSettings(w http.ResponseWriter, r *http.Request, info authInfo)
 		next.GitHubSecret = old.GitHubSecret
 	}
 	next.DesktopImage = strings.TrimSpace(next.DesktopImage)
+	next.UpdateChannel = strings.TrimSpace(next.UpdateChannel)
+	if next.UpdateChannel != "" && next.UpdateChannel != updater.ChannelStable && next.UpdateChannel != updater.ChannelBeta {
+		a.problem(w, r, 400, "invalid_settings", "更新渠道仅支持 stable 或 beta", nil)
+		return
+	}
+	mirror, err := updater.ValidateMirrorURL(next.UpdateMirrorURL)
+	if err != nil {
+		a.problem(w, r, 400, "invalid_settings", err.Error(), nil)
+		return
+	}
+	next.UpdateMirrorURL = mirror
 	if !strings.HasPrefix(a.origin, "https://") {
 		// Keep disabled HTTPS-only settings on a loopback restore, but don't
 		// accept a new Webhook configuration over plain HTTP.
@@ -626,6 +651,9 @@ func (a *API) appSettings(w http.ResponseWriter, r *http.Request, info authInfo)
 	}); err != nil {
 		a.problem(w, r, 500, "storage_error", "无法保存应用设置", nil)
 		return
+	}
+	if s.updater != nil {
+		s.updater.UpdatePreferences(next.UpdatePrefs())
 	}
 	respond()
 }

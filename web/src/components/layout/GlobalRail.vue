@@ -2,7 +2,7 @@
 import Icon from '@/components/common/Icon.vue'
 
 defineProps<{
-  globalPage: 'chat' | 'routines' | 'files' | 'usage'
+  globalPage: 'chat' | 'routines' | 'files' | 'usage' | 'settings'
   view: 'dashboard' | 'detail' | 'control'
 }>()
 

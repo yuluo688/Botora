@@ -262,11 +262,14 @@ document.body.style.background = '#26be5e';
 	if len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HTTPOnly || cookies[0].SameSite != network.CookieSameSiteStrict {
 		t.Fatal("HTTPS session cookie was not Secure, HttpOnly and SameSite=Strict")
 	}
-	run(chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.chat-compose button[type=submit]`))
+	run(chromedp.SendKeys(`#chat-message`, goal),
+		chromedp.WaitVisible(`.chat-compose button[type=submit]:not([disabled])`),
+		chromedp.Click(`.chat-compose button[type=submit]`))
 	select {
 	case <-parked:
 	case <-ctx.Done():
-		t.Fatal("the model did not open a page for takeover")
+		conv, _ := db.Conversation("b1", 0)
+		t.Fatalf("the model did not open a page for takeover (rounds=%d turns=%+v)", rounds.Load(), conv.Turns)
 	}
 	run(chromedp.Click(`.header-inspector`), chromedp.WaitVisible(`.save-preview`),
 		pollJS(`document.querySelector('.save-preview')?.href.startsWith('blob:')`))

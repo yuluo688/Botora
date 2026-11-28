@@ -203,7 +203,10 @@ func TestExecRunsReadOnlyAndHandlesTimeoutAndEnvStripping(t *testing.T) {
 	if !strings.Contains(res.Stdout, "中文输出:::") || strings.Contains(res.Stdout, "secret-should-not-leak") {
 		t.Fatalf("unexpected stdout or leaked secret: %q", res.Stdout)
 	}
-	if !strings.Contains(strings.ToLower(res.Stdout), strings.ToLower(ws)) {
+	resolvedWS, _ := filepath.EvalSymlinks(ws)
+	lowerStdout := strings.ToLower(res.Stdout)
+	if !strings.Contains(lowerStdout, strings.ToLower(ws)) &&
+		(resolvedWS == "" || !strings.Contains(lowerStdout, strings.ToLower(resolvedWS))) {
 		t.Fatalf("expected default cwd %q in stdout %q", ws, res.Stdout)
 	}
 

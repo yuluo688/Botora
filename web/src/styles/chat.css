@@ -244,6 +244,83 @@
   gap: 5px;
 }
 
+.update-ready-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  flex: none;
+  gap: 10px;
+  padding: 8px 16px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--accent-border);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.update-ready-banner > svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.update-ready-banner > span {
+  flex: 1;
+  min-width: 180px;
+}
+
+.update-ready-banner small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.update-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.update-banner-actions button {
+  min-height: 32px;
+  height: 32px;
+}
+
+.update-banner-actions .icon-button {
+  width: 32px;
+  padding: 0;
+}
+
+.update-restarting-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: #090c09b3;
+}
+
+.update-restarting-card {
+  width: min(420px, 100%);
+  padding: 24px;
+  border-radius: 14px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+
+.update-restarting-card svg {
+  color: var(--accent);
+}
+
+.update-restarting-card h3,
+.update-restarting-card p {
+  margin: 0;
+}
+
 .chat {
   display: flex;
   flex-direction: column;

@@ -1,0 +1,513 @@
+package updater
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"botora/internal/platform"
+)
+
+const (
+	// UpdateExitCode signals to botora-tray or systemd that Botora is exiting
+	// intentionally to complete an update handoff rather than crashing.
+	UpdateExitCode = 42
+
+	maxUpdateBackups = 3
+	healthProbeMax   = 15 * time.Second
+)
+
+var ErrSchemaMismatch = errors.New("目标版本修改了数据库结构（Schema），为保证数据安全请先备份并手动升级")
+
+type HelperConfig struct {
+	ParentPID    int
+	TrayPID      int
+	Kind         InstallKind
+	TargetExe    string
+	DataDir      string
+	ConfigPath   string
+	OldVersion   string
+	Relaunch     bool
+	OpenPanel    bool
+	HealthURL    string
+	Staged       StagedUpdate
+	SkipBackup   bool
+	BackupParent string
+}
+
+// VerifyStagedIntegrity re-verifies the staged asset file's SHA-256 on disk before applying.
+func VerifyStagedIntegrity(staged StagedUpdate) error {
+	if staged.AssetPath == "" {
+		return errors.New("暂存更新缺少主包路径")
+	}
+	f, err := os.Open(staged.AssetPath)
+	if err != nil {
+		return fmt.Errorf("无法读取暂存更新包: %w", err)
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return fmt.Errorf("校验暂存更新包失败: %w", err)
+	}
+	if n != staged.Manifest.Assets[staged.AssetKey].Size {
+		return errors.New("暂存更新包大小已被修改，已拒绝安装")
+	}
+	sum := hex.EncodeToString(h.Sum(nil))
+	want := staged.Manifest.Assets[staged.AssetKey].SHA256
+	if !strings.EqualFold(sum, want) {
+		return errors.New("暂存更新包 SHA-256 校验未通过，已拒绝安装")
+	}
+	return nil
+}
+
+// BackupBeforeUpdate creates a timestamped full backup via platform.Backup outside DataDir
+// and prunes older pre-update-* snapshots beyond maxUpdateBackups.
+func BackupBeforeUpdate(dataDir, oldVersion, backupParent string) (string, error) {
+	absData, err := filepath.Abs(dataDir)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(filepath.Join(absData, "botora.sqlite")); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", err
+	}
+	if strings.TrimSpace(backupParent) == "" {
+		backupParent = filepath.Join(filepath.Dir(absData), "botora-backups")
+	}
+	if err := os.MkdirAll(backupParent, 0700); err != nil {
+		return "", err
+	}
+	tag := sanitizeVersionDir(oldVersion)
+	stamp := time.Now().UTC().Format("20060102-150405")
+	dst := filepath.Join(backupParent, fmt.Sprintf("pre-update-%s-%s", tag, stamp))
+	for i := 1; ; i++ {
+		if _, err := os.Lstat(dst); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		dst = filepath.Join(backupParent, fmt.Sprintf("pre-update-%s-%s-%d", tag, stamp, i))
+	}
+	if err := platform.Backup(absData, dst); err != nil {
+		return "", fmt.Errorf("更新前备份数据目录失败: %w", err)
+	}
+	pruneOldBackups(backupParent, maxUpdateBackups)
+	return dst, nil
+}
+
+func pruneOldBackups(parent string, keep int) {
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return
+	}
+	type item struct {
+		name string
+		mod  time.Time
+	}
+	var items []item
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "pre-update-") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		items = append(items, item{name: e.Name(), mod: info.ModTime()})
+	}
+	if len(items) <= keep {
+		return
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].mod.Equal(items[j].mod) {
+			return items[i].name < items[j].name
+		}
+		return items[i].mod.Before(items[j].mod)
+	})
+	for i := 0; i < len(items)-keep; i++ {
+		_ = os.RemoveAll(filepath.Join(parent, items[i].name))
+	}
+}
+
+// LaunchSelfUpdateHelper copies the running binary into os.TempDir() and spawns
+// `botora update-helper ...` detached so it can wait for this process (and tray)
+// to exit and release locks before swapping files and restarting.
+func LaunchSelfUpdateHelper(cfg HelperConfig) error {
+	if err := VerifyStagedIntegrity(cfg.Staged); err != nil {
+		return err
+	}
+	srcExe := cfg.TargetExe
+	if srcExe == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		srcExe = exe
+	}
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
+	helperPath := filepath.Join(os.TempDir(), fmt.Sprintf("botora-update-helper-%d-%d%s", os.Getpid(), time.Now().UnixNano(), ext))
+	if err := copyVerifiedFile(srcExe, helperPath, 0755); err != nil {
+		return fmt.Errorf("准备更新辅助进程失败: %w", err)
+	}
+	args := []string{
+		"update-helper",
+		"-parent-pid", strconv.Itoa(cfg.ParentPID),
+		"-tray-pid", strconv.Itoa(cfg.TrayPID),
+		"-kind", string(cfg.Kind),
+		"-target", cfg.TargetExe,
+		"-data-dir", cfg.DataDir,
+		"-old-version", cfg.OldVersion,
+		"-relaunch=" + strconv.FormatBool(cfg.Relaunch),
+		"-open=" + strconv.FormatBool(cfg.OpenPanel),
+	}
+	if cfg.ConfigPath != "" {
+		args = append(args, "-config", cfg.ConfigPath)
+	}
+	if cfg.HealthURL != "" {
+		args = append(args, "-health-url", cfg.HealthURL)
+	}
+	if cfg.BackupParent != "" {
+		args = append(args, "-backup-parent", cfg.BackupParent)
+	}
+	if cfg.SkipBackup {
+		args = append(args, "-skip-backup")
+	}
+	cmd := exec.Command(helperPath, args...)
+	cmd.Dir = os.TempDir()
+	configureDetachedProcess(cmd)
+	if err := cmd.Start(); err != nil {
+		_ = os.Remove(helperPath)
+		return fmt.Errorf("启动更新辅助进程失败: %w", err)
+	}
+	return nil
+}
+
+// RunUpdateHelper executes inside the temporary helper process after waiting for parent exit.
+func RunUpdateHelper(ctx context.Context, cfg HelperConfig) error {
+	if cfg.ParentPID > 0 {
+		if err := waitForPIDExit(ctx, cfg.ParentPID, 30*time.Second); err != nil {
+			return err
+		}
+	}
+	if cfg.TrayPID > 0 {
+		if err := waitForPIDExit(ctx, cfg.TrayPID, 15*time.Second); err != nil {
+			return err
+		}
+	}
+	if cfg.TargetExe != "" {
+		if err := waitForFileUnlocked(ctx, cfg.TargetExe, 15*time.Second); err != nil {
+			return err
+		}
+	}
+	if err := ApplyStaged(ctx, cfg); err != nil {
+		_ = recordHelperError(cfg.DataDir, err)
+		return err
+	}
+	_ = clearHelperError(cfg.DataDir)
+	return nil
+}
+
+// ApplyStaged verifies the staged update, performs pre-update backup, replaces binaries
+// or runs the installer, and relaunches with automatic rollback on startup failure.
+func ApplyStaged(ctx context.Context, cfg HelperConfig) error {
+	if err := VerifyStagedIntegrity(cfg.Staged); err != nil {
+		return err
+	}
+	if !cfg.Staged.SchemaCompatible {
+		return ErrSchemaMismatch
+	}
+	if !cfg.SkipBackup && cfg.DataDir != "" {
+		if _, err := BackupBeforeUpdate(cfg.DataDir, cfg.OldVersion, cfg.BackupParent); err != nil {
+			return err
+		}
+	}
+	switch cfg.Kind {
+	case KindWindowsInstaller:
+		if cfg.Staged.InstallerPath == "" {
+			return errors.New("暂存更新缺少安装程序")
+		}
+		installDir := filepath.Dir(cfg.TargetExe)
+		args := []string{"/SILENT", "/BOTORAUPDATE", "/BOTORANOLAUNCH", "/NORESTART", "/DIR=" + installDir}
+		cmd := exec.CommandContext(ctx, cfg.Staged.InstallerPath, args...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("安装程序执行失败: %w (%s)", err, strings.TrimSpace(string(out)))
+		}
+		if cfg.Relaunch {
+			trayExe := filepath.Join(installDir, "botora-tray.exe")
+			relaunchExe := trayExe
+			relaunchArgs := []string{}
+			if !fileExists(trayExe) {
+				relaunchExe = cfg.TargetExe
+				relaunchArgs = buildServeArgs(cfg.ConfigPath, cfg.OpenPanel)
+			} else {
+				if cfg.OpenPanel {
+					relaunchArgs = append(relaunchArgs, "-open")
+				}
+				if cfg.ConfigPath != "" {
+					relaunchArgs = append(relaunchArgs, "-config", cfg.ConfigPath)
+				}
+			}
+			cmd := exec.Command(relaunchExe, relaunchArgs...)
+			cmd.Dir = installDir
+			configureDetachedProcess(cmd)
+			if err := cmd.Start(); err != nil {
+				return fmt.Errorf("更新已安装，但重启 Botora 失败: %w", err)
+			}
+		}
+		clearStagedFiles(cfg.DataDir)
+		return nil
+
+	case KindWindowsPortable, KindLinuxWritable, KindLinuxReadOnly:
+		if cfg.Staged.BinaryPath == "" {
+			return errors.New("暂存更新缺少主程序二进制")
+		}
+		if cfg.TargetExe == "" {
+			return errors.New("缺少目标程序路径")
+		}
+		targetDir := filepath.Dir(cfg.TargetExe)
+		bakExe := cfg.TargetExe + ".bak"
+		_ = os.Remove(bakExe)
+		if err := os.Rename(cfg.TargetExe, bakExe); err != nil {
+			return fmt.Errorf("备份原程序失败: %w", err)
+		}
+		if err := replaceFileSafe(cfg.Staged.BinaryPath, cfg.TargetExe, 0755); err != nil {
+			_ = os.Rename(bakExe, cfg.TargetExe)
+			return fmt.Errorf("替换主程序失败: %w", err)
+		}
+		var trayBak string
+		trayTarget := filepath.Join(targetDir, "botora-tray.exe")
+		if runtime.GOOS == "windows" && cfg.Staged.TrayPath != "" && fileExists(trayTarget) {
+			trayBak = trayTarget + ".bak"
+			_ = os.Remove(trayBak)
+			if err := os.Rename(trayTarget, trayBak); err == nil {
+				if err := replaceFileSafe(cfg.Staged.TrayPath, trayTarget, 0755); err != nil {
+					_ = os.Rename(trayBak, trayTarget)
+				}
+			}
+		}
+		if cfg.Staged.ChecksumsPath != "" {
+			_ = replaceFileSafe(cfg.Staged.ChecksumsPath, filepath.Join(targetDir, "SHA256SUMS"), 0644)
+		}
+		_ = os.Remove(filepath.Join(targetDir, "botora.next.exe"))
+		_ = os.Remove(filepath.Join(targetDir, "SHA256SUMS.next"))
+
+		if cfg.Relaunch {
+			if err := launchAndVerify(ctx, cfg.TargetExe, targetDir, buildServeArgs(cfg.ConfigPath, cfg.OpenPanel), cfg.HealthURL); err != nil {
+				// Wait for the failed child to release Windows executable file locks before rolling back.
+				_ = waitForFileUnlocked(ctx, cfg.TargetExe, 5*time.Second)
+				// Automatic rollback when the newly deployed binary fails startup health checks.
+				if rmErr := os.Remove(cfg.TargetExe); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+					return fmt.Errorf("新版本启动失败，且无法移除故障程序以回滚: %w (原错误: %v)", rmErr, err)
+				}
+				if rnErr := os.Rename(bakExe, cfg.TargetExe); rnErr != nil {
+					return fmt.Errorf("新版本启动失败，且回滚旧程序失败: %w (原错误: %v)", rnErr, err)
+				}
+				if trayBak != "" {
+					_ = os.Remove(trayTarget)
+					_ = os.Rename(trayBak, trayTarget)
+				}
+				fallback := exec.Command(cfg.TargetExe, buildServeArgs(cfg.ConfigPath, false)...)
+				fallback.Dir = targetDir
+				configureDetachedProcess(fallback)
+				_ = fallback.Start()
+				return fmt.Errorf("新版本启动校验失败，已自动回滚到旧版本: %w", err)
+			}
+		}
+		_ = os.Remove(bakExe)
+		if trayBak != "" {
+			_ = os.Remove(trayBak)
+		}
+		clearStagedFiles(cfg.DataDir)
+		return nil
+
+	default:
+		return errors.New("当前运行模式不支持执行替换更新")
+	}
+}
+
+func buildServeArgs(configPath string, openPanel bool) []string {
+	args := []string{"serve"}
+	if configPath != "" {
+		args = append(args, "-config", configPath)
+	}
+	if openPanel {
+		args = append(args, "-open")
+	}
+	return args
+}
+
+func launchAndVerify(ctx context.Context, exePath, workDir string, args []string, healthURL string) error {
+	cmd := exec.Command(exePath, args...)
+	cmd.Dir = workDir
+	configureDetachedProcess(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+
+	if healthURL == "" {
+		select {
+		case err := <-exited:
+			if err != nil {
+				return fmt.Errorf("新程序立即退出: %w", err)
+			}
+			return errors.New("新程序意外提前退出")
+		case <-time.After(1200 * time.Millisecond):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
+	probeClient := &http.Client{Timeout: 1500 * time.Millisecond}
+	deadline := time.NewTimer(healthProbeMax)
+	defer deadline.Stop()
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case err := <-exited:
+			if err != nil {
+				return fmt.Errorf("新程序在就绪前退出: %w", err)
+			}
+			return errors.New("新程序在就绪前退出")
+		case <-deadline.C:
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+				<-exited
+			}
+			return errors.New("新程序健康检查超时")
+		case <-ctx.Done():
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+				<-exited
+			}
+			return ctx.Err()
+		case <-ticker.C:
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
+			if err != nil {
+				return err
+			}
+			resp, err := probeClient.Do(req)
+			if err == nil {
+				_ = resp.Body.Close()
+				if resp.StatusCode < 500 {
+					return nil
+				}
+			}
+		}
+	}
+}
+
+func replaceFileSafe(src, dst string, mode os.FileMode) error {
+	if err := os.Rename(src, dst); err == nil {
+		_ = os.Chmod(dst, mode)
+		return nil
+	}
+	return copyVerifiedFile(src, dst, mode)
+}
+
+func copyVerifiedFile(src, dst string, mode os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+		return err
+	}
+	tmp := dst + ".tmp"
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Sync()
+	}
+	err = errors.Join(err, out.Close())
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	_ = os.Chmod(dst, mode)
+	return nil
+}
+
+func clearStagedFiles(dataDir string) {
+	if dataDir == "" {
+		return
+	}
+	_ = os.Remove(StagedMetadataPath(dataDir))
+	_ = os.RemoveAll(filepath.Join(StagingRoot(dataDir), "staging"))
+}
+
+// CleanupStaleHelpers removes temporary update helper executables left over in os.TempDir().
+func CleanupStaleHelpers() {
+	entries, err := os.ReadDir(os.TempDir())
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-5 * time.Minute)
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), "botora-update-helper-") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+		_ = os.Remove(filepath.Join(os.TempDir(), e.Name()))
+	}
+}
+
+func recordHelperError(dataDir string, err error) error {
+	if dataDir == "" || err == nil {
+		return nil
+	}
+	return writeFileAtomic(filepath.Join(StagingRoot(dataDir), "last-error.txt"), []byte(err.Error()), 0600)
+}
+
+func clearHelperError(dataDir string) error {
+	if dataDir == "" {
+		return nil
+	}
+	err := os.Remove(filepath.Join(StagingRoot(dataDir), "last-error.txt"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func readHelperError(dataDir string) string {
+	if dataDir == "" {
+		return ""
+	}
+	b, err := os.ReadFile(filepath.Join(StagingRoot(dataDir), "last-error.txt"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}

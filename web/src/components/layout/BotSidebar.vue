@@ -18,7 +18,7 @@ const props = withDefaults(
     activeGroup?: string
     activeMode?: 'bot' | 'group'
     search: string
-    globalPage: 'chat' | 'routines' | 'files' | 'usage'
+    globalPage: 'chat' | 'routines' | 'files' | 'usage' | 'settings'
     canManageSettings: boolean
     needsModelSetup?: boolean
     view: 'dashboard' | 'detail' | 'control'
@@ -26,6 +26,8 @@ const props = withDefaults(
     status: string
     syncError: string
     updated: string
+    updateReady?: boolean
+    updateAvailable?: boolean
     getMenuItems: (bot: Bot) => ContextMenuItem[]
     onMenuOpen: (e: MouseEvent, items: ContextMenuItem[], title: string, data: Bot) => void
     onMenuKeyboard: (e: KeyboardEvent, items: ContextMenuItem[], title: string, data: Bot) => void
@@ -128,14 +130,15 @@ function handleSearchInput(event: Event): void {
       <strong id="sidebar-title" tabindex="-1">Botora</strong>
       <button
         v-if="canManageSettings"
-        class="icon-button"
+        class="icon-button sidebar-settings-btn"
         type="button"
         aria-label="应用设置"
-        title="应用设置"
+        :title="updateReady ? '应用设置（新版本已就绪）' : updateAvailable ? '应用设置（发现新版本）' : '应用设置'"
         :disabled="view === 'control'"
         @click="emit('settings')"
       >
         <Icon name="settings" :size="16" />
+        <span v-if="updateReady || updateAvailable" class="sidebar-update-dot" aria-hidden="true" />
       </button>
     </header>
 

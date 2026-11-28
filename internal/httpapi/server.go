@@ -10,6 +10,7 @@ import (
 
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/updater"
 )
 
 //go:embed all:ui
@@ -27,6 +28,7 @@ type API struct {
 	nextChange time.Time
 	setupToken string
 	settings   *ApplicationSettings
+	updater    *updater.Manager
 }
 
 func New(db *store.Store, svc *tasks.Service, origin string) http.Handler {
@@ -38,7 +40,13 @@ func NewWithHook(db *store.Store, svc *tasks.Service, origin string, hook *GitHu
 }
 
 func NewApplication(db *store.Store, svc *tasks.Service, origin, setupToken string, settings *ApplicationSettings) http.Handler {
-	return newAPI(&API{db: db, tasks: svc, origin: origin, setupToken: setupToken, settings: settings}, nil)
+	var upd *updater.Manager
+	if settings != nil {
+		settings.mu.Lock()
+		upd = settings.updater
+		settings.mu.Unlock()
+	}
+	return newAPI(&API{db: db, tasks: svc, origin: origin, setupToken: setupToken, settings: settings, updater: upd}, nil)
 }
 
 func newAPI(a *API, hook *GitHubHook) http.Handler {
@@ -101,6 +109,11 @@ func newAPI(a *API, hook *GitHubHook) http.Handler {
 	m.HandleFunc("GET /api/events", a.auth(a.events))
 	m.HandleFunc("GET /api/runtime", a.auth(a.runtime))
 	m.HandleFunc("GET /api/token-usage", a.auth(a.tokenUsage))
+	m.HandleFunc("GET /api/system/update", a.auth(a.systemUpdateStatus))
+	m.HandleFunc("POST /api/system/update/check", a.auth(a.systemUpdateCheck))
+	m.HandleFunc("POST /api/system/update/download", a.auth(a.systemUpdateDownload))
+	m.HandleFunc("POST /api/system/update/apply", a.auth(a.systemUpdateApply))
+	m.HandleFunc("DELETE /api/system/update/apply", a.auth(a.systemUpdateCancelWait))
 	a.workflowRoutes(m)
 	if a.settings != nil {
 		m.HandleFunc("GET /api/settings", a.auth(a.appSettings))

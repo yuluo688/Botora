@@ -13,6 +13,8 @@ const
   DangerSurface = $262438;
   InfoColor = $A69998;
   InteractiveUninstall = '/BOTORAUI';
+  InteractiveUpdate = '/BOTORAUPDATE';
+  UpdateNoLaunch = '/BOTORANOLAUNCH';
 
 var
   Body, Footer, OptionsPage, ProgressPage, CompletePage: TPanel;
@@ -278,9 +280,14 @@ begin
   SetStage(0);
 end;
 
+function IsUpdateMode: Boolean;
+begin
+  Result := HasArgument(InteractiveUpdate);
+end;
+
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := PageID = wpSelectTasks;
+  Result := (PageID = wpSelectTasks) or (IsUpdateMode and (PageID = wpSelectDir));
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -321,8 +328,13 @@ begin
   WizardForm.CancelButton.Caption := '取消';
   if CurPageID = wpInstalling then begin
     SetStage(1);
-    ProgressText.Caption := '正在复制程序文件';
-    ProgressDetail.Caption := '接下来将创建启动入口。';
+    if IsUpdateMode then begin
+      ProgressText.Caption := '正在更新 Botora';
+      ProgressDetail.Caption := '更新完成后将自动重启托盘服务。';
+    end else begin
+      ProgressText.Caption := '正在复制程序文件';
+      ProgressDetail.Caption := '接下来将创建启动入口。';
+    end;
     ProgramPathText.Caption := WizardDirValue;
     WizardForm.CancelButton.Caption := '关闭';
     WizardForm.CancelButton.Enabled := False;
@@ -363,7 +375,7 @@ begin
     if not RegWriteStringValue(HKCU64, UninstallKey, 'UninstallString',
       AddQuotes(ExpandConstant('{uninstallexe}')) + ' /VERYSILENT ' + InteractiveUninstall) then
       Log('无法更新 Botora 卸载入口。');
-  end else if (CurStep = ssDone) and OpenAfterInstall then begin
+  end else if (CurStep = ssDone) and (OpenAfterInstall or (WizardSilent and IsUpdateMode and not HasArgument(UpdateNoLaunch))) then begin
     Directory := ExpandConstant('{app}');
     if not Exec(AddBackslash(Directory) + 'botora-tray.exe', '-open', Directory,
       SW_SHOWNORMAL, ewNoWait, Code) then

@@ -14,6 +14,8 @@ import Icon from '@/components/common/Icon.vue'
 import { ApiError, type PersonalVaultEntry, type PersonalVaultField, type PersonalVaultSummary, type WebsiteLogin } from '@/types'
 import { formatErrorMessage } from '@/utils/format'
 
+defineProps<{ page?: boolean }>()
+
 const emit = defineEmits<{ close: []; subpage: [title: string]; dirtyChange: [dirty: boolean]; busyChange: [busy: boolean]; expired: [] }>()
 
 type Category = 'login' | 'personal'
@@ -224,6 +226,8 @@ async function remove(): Promise<void> {
 }
 
 onMounted(() => void load())
+
+defineExpose({ closeForm })
 </script>
 
 <template>
@@ -379,7 +383,7 @@ onMounted(() => void load())
         </tbody>
       </table>
     </div>
-    <footer class="settings-footer">
+    <footer v-if="!page" class="settings-footer">
       <div class="settings-footer-actions"><button type="button" :disabled="busy" @click="emit('close')">完成</button></div>
     </footer>
   </template>

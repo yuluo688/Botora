@@ -15,6 +15,7 @@ import {
   type Conversation,
   type GroupConversation,
   type SessionInfo,
+  type SystemUpdateStatus,
   type TaskDetail,
   type TaskEvent,
   type Workspace,
@@ -37,6 +38,7 @@ export interface UseEventSyncOptions {
   onCloseViewer: () => void
   onReminder: (message: string) => void
   onRoutineChange: () => void
+  onSystemUpdate?: (status: SystemUpdateStatus) => void
 }
 
 export function useEventSync(options: UseEventSyncOptions) {
@@ -291,6 +293,15 @@ export function useEventSync(options: UseEventSyncOptions) {
     source = stream
     let ready = false
     stream.addEventListener('ready', () => { ready = true })
+    stream.addEventListener('system_update', (event: MessageEvent<string>) => {
+      if (source !== stream) return
+      try {
+        const update = JSON.parse(event.data) as SystemUpdateStatus
+        options.onSystemUpdate?.(update)
+      } catch {
+        // Ignore malformed update payload.
+      }
+    })
     stream.onopen = () => {
       status.value = '已连接'
       scheduleSync()

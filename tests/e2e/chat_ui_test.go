@@ -119,7 +119,7 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 	run(chromedp.WaitVisible(`#chat-message`),
 		pollJS(`!document.querySelector('#chat-message').disabled && document.querySelector('.model-offline').textContent.includes('在 Bot 浏览器中打开')`))
 	run(chromedp.Click(`.mobile-nav button[aria-label="应用设置"]`),
-		chromedp.WaitVisible(`#add-provider-btn`),
+		chromedp.WaitVisible(`.app-settings-page #add-provider-btn`),
 		pollJS(`document.title === 'Botora' && !/诊断|预设公开网站|X 发布|GitHub|工作区工具|隔离编辑器/.test(document.querySelector('.app-settings-nav').textContent)`))
 	run(
 		chromedp.Click(`#add-provider-btn`),
@@ -136,7 +136,7 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 		chromedp.Click(chromedp.Search(`//form[contains(@class,'settings-model')]//button[@type='button' and normalize-space(.)='取消']`)),
 		chromedp.WaitVisible(`#add-provider-btn`),
 	)
-	run(chromedp.Click(`[aria-label="关闭应用设置"]`),
+	run(chromedp.Click(`.app-settings-page-head [aria-label="返回对话"]`),
 		chromedp.WaitVisible(`#chat-message`), pollJS(`document.querySelectorAll('.bot-row').length === 1`),
 		pollJS(`!document.querySelector('#chat-site') && !document.querySelector('button[aria-label="选择公开浏览站点"]')`),
 		chromedp.SendKeys(`#chat-message`, "通用助手未发送的草稿"),

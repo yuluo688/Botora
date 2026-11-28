@@ -6,6 +6,8 @@ import Icon from '@/components/common/Icon.vue'
 import { formatErrorMessage } from '@/utils/format'
 import type { SkillItem } from '@/types'
 
+defineProps<{ page?: boolean }>()
+
 const emit = defineEmits<{
   close: []
   subpage: [title: string]
@@ -216,6 +218,8 @@ async function handleImportFile(event: Event): Promise<void> {
 onMounted(() => {
   void refresh()
 })
+
+defineExpose({ cancelEdit })
 </script>
 
 <template>
@@ -250,7 +254,7 @@ onMounted(() => {
         </tbody>
       </table>
     </div>
-    <footer class="settings-footer">
+    <footer v-if="!page" class="settings-footer">
       <div class="settings-footer-actions"><button type="button" :disabled="anyBusy" @click="emit('close')">完成</button></div>
     </footer>
   </template>

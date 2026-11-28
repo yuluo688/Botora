@@ -88,11 +88,12 @@ function updateDirection(): void {
   }
   const rect = trigger.value.getBoundingClientRect()
   const dialog = trigger.value.closest('dialog')
-  const containerBottom = dialog
-    ? Math.min(window.innerHeight, dialog.getBoundingClientRect().bottom)
+  const scrollContainer = dialog ?? trigger.value.closest('.app-settings-main')
+  const containerBottom = scrollContainer
+    ? Math.min(window.innerHeight, scrollContainer.getBoundingClientRect().bottom)
     : window.innerHeight
-  const containerTop = dialog
-    ? Math.max(0, dialog.getBoundingClientRect().top)
+  const containerTop = scrollContainer
+    ? Math.max(0, scrollContainer.getBoundingClientRect().top)
     : 0
   const spaceBelow = containerBottom - rect.bottom
   const spaceAbove = rect.top - containerTop

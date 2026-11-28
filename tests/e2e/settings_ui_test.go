@@ -142,14 +142,25 @@ func TestAppSettingsDialogDesktopAndMobile(t *testing.T) {
 	)
 	capture("settings-desktop-discard.png")
 
-	// Discard changes cleanly and reopen in mobile 390x844 viewport
+	// Discard changes cleanly and reopen in mobile 390x844 viewport as a page
 	run(
 		chromedp.Click(`.confirm-dialog[open] .danger-button`),
 		pollJS(`!document.querySelector('.app-settings')`),
 		setDeviceMetrics(390, 844, true),
 		chromedp.Click(`.mobile-nav button[aria-label="应用设置"]`),
-		chromedp.WaitVisible(`.app-settings #add-provider-btn`),
-		pollJS(`(() => { const d = document.querySelector('.app-settings'); const m = document.querySelector('.app-settings-main'); return document.documentElement.scrollWidth <= 390 && d.scrollWidth <= d.clientWidth && m.scrollWidth <= m.clientWidth; })()`),
+		chromedp.WaitVisible(`.app-settings-page #add-provider-btn`),
+		pollJS(`(() => {
+			const p = document.querySelector('.app-settings-page');
+			const m = document.querySelector('.app-settings-main');
+			const nav = document.querySelector('.mobile-nav');
+			const tab = nav?.querySelector('[aria-label="应用设置"]');
+			return p?.tagName === 'SECTION' && !document.querySelector('dialog.app-settings') &&
+				tab?.getAttribute('aria-current') === 'page' &&
+				!nav.getAnimations({subtree:true}).some(a => a.playState === 'running') &&
+				document.documentElement.scrollWidth <= 390 &&
+				p.scrollWidth <= p.clientWidth && m.scrollWidth <= m.clientWidth &&
+				nav.scrollWidth <= nav.clientWidth;
+		})()`),
 	)
 	capture("settings-mobile-model.png")
 

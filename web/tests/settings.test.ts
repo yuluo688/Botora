@@ -394,4 +394,71 @@ describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
     expect(wrapper.text()).toContain('weekly-report')
     wrapper.unmount()
   })
+
+  it('renders as a full page on mobile without dialog chrome and handles subpage back & leave guard', async () => {
+    setCsrfProvider(() => 'csrf-abc')
+    const initialSettings: AppSettings = {
+      revision: 1,
+      providers: [
+        {
+          id: 'p1',
+          name: 'OpenAI',
+          protocol: 'responses',
+          endpoint: 'https://api.example.com/v1/responses',
+          has_key: true,
+          models: [{ id: 'gpt-4.1' }, { id: 'gpt-5.4' }],
+        },
+      ],
+      default_provider_id: 'p1',
+      default_model_id: 'gpt-4.1',
+      use_default_for_unspecified: true,
+      mcp_servers: [],
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => makeSettingsResponse(initialSettings)))
+
+    const wrapper = mount(ApplicationSettings, {
+      props: { session: sampleSession, page: true },
+      attachTo: document.body,
+    })
+    await flushPromises()
+
+    expect(wrapper.find('dialog.app-settings').exists()).toBe(false)
+    const pageEl = wrapper.get('section.app-settings-page')
+    expect(pageEl.classes()).toContain('global-hub')
+    expect(wrapper.find('.app-settings-page-head [aria-label="返回对话"]').exists()).toBe(true)
+    expect(wrapper.find('[aria-label="关闭应用设置"]').exists()).toBe(false)
+    expect(wrapper.find('.settings-footer-actions').text()).not.toContain('关闭')
+
+    // Subpage back returns to list without closing settings
+    await wrapper.find('#add-provider-btn').trigger('click')
+    expect(wrapper.get('#app-settings-title').text()).toBe('添加提供商与模型')
+    expect(wrapper.find('.app-settings-nav').exists()).toBe(false)
+    await wrapper.get('.app-settings-page-head [aria-label="返回设置列表"]').trigger('click')
+    expect(wrapper.get('#app-settings-title').text()).toBe('应用设置')
+    expect(wrapper.emitted('close')).toBeUndefined()
+
+    // MCP list hides redundant "完成" footer in page mode
+    const mcpTabBtn = wrapper.findAll('.app-settings-nav button').find((b) => b.text().includes('MCP 服务'))
+    await mcpTabBtn!.trigger('click')
+    expect(wrapper.find('section[aria-label="MCP 服务"] .settings-footer').exists()).toBe(false)
+
+    // Back to model tab, make dirty, test requestLeave confirmation
+    const modelTabBtn = wrapper.findAll('.app-settings-nav button').find((b) => b.text().includes('模型配置'))
+    await modelTabBtn!.trigger('click')
+    await wrapper.findAll('.provider-model-ops .text-button')[0].trigger('click')
+    expect(wrapper.find('.settings-dirty-badge').exists()).toBe(true)
+
+    const leaveSpy = vi.fn()
+    ;(wrapper.vm as unknown as { requestLeave: (cb?: () => void) => void }).requestLeave(leaveSpy)
+    await flushPromises()
+    expect(leaveSpy).not.toHaveBeenCalled()
+    expect(document.querySelector('.confirm-dialog h2')?.textContent).toBe('放弃未保存的设置？')
+
+    document.querySelector<HTMLButtonElement>('.confirm-dialog .danger-button')?.click()
+    await flushPromises()
+    expect(leaveSpy).toHaveBeenCalledTimes(1)
+    expect(wrapper.emitted('close')).toBeUndefined()
+
+    wrapper.unmount()
+  })
 })

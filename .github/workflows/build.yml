@@ -1,5 +1,13 @@
 name: Linux and Windows
-on: [workflow_dispatch]
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
 
 jobs:
   native:
@@ -20,6 +28,17 @@ jobs:
           node-version: '24.6.0'
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Resolve version metadata
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=1.0.0-dev" >> "$GITHUB_OUTPUT"
+          fi
+          echo "commit=$(git rev-parse --short=8 HEAD)" >> "$GITHUB_OUTPUT"
+          echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
       - name: Build Vue panel
         working-directory: web
         run: |
@@ -34,13 +53,17 @@ jobs:
         env:
           BOTORA_E2E: '1'
           BOTORA_LOGIN_E2E: '1'
-        run: go test ./internal/browser ./tests/e2e -run '^Test(PersistentProfilesStaySeparate|BrowserLoginThroughWorkspace|AuthorizedLoginReadContinuesOriginalTask|ChatPanelOnMobileViewport|MobileWorkspaceBehindHTTPSProxy|WorkspaceDeliveryContinuesAcrossModelSwitchAndRestart|ThreeBotsTakeover)$' -v -count=1
+        run: go test -p 1 ./internal/browser ./tests/e2e -run '^Test(PersistentProfilesStaySeparate|BrowserLoginThroughWorkspace|AuthorizedLoginReadContinuesOriginalTask|ChatPanelOnMobileViewport|MobileWorkspaceBehindHTTPSProxy|WorkspaceDeliveryContinuesAcrossModelSwitchAndRestart|ThreeBotsTakeover)$' -v -count=1
       - name: Linux native build and smoke
         if: runner.os == 'Linux'
         run: |
           mkdir -p bin
-          go build -trimpath -ldflags="-s -w" -o bin/botora ./cmd/botora
-          go build -trimpath -ldflags="-s -w" -o bin/rainprobe ./cmd/rainprobe
+          LDFLAGS="-s -w -X botora/internal/buildinfo.Version=${{ steps.meta.outputs.version }} -X botora/internal/buildinfo.Commit=${{ steps.meta.outputs.commit }} -X botora/internal/buildinfo.BuildTime=${{ steps.meta.outputs.build_time }}"
+          if [[ -n "${{ vars.BOTORA_UPDATE_PUBLIC_KEY }}" ]]; then
+            LDFLAGS="$LDFLAGS -X botora/internal/updater.DefaultPublicKeyHex=${{ vars.BOTORA_UPDATE_PUBLIC_KEY }}"
+          fi
+          go build -trimpath -ldflags="$LDFLAGS" -o bin/botora ./cmd/botora
+          go build -trimpath -ldflags="$LDFLAGS" -o bin/rainprobe ./cmd/rainprobe
           bin/botora -help
           bin/botora version
           bin/rainprobe -help
@@ -50,8 +73,13 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force bin | Out-Null
-          go build -trimpath -ldflags="-s -w" -o bin/botora.exe ./cmd/botora
-          go build -trimpath -ldflags="-s -w" -o bin/rainprobe.exe ./cmd/rainprobe
+          $ldflags = "-s -w -X botora/internal/buildinfo.Version=${{ steps.meta.outputs.version }} -X botora/internal/buildinfo.Commit=${{ steps.meta.outputs.commit }} -X botora/internal/buildinfo.BuildTime=${{ steps.meta.outputs.build_time }}"
+          if ("${{ vars.BOTORA_UPDATE_PUBLIC_KEY }}" -ne "") {
+            $ldflags += " -X botora/internal/updater.DefaultPublicKeyHex=${{ vars.BOTORA_UPDATE_PUBLIC_KEY }}"
+          }
+          go build -trimpath -ldflags="$ldflags" -o bin/botora.exe ./cmd/botora
+          go build -trimpath -ldflags="$ldflags" -o bin/rainprobe.exe ./cmd/rainprobe
+          go build -trimpath -ldflags="-s -w -H=windowsgui" -o bin/botora-tray.exe ./cmd/botora-tray
           ./bin/botora.exe -help
           ./bin/botora.exe version
           ./bin/rainprobe.exe -help
@@ -62,7 +90,7 @@ jobs:
           Copy-Item deploy/botora.v1-dev.example.json bin/deploy/
       - uses: actions/upload-artifact@v4
         with:
-          name: botora-${{ matrix.os }}-x64-v1-dev
+          name: botora-${{ matrix.os }}-x64-${{ steps.meta.outputs.version }}
           path: |
             bin/botora*
             bin/rainprobe*
@@ -73,4 +101,57 @@ jobs:
             CHANGELOG.md
             LICENSE
             README.md
-            docs/
+
+  release:
+    needs: native
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Package GitHub Release assets and manifest
+        env:
+          BOTORA_UPDATE_SIGNING_KEY: ${{ secrets.BOTORA_UPDATE_SIGNING_KEY }}
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          CHANNEL="stable"
+          PRERELEASE="false"
+          if [[ "$VER" == *-* ]]; then
+            CHANNEL="beta"
+            PRERELEASE="true"
+          fi
+          chmod +x "artifacts/botora-ubuntu-24.04-x64-${VER}/bin/botora"
+          python3 deploy/package-release.py \
+            --linux "artifacts/botora-ubuntu-24.04-x64-${VER}/bin/botora" \
+            --windows "artifacts/botora-windows-2025-x64-${VER}/bin/botora.exe" \
+            --windows-tray "artifacts/botora-windows-2025-x64-${VER}/bin/botora-tray.exe" \
+            --windows-installer "artifacts/botora-windows-2025-x64-${VER}/bin/botora-setup.exe" \
+            --output release-assets \
+            --version "$VER" \
+            --tag "${GITHUB_REF_NAME}" \
+            --channel "$CHANNEL" \
+            --repo "${{ github.repository }}" \
+            --signer "artifacts/botora-ubuntu-24.04-x64-${VER}/bin/botora"
+          echo "PRERELEASE=$PRERELEASE" >> "$GITHUB_ENV"
+      - uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ env.PRERELEASE }}
+          generate_release_notes: true
+          files: |
+            release-assets/*
+      - name: Update rolling channel-beta manifest
+        if: env.PRERELEASE == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view channel-beta >/dev/null 2>&1; then
+            gh release upload channel-beta release-assets/manifest.json* --clobber
+          else
+            gh release create channel-beta release-assets/manifest.json* \
+              --target "${{ github.sha }}" \
+              --prerelease \
+              --title "Beta Update Channel Manifest" \
+              --notes "Rolling manifest pointer for beta channel auto-updates."
+          fi

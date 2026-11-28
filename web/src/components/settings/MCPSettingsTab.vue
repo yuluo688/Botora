@@ -11,10 +11,12 @@ const props = withDefaults(
     servers: MCPServer[]
     busy?: boolean
     savedServers?: MCPServer[]
+    page?: boolean
   }>(),
   {
     busy: false,
     savedServers: () => [],
+    page: false,
   },
 )
 
@@ -238,6 +240,8 @@ function removeRow(target: 'env' | 'headers', idx: number): void {
   if (target === 'env') envRows.value.splice(idx, 1)
   else headerRows.value.splice(idx, 1)
 }
+
+defineExpose({ cancelEdit })
 </script>
 
 <template>
@@ -271,7 +275,7 @@ function removeRow(target: 'env' | 'headers', idx: number): void {
         </tbody>
       </table>
     </div>
-    <footer class="settings-footer">
+    <footer v-if="!page" class="settings-footer">
       <div class="settings-footer-actions">
         <button type="button" :disabled="anyBusy" @click="emit('close')">完成</button>
       </div>

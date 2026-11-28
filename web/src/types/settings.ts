@@ -96,6 +96,10 @@ export interface AppSettings {
   github_event_repository?: string
   github_event_bot?: string
   github_event_secret?: string
+  update_auto_check?: boolean
+  update_auto_download?: boolean
+  update_channel?: 'stable' | 'beta' | (string & {})
+  update_mirror_url?: string
 }
 
 export interface ProbeProviderPayload {

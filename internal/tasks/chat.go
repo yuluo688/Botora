@@ -495,6 +495,7 @@ func (s *Service) chat(r *run, task store.Task) {
 				a.workspaceResumeHandback = r.workspaceHandbacks > lastWorkspaceHandbacks
 				conversation.Runtime = workspaceResumeRuntime(r.workspaceHandbacks, a.workspaceResumeHandback)
 			} else if r.page != nil {
+				a.screenshot = nil
 				conversation.Runtime = "人工已交还浏览器；之前的网页观察已失效。inspect_public_page 可重新读取人工最后选中的页面。"
 			}
 			if a.loginView.URL == "" {

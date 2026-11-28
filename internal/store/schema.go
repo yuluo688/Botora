@@ -9,6 +9,9 @@ import (
 
 const schemaVersion = 30
 
+// SchemaVersion returns the SQLite schema version required by this build.
+func SchemaVersion() int { return schemaVersion }
+
 //go:embed schema.sql
 var schema string
 

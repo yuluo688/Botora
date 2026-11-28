@@ -68,6 +68,21 @@
   margin-left: auto;
 }
 
+.sidebar-settings-btn {
+  position: relative;
+}
+
+.sidebar-update-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--sidebar);
+}
+
 .sidebar-tools {
   flex: none;
   display: grid;

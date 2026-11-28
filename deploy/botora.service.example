@@ -13,6 +13,7 @@ WorkingDirectory=/var/lib/botora
 UMask=0077
 ExecStart=/opt/botora/botora serve -config /etc/botora/config.json
 Restart=on-failure
+RestartForceExitStatus=42
 RestartSec=5s
 TimeoutStopSec=25s
 

@@ -7,7 +7,7 @@ defineProps<{
   view: 'dashboard' | 'detail' | 'control'
   currentBot?: Bot
   session: SessionInfo
-  globalPage: 'chat' | 'routines' | 'files' | 'usage'
+  globalPage: 'chat' | 'routines' | 'files' | 'usage' | 'settings'
 }>()
 
 const emit = defineEmits<{
@@ -22,7 +22,7 @@ const emit = defineEmits<{
   <nav class="mobile-nav" aria-label="移动导航">
     <button
       type="button"
-      :aria-current="mobilePane === 'list' ? 'page' : undefined"
+      :aria-current="mobilePane === 'list' && globalPage !== 'settings' ? 'page' : undefined"
       :disabled="view === 'control'"
       @click="emit('update:mobilePane', 'list')"
     >
@@ -37,7 +37,7 @@ const emit = defineEmits<{
     </button>
     <button
       type="button"
-      :aria-current="mobilePane === 'inspector' ? 'page' : undefined"
+      :aria-current="mobilePane === 'inspector' && globalPage !== 'settings' ? 'page' : undefined"
       :disabled="!currentBot"
       @click="emit('inspector')"
     >
@@ -56,6 +56,7 @@ const emit = defineEmits<{
       v-if="session.settings"
       type="button"
       aria-label="应用设置"
+      :aria-current="globalPage === 'settings' ? 'page' : undefined"
       :disabled="view === 'control'"
       @click="emit('settings')"
     >

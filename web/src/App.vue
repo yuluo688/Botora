@@ -11,12 +11,14 @@ import {
 import {
   archiveBot,
   archiveGroup,
+  applySystemUpdate,
   continueGroupRun,
   createBot,
   createGroup,
   getAppSettings,
   getSession,
   getSetupStatus,
+  getSystemUpdateStatus,
   listSkills,
   loginSession,
   logoutSession,
@@ -90,13 +92,14 @@ import {
   type SessionInfo,
   type SetupStatus,
   type SkillItem,
+  type SystemUpdateStatus,
   type Task,
   type WorkspaceDraft,
   type WorkspaceRestore,
 } from '@/types'
 
 type InspectorTabId = 'screen' | 'files' | 'manage'
-type GlobalPage = 'chat' | 'routines' | 'files' | 'usage'
+type GlobalPage = 'chat' | 'routines' | 'files' | 'usage' | 'settings'
 type BotDialogTab = 'profile' | 'appearance' | 'permissions'
 
 const inspectorTabs = [
@@ -112,6 +115,13 @@ const sessionCheck = ref<'checking' | 'ready' | 'failed'>('checking')
 const message = ref('')
 const setup = ref<SetupStatus | null>(null)
 const appSettings = ref<'general' | 'first-model' | null>(null)
+const settingsInitialTab = ref<'model' | 'mcp' | 'skills' | 'password' | 'vault' | 'update'>('model')
+const systemUpdate = ref<SystemUpdateStatus | null>(null)
+const updateBannerDismissed = ref('')
+const restartingUpdate = reactive({ active: false, version: '' })
+const updateApplying = ref(false)
+const appSettingsRef = ref<InstanceType<typeof ApplicationSettings> | null>(null)
+const settingsReturnPane = ref<'list' | 'chat'>('chat')
 const createFirstBotButton = ref<HTMLButtonElement | null>(null)
 const authScreen = ref<InstanceType<typeof AuthScreen> | null>(null)
 
@@ -152,6 +162,7 @@ const search = ref('')
 const mobilePane = ref<'list' | 'chat' | 'inspector'>('chat')
 const sidebarOpen = ref(false)
 const isNarrow = useMediaQuery('(max-width: 850px)')
+const settingsPageActive = computed(() => Boolean(isNarrow.value && appSettings.value && globalPage.value === 'settings'))
 const mobileModelOpen = ref(false)
 const inspectorContent = ref<HTMLDivElement | null>(null)
 
@@ -257,6 +268,7 @@ const syncState = useEventSync({
     notify(`定时提醒：${summary}`)
   },
   onRoutineChange: () => { routineRevision.value += 1 },
+  onSystemUpdate: (st) => { systemUpdate.value = st },
 })
 
 const {
@@ -628,10 +640,13 @@ function openWorkspace(tab: InspectorTabId): void {
 function globalShortcut(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && auth.value) {
     event.preventDefault()
-    if (isNarrow.value) mobilePane.value = 'list'
-    void nextTick(() =>
-      document.querySelector<HTMLInputElement>('.bot-search input')?.focus(),
-    )
+    leaveSettingsIfNeeded(() => {
+      globalPage.value = 'chat'
+      if (isNarrow.value) mobilePane.value = 'list'
+      void nextTick(() =>
+        document.querySelector<HTMLInputElement>('.bot-search input')?.focus(),
+      )
+    })
     return
   }
   if (
@@ -668,7 +683,7 @@ watch([view, inspectorTab, activeBot, selected], () => {
 }, { flush: 'post' })
 
 watch(mobilePane, (pane) => {
-  if (!isNarrow.value) return
+  if (!isNarrow.value || settingsPageActive.value) return
   const targetId = {
     list: 'sidebar-title',
     chat: 'chat-title',
@@ -676,6 +691,17 @@ watch(mobilePane, (pane) => {
   }[pane]
   document.getElementById(targetId)?.focus({ preventScroll: true })
 }, { flush: 'post' })
+
+watch(isNarrow, (narrow) => {
+  if (!appSettings.value) return
+  if (narrow) {
+    globalPage.value = 'settings'
+    mobilePane.value = 'chat'
+    fullWorkspace.value = false
+  } else if (globalPage.value === 'settings') {
+    globalPage.value = 'chat'
+  }
+})
 
 function restoreActiveBot(): void {
   try {
@@ -713,6 +739,7 @@ async function handleLogin(payload: AuthSubmitPayload): Promise<void> {
     }
     startEvents()
     void loadModelProviders()
+    void loadSystemUpdateStatus()
   } catch (err) {
     if (err instanceof ApiError && err.code === 'already_initialized' && setup.value) {
       setup.value.required = false
@@ -732,14 +759,113 @@ function updateSession(session: SessionInfo): void {
   else scheduleSync()
 }
 
+async function loadSystemUpdateStatus(): Promise<void> {
+  if (!auth.value?.settings) return
+  try {
+    systemUpdate.value = await getSystemUpdateStatus()
+  } catch {
+    // Ignore transient errors during startup or minimal test mocks.
+  }
+}
+
+const showUpdateBanner = computed(() =>
+  Boolean(
+    systemUpdate.value?.ready_to_install &&
+    systemUpdate.value?.schema_compatible &&
+    systemUpdate.value?.staged_version &&
+    updateBannerDismissed.value !== systemUpdate.value.staged_version &&
+    !restartingUpdate.active,
+  ),
+)
+
+let restartPollTimer: ReturnType<typeof setInterval> | undefined
+
+function handleRestartForUpdate(version: string): void {
+  restartingUpdate.active = true
+  restartingUpdate.version = version
+  appSettings.value = null
+  stopEvents()
+  clearInterval(restartPollTimer)
+  const startedAt = Date.now()
+  restartPollTimer = setInterval(async () => {
+    if (Date.now() - startedAt > 90_000) {
+      clearInterval(restartPollTimer)
+      return
+    }
+    try {
+      await getSetupStatus()
+      clearInterval(restartPollTimer)
+      window.location.reload()
+    } catch {
+      // Server still restarting; wait for next poll.
+    }
+  }, 1200)
+}
+
+async function triggerBannerUpdate(): Promise<void> {
+  if (updateApplying.value) return
+  updateApplying.value = true
+  try {
+    const res = await applySystemUpdate()
+    systemUpdate.value = res
+    if (res.wait_idle_pending) {
+      notify('已设置当前任务空闲后自动备份并更新重启')
+    } else {
+      handleRestartForUpdate(res.staged_version || res.latest?.version || '')
+    }
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) {
+      signedOut()
+    } else {
+      openSettings('general', 'chat', 'update')
+      notify(formatErrorMessage(err))
+    }
+  } finally {
+    updateApplying.value = false
+  }
+}
+
+function openSettings(
+  mode: 'general' | 'first-model' = 'general',
+  returnPane: 'list' | 'chat' = 'chat',
+  tab: 'model' | 'mcp' | 'skills' | 'password' | 'vault' | 'update' = 'model',
+): void {
+  if (!auth.value?.settings) return
+  settingsInitialTab.value = tab
+  if (!appSettings.value) {
+    settingsReturnPane.value = returnPane
+    appSettings.value = mode
+  }
+  if (isNarrow.value) {
+    globalPage.value = 'settings'
+    mobilePane.value = 'chat'
+    fullWorkspace.value = false
+  }
+}
+
+function leaveSettingsIfNeeded(action: () => void): void {
+  if (appSettings.value && isNarrow.value && appSettingsRef.value) {
+    appSettingsRef.value.requestLeave(() => {
+      appSettings.value = null
+      void loadModelProviders()
+      action()
+    })
+    return
+  }
+  action()
+}
+
 function startModelSetup(): void {
-  navigateGlobal('chat')
-  appSettings.value = 'first-model'
+  openSettings('first-model', 'chat')
 }
 
 function closeSettings(): void {
   const advanceToBot = appSettings.value === 'first-model' && auth.value?.chat
   appSettings.value = null
+  if (globalPage.value === 'settings') {
+    globalPage.value = 'chat'
+    if (isNarrow.value) mobilePane.value = advanceToBot ? 'chat' : settingsReturnPane.value
+  }
   void loadModelProviders()
   if (advanceToBot) void nextTick(() => createFirstBotButton.value?.focus())
 }
@@ -785,6 +911,14 @@ function signedOut(): void {
   manageMounted.value = false
   loginRequests.clear()
   appSettings.value = null
+  settingsInitialTab.value = 'model'
+  systemUpdate.value = null
+  updateBannerDismissed.value = ''
+  clearInterval(restartPollTimer)
+  restartingUpdate.active = false
+  restartingUpdate.version = ''
+  globalPage.value = 'chat'
+  settingsReturnPane.value = 'chat'
 }
 
 async function logout(): Promise<void> {
@@ -1502,12 +1636,14 @@ onMounted(async () => {
     restoreActiveBot()
     startEvents()
     void loadModelProviders()
+    void loadSystemUpdateStatus()
   }
 })
 
 onBeforeUnmount(() => {
   signedOut()
   clearInterval(workspaceTimer)
+  clearInterval(restartPollTimer)
   window.removeEventListener('keydown', globalShortcut)
   window.removeEventListener('beforeunload', fileDraftBeforeUnload)
 })
@@ -1535,6 +1671,7 @@ onBeforeUnmount(() => {
     :data-mobile="mobilePane"
     :class="{
       'workspace-hub-mode': globalPage !== 'chat' && view !== 'control',
+      'workspace-settings-page': settingsPageActive,
       'workspace-group': activeMode === 'group',
       'expanded-workspace': globalPage === 'chat' && fullWorkspace && view !== 'control',
       'inspector-closed': !sidebarOpen && view !== 'control',
@@ -1562,6 +1699,8 @@ onBeforeUnmount(() => {
       :status="status"
       :sync-error="syncError"
       :updated="updated"
+      :update-ready="Boolean(systemUpdate?.ready_to_install)"
+      :update-available="Boolean(systemUpdate?.update_available)"
       :get-menu-items="botActions"
       :on-menu-open="botMenu.open"
       :on-menu-keyboard="botMenu.keyboard"
@@ -1579,7 +1718,7 @@ onBeforeUnmount(() => {
       @select="selectBot"
       @select-group="selectGroup"
       @navigate="navigateGlobal"
-      @settings="appSettings = 'general'"
+      @settings="openSettings('general', isNarrow && mobilePane === 'list' ? 'list' : 'chat')"
       @account="openAccountMenu"
     />
 
@@ -1757,6 +1896,42 @@ onBeforeUnmount(() => {
       </div>
 
       <div
+        v-if="showUpdateBanner && view !== 'control'"
+        class="update-ready-banner"
+        role="status"
+      >
+        <Icon name="download" :size="15" />
+        <span>
+          <strong>新版本 v{{ systemUpdate?.staged_version }} 已就绪</strong>
+          <small>已通过完整性校验，点击后将自动备份数据并重启</small>
+        </span>
+        <div class="update-banner-actions">
+          <button
+            type="button"
+            class="accent"
+            :disabled="updateApplying"
+            @click="triggerBannerUpdate"
+          >
+            {{ updateApplying ? '正在准备…' : '更新并重启' }}
+          </button>
+          <button
+            type="button"
+            @click="openSettings('general', 'chat', 'update')"
+          >
+            详情
+          </button>
+          <button
+            type="button"
+            class="icon-button"
+            aria-label="暂不提示此版本"
+            @click="updateBannerDismissed = systemUpdate?.staged_version || ''"
+          >
+            <Icon name="close" :size="12" />
+          </button>
+        </div>
+      </div>
+
+      <div
         v-if="activeMode === 'bot' && needsAttention && activeTask?.notice && view !== 'control'"
         class="attention-bar"
       >
@@ -1793,7 +1968,7 @@ onBeforeUnmount(() => {
         @forward-image-group="forwardImageToGroup"
         @consume-forwarded-images="consumeForwardedImages(currentGroup.id)"
         @edit-group="showGroupDialog(true)"
-        @settings="appSettings = 'general'"
+        @settings="openSettings('general', 'chat')"
       />
       <ChatPanel
         v-else-if="currentBot"
@@ -1818,7 +1993,7 @@ onBeforeUnmount(() => {
         @task="openChatTask"
         @takeover="action('takeover', $event)"
         @forward-image-group="forwardImageToGroup"
-        @settings="appSettings = 'general'"
+        @settings="openSettings('general', 'chat')"
       />
       <section v-else-if="updated && !syncError && !bots.length" class="no-bots" aria-labelledby="first-bot-title">
         <span class="no-bots-icon">
@@ -2203,19 +2378,40 @@ onBeforeUnmount(() => {
       :current-bot="currentBot"
       :session="auth"
       :global-page="globalPage"
-      @update:mobile-pane="globalPage = 'chat'; mobilePane = $event"
-      @inspector="globalPage = 'chat'; sidebarOpen = true; mobilePane = 'inspector'"
-      @usage="openTokenUsage"
-      @settings="appSettings = 'general'"
+      @update:mobile-pane="leaveSettingsIfNeeded(() => { globalPage = 'chat'; mobilePane = $event })"
+      @inspector="leaveSettingsIfNeeded(() => { globalPage = 'chat'; sidebarOpen = true; mobilePane = 'inspector' })"
+      @usage="leaveSettingsIfNeeded(() => openTokenUsage())"
+      @settings="openSettings('general', 'chat')"
     />
 
     <ApplicationSettings
       v-if="appSettings && auth.settings"
+      ref="appSettingsRef"
       :session="auth"
       :setup-model="appSettings === 'first-model'"
+      :page="isNarrow"
+      :update-status="systemUpdate"
+      :initial-tab="settingsInitialTab"
       @close="closeSettings"
       @session="updateSession"
+      @update-status="systemUpdate = $event"
+      @restarting="handleRestartForUpdate"
       @expired="signedOut"
     />
+
+    <div
+      v-if="restartingUpdate.active"
+      class="update-restarting-overlay"
+      role="status"
+      aria-live="polite"
+    >
+      <div class="update-restarting-card">
+        <Icon name="refresh" :size="22" />
+        <h3>
+          正在备份并更新 Botora{{ restartingUpdate.version ? `（v${restartingUpdate.version}）` : '' }}…
+        </h3>
+        <p class="muted small">服务正在安全停机、替换程序并重新启动，完成后将自动刷新页面。</p>
+      </div>
+    </div>
   </div>
 </template>

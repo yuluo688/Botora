@@ -64,7 +64,30 @@ func execute(ctx context.Context, m model.ToolCallingChatModel, tools []tool.Bas
 	return executeSegment(ctx, m, tools, messages, iterations, instruction, nil, handlers...)
 }
 
+type stepTextMiddleware struct {
+	adk.BaseChatModelAgentMiddleware
+	fn func(string)
+}
+
+func (m *stepTextMiddleware) AfterModelRewriteState(ctx context.Context, state *adk.ChatModelAgentState, _ *adk.ModelContext) (context.Context, *adk.ChatModelAgentState, error) {
+	// Record pre-tool assistant text synchronously before ToolsNode runs so
+	// intermediate step notices strictly precede tool-emitted progress notices.
+	if ctx.Err() == nil && m.fn != nil && state != nil && len(state.Messages) > 0 {
+		msg := state.Messages[len(state.Messages)-1]
+		if msg != nil && msg.Role == schema.Assistant && len(msg.ToolCalls) > 0 && strings.TrimSpace(msg.Content) != "" && !hasToolCallNamed(msg.ToolCalls, "report_task_progress") {
+			m.fn(msg.Content)
+		}
+	}
+	return ctx, state, nil
+}
+
 func executeSegment(ctx context.Context, m model.ToolCallingChatModel, tools []tool.BaseTool, messages []adk.Message, iterations int, instruction string, progress *AssistantProgress, handlers ...adk.ChatModelAgentMiddleware) (string, error) {
+	if onStepText, _ := ctx.Value(stepTextContextKey{}).(func(string)); onStepText != nil {
+		extended := make([]adk.ChatModelAgentMiddleware, 0, len(handlers)+1)
+		extended = append(extended, handlers...)
+		extended = append(extended, &stepTextMiddleware{fn: onStepText})
+		handlers = extended
+	}
 	a, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
 		Name: "botora", Description: "Botora 单任务执行器", Model: m, MaxIterations: iterations,
 		Instruction: instruction,
@@ -75,7 +98,6 @@ func executeSegment(ctx context.Context, m model.ToolCallingChatModel, tools []t
 		return "", err
 	}
 	it := adk.NewRunner(ctx, adk.RunnerConfig{Agent: a}).Run(ctx, messages)
-	onStepText, _ := ctx.Value(stepTextContextKey{}).(func(string))
 	var result string
 	var failure error
 	var call adk.Message
@@ -94,12 +116,8 @@ func executeSegment(ctx context.Context, m model.ToolCallingChatModel, tools []t
 			failure = err
 			continue
 		}
-		if msg.Role == schema.Assistant {
-			if len(msg.ToolCalls) == 0 {
-				result = msg.Content
-			} else if onStepText != nil && strings.TrimSpace(msg.Content) != "" && !hasToolCallNamed(msg.ToolCalls, "report_task_progress") {
-				onStepText(msg.Content)
-			}
+		if msg.Role == schema.Assistant && len(msg.ToolCalls) == 0 {
+			result = msg.Content
 		}
 		if progress == nil || event.AgentName != "botora" {
 			continue

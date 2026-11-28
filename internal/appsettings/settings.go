@@ -15,9 +15,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 
 	"botora/internal/store"
+	"botora/internal/updater"
 )
 
 type ProviderModel struct {
@@ -63,21 +65,41 @@ type Model struct {
 }
 
 type Settings struct {
-	Revision        int             `json:"revision"`
-	Providers       []ModelProvider `json:"providers,omitempty"`
-	MCPServers      []MCPServer     `json:"mcp_servers,omitempty"`
-	DefaultProvider string          `json:"default_provider_id,omitempty"`
-	DefaultModel    string          `json:"default_model_id,omitempty"`
-	UseDefaultModel *bool           `json:"use_default_for_unspecified,omitempty"`
-	Diagnostic      *Model          `json:"fixture_model"`
-	GitHubLogin     bool            `json:"github_login"`
-	Patches         bool            `json:"workspace_patches"`
-	DesktopImage    string          `json:"desktop_image"`
-	XAccount        string          `json:"x_account_id"`
-	XToken          string          `json:"x_user_token,omitempty"`
-	GitHubRepo      string          `json:"github_event_repository"`
-	GitHubBot       string          `json:"github_event_bot"`
-	GitHubSecret    string          `json:"github_event_secret,omitempty"`
+	Revision           int             `json:"revision"`
+	Providers          []ModelProvider `json:"providers,omitempty"`
+	MCPServers         []MCPServer     `json:"mcp_servers,omitempty"`
+	DefaultProvider    string          `json:"default_provider_id,omitempty"`
+	DefaultModel       string          `json:"default_model_id,omitempty"`
+	UseDefaultModel    *bool           `json:"use_default_for_unspecified,omitempty"`
+	Diagnostic         *Model          `json:"fixture_model"`
+	GitHubLogin        bool            `json:"github_login"`
+	Patches            bool            `json:"workspace_patches"`
+	DesktopImage       string          `json:"desktop_image"`
+	XAccount           string          `json:"x_account_id"`
+	XToken             string          `json:"x_user_token,omitempty"`
+	GitHubRepo         string          `json:"github_event_repository"`
+	GitHubBot          string          `json:"github_event_bot"`
+	GitHubSecret       string          `json:"github_event_secret,omitempty"`
+	UpdateAutoCheck    *bool           `json:"update_auto_check,omitempty"`
+	UpdateAutoDownload *bool           `json:"update_auto_download,omitempty"`
+	UpdateChannel      string          `json:"update_channel,omitempty"`
+	UpdateMirrorURL    string          `json:"update_mirror_url,omitempty"`
+}
+
+// UpdatePrefs returns normalized updater preferences with safe defaults.
+func (s Settings) UpdatePrefs() updater.Preferences {
+	autoCheck := s.UpdateAutoCheck == nil || *s.UpdateAutoCheck
+	autoDownload := s.UpdateAutoDownload == nil || *s.UpdateAutoDownload
+	channel := strings.TrimSpace(s.UpdateChannel)
+	if channel != updater.ChannelBeta {
+		channel = updater.ChannelStable
+	}
+	return updater.Preferences{
+		AutoCheck:    autoCheck,
+		AutoDownload: autoDownload,
+		Channel:      channel,
+		MirrorURL:    strings.TrimSpace(s.UpdateMirrorURL),
+	}
 }
 
 func (s Settings) UseDefaultEnabled() bool {

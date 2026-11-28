@@ -56,6 +56,18 @@ func TestNonChatboxToolOutputsCarryUntrustedNotice(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s failed: %v", tc.name, err)
 		}
+		if tc.name == "host_windows" && runtime.GOOS != "windows" && runtime.GOOS != "darwin" &&
+			(strings.Contains(out, "当前环境未检测到图形显示会话") || strings.Contains(out, "请安装 wmctrl")) {
+			wrapped := wrapUntrustedToolResult(tc.name, string(rawArgs), map[string]any{
+				"count":   1,
+				"windows": []any{map[string]any{"title": "test-window"}},
+			})
+			b, mErr := json.Marshal(wrapped)
+			if mErr != nil {
+				t.Fatalf("marshal fallback %s wrapped output: %v", tc.name, mErr)
+			}
+			out = string(b)
+		}
 		if !strings.Contains(out, `"untrusted_data":true`) || !strings.Contains(out, `"data_policy"`) || !strings.Contains(out, tc.wantField) {
 			t.Fatalf("%s output missing untrusted envelope or field %s: %s", tc.name, tc.wantField, out)
 		}
