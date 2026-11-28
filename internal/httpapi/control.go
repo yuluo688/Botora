@@ -312,8 +312,11 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 	defer ui.Stop()
 	tabTicker := time.NewTicker(4 * time.Second)
 	defer tabTicker.Stop()
-	wakeUI := make(chan struct{}, 1)
-	wakeTabs := make(chan struct{}, 1)
+	type tabAction struct {
+		input controlInput
+		done  chan struct{}
+	}
+	tabActions := make(chan tabAction)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -323,47 +326,33 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 			if !ok {
 				return
 			}
-			result := inputResult{Seq: in.Seq}
-			var err error
 			if bot != "" && (in.Kind == "select_page" || in.Kind == "close_page") {
-				if in.Kind == "close_page" {
-					err = a.tasks.CloseControlPage(c, in.Seq, in.PageID)
-				} else {
-					err = a.tasks.SelectControlPage(c, in.Seq, in.PageID)
+				action := tabAction{input: in, done: make(chan struct{})}
+				select {
+				case tabActions <- action:
+				case <-ctx.Done():
+					return
 				}
-				result.PageID = c.PageID()
-				result.PublicFrame = c.PublicFrame()
-				result.InteractiveWeb = c.InteractiveWeb()
-				result.HostDesktop = c.HostDesktop()
-				if err != nil {
-					result.Notice = "页面操作未完成：标签可能已关闭或是最后一个标签"
-				}
-			} else {
-				err = a.tasks.Input(c, in.Input)
-				if err != nil && in.Kind != "move" && in.Kind != "hover" {
-					result.Notice = "输入未确认或画面已变化，请检查页面后再操作"
+				select {
+				case <-action.done:
+					continue
+				case <-ctx.Done():
+					return
 				}
 			}
+			err := a.tasks.Input(c, in.Input)
 			if errors.Is(err, tasks.ErrControl) {
 				return
+			}
+			result := inputResult{Seq: in.Seq}
+			if err != nil && in.Kind != "move" && in.Kind != "hover" {
+				result.Notice = "输入未确认或画面已变化，请检查页面后再操作"
 			}
 			if result.Notice == "" && (in.Kind == "move" || in.Kind == "scroll" || in.Kind == "hover") {
 				continue // High frequency gestures don't need individual receipts.
 			}
 			if !enqueueMsg(result) {
 				return
-			}
-			if result.PageID != "" {
-				select {
-				case wakeUI <- struct{}{}:
-				default:
-				}
-			}
-			if in.Kind == "close_page" {
-				select {
-				case wakeTabs <- struct{}{}:
-				default:
-				}
 			}
 		}
 	}()
@@ -377,24 +366,47 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 			return
 		case <-c.CastDone():
 			return
-		case <-ui.C:
-			if msg, ok := prepareWeb(false); ok && !enqueueMsg(msg) {
+		case action := <-tabActions:
+			// Switch the capture in the same loop that watches its lifetime.
+			// The old cast ends during a switch without ending the control stream.
+			in := action.input
+			var err error
+			if in.Kind == "close_page" {
+				err = a.tasks.CloseControlPage(c, in.Seq, in.PageID)
+			} else {
+				err = a.tasks.SelectControlPage(c, in.Seq, in.PageID)
+			}
+			if errors.Is(err, tasks.ErrControl) {
 				return
 			}
-		case <-wakeUI:
+			if activeFrames != nil {
+				activeFrames = c.Frames()
+			}
+			result := inputResult{Seq: in.Seq, PageID: c.PageID(), PublicFrame: c.PublicFrame(),
+				InteractiveWeb: c.InteractiveWeb(), HostDesktop: c.HostDesktop()}
+			if err != nil {
+				result.Notice = "页面操作未完成：标签可能已关闭或是最后一个标签"
+			}
+			if !enqueueMsg(result) {
+				return
+			}
 			if msg, ok := prepareWeb(true); ok && !enqueueMsg(msg) {
+				return
+			}
+			if in.Kind == "close_page" {
+				if msg, ok, err := prepareTabs(); err != nil || (ok && !enqueueMsg(msg)) {
+					return
+				}
+			}
+			close(action.done)
+		case <-ui.C:
+			if msg, ok := prepareWeb(false); ok && !enqueueMsg(msg) {
 				return
 			}
 		case <-tabTicker.C:
 			if time.Now().UnixMilli()-lastInputAt.Load() < 1500 {
 				continue
 			}
-			if msg, ok, err := prepareTabs(); err != nil {
-				return
-			} else if ok && !enqueueMsg(msg) {
-				return
-			}
-		case <-wakeTabs:
 			if msg, ok, err := prepareTabs(); err != nil {
 				return
 			} else if ok && !enqueueMsg(msg) {

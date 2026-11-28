@@ -14,50 +14,11 @@ import (
 
 	"botora/internal/browser"
 	"botora/internal/store"
+	"botora/internal/teststore"
 	"github.com/chromedp/chromedp"
-	"github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
 )
 
-type fixedSiteModel struct{}
-
-func (m fixedSiteModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
-	return m, nil
-}
-
-func (m fixedSiteModel) Stream(ctx context.Context, messages []*schema.Message, options ...model.Option) (*schema.StreamReader[*schema.Message], error) {
-	result, err := m.Generate(ctx, messages, options...)
-	return schema.StreamReaderFromArray([]*schema.Message{result}), err
-}
-
-func (m fixedSiteModel) Generate(_ context.Context, messages []*schema.Message, _ ...model.Option) (*schema.Message, error) {
-	var pages []string
-	for _, message := range messages {
-		if message.Role == schema.Tool {
-			pages = append(pages, message.Content)
-		}
-	}
-	var call schema.FunctionCall
-	switch len(pages) {
-	case 0:
-		call = schema.FunctionCall{Name: "inspect_public_page", Arguments: `{}`}
-	case 1:
-		if !strings.Contains(pages[0], "Recorded starting page") {
-			return nil, fmt.Errorf("the initial workspace page was not observed: %s", pages[0])
-		}
-		call = schema.FunctionCall{Name: "open_public_link", Arguments: `{"id":"1"}`}
-	case 2:
-		if !strings.Contains(pages[1], "Verified target") {
-			return nil, fmt.Errorf("the linked workspace page was not observed: %s", pages[1])
-		}
-		return schema.AssistantMessage("已核对示例页面。", nil), nil
-	default:
-		return nil, fmt.Errorf("unexpected fixed-site model history: %d observed pages", len(pages))
-	}
-	return schema.AssistantMessage("", []schema.ToolCall{{ID: fmt.Sprintf("site-%d", len(pages)), Type: "function", Function: call}}), nil
-}
-
-func TestFixedSiteAndSavedLessonUsePersistentWorkspace(t *testing.T) {
+func TestSavedAndScheduledLessonUsePersistentWorkspace(t *testing.T) {
 	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium")
 	}
@@ -108,7 +69,7 @@ func TestFixedSiteAndSavedLessonUsePersistentWorkspace(t *testing.T) {
 	}))
 	defer proxy.Close()
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,11 +133,10 @@ func TestFixedSiteAndSavedLessonUsePersistentWorkspace(t *testing.T) {
 	if err != nil || !strings.Contains(reply, "已核对 2 个") || !strings.Contains(reply, target) {
 		t.Fatal("recorded actions were not verified", reply, err)
 	}
-	if err := svc.ApplySettings(Options{WorkspaceProfiles: profiles, ProductionModel: fixedSiteModel{}}, func() error { return nil }); err != nil {
-		t.Fatal(err)
-	}
 	startTime := time.Now()
-	routine, err := db.AddRoutine(store.Routine{BotID: "b1", Name: "旧站点例程", Goal: "核对示例页面", Site: start, Schedule: store.ScheduleOnce, RunAt: startTime.Add(time.Minute).Unix()}, startTime)
+	routine, err := db.AddRoutine(store.Routine{
+		BotID: "b1", Name: "复跑示教", Lesson: job.ID, Schedule: store.ScheduleOnce, RunAt: startTime.Add(time.Minute).Unix(),
+	}, startTime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,10 +145,10 @@ func TestFixedSiteAndSavedLessonUsePersistentWorkspace(t *testing.T) {
 	}
 	rows, err := db.Routines("b1")
 	if err != nil || len(rows) != 1 || rows[0].Last == "" {
-		t.Fatal("fixed-site routine was not dispatched", rows, err)
+		t.Fatal("lesson routine was not dispatched", rows, err)
 	}
-	job = waitState(rows[0].Last, "succeeded")
-	if got, err := db.BrowseArtifact(job.ID); err != nil || got != target {
-		t.Fatal("fixed-site routine did not record the observed workspace page", got, err)
+	scheduled := waitState(rows[0].Last, "succeeded")
+	if got, err := db.ChatReply(scheduled.ID); err != nil || !strings.Contains(got, target) {
+		t.Fatal("scheduled lesson did not verify its steps", got, err)
 	}
 }

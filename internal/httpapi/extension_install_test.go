@@ -15,6 +15,7 @@ import (
 	"botora/internal/appsettings"
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	mcpproto "github.com/mark3labs/mcp-go/mcp"
@@ -52,7 +53,7 @@ func TestBotInstallsAndUsesExtensionsInTheSameTask(t *testing.T) {
 	var phase atomic.Int32
 	model := installTestModel{phase: &phase, address: endpoint.URL + "/mcp"}
 	func() {
-		db, err := store.Open(dir)
+		db, err := teststore.OpenWithBot(dir)
 		if err != nil {
 			t.Fatal(err)
 		}

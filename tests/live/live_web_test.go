@@ -17,8 +17,8 @@ import (
 	"botora/internal/appsettings"
 	"botora/internal/browser"
 	"botora/internal/provider"
-	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	"github.com/cloudwego/eino/components/model"
 )
 
@@ -45,9 +45,6 @@ func configuredLiveModel(t *testing.T) model.ToolCallingChatModel {
 		t.Fatal(err)
 	}
 	path := filepath.ToSlash(filepath.Join(configDir, "botora.sqlite"))
-	if _, statErr := os.Lstat(filepath.Join(configDir, "botora.sqlite")); statErr != nil {
-		path = filepath.ToSlash(filepath.Join(configDir, "bothub.sqlite"))
-	}
 	if filepath.VolumeName(configDir) != "" && !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
@@ -81,25 +78,28 @@ func configuredLiveModel(t *testing.T) model.ToolCallingChatModel {
 	}
 	cleartext, err := gcm.Open(nil, nil, data, []byte("botora/application_v1"))
 	if err != nil {
-		cleartext, err = gcm.Open(nil, nil, data, []byte("bothub/application_v1"))
-	}
-	if err != nil {
 		t.Fatal("cannot decrypt model settings")
 	}
 	var settings appsettings.Settings
 	err = json.Unmarshal(cleartext, &settings)
 	clear(cleartext)
-	if err != nil || settings.Model == nil {
+	selected := settings.FindModel(settings.DefaultProvider, settings.DefaultModel)
+	if err != nil || selected == nil {
 		t.Fatal("configured model unavailable")
 	}
-	cfg := provider.Config{Endpoint: settings.Model.Endpoint, Model: settings.Model.Name, Protocol: settings.Model.Protocol, APIKey: settings.Model.Key, Timeout: 45 * time.Second, ContextTokens: settings.Model.ContextTokens, ReasoningEffort: settings.Model.Effort, IncludeEncryptedReasoning: settings.Model.Reason}
-	if cfg.Protocol == "" {
-		cfg.Protocol = "responses"
+	cfg := provider.Config{
+		Endpoint: selected.Endpoint, Model: selected.Name, Protocol: selected.Protocol, APIKey: selected.Key,
+		Timeout: 45 * time.Second, ContextTokens: selected.ContextTokens, ReasoningEffort: selected.Effort,
 	}
 	var m model.ToolCallingChatModel
-	if cfg.Protocol == "chat_completions" {
+	switch cfg.Protocol {
+	case "chat_completions":
 		m, err = provider.NewChatCompletions(cfg)
-	} else {
+	case "anthropic":
+		m, err = provider.NewAnthropic(cfg)
+	case "gemini":
+		m, err = provider.NewGemini(cfg)
+	default:
 		m, err = provider.NewResponses(cfg)
 	}
 	if err != nil {
@@ -114,7 +114,7 @@ func runLiveBrowserTask(t *testing.T, goal string, zhihu bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

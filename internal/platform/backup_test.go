@@ -2,6 +2,7 @@ package platform
 
 import (
 	"botora/internal/store"
+	"botora/internal/teststore"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,7 +12,7 @@ func TestStoppedBackupRestoresAnIndependentStore(t *testing.T) {
 	base := t.TempDir()
 	data := filepath.Join(base, "source")
 	backup := filepath.Join(base, "backup")
-	db, err := store.Open(data)
+	db, err := teststore.OpenWithBot(data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,5 +63,22 @@ func TestStoppedBackupRestoresAnIndependentStore(t *testing.T) {
 	}
 	if text, err := os.ReadFile(filepath.Join(backup, marker)); err != nil || string(text) != "workspace content" {
 		t.Fatal("workspace not copied", err)
+	}
+}
+
+func TestBackupRefusesDestinationWithinDirectoryAlias(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "Store")
+	alias := filepath.Join(dir, "STORE")
+	if err := os.Mkdir(source, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(alias); os.IsNotExist(err) {
+		t.Skip("requires a case-insensitive volume")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	if err := Backup(source, filepath.Join(alias, "backup")); err == nil || err.Error() != "备份必须保存在数据目录以外" {
+		t.Fatalf("backup failed to reject the destination before inspecting the data directory: %v", err)
 	}
 }

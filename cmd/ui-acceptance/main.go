@@ -10,7 +10,9 @@ import (
 	"botora/internal/store"
 	"botora/internal/tasks"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -34,7 +36,7 @@ func main() {
 	db, err := store.Open(dir)
 	must(err)
 	defer db.Close()
-	hash, err := httpapi.HashPassword("ui-acceptance-test", origin)
+	hash, err := httpapi.HashPassword("Ui-Acceptance1!")
 	must(err)
 	must(db.SetPassword(hash))
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -66,8 +68,14 @@ func main() {
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "completed", "output": []any{map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]string{"type": "output_text", "text": "已完成本地界面验收请求。此回复来自本机合成模型，用于检查消息、表情和布局。"}}}}})
 	}))
 	defer upstream.Close()
-	cfg := appsettings.Model{Endpoint: upstream.URL + "/responses", Protocol: "responses", Name: "local-ui-fixture", Key: "synthetic"}
-	settings, opt, err := httpapi.NewApplicationSettings(db, dir, origin, appsettings.Settings{Model: &cfg}, nil)
+	initial := appsettings.Settings{
+		Providers: []appsettings.ModelProvider{{
+			ID: "local", Name: "本机验收提供商", Protocol: "responses", Endpoint: upstream.URL + "/responses", Key: "synthetic",
+			Models: []appsettings.ProviderModel{{ID: "local-ui-fixture"}},
+		}},
+		DefaultProvider: "local", DefaultModel: "local-ui-fixture",
+	}
+	settings, opt, err := httpapi.NewApplicationSettings(db, dir, origin, initial, nil)
 	must(err)
 	ctx := context.Background()
 	exe, err := platform.BrowserPath("")
@@ -87,7 +95,11 @@ func main() {
 		id := fmt.Sprintf("b%d", i+1)
 		a := store.BotAppearance{Color: colors[i], Shape: shapes[i], Eyes: eyes[i], Style: "volume"}
 		if i == 0 {
-			_, err = db.UpdateBot(id, name, "核对公开资料，并附来源链接。", a)
+			const role = "核对公开资料，并附来源链接。"
+			_, err = db.UpdateBot(id, name, role, a)
+			if errors.Is(err, sql.ErrNoRows) {
+				_, err = db.CreateBot("ui-fixture-"+id, name, role, a)
+			}
 		} else {
 			_, err = db.CreateBot("ui-fixture-"+id, name, "", a)
 		}

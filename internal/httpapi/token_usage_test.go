@@ -13,6 +13,7 @@ import (
 	"botora/internal/appsettings"
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 )
 
 func TestTokenUsageThroughTaskAndAPI(t *testing.T) {
@@ -35,7 +36,7 @@ func TestTokenUsageThroughTaskAndAPI(t *testing.T) {
 
 	const origin = "http://127.0.0.1:8787"
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

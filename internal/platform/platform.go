@@ -51,6 +51,20 @@ func BrowserPath(override string) (string, error) {
 				return filepath.Abs(path)
 			}
 		}
+		if runtime.GOOS == "darwin" {
+			appDirs := []string{"/Applications"}
+			if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
+				appDirs = append(appDirs, filepath.Join(home, "Applications"))
+			}
+			for _, dir := range appDirs {
+				for _, app := range []string{"Google Chrome", "Microsoft Edge", "Chromium", "Google Chrome for Testing"} {
+					path := filepath.Join(dir, app+".app", "Contents", "MacOS", app)
+					if exe, err := exec.LookPath(path); err == nil {
+						return exe, nil
+					}
+				}
+			}
+		}
 	}
 	return "", errors.New("找不到兼容的浏览器，请安装 Chrome、Edge 或 Chromium")
 }

@@ -132,8 +132,8 @@ func testThreeBotsTakeover(t *testing.T, live *countedModel) {
 	}
 	defer db.Close()
 	addTestBots(t, db)
-	const password = "test only password-1234"
-	hash, err := httpapi.HashPassword(password, "http://127.0.0.1")
+	const password = "Test-Only1234!"
+	hash, err := httpapi.HashPassword(password)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,12 +18,15 @@ type WebsiteLogin struct {
 
 type SealedWebsiteLogin struct {
 	WebsiteLogin
-	Ciphertext  []byte `json:"-"`
-	LegacyBotID string `json:"-"`
+	Ciphertext []byte `json:"-"`
 }
 
+// Schema 30 can contain retired Bot-scoped entries. The shared vault serves
+// only entries written in the current format.
+const sharedWebsiteLogin = `legacy_bot_id=''`
+
 func (s *Store) WebsiteLogins(ctx context.Context) ([]WebsiteLogin, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,name,login_url,revision FROM website_logins ORDER BY name,id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,name,login_url,revision FROM website_logins WHERE `+sharedWebsiteLogin+` ORDER BY name,id`)
 	if err != nil {
 		return nil, err
 	}
@@ -41,31 +44,31 @@ func (s *Store) WebsiteLogins(ctx context.Context) ([]WebsiteLogin, error) {
 
 func (s *Store) HasWebsiteLogin(ctx context.Context) bool {
 	var exists bool
-	_ = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM website_logins)`).Scan(&exists)
+	_ = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM website_logins WHERE `+sharedWebsiteLogin+`)`).Scan(&exists)
 	return exists
 }
 
 func (s *Store) HasWebsiteLoginOrigin(ctx context.Context, origin string) (bool, error) {
 	var exists bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM website_logins WHERE origin=?)`, origin).Scan(&exists)
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM website_logins WHERE origin=? AND `+sharedWebsiteLogin+`)`, origin).Scan(&exists)
 	return exists, err
 }
 
 func scanWebsiteLogin(row interface{ Scan(...any) error }) (SealedWebsiteLogin, error) {
 	var l SealedWebsiteLogin
-	err := row.Scan(&l.ID, &l.Name, &l.LoginURL, &l.Origin, &l.Revision, &l.Ciphertext, &l.LegacyBotID)
+	err := row.Scan(&l.ID, &l.Name, &l.LoginURL, &l.Origin, &l.Revision, &l.Ciphertext)
 	return l, err
 }
 
-const sealedWebsiteLoginColumns = `id,name,login_url,origin,revision,ciphertext,legacy_bot_id`
+const sealedWebsiteLoginColumns = `id,name,login_url,origin,revision,ciphertext`
 
 func (s *Store) WebsiteLoginByID(ctx context.Context, id string) (SealedWebsiteLogin, error) {
-	return scanWebsiteLogin(s.db.QueryRowContext(ctx, `SELECT `+sealedWebsiteLoginColumns+` FROM website_logins WHERE id=?`, id))
+	return scanWebsiteLogin(s.db.QueryRowContext(ctx, `SELECT `+sealedWebsiteLoginColumns+` FROM website_logins WHERE id=? AND `+sharedWebsiteLogin, id))
 }
 
 func (s *Store) WebsiteLoginsForPage(ctx context.Context, botID, loginURL, credentialID string) ([]SealedWebsiteLogin, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+sealedWebsiteLoginColumns+`
-		FROM website_logins WHERE login_url=? AND (?='' OR id=?)
+		FROM website_logins WHERE login_url=? AND (?='' OR id=?) AND `+sharedWebsiteLogin+`
 		AND EXISTS(SELECT 1 FROM bots WHERE id=? AND archived=0)
 		ORDER BY name,id`, loginURL, credentialID, credentialID, botID)
 	if err != nil {
@@ -89,24 +92,21 @@ func (s *Store) SaveWebsiteLogin(ctx context.Context, l SealedWebsiteLogin) (Web
 		return WebsiteLogin{}, err
 	}
 	defer tx.Rollback()
-	// Upgraded entries can already have the same name and page. Allow editing
-	// those entries in place and check for conflicts when creating or renaming.
 	var duplicate bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM website_logins WHERE name=? AND login_url=? AND id<>?)
-		AND NOT EXISTS(SELECT 1 FROM website_logins WHERE id=? AND name=? AND login_url=?)`,
-		l.Name, l.LoginURL, l.ID, l.ID, l.Name, l.LoginURL).Scan(&duplicate); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM website_logins
+		WHERE name=? AND login_url=? AND id<>? AND `+sharedWebsiteLogin+`)`, l.Name, l.LoginURL, l.ID).Scan(&duplicate); err != nil {
 		return WebsiteLogin{}, err
 	}
 	if duplicate {
 		return WebsiteLogin{}, ErrWebsiteLoginExists
 	}
 	if l.Revision == 0 {
-		_, err = tx.ExecContext(ctx, `INSERT INTO website_logins(id,name,login_url,origin,ciphertext,revision,legacy_bot_id)
-			VALUES(?,?,?,?,?,1,?)`, l.ID, l.Name, l.LoginURL, l.Origin, l.Ciphertext, l.LegacyBotID)
+		_, err = tx.ExecContext(ctx, `INSERT INTO website_logins(id,name,login_url,origin,ciphertext,revision)
+			VALUES(?,?,?,?,?,1)`, l.ID, l.Name, l.LoginURL, l.Origin, l.Ciphertext)
 	} else {
 		var result sql.Result
-		result, err = tx.ExecContext(ctx, `UPDATE website_logins SET name=?,login_url=?,origin=?,ciphertext=?,legacy_bot_id=?,revision=revision+1
-			WHERE id=? AND revision=?`, l.Name, l.LoginURL, l.Origin, l.Ciphertext, l.LegacyBotID, l.ID, l.Revision)
+		result, err = tx.ExecContext(ctx, `UPDATE website_logins SET name=?,login_url=?,origin=?,ciphertext=?,revision=revision+1
+			WHERE id=? AND revision=? AND `+sharedWebsiteLogin, l.Name, l.LoginURL, l.Origin, l.Ciphertext, l.ID, l.Revision)
 		if err == nil {
 			err = vaultEntryChanged(result)
 		}
@@ -119,7 +119,7 @@ func (s *Store) SaveWebsiteLogin(ctx context.Context, l SealedWebsiteLogin) (Web
 }
 
 func (s *Store) DeleteWebsiteLogin(ctx context.Context, id string, revision int) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM website_logins WHERE id=? AND revision=?`, id, revision)
+	res, err := s.db.ExecContext(ctx, `DELETE FROM website_logins WHERE id=? AND revision=? AND `+sharedWebsiteLogin, id, revision)
 	if err != nil {
 		return err
 	}

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"botora/internal/store"
+	"botora/internal/teststore"
 	"github.com/chromedp/chromedp"
 )
 
@@ -20,7 +20,7 @@ func TestWorkspaceProfilesPersistAndAreIsolated(t *testing.T) {
 		t.Skip("requires local Chromium")
 	}
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

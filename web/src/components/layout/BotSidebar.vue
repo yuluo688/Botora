@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import BotAvatar from '@/components/bot/BotAvatar.vue'
 import AppLogo from '@/components/common/AppLogo.vue'
 import Icon from '@/components/common/Icon.vue'
 import GlobalRail from './GlobalRail.vue'
-import { BUSY_BOT_STATES } from '@/constants/taskStates'
-import { formatSidebarPreview, formatTaskState } from '@/utils/format'
-import type { Bot, ChatGroup, ContextMenuItem } from '@/types'
+import { BUSY_BOT_STATES, TASK_STATE_LABELS } from '@/constants/taskStates'
+import { formatSidebarPreview } from '@/utils/format'
+import type { Bot, ChatGroup, ContextMenuItem, TaskState } from '@/types'
 
 const props = withDefaults(
   defineProps<{
@@ -19,6 +20,7 @@ const props = withDefaults(
     search: string
     globalPage: 'chat' | 'routines' | 'files' | 'usage'
     canManageSettings: boolean
+    needsModelSetup?: boolean
     view: 'dashboard' | 'detail' | 'control'
     locking: boolean
     status: string
@@ -74,11 +76,21 @@ const emit = defineEmits<{
   account: [event: MouseEvent]
 }>()
 
-const isBusyBot = (bot: Bot): boolean =>
-  (bot.queued ?? 0) > 0 || BUSY_BOT_STATES.has(bot.task?.state ?? '')
+const botRows = computed(() =>
+  props.filteredBots.map((bot) => ({ bot, activityState: botActivityState(bot) })),
+)
 
-const isLiveState = (state?: string): boolean =>
-  Boolean(state && ['running', 'waiting_user', 'manual', 'pausing'].includes(state))
+function botActivityState(bot: Bot): TaskState | undefined {
+  const state = bot.task?.state
+  if (state && BUSY_BOT_STATES.has(state)) return state
+  return bot.queued > 0 ? 'queued' : undefined
+}
+
+function botActivityLabel(state: TaskState): string {
+  if (state === 'running') return '工作中'
+  if (state === 'manual') return '人工控制'
+  return TASK_STATE_LABELS[state] ?? state
+}
 
 const isGroupRunning = (group: ChatGroup): boolean => group.active_run?.state === 'running'
 
@@ -92,10 +104,8 @@ function groupSnippet(group: ChatGroup): string {
 }
 
 function botSnippet(bot: Bot): string {
-  const preview = isLiveState(bot.task?.state)
-    ? formatTaskState(bot.task)
-    : formatSidebarPreview(bot.preview) || bot.role || '暂无消息'
-  return bot.queued ? `${preview} · ${bot.queued} 排队` : preview
+  const preview = formatSidebarPreview(bot.preview) || bot.role || '暂无消息'
+  return bot.queued > 0 ? `${bot.queued} 排队 · ${preview}` : preview
 }
 
 function handleRowClick(event: MouseEvent, id: string): void {
@@ -168,22 +178,23 @@ function handleSearchInput(event: Event): void {
           <button
             class="new-bot"
             type="button"
-            aria-label="新建 Bot"
+            :aria-label="needsModelSetup ? '配置 API' : '新建 Bot'"
             :disabled="view === 'control' || locking"
             @click="emit('create')"
           >
-            <Icon name="plus" :size="16" /><span class="mobile-only">新建 Bot</span>
+            <Icon :name="needsModelSetup ? 'sparkle' : 'plus'" :size="16" />
+            <span class="mobile-only">{{ needsModelSetup ? '配置 API' : '新建 Bot' }}</span>
           </button>
         </div>
 
         <button
-          v-for="bot in filteredBots"
+          v-for="{ bot, activityState } in botRows"
           :key="bot.id"
           class="bot-row"
           type="button"
           aria-haspopup="menu"
           :aria-current="globalPage === 'chat' && activeMode === 'bot' && bot.id === activeBot ? 'true' : undefined"
-          :title="botSnippet(bot)"
+          :title="`${bot.name} · ${botSnippet(bot)}`"
           :disabled="view === 'control' || locking"
           @click="handleRowClick($event, bot.id)"
           @contextmenu="onMenuOpen($event, getMenuItems(bot), bot.name, bot)"
@@ -198,9 +209,13 @@ function handleSearchInput(event: Event): void {
             <strong>{{ bot.name }}</strong>
             <span class="bot-snippet">{{ botSnippet(bot) }}</span>
           </span>
-          <Icon v-if="bot.pinned" class="bot-pin" name="pin" :size="10" />
-          <span v-else-if="isBusyBot(bot)" class="bot-activity-dot" />
-          <Icon class="row-chevron" name="chevron" :size="14" />
+          <span class="bot-row-trailing">
+            <Icon v-if="bot.pinned" class="bot-pin" name="pin" :size="10" />
+            <span v-if="activityState" class="badge bot-activity-badge" :data-state="activityState">
+              {{ botActivityLabel(activityState) }}
+            </span>
+            <Icon class="row-chevron" name="chevron" :size="14" />
+          </span>
         </button>
       </section>
 

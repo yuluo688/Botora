@@ -1,17 +1,14 @@
 package store
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestInterjectionContextOnlyIncludesPendingSameParent(t *testing.T) {
-	db, err := Open(t.TempDir())
+	db, err := openWithTestBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,73 +62,8 @@ func TestInterjectionContextOnlyIncludesPendingSameParent(t *testing.T) {
 	t.Log("pending same-parent message included; unrelated pending task and wrong parent/Bot excluded")
 }
 
-func TestChatMigrationPreservesDiagnosticsAndWorkspace(t *testing.T) {
-	dir := t.TempDir()
-	work := filepath.Join(dir, "bots", "b1", "workspace")
-	if err := os.MkdirAll(work, 0700); err != nil {
-		t.Fatal(err)
-	}
-	marker := filepath.Join(work, "原有文件.txt")
-	if err := os.WriteFile(marker, []byte("existing"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	old, err := sql.Open("sqlite", filepath.Join(dir, "bothub.sqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = old.Exec(`CREATE TABLE bots(id TEXT PRIMARY KEY,name TEXT NOT NULL,workspace TEXT NOT NULL);
-CREATE TABLE tasks(id TEXT PRIMARY KEY,bot_id TEXT NOT NULL REFERENCES bots(id),client_request_id TEXT NOT NULL UNIQUE,goal TEXT NOT NULL,state TEXT NOT NULL,version INTEGER NOT NULL,run_id TEXT NOT NULL,message TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,site TEXT NOT NULL DEFAULT '',tabs INTEGER NOT NULL DEFAULT 0,automate INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE task_events(id INTEGER PRIMARY KEY AUTOINCREMENT,task_id TEXT NOT NULL REFERENCES tasks(id),type TEXT NOT NULL,message TEXT NOT NULL,time TEXT NOT NULL);
-INSERT INTO bots VALUES('b1','已有 Bot',?);
-INSERT INTO tasks VALUES('fixture-id','b1','a','old fixture','queued',1,'','queued','now','now','',0,0);
-INSERT INTO tasks VALUES('preview-id','b1','b','old preview','manual',2,'active','paused','now','now','github',2,0);
-INSERT INTO tasks VALUES('public-id','b1','c','old public','queued',1,'','queued','now','now','zhihu',1,1);
-INSERT INTO task_events(task_id,type,message,time) VALUES('preview-id','manual','existing event','now');
-PRAGMA user_version=3;`, work)
-	old.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var threadID string
-	for range 2 {
-		db, err := Open(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = db.Close() })
-		if err := db.Recover(); err != nil {
-			t.Fatal(err)
-		}
-		for _, tc := range []struct{ id, kind, state string }{{"fixture-id", KindFixture, "queued"}, {"preview-id", KindPreview, "interrupted"}, {"public-id", KindPublic, "queued"}} {
-			got, err := db.Task(tc.id)
-			if err != nil || got.Kind != tc.kind || got.State != tc.state {
-				t.Fatalf("legacy task changed: %+v (%v)", got, err)
-			}
-		}
-		c, err := db.Conversation("b1", 0)
-		if err != nil || c.ID == "" || len(c.Turns) != 0 || (threadID != "" && c.ID != threadID) {
-			t.Fatalf("migration produced wrong thread: %+v (%v)", c, err)
-		}
-		threadID = c.ID
-		bots, err := db.Bots()
-		if err != nil || len(bots) != 3 || bots[0].Name != "已有 Bot" {
-			t.Fatalf("legacy bot identity not preserved: %+v (%v)", bots, err)
-		}
-		if got, err := os.ReadFile(marker); err != nil || string(got) != "existing" {
-			t.Fatal("workspace data changed", err)
-		}
-		es, err := db.Events("preview-id", 0)
-		if err != nil || len(es) != 2 || es[0].Message != "existing event" {
-			t.Fatal("legacy history not preserved", es, err)
-		}
-		if err = db.Close(); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
 func TestConversationPaginationAndAtomicCompletion(t *testing.T) {
-	db, err := Open(t.TempDir())
+	db, err := openWithTestBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +107,7 @@ func TestConversationPaginationAndAtomicCompletion(t *testing.T) {
 }
 
 func TestChatOpenRequiresBrowseReceipt(t *testing.T) {
-	db, err := Open(t.TempDir())
+	db, err := openWithTestBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +128,7 @@ func TestChatOpenRequiresBrowseReceipt(t *testing.T) {
 		t.Fatal("plain text completed an open task without a receipt", err)
 	}
 	const address = "https://www.zhihu.com/explore"
-	if _, err := db.CompleteBrowse(running.ID, running.Version, "已打开", address, nil); err != nil {
+	if _, err := db.CompleteBrowse(running.ID, running.Version, "已打开", address); err != nil {
 		t.Fatal(err)
 	}
 	thread, err := db.Conversation("b1", 0)
@@ -206,7 +138,7 @@ func TestChatOpenRequiresBrowseReceipt(t *testing.T) {
 }
 
 func TestChatContextRetainsWorkspaceOpenEvent(t *testing.T) {
-	db, err := Open(t.TempDir())
+	db, err := openWithTestBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +154,7 @@ func TestChatContextRetainsWorkspaceOpenEvent(t *testing.T) {
 	if err := db.Event(task.ID, "browser_workspace", "已打开 Bot 的持久浏览器页面"); err != nil {
 		t.Fatal(err)
 	}
-	finished, err := db.FinishAssistant(task.ID, running.Version, "打开了", BrowseReceipt{}, "", "", nil, nil)
+	finished, err := db.FinishAssistant(task.ID, running.Version, "打开了", BrowseReceipt{}, "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +172,7 @@ func TestChatContextRetainsWorkspaceOpenEvent(t *testing.T) {
 }
 
 func TestOlderChatContextPagesWholeTurnsAndStaysBeforeCurrent(t *testing.T) {
-	db, err := Open(t.TempDir())
+	db, err := openWithTestBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

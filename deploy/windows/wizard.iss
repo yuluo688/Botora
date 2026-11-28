@@ -27,6 +27,7 @@ var
   DesktopOption: TNewCheckBox;
   UninstallWindow: TSetupForm;
   OpenButton, UninstallButton, UninstallCancel: TNewButton;
+  OpenAfterInstall: Boolean;
   RemoveData, ShowUninstall, UninstallBusy, UninstallAccepted, UpdatingOptions: Boolean;
   ProgressParent: TPanel;
 
@@ -214,15 +215,11 @@ end;
 
 procedure OpenInstalledBotora(Sender: TObject);
 var
-  Code: Integer;
-  Directory: String;
+  FinishClick: TNotifyEvent;
 begin
-  Directory := ExpandConstant('{app}');
-  if Exec(AddBackslash(Directory) + 'botora-tray.exe', '-open', Directory,
-    SW_SHOWNORMAL, ewNoWait, Code) then
-    WizardForm.Close
-  else
-    MsgBox('无法打开 Botora。可以从 Windows 开始菜单重试。', mbError, MB_OK);
+  OpenAfterInstall := True;
+  FinishClick := WizardForm.NextButton.OnClick;
+  FinishClick(WizardForm.NextButton);
 end;
 
 procedure ToggleDesktopShortcut(Sender: TObject);
@@ -358,11 +355,19 @@ begin
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Code: Integer;
+  Directory: String;
 begin
   if CurStep = ssPostInstall then begin
     if not RegWriteStringValue(HKCU64, UninstallKey, 'UninstallString',
       AddQuotes(ExpandConstant('{uninstallexe}')) + ' /VERYSILENT ' + InteractiveUninstall) then
       Log('无法更新 Botora 卸载入口。');
+  end else if (CurStep = ssDone) and OpenAfterInstall then begin
+    Directory := ExpandConstant('{app}');
+    if not Exec(AddBackslash(Directory) + 'botora-tray.exe', '-open', Directory,
+      SW_SHOWNORMAL, ewNoWait, Code) then
+      MsgBox('无法打开 Botora。可以从 Windows 开始菜单重试。', mbError, MB_OK);
   end;
 end;
 

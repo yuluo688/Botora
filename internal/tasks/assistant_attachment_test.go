@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"botora/internal/store"
+	"botora/internal/teststore"
 )
 
 func TestAttachTextFileLimitsAndSingleAttachment(t *testing.T) {
@@ -35,7 +36,7 @@ func TestAttachTextFileLimitsAndSingleAttachment(t *testing.T) {
 
 func TestWorkspaceAttachmentScopedAndTransactional(t *testing.T) {
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +97,7 @@ func TestWorkspaceAttachmentScopedAndTransactional(t *testing.T) {
 func TestWorkspaceAttachmentEmptyAndBlocked(t *testing.T) {
 	for _, blocked := range []bool{false, true} {
 		dir := t.TempDir()
-		db, err := store.Open(dir)
+		db, err := teststore.OpenWithBot(dir)
 		if err != nil {
 			t.Fatal(err)
 		}

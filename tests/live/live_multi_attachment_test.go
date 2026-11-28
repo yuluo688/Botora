@@ -20,6 +20,7 @@ import (
 	"botora/internal/httpapi"
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	"github.com/chromedp/chromedp"
 )
 
@@ -32,7 +33,7 @@ func TestLiveModelMultipleWorkspaceFilesThroughUI(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +71,7 @@ func TestLiveModelMultipleWorkspaceFilesThroughUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
-	body, _ := json.Marshal(map[string]string{"password": "fixture-password", "confirm_password": "fixture-password"})
+	body, _ := json.Marshal(map[string]string{"password": "Fixture-Password1!", "confirm_password": "Fixture-Password1!"})
 	req, err := http.NewRequestWithContext(ctx, "POST", origin+"/api/setup", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +93,7 @@ func TestLiveModelMultipleWorkspaceFilesThroughUI(t *testing.T) {
 	defer closePanel()
 	downloads := t.TempDir()
 	goal := "请把当前 Bot 工作区中已有的 docs/alpha.bin 和 docs/beta.txt 两个原文件都作为附件发给我下载，不要生成、改写或合并文件。"
-	if err = chromedp.Do(panel, chromedp.EmulateViewport(1280, 900), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`)); err != nil {
+	if err = chromedp.Do(panel, chromedp.EmulateViewport(1280, 900), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "Fixture-Password1!"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`)); err != nil {
 		t.Fatal(err)
 	}
 	var turn store.ChatTurn

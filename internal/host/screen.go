@@ -107,18 +107,23 @@ func CaptureScreen(ctx context.Context, req CaptureScreenRequest) (CaptureScreen
 }
 
 func encodeCapturedImage(img *image.RGBA, originX, originY, cursorX, cursorY int, includeCursor bool, maxWidth, quality int, displays []DisplayInfo) (CaptureScreenResult, error) {
+	area := image.Rect(originX, originY, originX+img.Bounds().Dx(), originY+img.Bounds().Dy())
+	return encodeCapturedArea(img, area, cursorX, cursorY, includeCursor, maxWidth, quality, displays)
+}
+
+func encodeCapturedArea(img *image.RGBA, area image.Rectangle, cursorX, cursorY int, includeCursor bool, maxWidth, quality int, displays []DisplayInfo) (CaptureScreenResult, error) {
 	b := img.Bounds()
-	capW, capH := b.Dx(), b.Dy()
-	if capW <= 0 || capH <= 0 {
+	capW, capH := area.Dx(), area.Dy()
+	if b.Empty() || area.Empty() {
 		return CaptureScreenResult{}, errors.New("截图尺寸无效")
 	}
-	if includeCursor {
-		drawCursorMarker(img, cursorX-originX, cursorY-originY)
+	if includeCursor && image.Pt(cursorX, cursorY).In(area) {
+		drawCursorMarker(img, (cursorX-area.Min.X)*b.Dx()/capW, (cursorY-area.Min.Y)*b.Dy()/capH)
 	}
 	outImg := img
-	if maxWidth > 0 && capW > maxWidth {
+	if maxWidth > 0 && b.Dx() > maxWidth {
 		targetW := maxWidth
-		targetH := max(1, int(math.Round(float64(capH)*float64(targetW)/float64(capW))))
+		targetH := max(1, int(math.Round(float64(b.Dy())*float64(targetW)/float64(b.Dx()))))
 		outImg = downscaleRGBA(img, targetW, targetH)
 	}
 	outBounds := outImg.Bounds()
@@ -142,8 +147,8 @@ func encodeCapturedImage(img *image.RGBA, originX, originY, cursorX, cursorY int
 		JPEG:          jpegBytes,
 		ImageWidth:    imgW,
 		ImageHeight:   imgH,
-		OriginX:       originX,
-		OriginY:       originY,
+		OriginX:       area.Min.X,
+		OriginY:       area.Min.Y,
 		CaptureWidth:  capW,
 		CaptureHeight: capH,
 		ScaleX:        round4(float64(capW) / float64(imgW)),

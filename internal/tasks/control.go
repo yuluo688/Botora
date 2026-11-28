@@ -482,18 +482,6 @@ func (s *Service) selectControlPageLocked(c *Control, seq uint64, id string) err
 	if !s.validControl(c) {
 		return ErrControl
 	}
-	if r.savedRevision != "" && r.savedRevision != liveWorkspaceRevision {
-		id := p.ID
-		if r.savedPageIDs != nil {
-			id = r.savedPageIDs[p.ID]
-		}
-		if id != "" {
-			if err := s.db.SelectBrowserPage(r.t.BotID, r.savedRevision, id); err != nil {
-				s.revoke()
-				return ErrControl
-			}
-		}
-	}
 	r.focus = p.ID
 	if r.assistantWeb {
 		r.page = p.page

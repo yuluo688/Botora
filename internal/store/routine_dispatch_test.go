@@ -6,7 +6,7 @@ import (
 )
 
 func TestOnceReminderDeliversWithoutModelAfterMissedTick(t *testing.T) {
-	db, err := Open(t.TempDir())
+	db, err := openWithTestBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,14 +59,25 @@ func TestOnceReminderDeliversWithoutModelAfterMissedTick(t *testing.T) {
 }
 
 func TestOnceRoutineWaitsForAvailableCapabilities(t *testing.T) {
-	db, err := Open(t.TempDir())
+	db, err := openWithTestBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	const page = "https://www.example.org/"
+	if _, err := db.SubmitChat("b1", "source", "总结公开网页", page); err != nil {
+		t.Fatal(err)
+	}
+	source, err := db.Claim(t.Context(), "b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CompleteBrowse(source.ID, source.Version, "已核对网页", page); err != nil {
+		t.Fatal(err)
+	}
 	at := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
 	routine, err := db.AddRoutine(Routine{
-		BotID: "b1", Name: "公开站点摘要", Goal: "总结公开网页", Site: "https://www.example.org/",
+		BotID: "b1", Name: "公开站点摘要", Source: source.ID,
 		Kind: RoutineBot, Schedule: ScheduleOnce, RunAt: at.Add(30 * time.Second).Unix(),
 	}, at)
 	if err != nil {

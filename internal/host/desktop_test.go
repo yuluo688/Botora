@@ -77,6 +77,37 @@ func TestProcessesAndSelfProtection(t *testing.T) {
 	}
 }
 
+func TestFileOperationsRejectCaseAliases(t *testing.T) {
+	dir := t.TempDir()
+	data := filepath.Join(dir, "Store")
+	alias := filepath.Join(dir, "STORE")
+	if err := os.Mkdir(data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(alias); os.IsNotExist(err) {
+		t.Skip("requires a case-insensitive volume")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(data, "Note.txt")
+	if err := os.WriteFile(src, []byte("content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(alias, "NOTE.TXT")
+	if !IsBotoraDataPath(data, "", dst) {
+		t.Fatal("data directory alias was not recognized")
+	}
+	if _, err := CopyPath(t.Context(), dir, src, dst, true); err == nil {
+		t.Fatal("copy accepted an alias of its source")
+	}
+	if _, err := MovePath(t.Context(), dir, src, dst, true); err == nil {
+		t.Fatal("move accepted an alias of its source")
+	}
+	if text, err := os.ReadFile(src); err != nil || string(text) != "content" {
+		t.Fatalf("copy or move changed the source: %q %v", text, err)
+	}
+}
+
 func TestBackgroundManagerStartPollAndStop(t *testing.T) {
 	ws := t.TempDir()
 	mgr := NewBgManager()
@@ -171,5 +202,23 @@ func TestEncodeCapturedImageScalingAndValidation(t *testing.T) {
 		if _, err := ListWindows(t.Context(), "", true); err != nil {
 			t.Fatalf("ListWindows failed: %v", err)
 		}
+	}
+}
+
+func TestEncodeCapturedAreaUsesLogicalCoordinates(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 800, 400))
+	area := image.Rect(-100, 20, 300, 220)
+	res, err := encodeCapturedArea(img, area, 20, 110, true, 600, 80, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.OriginX != -100 || res.OriginY != 20 || res.CaptureWidth != 400 || res.CaptureHeight != 200 {
+		t.Fatalf("unexpected logical area: %+v", res)
+	}
+	if res.ImageWidth != 600 || res.ImageHeight != 300 || res.ScaleX != 0.6667 || res.ScaleY != 0.6667 {
+		t.Fatalf("unexpected image size or scaling: %+v", res)
+	}
+	if got := img.RGBAAt(240, 180); got != (color.RGBA{R: 255, G: 68, B: 58, A: 255}) {
+		t.Fatalf("cursor marker did not use the backing pixel coordinates: %v", got)
 	}
 }

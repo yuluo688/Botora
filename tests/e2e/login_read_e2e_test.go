@@ -359,7 +359,7 @@ func testAuthorizedLoginRead(t *testing.T, dynamic bool, stop string) {
 		}
 		return string(body)
 	}
-	admin := "fixture botora admin pass"
+	admin := "Fixture-Botora1!"
 	call("POST", "/setup", map[string]string{"password": admin, "confirm_password": admin}, &session, 201)
 	submit := func(bot, key, prompt string) store.Task {
 		var job store.Task

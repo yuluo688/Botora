@@ -1002,11 +1002,51 @@ button.send-button.is-stop:hover:not(:disabled) {
 }
 
 .no-bots {
+  width: min(440px, calc(100% - 32px));
+  min-height: 0;
   margin: auto;
+  padding: clamp(20px, 5vw, 32px);
+  overflow-y: auto;
   display: grid;
   justify-items: center;
-  gap: 15px;
+  gap: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--surface);
   color: var(--muted);
+  text-align: center;
+}
+
+.no-bots-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.no-bots h2,
+.no-bots p {
+  margin: 0;
+}
+
+.no-bots h2 {
+  color: var(--text);
+  font-size: 22px;
+}
+
+.no-bots-step {
+  font-size: 12px;
+}
+
+.no-bots button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding-inline: 14px;
 }
 
 /* OpenBot & Grok style chat enhancements, image uploads, live step cards, and group chat */

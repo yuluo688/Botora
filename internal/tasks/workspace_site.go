@@ -131,5 +131,5 @@ func (s *Service) completeWorkspaceOpen(r *run, session *browser.ProfileSession,
 	if title := strings.Join(strings.Fields(view.Title), " "); title != "" {
 		reply = "已在 Bot 工作区浏览器打开「" + title + "」。"
 	}
-	s.saveBrowse(r, reply, address, nil)
+	s.saveBrowse(r, reply, address)
 }

@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"botora/internal/platform"
 )
 
 // FileManageResult reports the result of mkdir, copy, move, delete, or stat.
@@ -31,23 +33,23 @@ func IsBotoraDataPath(dataDir, baseWorkspace, absPath string) bool {
 		return false
 	}
 	resolved := evalLongestPrefix(absPath)
-	if baseWorkspace != "" && isWithinDir(resolved, evalLongestPrefix(baseWorkspace)) {
+	if baseWorkspace != "" && platform.PathWithinDir(resolved, evalLongestPrefix(baseWorkspace)) {
 		return false
 	}
-	return isWithinDir(resolved, evalLongestPrefix(dataDir))
+	return platform.PathWithinDir(resolved, evalLongestPrefix(dataDir))
 }
 
 // IsSensitiveReadPath reports whether reading or attaching absPath accesses Botora's
 // internal state or sensitive user credential/key directories.
 func IsSensitiveReadPath(dataDir, baseWorkspace, absPath string) (bool, string) {
 	resolved := evalLongestPrefix(absPath)
-	if baseWorkspace != "" && isWithinDir(resolved, evalLongestPrefix(baseWorkspace)) {
+	if baseWorkspace != "" && platform.PathWithinDir(resolved, evalLongestPrefix(baseWorkspace)) {
 		return false, ""
 	}
 	if IsBotoraDataPath(dataDir, baseWorkspace, absPath) {
 		return true, "目标位于 Botora 内部数据目录（数据库、加密密钥或浏览器登录资料）"
 	}
-	norm := normalizeForCompare(resolved)
+	norm := pathForSensitiveMatch(resolved)
 	slash := filepath.ToSlash(norm)
 	for _, seg := range strings.Split(slash, "/") {
 		switch seg {
@@ -131,14 +133,19 @@ func CopyPath(ctx context.Context, baseWorkspace, rawSrc, rawDst string, overwri
 	if err != nil {
 		return FileManageResult{}, err
 	}
-	if normalizeForCompare(src) == normalizeForCompare(dst) {
+	if sameHostPath(src, dst) {
 		return FileManageResult{}, errors.New("源路径与目标路径相同")
 	}
 	srcInfo, err := os.Stat(src)
 	if err != nil {
 		return FileManageResult{}, err
 	}
-	if srcInfo.IsDir() && isWithinDir(dst, src) {
+	if runtime.GOOS == "darwin" {
+		if dstInfo, err := os.Stat(dst); err == nil && os.SameFile(srcInfo, dstInfo) {
+			return FileManageResult{}, errors.New("源路径与目标路径相同")
+		}
+	}
+	if srcInfo.IsDir() && platform.PathWithinDir(dst, src) {
 		return FileManageResult{}, errors.New("不能把目录复制到它自身的子目录中")
 	}
 	if _, err := os.Lstat(dst); err == nil && !overwrite {
@@ -173,17 +180,17 @@ func MovePath(ctx context.Context, baseWorkspace, rawSrc, rawDst string, overwri
 	if err != nil {
 		return FileManageResult{}, err
 	}
-	if normalizeForCompare(src) == normalizeForCompare(dst) {
+	if sameHostPath(src, dst) {
 		return FileManageResult{}, errors.New("源路径与目标路径相同")
 	}
 	srcInfo, err := os.Lstat(src)
 	if err != nil {
 		return FileManageResult{}, err
 	}
-	if isProtectedRoot(src) || (baseWorkspace != "" && normalizeForCompare(src) == normalizeForCompare(baseWorkspace)) {
+	if isProtectedRoot(src) || (baseWorkspace != "" && sameHostPath(src, baseWorkspace)) {
 		return FileManageResult{}, errors.New("不允许移动根目录或工作区根目录")
 	}
-	if srcInfo.IsDir() && isWithinDir(dst, src) {
+	if srcInfo.IsDir() && platform.PathWithinDir(dst, src) {
 		return FileManageResult{}, errors.New("不能把目录移动到它自身的子目录中")
 	}
 	if _, err := os.Lstat(dst); err == nil {
@@ -222,7 +229,7 @@ func DeletePath(ctx context.Context, baseWorkspace, rawPath string, recursive bo
 	if err != nil {
 		return FileManageResult{}, err
 	}
-	if isProtectedRoot(abs) || (baseWorkspace != "" && normalizeForCompare(abs) == normalizeForCompare(baseWorkspace)) {
+	if isProtectedRoot(abs) || (baseWorkspace != "" && sameHostPath(abs, baseWorkspace)) {
 		return FileManageResult{}, errors.New("拒绝删除系统根目录、用户主目录或 Bot 工作区根目录")
 	}
 	info, err := os.Lstat(abs)
@@ -247,6 +254,23 @@ func DeletePath(ctx context.Context, baseWorkspace, rawPath string, recursive bo
 	return FileManageResult{Action: "delete", Path: abs, Exists: false, IsDir: false, Size: info.Size(), Items: 1}, nil
 }
 
+func sameHostPath(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if a == b {
+		return true
+	}
+	switch runtime.GOOS {
+	case "windows":
+		return strings.EqualFold(a, b)
+	case "darwin":
+		aInfo, aErr := os.Lstat(a)
+		bInfo, bErr := os.Lstat(b)
+		return aErr == nil && bErr == nil && os.SameFile(aInfo, bInfo)
+	default:
+		return false
+	}
+}
+
 func isProtectedRoot(abs string) bool {
 	clean := filepath.Clean(abs)
 	if clean == string(filepath.Separator) || filepath.Dir(clean) == clean {
@@ -258,7 +282,7 @@ func isProtectedRoot(abs string) bool {
 			return true
 		}
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" && normalizeForCompare(clean) == normalizeForCompare(home) {
+	if home, err := os.UserHomeDir(); err == nil && home != "" && sameHostPath(clean, home) {
 		return true
 	}
 	return false

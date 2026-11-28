@@ -20,6 +20,7 @@ import (
 	"botora/internal/platform"
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	"github.com/chromedp/chromedp"
 )
 
@@ -55,7 +56,7 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 	}))
 	defer upstream.Close()
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,16 +68,14 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 	defer stopProxy()
 	backend := browser.New(ctx, exe, proxy, time.Second)
 	defer backend.Close()
-	const password = "synthetic test password"
+	const password = "Synthetic-Test1!"
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	origin := "http://" + l.Addr().String()
-	// An older configuration must not bring the removed controls back or lose
-	// its settings when the administrator saves the model from the new page.
-	legacy := appsettings.Settings{Browse: true, XAccount: "1234", XToken: "synthetic-x-token", Patches: true, DesktopImage: "unavailable-legacy-image"}
-	settings, opt, err := httpapi.NewApplicationSettings(db, dir, origin, legacy, nil)
+	initial := appsettings.Settings{XAccount: "1234", XToken: "synthetic-x-token", Patches: true, DesktopImage: "unavailable-test-image"}
+	settings, opt, err := httpapi.NewApplicationSettings(db, dir, origin, initial, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,12 +116,11 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 	})()`
 	run(setDeviceMetrics(390, 844, true), chromedp.Navigate(origin),
 		chromedp.WaitVisible(`#setup-password`), chromedp.SendKeys(`#setup-password`, password), chromedp.SendKeys(`#confirm-password`, password), chromedp.Click(`.login form button[type="submit"]`))
-	run(
-		chromedp.WaitVisible(`#add-provider-btn`),
-		pollJS(`document.title === 'Botora' && !/诊断|预设公开网站|X 发布|GitHub|工作区工具|隔离编辑器/.test(document.querySelector('.app-settings').textContent)`))
-	run(chromedp.Click(`[aria-label="关闭应用设置"]`), chromedp.WaitVisible(`#chat-message`),
+	run(chromedp.WaitVisible(`#chat-message`),
 		pollJS(`!document.querySelector('#chat-message').disabled && document.querySelector('.model-offline').textContent.includes('在 Bot 浏览器中打开')`))
-	run(pollJS(`!document.querySelector('.app-settings')`), chromedp.Click(`.mobile-nav button[aria-label="应用设置"]`), chromedp.WaitVisible(`#add-provider-btn`))
+	run(chromedp.Click(`.mobile-nav button[aria-label="应用设置"]`),
+		chromedp.WaitVisible(`#add-provider-btn`),
+		pollJS(`document.title === 'Botora' && !/诊断|预设公开网站|X 发布|GitHub|工作区工具|隔离编辑器/.test(document.querySelector('.app-settings-nav').textContent)`))
 	run(
 		chromedp.Click(`#add-provider-btn`),
 		chromedp.WaitVisible(`#provider-name`),
@@ -145,12 +143,14 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 		pollJS(`document.querySelector('#chat-message').value === '通用助手未发送的草稿'`))
 	run(chromedp.Click(`[aria-label="返回 Bot 列表"]`), chromedp.Click(`button[aria-label="新建 Bot"]`),
 		chromedp.WaitVisible(`#bot-name`), chromedp.SendKeys(`#bot-name`, "写作 Bot"), chromedp.SendKeys(`#bot-role`, "起草中文说明"),
-		chromedp.Click(`.bot-settings .create-actions .accent`), pollJS(`document.querySelector('#chat-title')?.textContent.includes('写作 Bot') && document.querySelector('.chat-empty')?.textContent.includes('写作 Bot') && document.querySelector('#chat-message').value === ''`))
+		chromedp.Click(`.bot-settings .create-actions .accent`),
+		pollJS(`document.querySelector('#chat-title')?.textContent.includes('写作 Bot') && document.querySelector('.chat-bubble.reply')?.textContent.includes('写作 Bot') && document.querySelector('#chat-message').value === ''`))
 	run(chromedp.Click(`[aria-label="返回 Bot 列表"]`), chromedp.Click(chromedp.Search(`//button[contains(@class,'bot-row') and contains(.,'通用助手')]`)),
 		pollJS(`document.querySelector('#chat-title')?.textContent.includes('通用助手') && document.querySelector('#chat-message').value === '通用助手未发送的草稿'`),
 		chromedp.Click(`[aria-label="返回 Bot 列表"]`), chromedp.Click(chromedp.Search(`//button[contains(@class,'bot-row') and contains(.,'写作 Bot')]`)),
 		pollJS(`document.querySelector('#chat-title')?.textContent.includes('写作 Bot') && document.querySelector('#chat-message').value === ''`))
-	run(chromedp.SendKeys(`#chat-message`, "手机窄屏的合成任务 https://example.org/"),
+	const prompt = "手机窄屏的合成任务 https://example.org/"
+	run(chromedp.SendKeys(`#chat-message`, prompt),
 		pollJS(`document.querySelector('#chat-message').value.startsWith('手机窄屏的合成任务') && document.querySelector('.send-button').type === 'submit' && !document.querySelector('.send-button').disabled`),
 		evalVoid(`window.realFetch = window.fetch; window.sentRequests = []; window.fetch = async (...args) => { if (String(args[0]).endsWith('/bots/b2/messages') && args[1]?.method === 'POST') { window.sentRequests.push(JSON.parse(args[1].body)); const response = await window.realFetch(...args); if (window.sentRequests.length === 1) throw new Error('模拟响应丢失'); return response } return window.realFetch(...args) }`),
 		chromedp.Click(`.send-button`))
@@ -166,7 +166,7 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 		chromedp.Click(`.send-error button[aria-label="重试确认原消息"]`),
 		pollJS(`window.sentRequests.length === 2 && !document.querySelector('.send-error') && document.querySelector('#chat-message').value === '随后写下的新草稿'`),
 		evalVoid(`if (window.sentRequests[0].client_request_id !== window.sentRequests[1].client_request_id || window.sentRequests[0].text !== window.sentRequests[1].text) throw Error('retry did not reuse original request'); window.fetch = window.realFetch`))
-	if !svc.ChatOpenEnabled() || !svc.WorkspaceEnabled() || svc.XAccount() != legacy.XAccount {
+	if !svc.ChatOpenEnabled() || !svc.WorkspaceEnabled() || svc.XAccount() != initial.XAccount {
 		t.Fatal("saving the dialogue model changed existing settings")
 	}
 	select {
@@ -177,8 +177,8 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 	if u := svc.Usage(); u.BrowserSessions != 0 || u.ActiveTasks != 1 {
 		t.Fatal("ordinary model reply should not allocate a browser", u)
 	}
-	if thread, err := db.Conversation("b2", 0); err != nil || len(thread.Turns) != 1 {
-		t.Fatalf("ambiguous response retry must create exactly one turn: %+v %v", thread, err)
+	if thread, err := db.Conversation("b2", 0); err != nil || len(thread.Turns) != 2 || thread.Turns[1].Prompt != prompt {
+		t.Fatalf("ambiguous response retry must add exactly one turn after the welcome message: %+v %v", thread, err)
 	}
 	t.Log("real mobile UI retried the original request after a lost response; one task, newer draft retained")
 	const queuedControlFits = `(() => {
@@ -228,7 +228,7 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(c.Turns) == 1 && c.Turns[0].Reply == "手机面板测试回复" && c.Turns[0].Site == "" {
+		if len(c.Turns) == 2 && c.Turns[1].Reply == "手机面板测试回复" && c.Turns[1].Site == "" {
 			break
 		}
 		select {
@@ -237,12 +237,13 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
+	const modelReply = `.chat-turn:has(.user-message-stack) .chat-bubble.reply p`
 	run(chromedp.Navigate(origin), chromedp.WaitVisible(`[aria-label="返回 Bot 列表"]`),
 		chromedp.Click(`[aria-label="返回 Bot 列表"]`), chromedp.SendKeys(`[aria-label="搜索 Bot 或群聊"]`, "写作"),
 		pollJS(`document.querySelectorAll('.bot-row').length === 1 && document.querySelector('.bot-row').textContent.includes('写作 Bot')`),
-		chromedp.Click(`.bot-row`), chromedp.WaitVisible(`.chat-bubble.reply p`),
+		chromedp.Click(`.bot-row`), chromedp.WaitVisible(modelReply),
 		pollJS(`!document.querySelector('.chat-turn .browse-evidence')`))
-	reply, err := chromedp.Run(panel, chromedp.Text(`.chat-bubble.reply p`))
+	reply, err := chromedp.Run(panel, chromedp.Text(modelReply))
 	if err != nil {
 		t.Fatal(err)
 	}

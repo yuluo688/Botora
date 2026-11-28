@@ -15,6 +15,7 @@ import (
 
 	"botora/internal/provider"
 	"botora/internal/store"
+	"botora/internal/teststore"
 	"github.com/cloudwego/eino/components/tool"
 )
 
@@ -203,7 +204,7 @@ func TestHighRiskHostCommandConfirmationApproveAndDeny(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		db, err := store.Open(t.TempDir())
+		db, err := teststore.OpenWithBot(t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}

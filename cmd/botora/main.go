@@ -30,7 +30,6 @@ import (
 	"botora/internal/httpapi"
 	"botora/internal/launcher"
 	"botora/internal/platform"
-	"botora/internal/provider"
 	"botora/internal/store"
 	"botora/internal/tasks"
 	"botora/internal/workspace"
@@ -105,12 +104,9 @@ func run() error {
 		return nil
 	}
 	var listener net.Listener
-	// Legacy configuration is a compatibility fallback until the first Web save.
 	key := os.Getenv("RAINCPA_API_KEY")
-	productionKey := getenvAny("BOTORA_MODEL_API_KEY", "BOTHUB_MODEL_API_KEY")
-	xToken := getenvAny("BOTORA_X_USER_TOKEN", "BOTHUB_X_USER_TOKEN")
-	githubSecret := getenvAny("BOTORA_GITHUB_EVENT_SECRET", "BOTHUB_GITHUB_EVENT_SECRET")
-	// Chromium and its children must not inherit the model key.
+	xToken := strings.TrimSpace(os.Getenv("BOTORA_X_USER_TOKEN"))
+	// Chromium and its children must not inherit deployment credentials.
 	for _, name := range []string{
 		"RAINCPA_API_KEY",
 		"BOTORA_MODEL_API_KEY", "BOTORA_X_USER_TOKEN", "BOTORA_GITHUB_EVENT_SECRET",
@@ -204,7 +200,7 @@ func run() error {
 			return err
 		}
 	}
-	b := browser.New(ctx, exe, proxy, envDuration(time.Minute, "BOTORA_BROWSER_IDLE", "BOTHUB_BROWSER_IDLE"))
+	b := browser.New(ctx, exe, proxy, envDuration(time.Minute, "BOTORA_BROWSER_IDLE"))
 	defer b.Close()
 	loginProxy, stopLogin, err := fixture.StartGitHubLogin()
 	if err != nil {
@@ -226,21 +222,12 @@ func run() error {
 		return err
 	}
 	defer workspaceProfiles.Close()
-	legacyModel := func(m *provider.Config, key string) *appsettings.Model {
-		if m == nil || strings.TrimSpace(key) == "" || m.Protocol != "responses" {
-			return nil
-		}
-		return &appsettings.Model{Endpoint: m.Endpoint, Name: m.Model, Key: key, Reason: m.IncludeEncryptedReasoning, ContextTokens: m.ContextTokens}
+	initial := appsettings.Settings{GitHubLogin: cfg.GitHubLogin, Patches: cfg.WorkspacePatches, DesktopImage: cfg.DesktopImage}
+	if m := cfg.FixtureModel; m != nil && strings.TrimSpace(key) != "" && m.Protocol == "responses" {
+		initial.Diagnostic = &appsettings.Model{Endpoint: m.Endpoint, Name: m.Model, Key: key, Reason: m.IncludeEncryptedReasoning, ContextTokens: m.ContextTokens}
 	}
-	initial := appsettings.Settings{Model: legacyModel(cfg.ProductionModel, productionKey), Diagnostic: legacyModel(cfg.FixtureModel, key), Browse: cfg.PublicBrowsing, PreviewProxy: cfg.PreviewProxy, GitHubLogin: cfg.GitHubLogin, Patches: cfg.WorkspacePatches}
 	if xToken != "" {
 		initial.XAccount, initial.XToken = cfg.XAccount, xToken
-	}
-	initial.DesktopImage = cfg.DesktopImage
-	if initial.Model != nil {
-		if githubSecret != "" {
-			initial.GitHubRepo, initial.GitHubBot, initial.GitHubSecret = cfg.GitHubRepository, cfg.GitHubBot, githubSecret
-		}
 	}
 	settings, options, err := httpapi.NewApplicationSettings(db, cfg.DataDir, cfg.PublicOrigin, initial, profiles)
 	if err != nil {
@@ -253,8 +240,8 @@ func run() error {
 		}
 		defer options.LoginProfiles.Close()
 	}
-	options.WorkspaceIdleTTL = envDuration(defaultServeIdleTTL(), "BOTORA_WORKSPACE_IDLE", "BOTHUB_WORKSPACE_IDLE")
-	options.WorkspaceIdleMax = envInt(1, "BOTORA_WORKSPACE_IDLE_MAX", "BOTHUB_WORKSPACE_IDLE_MAX")
+	options.WorkspaceIdleTTL = envDuration(defaultServeIdleTTL(), "BOTORA_WORKSPACE_IDLE")
+	options.WorkspaceIdleMax = envInt(1, "BOTORA_WORKSPACE_IDLE_MAX")
 	svc := tasks.New(ctx, db, b, options)
 	defer svc.Close()
 	server := &http.Server{Addr: cfg.Listen, Handler: httpapi.NewApplication(db, svc, cfg.PublicOrigin, setupToken, settings), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, BaseContext: func(_ net.Listener) context.Context { return ctx }}
@@ -274,9 +261,19 @@ func run() error {
 	log.Printf("Botora %s · 开发预览: %s", version, cfg.PublicOrigin)
 	if setupToken != "" {
 		log.Printf("首次 HTTPS 初始化：仅管理员打开此一次性网页链接（不要分享） %s/#setup=%s", cfg.PublicOrigin, setupToken)
-	} else if *openPanel && strings.HasPrefix(cfg.PublicOrigin, "http://") && runtime.GOOS == "windows" {
+	} else if *openPanel && strings.HasPrefix(cfg.PublicOrigin, "http://") {
 		// The listener already owns its port. Do not wait for or read console input.
-		go func() { _ = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", cfg.PublicOrigin+"/").Run() }()
+		panelURL := cfg.PublicOrigin + "/"
+		switch runtime.GOOS {
+		case "windows":
+			go func() { _ = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", panelURL).Run() }()
+		case "darwin":
+			go func() {
+				if err := exec.CommandContext(ctx, "/usr/bin/open", panelURL).Run(); err != nil && ctx.Err() == nil {
+					log.Printf("无法自动打开本机网页: %v", err)
+				}
+			}()
+		}
 	}
 	if err = server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 		return err
@@ -308,33 +305,16 @@ func defaultServeIdleTTL() time.Duration {
 	return 10 * time.Minute
 }
 
-func getenvAny(keys ...string) string {
-	for _, key := range keys {
-		if raw := strings.TrimSpace(os.Getenv(key)); raw != "" {
-			return raw
-		}
-	}
-	return ""
-}
-
-func envDuration(fallback time.Duration, keys ...string) time.Duration {
-	raw := getenvAny(keys...)
-	if raw == "" {
-		return fallback
-	}
-	d, err := time.ParseDuration(raw)
+func envDuration(fallback time.Duration, key string) time.Duration {
+	d, err := time.ParseDuration(strings.TrimSpace(os.Getenv(key)))
 	if err != nil || d <= 0 {
 		return fallback
 	}
 	return d
 }
 
-func envInt(fallback int, keys ...string) int {
-	raw := getenvAny(keys...)
-	if raw == "" {
-		return fallback
-	}
-	n, err := strconv.Atoi(raw)
+func envInt(fallback int, key string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(key)))
 	if err != nil {
 		return fallback
 	}

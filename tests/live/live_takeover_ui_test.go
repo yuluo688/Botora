@@ -21,6 +21,7 @@ import (
 	"botora/internal/httpapi"
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	"github.com/chromedp/chromedp"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -343,7 +344,7 @@ func runLiveTakeoverFixture(t *testing.T, twice, retainButton, visibleMarker, in
 		m.fixtureHistory = &fixtureObservationHistory{}
 	}
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +363,7 @@ func runLiveTakeoverFixture(t *testing.T, twice, retainButton, visibleMarker, in
 	server.Config.Handler = httpapi.NewApplication(db, svc, origin, "", nil)
 	server.Start()
 	defer server.Close()
-	body, _ := json.Marshal(map[string]string{"password": "fixture-password", "confirm_password": "fixture-password"})
+	body, _ := json.Marshal(map[string]string{"password": "Fixture-Password1!", "confirm_password": "Fixture-Password1!"})
 	req, err := http.NewRequestWithContext(ctx, "POST", origin+"/api/setup", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -386,7 +387,7 @@ func runLiveTakeoverFixture(t *testing.T, twice, retainButton, visibleMarker, in
 	if twice {
 		goal = "请用 Bot 持久浏览器打开 " + site.URL + "。这是两步人工确认的本机测试页面。不要自己点击 Confirm。请请求我接管并点击，交还后检查页面；如果页面仍要求人工再次确认，请再次请求我接管。最终页面出现标记后请原样告诉我标记并附上当前页面截图。"
 	}
-	if err := chromedp.Do(panel, chromedp.EmulateViewport(1280, 900), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`)); err != nil {
+	if err := chromedp.Do(panel, chromedp.EmulateViewport(1280, 900), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "Fixture-Password1!"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`)); err != nil {
 		t.Fatal("submit", err)
 	}
 	var turn store.ChatTurn

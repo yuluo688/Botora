@@ -13,6 +13,7 @@ import (
 	"botora/internal/appsettings"
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 )
 
 func TestSettingsAllowsMoreThan32Models(t *testing.T) {
@@ -31,7 +32,7 @@ func TestSettingsAllowsMoreThan32Models(t *testing.T) {
 	defer svc.Close()
 	h := NewApplication(db, svc, origin, "", settings)
 
-	w := webCall(h, "POST", origin, "/api/setup", `{"password":"first web password","confirm_password":"first web password"}`, nil, "")
+	w := webCall(h, "POST", origin, "/api/setup", `{"password":"Web1!Old","confirm_password":"Web1!Old"}`, nil, "")
 	if w.Code != 201 {
 		t.Fatalf("setup failed: %d %s", w.Code, w.Body.String())
 	}
@@ -41,18 +42,16 @@ func TestSettingsAllowsMoreThan32Models(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	models := make([]string, 40)
+	models := make([]appsettings.ProviderModel, 40)
 	for i := range models {
-		models[i] = fmt.Sprintf("model-%02d", i+1)
+		models[i].ID = fmt.Sprintf("model-%02d", i+1)
 	}
-	payload, _ := json.Marshal(map[string]any{
-		"revision": 0,
-		"production_model": map[string]any{
-			"endpoint": "https://models.example/v1",
-			"model":    models[0],
-			"models":   models,
-			"api_key":  "secret-key",
-		},
+	payload, _ := json.Marshal(appsettings.Settings{
+		Providers: []appsettings.ModelProvider{{
+			ID: "test", Name: "测试提供商", Protocol: "responses",
+			Endpoint: "https://models.example/v1", Models: models, Key: "secret-key",
+		}},
+		DefaultProvider: "test", DefaultModel: models[0].ID,
 	})
 	res := webCall(h, "PUT", origin, "/api/settings", string(payload), session, info.CSRF)
 	if res.Code != 200 {
@@ -62,7 +61,7 @@ func TestSettingsAllowsMoreThan32Models(t *testing.T) {
 
 func TestEventsStreamWakesImmediatelyOnDBWrite(t *testing.T) {
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -144,7 +144,7 @@ func newChatTask(botID, prompt, site string) Task {
 // CompleteChat stores the assistant's reply and success together. The result
 // is shown in the thread, not copied into the general task event feed.
 func (s *Store) CompleteChat(id string, version int, reply string) (Task, error) {
-	return s.completeChat(id, version, reply, "", "", "", nil)
+	return s.completeChat(id, version, reply, "", "", "")
 }
 
 // SaveBotWelcome records an initial proactive assistant message for a newly created Bot.
@@ -190,15 +190,15 @@ func (s *Store) SaveBotWelcome(botID, body string) error {
 	return s.commitEvents(tx)
 }
 
-func (s *Store) CompleteBrowse(id string, version int, reply, url string, workspace *BrowserWorkspace) (Task, error) {
-	return s.completeChat(id, version, reply, "", "", url, workspace)
+func (s *Store) CompleteBrowse(id string, version int, reply, url string) (Task, error) {
+	return s.completeChat(id, version, reply, "", "", url)
 }
 
 type BrowseReceipt struct{ URL, Evidence string }
 
 // FinishAssistant stores the model's reply independently of the verified artifacts
 // and action status. A blocked action does not erase a valid conversational reply.
-func (s *Store) FinishAssistant(id string, version int, reply string, receipt BrowseReceipt, note, blocked string, workspace *BrowserWorkspace, screenshot *PublicScreenshot, attachments ...*ChatAttachment) (Task, error) {
+func (s *Store) FinishAssistant(id string, version int, reply string, receipt BrowseReceipt, note, blocked string, screenshot *PublicScreenshot, attachments ...*ChatAttachment) (Task, error) {
 	if len(attachments) > MaxChatAttachments {
 		return Task{}, ErrConflict
 	}
@@ -272,15 +272,6 @@ func (s *Store) FinishAssistant(id string, version int, reply string, receipt Br
 		}
 	}
 	if blocked == "" {
-		if workspace != nil {
-			source := receipt.URL
-			if source == "" && screenshot != nil {
-				source = screenshot.URL
-			}
-			if err = saveBrowserWorkspace(tx, t.BotID, *workspace, source); err != nil {
-				return t, err
-			}
-		}
 		message := "模型已回复；没有登记操作回执"
 		if receipt.URL != "" || note != "" || screenshot != nil || len(attachments) > 0 && attachments[0] != nil {
 			message = "模型已回复，已附核对结果"
@@ -375,7 +366,7 @@ func (s *Store) FinishAuthorizedRead(id string, version int, reply, blocked stri
 	return t, s.commitTaskAndEvents(tx)
 }
 
-func (s *Store) completeChat(id string, version int, reply, hash, diff, url string, workspace *BrowserWorkspace) (Task, error) {
+func (s *Store) completeChat(id string, version int, reply, hash, diff, url string) (Task, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return Task{}, err
@@ -408,14 +399,6 @@ func (s *Store) completeChat(id string, version int, reply, hash, diff, url stri
 	}
 	if err := appendChatReply(tx, id, reply); err != nil {
 		return t, err
-	}
-	if workspace != nil {
-		if !t.IsChatOpen() {
-			return t, ErrConflict
-		}
-		if err = saveBrowserWorkspace(tx, t.BotID, *workspace, url); err != nil {
-			return t, err
-		}
 	}
 	t, err = transition(tx, t, "succeeded", "已完成，结果见对话")
 	if err != nil {

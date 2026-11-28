@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !darwin
 
 package host
 
@@ -7,15 +7,11 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"runtime"
 	"strconv"
 	"strings"
 )
 
 func mouseControlPlatform(ctx context.Context, req MouseRequest) (MouseResult, error) {
-	if runtime.GOOS == "darwin" {
-		return mouseControlDarwin(ctx, req)
-	}
 	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 		return MouseResult{}, errors.New("当前环境未检测到图形显示会话")
 	}
@@ -82,9 +78,6 @@ func xdotoolButton(b string) string {
 }
 
 func keyboardControlPlatform(ctx context.Context, req KeyboardRequest) (KeyboardResult, error) {
-	if runtime.GOOS == "darwin" {
-		return keyboardControlDarwin(ctx, req)
-	}
 	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 		return KeyboardResult{}, errors.New("当前环境未检测到图形显示会话")
 	}
@@ -158,35 +151,4 @@ func mapX11Key(key string) string {
 		}
 	}
 	return strings.Join(parts, "+")
-}
-
-func mouseControlDarwin(ctx context.Context, req MouseRequest) (MouseResult, error) {
-	if req.Action == "position" {
-		return MouseResult{Action: "position"}, nil
-	}
-	script := `ObjC.import("Cocoa"); ObjC.import("CoreGraphics");`
-	switch req.Action {
-	case "move":
-		script += `var p = $.CGPointMake(` + strconv.Itoa(req.X) + `,` + strconv.Itoa(req.Y) + `); $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, p, $.kCGMouseButtonLeft));`
-	case "click":
-		script += `var p = $.CGPointMake(` + strconv.Itoa(req.X) + `,` + strconv.Itoa(req.Y) + `); $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDown, p, $.kCGMouseButtonLeft)); $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseUp, p, $.kCGMouseButtonLeft));`
-	case "right_click":
-		script += `var p = $.CGPointMake(` + strconv.Itoa(req.X) + `,` + strconv.Itoa(req.Y) + `); $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventRightMouseDown, p, $.kCGMouseButtonRight)); $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventRightMouseUp, p, $.kCGMouseButtonRight));`
-	default:
-		return MouseResult{}, errors.New("macOS 请结合 AppleScript 或 host_exec 使用此鼠标动作")
-	}
-	if err := exec.CommandContext(ctx, "osascript", "-l", "JavaScript", "-e", script).Run(); err != nil {
-		return MouseResult{}, err
-	}
-	return MouseResult{Action: req.Action, CursorX: req.X, CursorY: req.Y}, nil
-}
-
-func keyboardControlDarwin(ctx context.Context, req KeyboardRequest) (KeyboardResult, error) {
-	if req.Action == "type" {
-		escaped := strings.ReplaceAll(req.Text, `\`, `\\`)
-		escaped = strings.ReplaceAll(escaped, `"`, `\"`)
-		err := exec.CommandContext(ctx, "osascript", "-e", `tell application "System Events" to keystroke "`+escaped+`"`).Run()
-		return KeyboardResult{Action: "type"}, err
-	}
-	return KeyboardResult{}, errors.New("macOS 请通过 osascript 按键或使用 text 输入")
 }

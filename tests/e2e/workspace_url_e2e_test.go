@@ -14,8 +14,8 @@ import (
 	"botora/internal/browser"
 	"botora/internal/httpapi"
 	"botora/internal/platform"
-	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	"github.com/chromedp/chromedp"
 )
 
@@ -44,7 +44,7 @@ func TestStandaloneURLUsesBotWorkspaceWithoutModel(t *testing.T) {
 	defer website.Close()
 	url := website.URL + "/workspace-url?sample=route-check"
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestStandaloneURLUsesBotWorkspaceWithoutModel(t *testing.T) {
 	defer finish()
 	panel, closePanel := chromedp.NewContext(allocator)
 	defer closePanel()
-	const password = "synthetic test password"
+	const password = "Synthetic-Test1!"
 	if err := chromedp.Do(panel, setDeviceMetrics(390, 844, true), chromedp.Navigate(origin),
 		chromedp.WaitVisible("#setup-password"), chromedp.SendKeys("#setup-password", password),
 		chromedp.SendKeys("#confirm-password", password), chromedp.Click(`.login form button[type="submit"]`),

@@ -2,12 +2,13 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '@/App.vue'
 import { setCsrfProvider } from '@/api/client'
+import AuthScreen from '@/components/auth/AuthScreen.vue'
 import type { SessionInfo } from '@/types'
 
 const session: SessionInfo = {
   csrf: 'synthetic-token',
   settings: false,
-  password_minimum: 14,
+  password_minimum: 8,
   chat: true,
   chat_open: true,
   x_account_id: '',
@@ -63,10 +64,11 @@ describe('session check on page load', () => {
 
     expect(wrapper.find('.signin').exists()).toBe(false)
 
-    setupCheck.respond(Response.json({ required, password_minimum: 14, setup_link_required: false }))
+    setupCheck.respond(Response.json({ required, password_minimum: 8, setup_link_required: false }))
     await flushPromises()
 
     expect(wrapper.find(`.signin ${field}`).exists()).toBe(true)
+    expect(wrapper.find('#confirm-password').exists()).toBe(required)
   })
 
   it('shows a connection error when the session check fails', async () => {
@@ -76,5 +78,44 @@ describe('session check on page load', () => {
 
     expect(wrapper.get('[role="alert"]').text()).toContain('无法连接到工作台')
     expect(wrapper.find('.signin').exists()).toBe(false)
+  })
+})
+
+describe('new administrator password form', () => {
+  it('requires the password policy during first setup', async () => {
+    const wrapper = mount(AuthScreen, {
+      props: {
+        setup: { required: true, password_minimum: 8, setup_link_required: false },
+        setupToken: '',
+        locking: false,
+        message: '',
+      },
+    })
+    const input = wrapper.get('#setup-password')
+    const requirements = wrapper.get('#setup-password-requirements')
+    const form = wrapper.get('form')
+    const button = wrapper.get('button[type="submit"]')
+    expect(requirements.text()).toContain('至少 8 位，包含大写字母、小写字母、数字和符号')
+
+    await input.setValue('Àà９🔒用户密')
+    expect(requirements.text()).toContain('至少需要 8 位')
+    await input.setValue('Abcdef12')
+    expect(requirements.text()).toContain('还需包含符号')
+    expect(button.attributes('disabled')).toBeDefined()
+    await form.trigger('submit')
+    expect(wrapper.emitted('submit')).toBeUndefined()
+
+    const validPassword = 'Àà９🔒用户密码'
+    await input.setValue(validPassword)
+    await wrapper.get('#confirm-password').setValue(validPassword)
+    expect(button.attributes('disabled')).toBeUndefined()
+    await form.trigger('submit')
+    expect(wrapper.emitted('submit')).toEqual([[
+      {
+        password: '',
+        newPassword: validPassword,
+        confirmPassword: validPassword,
+      },
+    ]])
   })
 })

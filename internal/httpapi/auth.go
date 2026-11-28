@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -16,11 +15,9 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Password    string `json:"password"`
-		NewPassword string `json:"new_password"`
-		Confirm     string `json:"confirm_password"`
+		Password string `json:"password"`
 	}
-	if decode(w, r, &in) != nil || len(in.Password) > 72 || len(in.Password) == 0 {
+	if decode(w, r, &in) != nil || len(in.Password) > passwordMaxBytes || len(in.Password) == 0 {
 		a.problem(w, r, 400, "invalid_request", "请输入有效密码", nil)
 		return
 	}
@@ -39,15 +36,6 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	if err != nil || bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Password)) != nil {
 		a.problem(w, r, 401, "invalid_login", "密码错误或尚未设置管理员密码", nil)
 		return
-	}
-	if minimum := PasswordMinimum(a.origin); len([]rune(in.Password)) < minimum {
-		if in.NewPassword == "" {
-			a.problem(w, r, 403, "password_upgrade_required", fmt.Sprintf("HTTPS 访问需要至少 %d 个字符的密码，请在此网页更新", minimum), nil)
-			return
-		}
-		if !a.replacePassword(w, r, in.NewPassword, in.Confirm) {
-			return
-		}
 	}
 	a.issueSession(w, r, 200)
 }
@@ -71,7 +59,7 @@ func (a *API) sessionInfo(csrf string) map[string]any {
 	return map[string]any{
 		"csrf":              csrf,
 		"settings":          a.settings != nil,
-		"password_minimum":  PasswordMinimum(a.origin),
+		"password_minimum":  passwordMinimum,
 		"chat":              a.tasks.ChatEnabled(),
 		"chat_open":         a.tasks.ChatOpenEnabled(),
 		"x_account_id":      a.tasks.XAccount(),

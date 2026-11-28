@@ -12,11 +12,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 
 	"botora/internal/store"
@@ -66,15 +64,12 @@ type Model struct {
 
 type Settings struct {
 	Revision        int             `json:"revision"`
-	Model           *Model          `json:"production_model"`
 	Providers       []ModelProvider `json:"providers,omitempty"`
 	MCPServers      []MCPServer     `json:"mcp_servers,omitempty"`
 	DefaultProvider string          `json:"default_provider_id,omitempty"`
 	DefaultModel    string          `json:"default_model_id,omitempty"`
 	UseDefaultModel *bool           `json:"use_default_for_unspecified,omitempty"`
 	Diagnostic      *Model          `json:"fixture_model"`
-	Browse          bool            `json:"public_browsing,omitempty"` // retained for backup/rollback only
-	PreviewProxy    string          `json:"preview_proxy,omitempty"`   // retained for backup/rollback only
 	GitHubLogin     bool            `json:"github_login"`
 	Patches         bool            `json:"workspace_patches"`
 	DesktopImage    string          `json:"desktop_image"`
@@ -89,68 +84,7 @@ func (s Settings) UseDefaultEnabled() bool {
 	return s.UseDefaultModel == nil || *s.UseDefaultModel
 }
 
-// SyncModels keeps legacy production_model and multi-provider settings consistent.
-func (s *Settings) SyncModels() {
-	if len(s.Providers) == 0 && s.Model != nil && strings.TrimSpace(s.Model.Endpoint) != "" {
-		proto := strings.TrimSpace(s.Model.Protocol)
-		if proto == "" {
-			proto = "responses"
-		}
-		models := make([]ProviderModel, 0, max(1, len(s.Model.Models)))
-		seen := map[string]bool{}
-		addModel := func(id string, ctx int, effort string) {
-			id = strings.TrimSpace(id)
-			if id == "" || seen[id] {
-				return
-			}
-			seen[id] = true
-			models = append(models, ProviderModel{ID: id, ContextTokens: ctx, Effort: strings.TrimSpace(effort)})
-		}
-		for _, id := range s.Model.Models {
-			addModel(id, s.Model.ContextTokens, s.Model.Effort)
-		}
-		addModel(s.Model.Name, s.Model.ContextTokens, s.Model.Effort)
-		name := "默认提供商"
-		if u, err := url.Parse(strings.TrimSpace(s.Model.Endpoint)); err == nil && u.Hostname() != "" {
-			name = u.Hostname()
-		}
-		s.Providers = []ModelProvider{{
-			ID:       "default",
-			Name:     name,
-			Protocol: proto,
-			Endpoint: strings.TrimSpace(s.Model.Endpoint),
-			Key:      s.Model.Key,
-			Models:   models,
-		}}
-		s.DefaultProvider = "default"
-		if s.Model.Name != "" {
-			s.DefaultModel = strings.TrimSpace(s.Model.Name)
-		} else if len(models) > 0 {
-			s.DefaultModel = models[0].ID
-		}
-		return
-	}
-	if len(s.Providers) == 0 {
-		if s.DefaultProvider != "" || s.DefaultModel != "" {
-			s.DefaultProvider, s.DefaultModel = "", ""
-		}
-		return
-	}
-	resolved := s.findModel(s.DefaultProvider, s.DefaultModel)
-	if resolved == nil {
-		s.Model = nil
-		return
-	}
-	if s.Model != nil && s.Model.Name == resolved.Name && s.Model.Endpoint == resolved.Endpoint && s.Model.Protocol == resolved.Protocol {
-		if resolved.Effort == "" {
-			resolved.Effort = s.Model.Effort
-		}
-		resolved.Reason = s.Model.Reason
-	}
-	s.Model = resolved
-}
-
-func (s Settings) findModel(providerID, modelID string) *Model {
+func (s Settings) FindModel(providerID, modelID string) *Model {
 	if providerID == "" || modelID == "" {
 		return nil
 	}
@@ -158,55 +92,25 @@ func (s Settings) findModel(providerID, modelID string) *Model {
 		if p.ID != providerID {
 			continue
 		}
-		var names []string
-		var matched *ProviderModel
 		for _, m := range p.Models {
-			names = append(names, m.ID)
-			if m.ID == modelID {
-				copyM := m
-				matched = &copyM
+			if m.ID != modelID {
+				continue
+			}
+			return &Model{
+				Endpoint:      p.Endpoint,
+				Name:          m.ID,
+				Protocol:      p.Protocol,
+				Effort:        m.Effort,
+				Key:           p.Key,
+				ContextTokens: m.ContextTokens,
 			}
 		}
-		if matched == nil {
-			return nil
-		}
-		proto := strings.TrimSpace(p.Protocol)
-		if proto == "" {
-			proto = "responses"
-		}
-		return &Model{
-			Endpoint:      p.Endpoint,
-			Name:          matched.ID,
-			Models:        names,
-			Protocol:      proto,
-			Effort:        strings.TrimSpace(matched.Effort),
-			Key:           p.Key,
-			ContextTokens: matched.ContextTokens,
-		}
+		return nil
 	}
 	return nil
 }
 
-func (s Settings) ResolveModel(providerID, modelID string) *Model {
-	if providerID != "" && modelID != "" {
-		return s.findModel(providerID, modelID)
-	}
-	if !s.UseDefaultEnabled() {
-		return nil
-	}
-	if m := s.findModel(s.DefaultProvider, s.DefaultModel); m != nil {
-		return m
-	}
-	return s.Model
-}
-
 func (s Settings) Public() Settings {
-	if s.Model != nil {
-		m := *s.Model
-		m.Key = ""
-		m.Models = slices.Clone(m.Models)
-		s.Model = &m
-	}
 	if len(s.Providers) > 0 {
 		ps := make([]ModelProvider, len(s.Providers))
 		for i, p := range s.Providers {
@@ -230,10 +134,10 @@ func (s Settings) Public() Settings {
 	if s.Diagnostic != nil {
 		m := *s.Diagnostic
 		m.Key = ""
+		m.Models = slices.Clone(m.Models)
 		s.Diagnostic = &m
 	}
-	s.XToken, s.GitHubSecret, s.PreviewProxy = "", "", ""
-	s.Browse = false
+	s.XToken, s.GitHubSecret = "", ""
 	return s
 }
 
@@ -242,6 +146,8 @@ type Vault struct {
 	path  string
 	keyMu *sync.Mutex
 }
+
+var ErrSettingsAuthentication = errors.New("已保存的应用设置未通过加密校验")
 
 func NewVault(db *store.Store, dir string) Vault {
 	return Vault{db: db, path: filepath.Join(dir, ".application-key"), keyMu: &sync.Mutex{}}
@@ -266,17 +172,10 @@ func (v Vault) Load() (Settings, bool, error) {
 	}
 	cleartext, err := gcm.Open(nil, nil, data, []byte("botora/application_v1"))
 	if err != nil {
-		// Compatibility fallback for settings encrypted before the BotHub -> Botora rename.
-		cleartext, err = gcm.Open(nil, nil, data, []byte("bothub/application_v1"))
-		if err != nil {
-			return s, false, err
-		}
+		return s, false, ErrSettingsAuthentication
 	}
 	defer clear(cleartext)
 	err = json.Unmarshal(cleartext, &s)
-	if err == nil {
-		s.SyncModels()
-	}
 	return s, err == nil, err
 }
 

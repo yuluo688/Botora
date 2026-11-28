@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"botora/internal/appsettings"
 	"botora/internal/browser"
 	"botora/internal/httpapi"
 	"botora/internal/platform"
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	"github.com/chromedp/chromedp"
 )
 
@@ -128,7 +128,7 @@ func TestPasswordVaultUIAndBotSignIn(t *testing.T) {
 	defer upstream.Close()
 
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,9 +146,8 @@ func TestPasswordVaultUIAndBotSignIn(t *testing.T) {
 	defer profiles.Close()
 	server := httptest.NewUnstartedServer(nil)
 	origin := "http://" + server.Listener.Addr().String()
-	settings, opt, err := httpapi.NewApplicationSettings(db, dir, origin, appsettings.Settings{Model: &appsettings.Model{
-		Endpoint: upstream.URL + "/responses", Name: "vault-ui", Protocol: "responses", Key: "synthetic",
-	}}, nil)
+	initial := responseProviderSettings(upstream.URL+"/responses", "vault-ui", "synthetic")
+	settings, opt, err := httpapi.NewApplicationSettings(db, dir, origin, initial, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,8 +193,8 @@ func TestPasswordVaultUIAndBotSignIn(t *testing.T) {
 	const viewportFits = `document.querySelector('.app-settings-main').scrollWidth <= document.querySelector('.app-settings-main').clientWidth &&
 		document.querySelector('.app-settings').getBoundingClientRect().right <= innerWidth`
 	run(setDeviceMetrics(1280, 800, false), chromedp.Navigate(origin),
-		chromedp.WaitVisible(`#setup-password`), chromedp.SendKeys(`#setup-password`, "fixture panel pass"),
-		chromedp.SendKeys(`#confirm-password`, "fixture panel pass"), chromedp.Click(`.login form button[type="submit"]`),
+		chromedp.WaitVisible(`#setup-password`), chromedp.SendKeys(`#setup-password`, "Fixture-Panel1!"),
+		chromedp.SendKeys(`#confirm-password`, "Fixture-Panel1!"), chromedp.Click(`.login form button[type="submit"]`),
 		chromedp.WaitVisible(`.sidebar-head button[aria-label="应用设置"]`), chromedp.Click(`.sidebar-head button[aria-label="应用设置"]`),
 		chromedp.Click(chromedp.Search(`//nav[@aria-label='设置分类']/button[contains(.,'密码库')]`)),
 		chromedp.WaitVisible(`section[aria-label="密码库"] .settings-panel-head`),

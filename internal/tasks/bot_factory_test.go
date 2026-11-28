@@ -11,6 +11,7 @@ import (
 	"botora/internal/mcp"
 	"botora/internal/skill"
 	"botora/internal/store"
+	"botora/internal/teststore"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
@@ -63,7 +64,7 @@ func (m factoryMockModel) Generate(_ context.Context, input []*schema.Message, o
 }
 
 func TestBotCanCreateBotAndGroupWithAutoRoleRandomAppearanceAndWelcome(t *testing.T) {
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +193,7 @@ func TestBotEditDeleteToolSchemasAndDelegationRestriction(t *testing.T) {
 
 func TestBotCanInspectAndUpdateSelfAndCollaboratorBots(t *testing.T) {
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,7 +444,7 @@ func (m deleteBotMockModel) Generate(_ context.Context, input []*schema.Message,
 }
 
 func TestBotDeleteRequiresConfirmationAndBlocksSelfOrBusy(t *testing.T) {
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -581,7 +582,7 @@ func (m updateBotE2EModel) Generate(_ context.Context, input []*schema.Message, 
 }
 
 func TestBotUpdateToolEndToEndWithHostControlApproval(t *testing.T) {
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

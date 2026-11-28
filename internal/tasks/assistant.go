@@ -46,9 +46,6 @@ type assistantRun struct {
 	screenshot                    *store.PublicScreenshot
 	attachment                    *store.ChatAttachment
 	extraAttachments              []*store.ChatAttachment
-	savedPages                    store.BrowserWorkspace
-	reopenAttempted               bool
-	reopenedURL                   string
 	observedNames                 map[string]map[string]bool
 	note                          assistantNote
 	noteObserved                  bool
@@ -365,8 +362,6 @@ func (a *assistantRun) tools(gen uint64) []tool.BaseTool {
 			add("select_public_page", "Return to an already verified page in this task. Its page_id is returned by open_public_page or inspect_public_page. Does not navigate or change host.", map[string]string{"page_id": "A page_id from this task, not a search or link ID."}, a.selectPage)
 			add("close_public_page", "Close a verified page in this task to free a slot. A closed page is no longer available for takeover. Closing the selected page clears its pending observation and receipt.", map[string]string{"page_id": "A page_id from this task."}, a.closePage)
 			add("inspect_public_page", "Read the current public page title, visible text, evidence lines, and same-host links. No arguments.", nil, a.inspect)
-			add("list_saved_public_pages", "List only the current Bot's saved anonymous public pages and selected page ID, without visiting any site. This list does not include persistent browser workspace pages and cannot prove that a browser was not previously opened. Use when the user refers to a previous public page; don't guess among ambiguous pages. No arguments.", nil, a.listSavedPages)
-			add("reopen_saved_public_page", "Reopen one exact page ID just listed by list_saved_public_pages in a fresh anonymous browser. Use only when the user's current request calls for revisiting it; this does not restore prior pixels, login or scroll. Redirects are not followed.", map[string]string{"page_id": "A page ID from this run's list_saved_public_pages."}, a.reopenSavedPage)
 			add("capture_public_screenshot", "Attach a real JPEG of the currently open, freshly verified anonymous public viewport to this reply. It cannot capture the persistent browser workspace or login pages. If no eligible page exists, explain that this screenshot mode cannot access the earlier workspace, not that the earlier browser was never opened. At most one attachment; not a post/article verification receipt. No arguments.", nil, a.screenshotPublicPage)
 			add("scroll_public_page", "Scroll by one viewport and read the resulting visible public content.", map[string]string{"direction": "up or down"}, a.scroll)
 			add("deliver_public_result", "Attach the current browser source and verified evidence separately from your answer. Use item for an original post/article and profile for an account; a page receipt does not establish either. The browser supplies the URL.", map[string]string{
@@ -503,10 +498,10 @@ func (a *assistantRun) open(ctx context.Context, args map[string]string) (any, e
 	if !ok {
 		return nil, errors.New("只可打开用户明确提供的网址、搜索候选编号或最近看到的公开链接编号")
 	}
-	return a.openPublic(ctx, dest, false)
+	return a.openPublic(ctx, dest)
 }
 
-func (a *assistantRun) openPublic(ctx context.Context, dest sites.Site, exact bool) (any, error) {
+func (a *assistantRun) openPublic(ctx context.Context, dest sites.Site) (any, error) {
 	if a.workspaceSession != nil {
 		return nil, errors.New("当前任务正在使用持久浏览器，请继续使用 browser_workspace 工具")
 	}
@@ -545,17 +540,13 @@ func (a *assistantRun) openPublic(ctx context.Context, dest sites.Site, exact bo
 	if err != nil {
 		return a.observe(browser.PublicView{}, errors.New("无法启用公开浏览访问限制"))
 	}
-	var view browser.PublicView
-	if exact {
-		view, err = tab.OpenExact(ctx, dest.URL)
-	} else {
-		view, err = tab.Open(ctx, dest.URL)
-	}
+	view, err := tab.Open(ctx, dest.URL)
 	if err != nil {
 		p.Close()
 		fixed, fixedOK := a.loginScope()
 		_, explicit := a.allowed[dest.URL]
-		canOffer := !exact && (a.scopedLoginTarget(dest) && browser.MayOfferScopedLogin(err, a.r.opt.LoginURL) || fixedOK && dest == fixed && explicit && browser.MayRequestLogin(err, a.r.opt.LoginURL))
+		canOffer := a.scopedLoginTarget(dest) && browser.MayOfferScopedLogin(err, a.r.opt.LoginURL) ||
+			fixedOK && dest == fixed && explicit && browser.MayRequestLogin(err, a.r.opt.LoginURL)
 		if canOffer {
 			a.loginGateURL = dest.URL
 			_, _ = a.observe(view, err)

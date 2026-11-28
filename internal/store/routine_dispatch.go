@@ -31,7 +31,7 @@ func (s *Store) FireAvailableRoutines(at time.Time, chat, browse bool) error {
 		if !reminder && !chat {
 			continue
 		}
-		if !reminder && (r.Site != "" || r.Lesson != "") && !browse {
+		if !reminder && (r.Source != "" || r.Lesson != "") && !browse {
 			continue
 		}
 		once := r.Schedule == ScheduleOnce
@@ -68,7 +68,7 @@ func (s *Store) FireAvailableRoutines(at time.Time, chat, browse bool) error {
 
 func dueRoutines(tx *sql.Tx, at time.Time) ([]Routine, error) {
 	rows, err := tx.Query(`SELECT `+routineColumns+` FROM routines
-		WHERE enabled=1 AND next_at<=? AND bot_id IN (SELECT id FROM bots WHERE archived=0)
+		WHERE enabled=1 AND next_at<=? AND `+supportedRoutine+` AND bot_id IN (SELECT id FROM bots WHERE archived=0)
 		ORDER BY next_at,id`, at.Unix())
 	if err != nil {
 		return nil, err
@@ -103,8 +103,8 @@ func enqueueRoutine(tx *sql.Tx, r Routine, key string) (string, error) {
 			return "", err
 		}
 	}
-	if _, valid := sites.PublicWeb(site); !valid && (r.Site != "" || r.Lesson != "") {
-		return "", nil // Preserve legacy schedules that have no verified origin.
+	if _, valid := sites.PublicWeb(site); !valid && (r.Source != "" || r.Lesson != "") {
+		return "", nil
 	}
 	task, err := submitTx(tx, key, newChatTask(r.BotID, r.Goal, site))
 	if errors.Is(err, ErrQueueFull) {

@@ -28,8 +28,7 @@ func Backup(source, destination string) error {
 	if err != nil {
 		return err
 	}
-	within, err := filepath.Rel(root, destination)
-	if err == nil && (within == "." || filepath.IsLocal(within)) {
+	if PathWithinDir(destination, root) {
 		return errors.New("备份必须保存在数据目录以外")
 	}
 	if _, err = os.Lstat(destination); !errors.Is(err, fs.ErrNotExist) {
@@ -40,15 +39,8 @@ func Backup(source, destination string) error {
 		return err
 	}
 	defer unlock()
-	hasDB := false
-	for _, name := range []string{"botora.sqlite", "bothub.sqlite"} {
-		info, statErr := os.Lstat(filepath.Join(root, name))
-		if statErr == nil && info.Mode().IsRegular() {
-			hasDB = true
-			break
-		}
-	}
-	if !hasDB {
+	db, err := os.Lstat(filepath.Join(root, "botora.sqlite"))
+	if err != nil || !db.Mode().IsRegular() {
 		return errors.New("数据目录缺少有效的数据库文件")
 	}
 	stage, err := os.MkdirTemp(parent, ".botora-backup-incomplete-")
@@ -64,7 +56,7 @@ func Backup(source, destination string) error {
 		if err != nil || rel == "." {
 			return err
 		}
-		if rel == ".botora.lock" || rel == ".bothub.lock" {
+		if rel == ".botora.lock" {
 			return nil
 		}
 		output := filepath.Join(stage, rel)

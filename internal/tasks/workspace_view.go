@@ -10,7 +10,7 @@ import (
 	"botora/internal/store"
 )
 
-// Workspace shows the active run or the saved public pages of an idle Bot.
+// Workspace shows the active run or the idle Bot's browser.
 // It never enumerates Chromium targets.
 type Workspace struct {
 	Task          *store.Task             `json:"task,omitempty"`
@@ -20,7 +20,6 @@ type Workspace struct {
 	Release       bool                    `json:"can_release"`
 	SavedRevision string                  `json:"saved_revision,omitempty"`
 	SavedState    string                  `json:"saved_state,omitempty"`
-	CanClear      bool                    `json:"can_clear"`
 	LoginRead     string                  `json:"login_read_url,omitempty"`
 	Restore       *store.WorkspaceRestore `json:"restore_candidates,omitempty"`
 }
@@ -168,35 +167,6 @@ func (s *Service) Workspace(bot, owner string) (Workspace, error) {
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return out, err
 	}
-	saved, err := s.db.BrowserWorkspace(bot)
-	if errors.Is(err, sql.ErrNoRows) {
-		return out, nil
-	}
-	if err != nil {
-		return out, err
-	}
-	out.SavedRevision, out.SavedState = saved.Revision, "saved"
-	if idle := s.idleControl; idle != nil && idle.t.BotID == bot {
-		out.SavedState = idle.t.State
-		if l := s.lease; l != nil && l.r == idle && idle.t.State == "manual" {
-			out.setPages(livePages(idle), idle.focus)
-			out.Takeover = l.owner == owner && l.conn == nil && !s.closing && len(out.Pages) != 0
-			out.Release = l.owner == owner
-			return out, nil
-		}
-		if idle.ctx.Err() != nil {
-			out.SavedState = "closing"
-		}
-	} else {
-		// A terminal task may still be closing its old targets; the claim
-		// endpoint waits for that cleanup before reopening a checkpoint.
-		out.CanClear = !s.closing && r == nil
-		out.Takeover = !s.closing && s.browser != nil && s.lease == nil && s.idleControl == nil
-	}
-	for _, p := range saved.Pages {
-		out.Pages = append(out.Pages, WorkspacePage{ID: p.ID, Title: p.Title, URL: p.URL, ReadOnly: true, InteractiveWeb: true})
-	}
-	out.Selected = saved.Selected
 	return out, nil
 }
 
@@ -205,21 +175,4 @@ func (out *Workspace) setPages(pages []controlPage, selected string) {
 		out.Pages = append(out.Pages, p.WorkspacePage)
 	}
 	out.Selected = selected
-}
-
-func saveablePages(r *run, receipt string) *store.BrowserWorkspace {
-	pages := livePages(r)
-	w := &store.BrowserWorkspace{Selected: focusPage(r, pages)}
-	found := false
-	for _, p := range pages {
-		if !p.ReadOnly || p.public == nil {
-			return nil
-		}
-		w.Pages = append(w.Pages, store.BrowserPage{ID: p.ID, Title: p.Title, URL: p.URL})
-		found = found || p.URL == receipt
-	}
-	if !found {
-		return nil
-	}
-	return w
 }

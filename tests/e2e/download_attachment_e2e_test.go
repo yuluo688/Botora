@@ -160,7 +160,7 @@ func TestBrowserDownloadDeliveredToOriginalConversation(t *testing.T) {
 			}
 		}
 	}
-	call("POST", "/setup", map[string]string{"password": "fixture-password", "confirm_password": "fixture-password"}, &session, 201)
+	call("POST", "/setup", map[string]string{"password": "Fixture-Password1!", "confirm_password": "Fixture-Password1!"}, &session, 201)
 	var job store.Task
 	call("POST", "/bots/b1/messages", map[string]string{"text": "下载 " + site.URL + " 的文件并交给我", "client_request_id": "download-e2e"}, &job, 202)
 	var thread store.Conversation
@@ -206,7 +206,7 @@ func TestBrowserDownloadDeliveredToOriginalConversation(t *testing.T) {
 	defer stop()
 	panel, closePanel := chromedp.NewContext(alloc)
 	defer closePanel()
-	if err := chromedp.Do(panel, chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`.chat-artifact a[download]`), pollJS(`document.querySelector('.chat-artifact a[download]')?.textContent.includes('report.txt')`)); err != nil {
+	if err := chromedp.Do(panel, chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "Fixture-Password1!"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`.chat-artifact a[download]`), pollJS(`document.querySelector('.chat-artifact a[download]')?.textContent.includes('report.txt')`)); err != nil {
 		t.Fatal("UI did not display attachment:", err)
 	}
 	uiData, err := chromedp.Run(panel, chromedp.Evaluate[string](`fetch(document.querySelector('.chat-artifact a[download]').href).then(r => r.text())`, chromedp.EvalAwaitPromise))

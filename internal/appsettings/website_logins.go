@@ -165,7 +165,6 @@ func (v *WebsiteVault) Save(ctx context.Context, info store.WebsiteLogin, userna
 			return store.WebsiteLogin{}, ErrWebsiteLoginPasswordRequired
 		}
 		record.Ciphertext = old.Ciphertext
-		record.LegacyBotID = old.LegacyBotID
 	}
 	return v.vault.db.SaveWebsiteLogin(ctx, record)
 }
@@ -213,10 +212,6 @@ func (v *WebsiteVault) open(record store.SealedWebsiteLogin) (websiteSecret, err
 		return secret, err
 	}
 	cleartext, err := gcm.Open(nil, nil, record.Ciphertext, websiteLoginAAD(record))
-	if err != nil && record.LegacyBotID != "" {
-		// Compatibility fallback for credentials encrypted before the BotHub -> Botora rename.
-		cleartext, err = gcm.Open(nil, nil, record.Ciphertext, legacyWebsiteLoginAAD(record))
-	}
 	if err != nil {
 		return secret, err
 	}
@@ -226,12 +221,5 @@ func (v *WebsiteVault) open(record store.SealedWebsiteLogin) (websiteSecret, err
 }
 
 func websiteLoginAAD(l store.SealedWebsiteLogin) []byte {
-	if l.LegacyBotID != "" {
-		return []byte("botora/website-login/v1\x00" + l.ID + "\x00" + l.LegacyBotID + "\x00" + l.LoginURL)
-	}
 	return []byte("botora/website-login/v2\x00" + l.ID + "\x00" + l.LoginURL)
-}
-
-func legacyWebsiteLoginAAD(l store.SealedWebsiteLogin) []byte {
-	return []byte("bothub/website-login/v1\x00" + l.ID + "\x00" + l.LegacyBotID + "\x00" + l.LoginURL)
 }

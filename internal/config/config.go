@@ -20,13 +20,8 @@ type Config struct {
 	PublicOrigin      string           `json:"public_origin"`
 	DataDir           string           `json:"data_dir"`
 	BrowserExecutable string           `json:"browser_executable"`
-	PreviewProxy      string           `json:"preview_proxy"` // legacy config compatibility; never used for egress
 	FixtureModel      *provider.Config `json:"fixture_model"`
-	ProductionModel   *provider.Config `json:"production_model"`
-	PublicBrowsing    bool             `json:"public_browsing"` // legacy config compatibility; not an execution gate
 	XAccount          string           `json:"x_account_id"`
-	GitHubRepository  string           `json:"github_event_repository"`
-	GitHubBot         string           `json:"github_event_bot"`
 	GitHubLogin       bool             `json:"github_login"`
 	BrowserLoginURL   string           `json:"browser_login_url"`      // opt-in first-party manual login
 	BrowserLoginRead  string           `json:"browser_login_read_url"` // optional single document after handoff
@@ -44,20 +39,6 @@ func (c Config) NewFixtureModel(key string) (model.ToolCallingChatModel, error) 
 		return nil, nil
 	}
 	opts := *c.FixtureModel
-	opts.APIKey = key
-	m, err := provider.NewResponses(opts)
-	if err != nil {
-		return nil, err
-	}
-	return m, nil
-}
-
-// NewProductionModel never borrows the fixture model or its credentials.
-func (c Config) NewProductionModel(key string) (model.ToolCallingChatModel, error) {
-	if c.ProductionModel == nil {
-		return nil, nil
-	}
-	opts := *c.ProductionModel
 	opts.APIKey = key
 	m, err := provider.NewResponses(opts)
 	if err != nil {

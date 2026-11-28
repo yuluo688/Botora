@@ -7,7 +7,7 @@ import (
 )
 
 func TestAssistantReceiptAndRetryAcrossSettingsChanges(t *testing.T) {
-	db, err := Open(t.TempDir())
+	db, err := openWithTestBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,10 +22,10 @@ func TestAssistantReceiptAndRetryAcrossSettingsChanges(t *testing.T) {
 	if err != nil || initial.ID != job.ID {
 		t.Fatal(job, err)
 	}
-	if _, err = db.FinishAssistant(job.ID, job.Version+1, "旧回复", BrowseReceipt{URL: address}, "", "", nil, nil); !errors.Is(err, ErrConflict) {
+	if _, err = db.FinishAssistant(job.ID, job.Version+1, "旧回复", BrowseReceipt{URL: address}, "", "", nil); !errors.Is(err, ErrConflict) {
 		t.Fatal("incorrect version accepted", err)
 	}
-	if _, err = db.FinishAssistant(job.ID, job.Version, "已完成", BrowseReceipt{URL: address}, "笔记", "", nil, nil); err != nil {
+	if _, err = db.FinishAssistant(job.ID, job.Version, "已完成", BrowseReceipt{URL: address}, "笔记", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := db.SubmitMessage("b1", "initial", goal, false, ""); err != nil || got.ID != job.ID || got.Kind != KindChat || got.State != "succeeded" || got.Site != "" {

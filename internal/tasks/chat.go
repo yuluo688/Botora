@@ -471,7 +471,6 @@ func (s *Service) chat(r *run, task store.Task) {
 			// No old coordinates, link IDs or stale evidence survive handover.
 			a.resetObservation()
 			a.calls = 0
-			a.savedPages = store.BrowserWorkspace{}
 			a.blocked = ""
 			if r.login != nil && r.login.view.URL != "" {
 				progress = agent.AssistantProgress{}
@@ -822,7 +821,6 @@ func (s *Service) finishAssistantGeneration(a *assistantRun, gen uint64, reply s
 	if strings.TrimSpace(reply) == "" && blocked == "" {
 		blocked = "模型未返回有效回复"
 	}
-	var snapshot *store.BrowserWorkspace
 	shot := a.screenshot
 	attachment := a.attachment
 	extras := a.extraAttachments
@@ -845,14 +843,6 @@ func (s *Service) finishAssistantGeneration(a *assistantRun, gen uint64, reply s
 		attachment = nil
 		extras = nil
 	}
-	if blocked == "" {
-		switch {
-		case a.receipt.URL != "":
-			snapshot = saveablePages(r, a.receipt.URL)
-		case shot != nil && !shot.Workspace && !a.reopenAttempted:
-			snapshot = saveablePages(r, shot.URL)
-		}
-	}
 	var updated store.Task
 	var err error
 	if a.loginView.URL != "" {
@@ -869,7 +859,7 @@ func (s *Service) finishAssistantGeneration(a *assistantRun, gen uint64, reply s
 		if attachment != nil {
 			files = append(files, extras...)
 		}
-		updated, err = s.db.FinishAssistant(r.t.ID, r.t.Version, reply, a.receipt, a.noteText, blocked, snapshot, shot, files...)
+		updated, err = s.db.FinishAssistant(r.t.ID, r.t.Version, reply, a.receipt, a.noteText, blocked, shot, files...)
 	}
 	if err != nil {
 		_ = s.change(r, "interrupted", "未能保存结果；未自动重试")

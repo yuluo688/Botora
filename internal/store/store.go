@@ -142,16 +142,10 @@ func ID() string {
 
 func now() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z") }
 
-const (
-	dbFilename       = "botora.sqlite"
-	legacyDBFilename = "bothub.sqlite"
-)
+const dbFilename = "botora.sqlite"
 
 func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return nil, err
-	}
-	if err := migrateLegacyDBFile(dir); err != nil {
 		return nil, err
 	}
 	file := filepath.Join(dir, dbFilename)
@@ -161,58 +155,26 @@ func Open(dir string) (*Store, error) {
 	}
 	f.Close()
 	// Use a URI so Windows drive letters, Unicode, spaces and literal #/% are
-	// preserved. The per-connection PRAGMAs also apply if database/sql reconnects.
+	// preserved. The connection PRAGMAs also apply if database/sql reconnects.
 	name := filepath.ToSlash(file)
 	if filepath.VolumeName(file) != "" && !strings.HasPrefix(name, "/") {
 		name = "/" + name
 	}
-	u := url.URL{Scheme: "file", Path: name, RawQuery: url.Values{"_pragma": {"busy_timeout(3000)", "foreign_keys(ON)", "journal_mode(WAL)"}}.Encode()}
+	u := url.URL{Scheme: "file", Path: name, RawQuery: url.Values{"_pragma": {"busy_timeout(3000)", "foreign_keys(ON)"}}.Encode()}
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if err := initDB(db, dir); err != nil {
+	if err := initDB(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL`); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return &Store{db: db, dir: dir}, nil
-}
-
-// migrateLegacyDBFile renames an existing legacy bothub.sqlite database (and any
-// SQLite WAL/SHM/journal sidecars) to botora.sqlite before opening.
-func migrateLegacyDBFile(dir string) error {
-	target := filepath.Join(dir, dbFilename)
-	if _, err := os.Lstat(target); err == nil {
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	legacy := filepath.Join(dir, legacyDBFilename)
-	if _, err := os.Lstat(legacy); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	if err := os.Rename(legacy, target); err != nil {
-		return err
-	}
-	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
-		oldSidecar := legacy + suffix
-		newSidecar := target + suffix
-		if _, err := os.Lstat(oldSidecar); errors.Is(err, os.ErrNotExist) {
-			continue
-		} else if err != nil {
-			return err
-		}
-		if _, err := os.Lstat(newSidecar); err == nil {
-			continue
-		}
-		if err := os.Rename(oldSidecar, newSidecar); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }

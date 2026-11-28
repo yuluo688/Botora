@@ -22,6 +22,7 @@ import (
 	"botora/internal/provider"
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	"github.com/chromedp/chromedp"
 )
 
@@ -59,7 +60,7 @@ func TestWorkspaceRestoreAfterServiceRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +138,7 @@ func TestWorkspaceRestoreAfterServiceRestart(t *testing.T) {
 			}
 		}
 	}
-	call("POST", "/setup", map[string]string{"password": "fixture-password", "confirm_password": "fixture-password"}, &session, 201)
+	call("POST", "/setup", map[string]string{"password": "Fixture-Password1!", "confirm_password": "Fixture-Password1!"}, &session, 201)
 	var work tasks.Workspace
 	call("GET", "/bots/b1/workspace", nil, &work, 200)
 	if work.Restore == nil || len(work.Restore.Origins) != 1 || work.Restore.Origins[0] != site.URL+"/" {
@@ -169,7 +170,7 @@ func TestWorkspaceRestoreAfterServiceRestart(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	run(chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`.header-inspector`), chromedp.Click(`.header-inspector`), chromedp.WaitVisible(`.bot-screen`), chromedp.WaitVisible(chromedp.Search(`//button[contains(.,'重新打开这些标签')]`)))
+	run(chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "Fixture-Password1!"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`.header-inspector`), chromedp.Click(`.header-inspector`), chromedp.WaitVisible(`.bot-screen`), chromedp.WaitVisible(chromedp.Search(`//button[contains(.,'重新打开这些标签')]`)))
 	panelText, err := chromedp.Run(panel, chromedp.Text(`.bot-screen`))
 	if err != nil {
 		t.Fatal(err)

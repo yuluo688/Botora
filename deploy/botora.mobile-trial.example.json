@@ -2,7 +2,6 @@
   "listen": "127.0.0.1:8794",
   "public_origin": "https://botora-trial.example.com",
   "data_dir": "./data/mobile-trial",
-  "production_model": null,
   "browser_login_url": "",
   "browser_login_read_url": "",
   "browser_login_read_selector": ""

@@ -3,11 +3,11 @@ import { computed, reactive, ref } from 'vue'
 import AppLogo from '@/components/common/AppLogo.vue'
 import Icon from '@/components/common/Icon.vue'
 import type { SetupStatus } from '@/types'
+import { describePasswordPolicy, passwordValidationError } from '@/utils/password'
 
 const props = withDefaults(
   defineProps<{
     setup: SetupStatus | null
-    upgradePassword: boolean
     setupToken: string
     locking: boolean
     message: string
@@ -36,21 +36,8 @@ const mobileVisible = computed({
   set: (value) => Object.assign(visible, { password: value, next: value, confirm: value }),
 })
 
-const minLen = computed(() => props.setup?.password_minimum || 14)
-
-const passwordStrength = computed(() => {
-  const val = newPassword.value
-  if (!val) return { level: 0, label: '' }
-  let score = 0
-  if (val.length >= minLen.value) score++
-  if (val.length >= minLen.value + 4) score++
-  if (/[A-Z]/.test(val) && /[a-z]/.test(val)) score++
-  if (/[0-9]/.test(val) || /[^A-Za-z0-9]/.test(val)) score++
-  if (val.length < minLen.value) return { level: 1, label: `还需 ${minLen.value - val.length} 位` }
-  if (score <= 2) return { level: 2, label: '可用' }
-  if (score === 3) return { level: 3, label: '较强' }
-  return { level: 4, label: '极佳' }
-})
+const minLen = computed(() => props.setup?.password_minimum ?? 8)
+const passwordIssue = computed(() => passwordValidationError(newPassword.value, minLen.value))
 
 const passwordMatchText = computed(() => {
   if (!confirmPassword.value) return ''
@@ -58,6 +45,7 @@ const passwordMatchText = computed(() => {
 })
 
 function handleSubmit(): void {
+  if (props.setup?.required && passwordIssue.value) return
   emit('submit', {
     password: password.value,
     newPassword: newPassword.value,
@@ -77,16 +65,16 @@ defineExpose({ clearInputs })
 
 <template>
   <div class="signin">
-    <main class="panel login" :class="{ 'auth-unlock': !setup?.required && !upgradePassword }">
+    <main class="panel login" :class="{ 'auth-unlock': !setup?.required }">
       <div class="auth-brand">
         <AppLogo :size="39" />
         <strong>Botora</strong>
       </div>
 
-      <h1>{{ setup?.required ? '首次初始化' : upgradePassword ? '更新管理员密码' : '解锁工作台' }}</h1>
+      <h1>{{ setup?.required ? '首次初始化' : '解锁工作台' }}</h1>
       <form class="auth-form" @submit.prevent="handleSubmit">
         <div v-if="!setup?.required" class="auth-field">
-          <label for="password">{{ upgradePassword ? '当前管理员密码' : '管理员密码' }}</label>
+          <label for="password">管理员密码</label>
           <div class="input-with-action">
             <input
               id="password"
@@ -103,7 +91,7 @@ defineExpose({ clearInputs })
           </div>
         </div>
 
-        <template v-if="setup?.required || upgradePassword">
+        <template v-else>
           <div class="auth-field">
             <label for="setup-password">新密码</label>
             <div class="input-with-action">
@@ -112,7 +100,8 @@ defineExpose({ clearInputs })
                 v-model="newPassword"
                 :type="visible.next ? 'text' : 'password'"
                 autocomplete="new-password"
-                :placeholder="minLen + ' 个字符起'"
+                placeholder="输入新密码"
+                aria-describedby="setup-password-requirements"
                 :minlength="minLen"
                 required
                 :disabled="locking"
@@ -121,18 +110,9 @@ defineExpose({ clearInputs })
                 {{ visible.next ? '隐藏' : '显示' }}
               </button>
             </div>
-            <div v-if="newPassword" class="auth-strength">
-              <div class="auth-strength-track" aria-hidden="true">
-                <span
-                  v-for="n in 4"
-                  :key="n"
-                  class="auth-strength-bar"
-                  :data-active="n <= passwordStrength.level"
-                  :data-level="passwordStrength.level"
-                />
-              </div>
-              <small class="muted">{{ passwordStrength.label }}</small>
-            </div>
+            <p id="setup-password-requirements" class="small password-requirements" :data-ok="newPassword ? !passwordIssue : undefined">
+              {{ newPassword ? (passwordIssue || '符合密码要求') : describePasswordPolicy(minLen) }}
+            </p>
           </div>
 
           <div class="auth-field">
@@ -166,10 +146,10 @@ defineExpose({ clearInputs })
         <button
           type="submit"
           class="accent full"
-          :disabled="locking || (setup?.required && setup.setup_link_required && !setupToken)"
+          :disabled="locking || (setup?.required && (Boolean(passwordIssue) || (setup.setup_link_required && !setupToken)))"
         >
           <Icon name="arrowRight" class="auth-submit-icon" :size="14" />
-          {{ setup?.required ? '设置密码并进入' : upgradePassword ? '更新密码并登录' : '登录' }}
+          {{ setup?.required ? '设置密码并进入' : '登录' }}
         </button>
         <label class="auth-mobile-reveal">
           <input v-model="mobileVisible" type="checkbox">显示输入内容

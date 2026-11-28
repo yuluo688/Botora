@@ -17,6 +17,7 @@ import (
 	"botora/internal/httpapi"
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	"github.com/chromedp/chromedp"
 )
 
@@ -27,7 +28,7 @@ func TestLiveModelTextAttachmentThroughChatUI(t *testing.T) {
 	m := configuredLiveModel(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +44,7 @@ func TestLiveModelTextAttachmentThroughChatUI(t *testing.T) {
 	defer server.Close()
 	// Set up a separate temporary administrator. No real workspace data or
 	// credentials are copied to the test service.
-	body, _ := json.Marshal(map[string]string{"password": "fixture-password", "confirm_password": "fixture-password"})
+	body, _ := json.Marshal(map[string]string{"password": "Fixture-Password1!", "confirm_password": "Fixture-Password1!"})
 	req, _ := http.NewRequestWithContext(ctx, "POST", origin+"/api/setup", bytes.NewReader(body))
 	req.Header.Set("Origin", origin)
 	res, err := http.DefaultClient.Do(req)
@@ -61,7 +62,7 @@ func TestLiveModelTextAttachmentThroughChatUI(t *testing.T) {
 	defer closePanel()
 	downloads := t.TempDir()
 	const goal = "请生成名为 checklist.md 的 Markdown 文件作为附件供我下载，内容请包含标题“检查清单”和一条事项“核对文件内容”；不要只在聊天中展示。"
-	if err := chromedp.Do(panel, allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`)); err != nil {
+	if err := chromedp.Do(panel, allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "Fixture-Password1!"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`)); err != nil {
 		t.Fatal(err)
 	}
 	var turn store.ChatTurn

@@ -7,16 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"botora/internal/provider"
 	"botora/internal/sites"
 )
 
 func TestFixtureModelOptIn(t *testing.T) {
 	if m, err := (Config{}).NewFixtureModel("unused"); err != nil || m != nil {
 		t.Fatal("the default must not call an external model")
-	}
-	if m, err := (Config{PublicBrowsing: true}).NewFixtureModel("unused"); err != nil || m != nil {
-		t.Fatal("public browsing must not depend on the diagnostic model", err)
 	}
 	path := filepath.Join(t.TempDir(), "botora.json")
 	write := func(modelJSON string) {
@@ -101,20 +97,15 @@ func TestLoginReadRequiresExplicitSameHostDocumentAndSelector(t *testing.T) {
 	}
 }
 
-func TestProductionAndFixtureModelsAreSeparate(t *testing.T) {
-	c := Config{PublicBrowsing: true, ProductionModel: &provider.Config{Endpoint: "https://example.com/v1/responses", Model: "production", Protocol: "responses"}}
-	if m, err := c.NewFixtureModel("unused"); err != nil || m != nil {
-		t.Fatal("production browsing should not require or configure the diagnostic model", err)
-	}
-	if m, err := c.NewProductionModel(""); err == nil || m != nil {
-		t.Fatal("production model must fail closed without its own key")
-	}
-	if m, err := c.NewProductionModel("test-key"); err != nil || m == nil {
-		t.Fatal("valid production configuration rejected", err)
-	}
-	c.FixtureModel, c.ProductionModel = c.ProductionModel, nil
-	if m, err := c.NewProductionModel("unused"); err != nil || m != nil {
-		t.Fatal("chat must not fall back to diagnostic model", err)
+func TestRetiredConfigFieldsAreRejected(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "botora.json")
+	for _, field := range []string{"production_model", "public_browsing", "preview_proxy"} {
+		if err := os.WriteFile(file, []byte(`{"data_dir":".","`+field+`":null}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(file); err == nil || !strings.Contains(err.Error(), field) {
+			t.Errorf("retired field %q was not rejected: %v", field, err)
+		}
 	}
 }
 

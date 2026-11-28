@@ -16,6 +16,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"botora/internal/platform"
 )
 
 const (
@@ -504,10 +506,9 @@ func evalLongestPrefix(abs string) string {
 	}
 }
 
-func normalizeForCompare(p string) string {
-	p = filepath.Clean(p)
-	if runtime.GOOS == "windows" {
-		p = strings.ToLower(p)
+func pathForSensitiveMatch(p string) string {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.ToLower(p)
 	}
 	return p
 }
@@ -516,53 +517,21 @@ func IsWithinDir(target, dir string) bool {
 	if dir == "" {
 		return false
 	}
-	t := normalizeForCompare(evalLongestPrefix(target))
-	d := normalizeForCompare(evalLongestPrefix(dir))
-	if t == d {
-		return true
-	}
-	sep := string(filepath.Separator)
-	if !strings.HasSuffix(d, sep) {
-		d += sep
-	}
-	return strings.HasPrefix(t, d)
-}
-
-func isWithinDir(target, dir string) bool {
-	if dir == "" {
-		return false
-	}
-	t := normalizeForCompare(target)
-	d := normalizeForCompare(dir)
-	if t == d {
-		return true
-	}
-	sep := string(filepath.Separator)
-	if !strings.HasSuffix(d, sep) {
-		d += sep
-	}
-	return strings.HasPrefix(t, d)
+	return platform.PathWithinDir(evalLongestPrefix(target), evalLongestPrefix(dir))
 }
 
 // IsSensitiveWritePath reports whether writing to absPath touches Botora internal
 // state, OS system directories, or sensitive credential/startup files.
 func IsSensitiveWritePath(dataDir, baseWorkspace, absPath string) (bool, string) {
 	resolved := evalLongestPrefix(absPath)
-	var resolvedWorkspace string
-	if baseWorkspace != "" {
-		resolvedWorkspace = evalLongestPrefix(baseWorkspace)
-		if isWithinDir(resolved, resolvedWorkspace) {
-			return false, ""
-		}
+	if baseWorkspace != "" && platform.PathWithinDir(resolved, evalLongestPrefix(baseWorkspace)) {
+		return false, ""
 	}
-	if dataDir != "" {
-		resolvedData := evalLongestPrefix(dataDir)
-		if isWithinDir(resolved, resolvedData) {
-			return true, "目标位于 Botora 数据目录内部（数据库、密钥或浏览器资料）"
-		}
+	if dataDir != "" && platform.PathWithinDir(resolved, evalLongestPrefix(dataDir)) {
+		return true, "目标位于 Botora 数据目录内部（数据库、密钥或浏览器资料）"
 	}
 
-	norm := normalizeForCompare(resolved)
+	norm := pathForSensitiveMatch(resolved)
 	slash := filepath.ToSlash(norm)
 	parts := strings.Split(slash, "/")
 	for _, seg := range parts {
@@ -580,7 +549,7 @@ func IsSensitiveWritePath(dataDir, baseWorkspace, absPath string) (bool, string)
 
 	if runtime.GOOS == "windows" {
 		for _, env := range []string{"SystemRoot", "windir", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"} {
-			if v := os.Getenv(env); v != "" && isWithinDir(resolved, evalLongestPrefix(v)) {
+			if v := os.Getenv(env); v != "" && platform.PathWithinDir(resolved, evalLongestPrefix(v)) {
 				return true, "目标位于 Windows 系统或程序目录（" + v + "）"
 			}
 		}
@@ -592,7 +561,11 @@ func IsSensitiveWritePath(dataDir, baseWorkspace, absPath string) (bool, string)
 		}
 	} else {
 		for _, sysDir := range []string{"/etc", "/usr", "/bin", "/sbin", "/boot", "/lib", "/lib64", "/sys", "/proc", "/dev", "/var", "/root", "/System", "/Library"} {
-			if isWithinDir(resolved, sysDir) {
+			// macOS keeps per-user temporary files and caches under /var/folders.
+			if runtime.GOOS == "darwin" && sysDir == "/var" && platform.PathWithinDir(resolved, "/private/var/folders") {
+				continue
+			}
+			if platform.PathWithinDir(resolved, sysDir) {
 				return true, "目标位于系统目录（" + sysDir + "）"
 			}
 		}

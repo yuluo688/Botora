@@ -8,13 +8,13 @@ import (
 
 	"botora/internal/fixture"
 	"botora/internal/platform"
-	"botora/internal/store"
+	"botora/internal/teststore"
 	"github.com/chromedp/chromedp"
 )
 
 func TestLoginProfileDirectoriesArePrivateAndExclusive(t *testing.T) {
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestPersistentProfilesStaySeparate(t *testing.T) {
 	}
 	defer stop()
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

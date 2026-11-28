@@ -9,7 +9,7 @@ import (
 
 const maxKeyboardTypeRunes = 4096
 
-// MouseRequest describes a desktop mouse action in virtual screen pixel coordinates.
+// MouseRequest describes a desktop mouse action in host screen coordinates.
 type MouseRequest struct {
 	Action string `json:"action"`
 	Button string `json:"button,omitempty"`

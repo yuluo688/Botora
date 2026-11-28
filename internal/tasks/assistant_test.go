@@ -8,12 +8,13 @@ import (
 	"botora/internal/browser"
 	"botora/internal/sites"
 	"botora/internal/store"
+	"botora/internal/teststore"
 	"github.com/cloudwego/eino/components/tool"
 )
 
 func newTestAssistant(t *testing.T) *assistantRun {
 	t.Helper()
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

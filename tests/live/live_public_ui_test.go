@@ -18,6 +18,7 @@ import (
 	"botora/internal/httpapi"
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	"github.com/chromedp/chromedp"
 )
 
@@ -30,7 +31,7 @@ func TestLivePublicScreenshotThroughUI(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +54,7 @@ func TestLivePublicScreenshotThroughUI(t *testing.T) {
 	server.Config.Handler = httpapi.NewApplication(db, svc, origin, "", nil)
 	server.Start()
 	defer server.Close()
-	body, _ := json.Marshal(map[string]string{"password": "fixture-password", "confirm_password": "fixture-password"})
+	body, _ := json.Marshal(map[string]string{"password": "Fixture-Password1!", "confirm_password": "Fixture-Password1!"})
 	req, err := http.NewRequestWithContext(ctx, "POST", origin+"/api/setup", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +76,7 @@ func TestLivePublicScreenshotThroughUI(t *testing.T) {
 	defer closePanel()
 	downloads := t.TempDir()
 	const goal = "打开 https://example.com/，读取页面标题和正文，截取当前页面并附在回复中。不要操作其他网站。"
-	if err := chromedp.Do(panel, chromedp.EmulateViewport(1280, 900), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`)); err != nil {
+	if err := chromedp.Do(panel, chromedp.EmulateViewport(1280, 900), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "Fixture-Password1!"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`)); err != nil {
 		t.Fatal(err)
 	}
 	var turn store.ChatTurn

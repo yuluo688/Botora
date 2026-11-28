@@ -9,15 +9,15 @@ import (
 	"testing"
 
 	"botora/internal/appsettings"
-	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	mcpproto "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 )
 
 func TestProtocolsMCPSecretsSkillsAndBotBindings(t *testing.T) {
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestProtocolsMCPSecretsSkillsAndBotBindings(t *testing.T) {
 	}
 
 	// Setup session.
-	w := call("POST", "/api/setup", `{"password":"admin password 123","confirm_password":"admin password 123"}`, 201, nil, "")
+	w := call("POST", "/api/setup", `{"password":"Admin!123","confirm_password":"Admin!123"}`, 201, nil, "")
 	session := w.Result().Cookies()[0]
 	var info struct{ CSRF string }
 	_ = json.Unmarshal(w.Body.Bytes(), &info)

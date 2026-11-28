@@ -11,6 +11,7 @@ import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import { formatErrorMessage } from '@/utils/format'
+import { describePasswordPolicy, passwordValidationError } from '@/utils/password'
 import {
   analyzeEndpoint,
   blankProvider,
@@ -34,6 +35,7 @@ import {
   type ProbeProviderResponse,
   type ReasoningEffort,
   type SessionInfo,
+  type SettingsResponse,
 } from '@/types'
 import MCPSettingsTab from './MCPSettingsTab.vue'
 import PasswordVaultTab from './PasswordVaultTab.vue'
@@ -44,6 +46,7 @@ type ModelPage = 'list' | 'edit-provider'
 
 const props = defineProps<{
   session: SessionInfo
+  setupModel?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -97,6 +100,7 @@ watch(mobileSubpage, async () => {
 })
 
 const savedSettings = ref<AppSettings | null>(null)
+const settingsNotice = ref('')
 const providers = ref<ModelProvider[]>([])
 const mcpServers = ref<MCPServer[]>([])
 const skillsTabVisited = ref(false)
@@ -254,7 +258,7 @@ const mergedModelOptions = computed(() => {
   return out
 })
 
-const passwordLengthMet = computed(() => next.value.length >= props.session.password_minimum)
+const passwordIssue = computed(() => passwordValidationError(next.value, props.session.password_minimum))
 
 const passwordMatchState = computed<'empty' | 'match' | 'mismatch'>(() => {
   if (!confirmPassword.value) return 'empty'
@@ -327,8 +331,9 @@ function handleDialogClick(event: MouseEvent): void {
   }
 }
 
-function receive(data: { settings: AppSettings; session: SessionInfo }): void {
+function receive(data: Pick<SettingsResponse, 'settings' | 'session' | 'notice'>): void {
   savedSettings.value = data.settings
+  settingsNotice.value = data.notice ?? ''
   const extracted = extractProvidersFromSettings(data.settings)
   providers.value = extracted
   mcpServers.value = (data.settings.mcp_servers ?? []).map((srv) => ({
@@ -337,12 +342,8 @@ function receive(data: { settings: AppSettings; session: SessionInfo }): void {
     env: srv.env ? { ...srv.env } : undefined,
     headers: srv.headers ? { ...srv.headers } : undefined,
   }))
-  defaultProviderId.value =
-    data.settings.default_provider_id || (extracted[0]?.id ?? '')
-  defaultModelId.value =
-    data.settings.default_model_id ||
-    data.settings.production_model?.model ||
-    (extracted[0]?.models[0]?.id ?? '')
+  defaultProviderId.value = data.settings.default_provider_id ?? ''
+  defaultModelId.value = data.settings.default_model_id ?? ''
   useDefaultForUnspecified.value = data.settings.use_default_for_unspecified ?? true
 }
 
@@ -372,7 +373,16 @@ async function load(): Promise<void> {
   loading.value = true
   loadError.value = ''
   try {
-    receive(await getAppSettings())
+    const res = await getAppSettings()
+    receive(res)
+    if (props.setupModel) {
+      if (res.session.chat) {
+        emit('session', res.session)
+        forceClose()
+      } else {
+        openCreateProvider()
+      }
+    }
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) emit('expired')
     else loadError.value = formatErrorMessage(err)
@@ -447,11 +457,7 @@ function toggleDraftModel(modelId: string): void {
   if (idx >= 0) {
     draftProvider.value.models.splice(idx, 1)
   } else {
-    draftProvider.value.models.push({
-      id: modelId,
-      context_tokens: normalizedContextTokens(),
-      reasoning_effort: providerEffortDraft.value || '',
-    })
+    draftProvider.value.models.push({ id: modelId })
   }
   clearModelFeedback()
 }
@@ -460,11 +466,7 @@ function addCustomModel(): void {
   const id = customModelDraft.value.trim()
   if (!id) return
   if (!isModelChecked(id)) {
-    draftProvider.value.models.push({
-      id,
-      context_tokens: normalizedContextTokens(),
-      reasoning_effort: providerEffortDraft.value || '',
-    })
+    draftProvider.value.models.push({ id })
   }
   customModelDraft.value = ''
   clearModelFeedback()
@@ -494,11 +496,7 @@ async function runProviderProbe(): Promise<void> {
     draftProvider.value.endpoint = res.normalized_endpoint
     discoveredModels.value = res.models
     if (res.models.length > 0 && draftProvider.value.models.length === 0) {
-      draftProvider.value.models.push({
-        id: res.models[0],
-        context_tokens: normalizedContextTokens(),
-        reasoning_effort: providerEffortDraft.value || '',
-      })
+      draftProvider.value.models.push({ id: res.models[0] })
     }
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) emit('expired')
@@ -530,6 +528,7 @@ async function persistSettings(
     emit('session', res.session)
     confirmDiscard.value = false
     modelNotice.value = noticeText
+    if (props.setupModel && res.session.chat) forceClose()
     return true
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) emit('expired')
@@ -544,11 +543,7 @@ async function saveDraftProvider(): Promise<void> {
   clearModelFeedback()
   const pendingCustom = customModelDraft.value.trim()
   if (pendingCustom && !isModelChecked(pendingCustom)) {
-    draftProvider.value.models.push({
-      id: pendingCustom,
-      context_tokens: normalizedContextTokens(),
-      reasoning_effort: providerEffortDraft.value || '',
-    })
+    draftProvider.value.models.push({ id: pendingCustom })
     customModelDraft.value = ''
   }
 
@@ -680,14 +675,14 @@ async function saveListChanges(): Promise<void> {
 function resetListChanges(): void {
   if (!savedSettings.value) return
   clearModelFeedback()
-  receive({ settings: savedSettings.value, session: props.session })
+  receive({ settings: savedSettings.value, session: props.session, notice: settingsNotice.value })
 }
 
 async function updatePassword(): Promise<void> {
   if (passwordBusy.value) return
   clearPasswordFeedback()
-  if (next.value.length < props.session.password_minimum) {
-    passwordError.value = `新密码至少需要 ${props.session.password_minimum} 个字符`
+  if (passwordIssue.value) {
+    passwordError.value = passwordIssue.value
     return
   }
   if (next.value !== confirmPassword.value) {
@@ -749,8 +744,8 @@ onMounted(() => {
     <div class="app-settings-shell">
       <div class="section-header modal-header">
         <div class="app-settings-heading modal-title">
-          <span class="modal-glyph"><Icon :name="mobileHeader?.icon ?? 'settings'" :size="18" /></span>
-          <h2 id="app-settings-title">{{ mobileHeader?.title ?? '应用设置' }}</h2>
+          <span class="modal-glyph"><Icon :name="mobileHeader?.icon ?? (setupModel ? 'sparkle' : 'settings')" :size="18" /></span>
+          <h2 id="app-settings-title">{{ setupModel ? '配置模型 API' : (mobileHeader?.title ?? '应用设置') }}</h2>
           <span v-if="hasUnsavedChanges && !mobileSubpage" class="badge settings-dirty-badge">未保存更改</span>
         </div>
         <button
@@ -765,7 +760,7 @@ onMounted(() => {
       </div>
 
     <div class="app-settings-body">
-      <nav v-if="!mobileSubpage" class="app-settings-nav" aria-label="设置分类">
+      <nav v-if="!setupModel && !mobileSubpage" class="app-settings-nav" aria-label="设置分类">
         <button v-for="item in settingsTabs" :key="item.id" type="button" :aria-pressed="activeTab === item.id" @click="switchTab(item.id)">
           <Icon :name="item.icon" :size="16" />
           <span class="settings-tab-full">{{ item.name }}</span><span class="settings-tab-short">{{ item.short }}</span>
@@ -794,6 +789,7 @@ onMounted(() => {
 
           <!-- 第一页 V3-07：模型列表首页 -->
           <template v-else-if="modelPage === 'list'">
+            <p v-if="settingsNotice" class="muted small" role="status">{{ settingsNotice }}</p>
             <div class="settings-panel-head">
               <h3>模型列表</h3>
               <button
@@ -935,7 +931,7 @@ onMounted(() => {
 
           <!-- 第二页 V3-08：添加 / 编辑提供商子页 -->
           <form v-else class="bot-settings settings-model" autocomplete="off" @submit.prevent="saveDraftProvider">
-            <div class="settings-subpage-head">
+            <div v-if="!setupModel" class="settings-subpage-head">
               <button
                 type="button"
                 class="icon-button settings-back-btn"
@@ -954,7 +950,7 @@ onMounted(() => {
                 <div class="modal-card-content">
                   <div class="settings-grid-2">
                     <div class="settings-field">
-                      <label for="provider-name">提供商名称</label>
+                      <label for="provider-name">{{ setupModel ? '提供商名称（选填）' : '提供商名称' }}</label>
                       <input
                         id="provider-name"
                         v-model="draftProvider.name"
@@ -1147,9 +1143,9 @@ onMounted(() => {
                 >
                   <Icon name="delete" :size="15" />删除提供商
                 </button>
-                <button type="button" :disabled="anyBusy" @click="cancelProviderEdit">取消</button>
+                <button type="button" :disabled="anyBusy" @click="setupModel ? requestClose() : cancelProviderEdit()">取消</button>
                 <button id="save-provider-btn" type="submit" class="accent" :disabled="anyBusy">
-                  {{ modelBusy ? '保存中…' : '保存提供商' }}
+                  {{ modelBusy ? '保存中…' : setupModel ? '保存并继续' : '保存提供商' }}
                 </button>
               </div>
             </div>
@@ -1234,19 +1230,15 @@ onMounted(() => {
 
                 <div class="password-fields">
                   <div class="settings-field">
-                    <div class="settings-label-row">
-                      <label for="next-password">新密码</label>
-                      <span class="settings-key-status" :data-tone="passwordLengthMet ? 'ok' : 'muted'">
-                        {{ next ? (passwordLengthMet ? '长度符合' : `需 ≥ ${session.password_minimum} 位`) : `≥ ${session.password_minimum} 位` }}
-                      </span>
-                    </div>
+                    <label for="next-password">新密码</label>
                     <div class="input-with-action">
                       <input
                         id="next-password"
                         v-model="next"
                         :type="showNewPassword ? 'text' : 'password'"
-                          autocomplete="new-password"
-                          placeholder="输入新密码"
+                        autocomplete="new-password"
+                        placeholder="输入新密码"
+                        aria-describedby="next-password-requirements"
                         required
                         :disabled="passwordBusy"
                         @input="clearPasswordFeedback"
@@ -1259,6 +1251,9 @@ onMounted(() => {
                         {{ showNewPassword ? '隐藏' : '显示' }}
                       </button>
                     </div>
+                    <p id="next-password-requirements" class="small password-requirements" :data-ok="next ? !passwordIssue : undefined">
+                      {{ next ? (passwordIssue || '符合密码要求') : describePasswordPolicy(session.password_minimum) }}
+                    </p>
                   </div>
 
                   <div class="settings-field">
@@ -1308,7 +1303,7 @@ onMounted(() => {
                 <button
                   type="submit"
                   class="accent"
-                  :disabled="passwordBusy || !current || !next || !confirmPassword"
+                  :disabled="passwordBusy || !current || Boolean(passwordIssue) || !confirmPassword"
                 >
                   {{ passwordBusy ? '更新中…' : '更新密码' }}
                 </button>

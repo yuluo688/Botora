@@ -95,46 +95,23 @@
   padding-right: 56px;
 }
 
-.auth-strength {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 4px;
+.password-requirements {
+  margin: 0;
+  color: var(--muted);
 }
 
-.auth-strength-track {
-  flex: 1;
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
+.password-requirements[data-ok="false"],
+.auth-match {
+  color: var(--warn-text);
 }
 
-.auth-strength-bar {
-  height: 4px;
-  border-radius: 99px;
-  background: var(--line-strong);
-}
-
-.auth-strength-bar[data-active="true"][data-level="1"] {
-  background: var(--danger-text);
-}
-
-.auth-strength-bar[data-active="true"][data-level="2"] {
-  background: var(--warn-text);
-}
-
-.auth-strength-bar[data-active="true"][data-level="3"],
-.auth-strength-bar[data-active="true"][data-level="4"] {
-  background: var(--accent);
+.password-requirements[data-ok="true"],
+.auth-match[data-ok="true"] {
+  color: var(--accent);
 }
 
 .auth-match {
   margin: 0;
-  color: var(--warn-text);
-}
-
-.auth-match[data-ok="true"] {
-  color: var(--accent);
 }
 
 .auth-form .accent {

@@ -36,7 +36,7 @@ func TestBrowserLoginThroughWorkspace(t *testing.T) {
 	defer cancel()
 	const host, secret = "login.botora.test", "fixture-only-test-password"
 	const entry = "http://" + host + "/login"
-	const password = "local test administrator"
+	const password = "Local-Administrator1!"
 	observations := make(chan bool, 12)
 	// Inject a test-only proxy and profile family. The CLI and its production
 	// gateway never allow this loopback server or this non-HTTPS URL.

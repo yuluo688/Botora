@@ -3,7 +3,5 @@
   "public_origin": "http://127.0.0.1:8787",
   "data_dir": "",
   "browser_executable": "",
-  "fixture_model": null,
-  "production_model": null,
-  "public_browsing": false
+  "fixture_model": null
 }

@@ -29,7 +29,7 @@ Botora（`1.0.0-dev`）是一个自托管的多 Bot AI 对话、工作区文件�
 - `cmd/ui-acceptance/`：本地隔离视觉验收服务（`127.0.0.1:8798`），用于在不触碰真实开发数据的前提下做自动化截图检查。
 - `internal/`：
   - `httpapi/`：HTTP 路由、会话 / 认证 / CSRF / Origin 校验，以及嵌入托管的 Vue 构建产物（`ui/dist`）。
-  - `store/`：SQLite 持久化、数据库结构迁移，以及 `bot_ui.go` 外观参数白名单校验。
+  - `store/`：SQLite 持久化、数据库结构初始化与版本检查，以及 `bot_ui.go` 外观参数白名单校验。
   - `tasks/`、`agent/`、`provider/`：按 Bot 串行排队的任务执行器、Eino 工具循环，以及 OpenAI Responses / Chat Completions 协议适配。
   - `browser/`、`desktop/`、`workspace/`、`sites/`、`fixture/`、`platform/`、`config/`、`appsettings/`、`botid/`、`xpost/`：持久化 Chromium 配置目录、人工接管串流、文件工作区及跨平台系统抽象。
 - `web/src/`：
@@ -75,9 +75,10 @@ Botora（`1.0.0-dev`）是一个自托管的多 Bot AI 对话、工作区文件�
    - 所有文本文件默认使用 UTF-8、LF 换行、保留文件末尾空行并清理行尾空白（仅 `.cmd` / `.bat` 使用 CRLF）。
    - Go 代码与 `Makefile` 使用 Tab 缩进并保持 `gofmt` 一致；前端 `.ts` / `.vue` / `.css` / `.json` / `.yml` 使用 2 空格缩进。
    - 优先复用现有组件、工具函数与样式变量（`web/src/styles/tokens.css`），避免重复实现相似逻辑或写死分散的颜色与尺寸值。
-2. **前后端契约与数据兼容**：
+2. **前后端契约与数据库版本**：
    - 新增或修改 API 字段、配置项或枚举值时，须同步更新 Go 结构体 / 校验逻辑、`web/src/types/` 类型声明与对应单元测试。
-   - SQLite 表结构变更只做向后兼容迁移，确保已有 `./data/ui-dev-preview` 与历史 Bot 配置、对话记录、工作区目录无需手动重建即可平滑升级；不得随意修改或绕过 `.gitignore` 规则。
+   - SQLite 新库直接初始化为当前 schema，现有数据库仅支持同一 schema 的 `botora.sqlite`。旧版数据库及历史 `bothub.sqlite` 由对应版本的程序打开，禁止在启动时自动迁移或平滑升级旧库。
+   - 不得随意修改或绕过 `.gitignore` 规则。
 3. **浏览器与并发边界**：
    - 任务执行保持“按 Bot 串行排队、跨 Bot 并行”以及持久浏览器配置目录按 `bot_id` 隔离的约束。
    - 不得绕过登录认证、站内验证或系统权限边界；诊断或视觉回归统一复用 `./data/ui-dev-preview` 或临时隔离的 `cmd/ui-acceptance`，不额外散落临时数据库或未跟踪测试残留。

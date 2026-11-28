@@ -15,28 +15,6 @@ import (
 	"botora/internal/sites"
 )
 
-func migrateWorkflows(tx *sql.Tx) error {
-	_, err := tx.Exec(`ALTER TABLE bots ADD COLUMN memory TEXT NOT NULL DEFAULT '';
-ALTER TABLE tasks ADD COLUMN manual_profile INTEGER NOT NULL DEFAULT 0 CHECK(manual_profile IN (0,1));
-CREATE TABLE work_patches(task_id TEXT PRIMARY KEY REFERENCES tasks(id), path TEXT NOT NULL, input_hash TEXT NOT NULL DEFAULT '', diff TEXT NOT NULL DEFAULT '');
-CREATE TABLE browse_artifacts(task_id TEXT PRIMARY KEY REFERENCES tasks(id), observed_url TEXT NOT NULL);
-CREATE TABLE routine_expectations(task_id TEXT PRIMARY KEY REFERENCES tasks(id), expected_url TEXT NOT NULL);
-CREATE TABLE routines(id TEXT PRIMARY KEY, bot_id TEXT NOT NULL REFERENCES bots(id), name TEXT NOT NULL, goal TEXT NOT NULL,
- site TEXT NOT NULL, zone TEXT NOT NULL, wall_time TEXT NOT NULL, enabled INTEGER NOT NULL, next_at INTEGER NOT NULL,
- last_task TEXT REFERENCES tasks(id), source_task TEXT REFERENCES tasks(id), expected_url TEXT NOT NULL DEFAULT '');
-CREATE TABLE handoffs(parent TEXT PRIMARY KEY REFERENCES tasks(id), child TEXT NOT NULL UNIQUE REFERENCES tasks(id));
-CREATE TABLE publications(id TEXT PRIMARY KEY, bot_id TEXT NOT NULL REFERENCES bots(id), account TEXT NOT NULL, body TEXT NOT NULL,
- state TEXT NOT NULL, version INTEGER NOT NULL, message TEXT NOT NULL, post_id TEXT NOT NULL, created_at TEXT NOT NULL, approved_at INTEGER NOT NULL DEFAULT 0,
- source_task TEXT NOT NULL REFERENCES tasks(id), started_at INTEGER NOT NULL DEFAULT 0);
-CREATE UNIQUE INDEX publication_post_id ON publications(post_id) WHERE post_id<>'';
-CREATE INDEX publication_queue ON publications(state,approved_at,id);
-CREATE UNIQUE INDEX publication_source_account ON publications(source_task,account);
-CREATE TABLE publication_limits(account TEXT PRIMARY KEY, retry_at INTEGER NOT NULL);
-CREATE TABLE webhook_deliveries(id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL UNIQUE, task_id TEXT NOT NULL REFERENCES tasks(id));
-PRAGMA user_version=5;`)
-	return err
-}
-
 func (s *Store) Memory(bot string) (string, error) {
 	var memory string
 	err := s.db.QueryRow(`SELECT memory FROM bots WHERE id=?`, bot).Scan(&memory)
@@ -106,6 +84,9 @@ const (
 
 const routineColumns = `id,bot_id,name,goal,site,zone,wall_time,enabled,next_at,COALESCE(last_task,''),COALESCE(source_task,''),expected_url,COALESCE(lesson_task,''),kind,schedule,run_at,interval_seconds,weekdays`
 
+// A fixed URL is supported only when it came from a verified task or lesson.
+const supportedRoutine = `(site='' OR source_task IS NOT NULL OR lesson_task IS NOT NULL)`
+
 func scanRoutine(row interface{ Scan(...any) error }) (r Routine, err error) {
 	var weekdays string
 	err = row.Scan(&r.ID, &r.BotID, &r.Name, &r.Goal, &r.Site, &r.Zone, &r.At, &r.Enabled, &r.Next, &r.Last, &r.Source, &r.Expected, &r.Lesson, &r.Kind, &r.Schedule, &r.RunAt, &r.IntervalSeconds, &weekdays)
@@ -117,7 +98,6 @@ func scanRoutine(row interface{ Scan(...any) error }) (r Routine, err error) {
 
 var ErrSchedule = errors.New("请按触发方式填写有效的时间、间隔、星期或时区")
 var ErrRoutineSpec = errors.New("请填写有效的任务类型、名称和内容")
-var ErrRoutineSite = errors.New("请输入公开 HTTPS 网址")
 var ErrRoutineLimit = errors.New("已达到定时任务数量上限")
 
 // Search real instants so nonexistent local times are skipped. On a repeated
@@ -186,7 +166,7 @@ func (r Routine) nextAfter(after time.Time) (int64, error) {
 
 func (r *Routine) normalize(delaySeconds int64) error {
 	r.Name, r.Goal = strings.TrimSpace(r.Name), strings.TrimSpace(r.Goal)
-	r.Site, r.Zone, r.At = strings.TrimSpace(r.Site), strings.TrimSpace(r.Zone), strings.TrimSpace(r.At)
+	r.Zone, r.At = strings.TrimSpace(r.Zone), strings.TrimSpace(r.At)
 	if r.Kind == "" {
 		r.Kind = RoutineBot
 	}
@@ -197,18 +177,10 @@ func (r *Routine) normalize(delaySeconds int64) error {
 		return ErrRoutineSpec
 	}
 	derived := r.Source != "" || r.Lesson != ""
-	if r.Name == "" || utf8.RuneCountInString(r.Name) > 40 || strings.ContainsRune(r.Name, 0) || len(r.Zone) > 80 ||
+	if r.Name == "" || utf8.RuneCountInString(r.Name) > 40 || strings.ContainsRune(r.Name, 0) || len(r.Zone) > 80 || r.Site != "" ||
 		(!derived && (r.Goal == "" || utf8.RuneCountInString(r.Goal) > 1000 || strings.ContainsRune(r.Goal, 0))) ||
-		(derived && (r.Kind != RoutineBot || r.Source != "" && r.Lesson != "" || r.Goal != "" || r.Site != "")) ||
-		(r.Kind == RoutineReminder && r.Site != "") {
+		(derived && (r.Kind != RoutineBot || r.Source != "" && r.Lesson != "" || r.Goal != "")) {
 		return ErrRoutineSpec
-	}
-	if r.Site != "" {
-		site, ok := sites.PublicWeb(r.Site)
-		if !ok {
-			return ErrRoutineSite
-		}
-		r.Site = site.URL
 	}
 	if delaySeconds < 0 || delaySeconds > MaxRoutineDelay || (delaySeconds != 0 && (r.RunAt != 0 || r.Schedule != ScheduleOnce)) ||
 		(r.Schedule != ScheduleOnce && r.RunAt != 0) || (r.Schedule != ScheduleInterval && r.IntervalSeconds != 0) ||
@@ -276,14 +248,14 @@ func (s *Store) AddRoutineForTask(r Routine, taskID string, version int, at time
 		return r, err
 	}
 	// The persisted key excludes the computed wall clock for relative requests.
-	r = Routine{BotID: botID, Name: r.Name, Goal: r.Goal, Site: r.Site, Zone: r.Zone, At: r.At, Kind: r.Kind,
+	r = Routine{BotID: botID, Name: r.Name, Goal: r.Goal, Zone: r.Zone, At: r.At, Kind: r.Kind,
 		Schedule: r.Schedule, RunAt: r.RunAt, IntervalSeconds: r.IntervalSeconds, Weekdays: r.Weekdays}
 	spec, err := json.Marshal(r)
 	if err != nil {
 		return r, err
 	}
 	key := fmt.Sprintf("%s:%d:%x", taskID, delaySeconds, sha256.Sum256(spec))
-	previous, err := scanRoutine(tx.QueryRow(`SELECT `+routineColumns+` FROM routines WHERE request_key=?`, key))
+	previous, err := scanRoutine(tx.QueryRow(`SELECT `+routineColumns+` FROM routines WHERE request_key=? AND `+supportedRoutine, key))
 	if !errors.Is(err, sql.ErrNoRows) {
 		return previous, err
 	}
@@ -350,7 +322,8 @@ SELECT ?,id,?,?,?,?,?,1,?,NULLIF(?,''),?,NULLIF(?,''),?,?,?,?,?,? FROM bots WHER
 }
 
 func (s *Store) AllRoutines() ([]Routine, error) {
-	rows, err := s.db.Query(`SELECT ` + routineColumns + ` FROM routines WHERE bot_id IN (SELECT id FROM bots WHERE archived=0) ORDER BY enabled DESC,next_at,name,id`)
+	rows, err := s.db.Query(`SELECT ` + routineColumns + ` FROM routines WHERE ` + supportedRoutine + `
+		AND bot_id IN (SELECT id FROM bots WHERE archived=0) ORDER BY enabled DESC,next_at,name,id`)
 	if err != nil {
 		return nil, err
 	}
@@ -367,7 +340,7 @@ func (s *Store) AllRoutines() ([]Routine, error) {
 }
 
 func (s *Store) Routines(bot string) ([]Routine, error) {
-	rows, err := s.db.Query(`SELECT `+routineColumns+` FROM routines WHERE bot_id=? ORDER BY name,id`, bot)
+	rows, err := s.db.Query(`SELECT `+routineColumns+` FROM routines WHERE bot_id=? AND `+supportedRoutine+` ORDER BY name,id`, bot)
 	if err != nil {
 		return nil, err
 	}
@@ -389,7 +362,7 @@ func (s *Store) ToggleRoutine(bot, id string, enabled bool, at time.Time) (Routi
 		return Routine{}, err
 	}
 	defer tx.Rollback()
-	r, err := scanRoutine(tx.QueryRow(`SELECT `+routineColumns+` FROM routines WHERE bot_id=? AND id=?`, bot, id))
+	r, err := scanRoutine(tx.QueryRow(`SELECT `+routineColumns+` FROM routines WHERE bot_id=? AND id=? AND `+supportedRoutine, bot, id))
 	if err != nil || r.Enabled == enabled {
 		return r, err
 	}
@@ -407,7 +380,7 @@ func (s *Store) ToggleRoutine(bot, id string, enabled bool, at time.Time) (Routi
 }
 
 func (s *Store) DeleteRoutine(bot, id string) error {
-	r, err := s.db.Exec(`DELETE FROM routines WHERE id=? AND bot_id=?`, id, bot)
+	r, err := s.db.Exec(`DELETE FROM routines WHERE id=? AND bot_id=? AND `+supportedRoutine, id, bot)
 	if err != nil {
 		return err
 	}

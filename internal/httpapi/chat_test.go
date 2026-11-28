@@ -15,6 +15,7 @@ import (
 	"botora/internal/provider"
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 )
 
 func TestExplicitVisitDoesNotSucceedOnRepeatedUnverifiedAnswer(t *testing.T) {
@@ -29,7 +30,7 @@ func TestExplicitVisitDoesNotSucceedOnRepeatedUnverifiedAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +181,7 @@ func TestChatThroughHTTPQueueAndResponses(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,8 +221,8 @@ func TestChatThroughHTTPQueueAndResponses(t *testing.T) {
 	const first = `{"text":"第一路","client_request_id":"first"}`
 	call(handler, "GET", "/api/bots/b1/conversation", "", false, "", 401, nil)
 	call(handler, "GET", "/api/sites", "", true, csrf, 404, nil)
-	call(handler, "POST", "/api/bots/b1/tasks", `{"site":"github","tabs":2,"client_request_id":"retired-preview"}`, true, csrf, 410, nil)
-	call(handler, "POST", "/api/bots/b1/tasks", `{"site":"github","automate":true,"client_request_id":"retired-browse"}`, true, csrf, 410, nil)
+	call(handler, "POST", "/api/bots/b1/tasks", `{"site":"github","tabs":2,"client_request_id":"retired-preview"}`, true, csrf, 400, nil)
+	call(handler, "POST", "/api/bots/b1/tasks", `{"site":"github","automate":true,"client_request_id":"retired-browse"}`, true, csrf, 400, nil)
 	call(handler, "POST", route, first, true, "wrong", 403, nil)
 	call(New(db, nil, origin), "POST", route, first, true, csrf, 409, nil)
 	call(handler, "POST", route, `{"text":"浏览","client_request_id":"unused","site":"zhihu"}`, true, csrf, 400, nil)
@@ -481,7 +482,7 @@ func TestAssistantClarificationSurvivesUncompletedAction(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -600,7 +601,7 @@ func TestAssistantClarificationSurvivesUncompletedAction(t *testing.T) {
 }
 
 func TestChatRejectsMalformedAndUnknownBot(t *testing.T) {
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -42,7 +42,7 @@ func encodeSampleWebPVP8L(w, h int) []byte {
 }
 
 func TestUploadedImagesBindAtomicallyAndValidateFormat(t *testing.T) {
-	db, err := Open(t.TempDir())
+	db, err := openWithTestBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestUploadedImagesBindAtomicallyAndValidateFormat(t *testing.T) {
 }
 
 func TestGroupChatRoundRobinMentionsStopAndContinue(t *testing.T) {
-	db, err := Open(t.TempDir())
+	db, err := openWithTestBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestGroupChatRoundRobinMentionsStopAndContinue(t *testing.T) {
 	if err != nil || len(priv.Turns) != 0 {
 		t.Fatalf("group task polluted private conversation: %+v %v", priv, err)
 	}
-	if _, err := db.FinishAssistant(t1.ID, t1.Version, "需求已整理好，@架构师 请评估", BrowseReceipt{}, "", "", nil, nil); err != nil {
+	if _, err := db.FinishAssistant(t1.ID, t1.Version, "需求已整理好，@架构师 请评估", BrowseReceipt{}, "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.AdvanceGroupRun(t1.ID, false); err != nil {
@@ -143,7 +143,7 @@ func TestGroupChatRoundRobinMentionsStopAndContinue(t *testing.T) {
 	if err != nil || len(info.History) != 2 || info.History[1].SenderBotID != b2.ID {
 		t.Fatalf("group context missing prior messages: %+v %v", info, err)
 	}
-	if _, err := db.FinishAssistant(t2.ID, t2.Version, "技术方案可行，讨论到此为止。", BrowseReceipt{}, "", "", nil, nil); err != nil {
+	if _, err := db.FinishAssistant(t2.ID, t2.Version, "技术方案可行，讨论到此为止。", BrowseReceipt{}, "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.AdvanceGroupRun(t2.ID, true); err != nil {
@@ -192,7 +192,7 @@ func TestGroupChatRoundRobinMentionsStopAndContinue(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unlimited turn %d claim %s failed: %v", roundTurn, target, err)
 		}
-		if _, err := db.FinishAssistant(tsk.ID, tsk.Version, "继续深入一轮", BrowseReceipt{}, "", "", nil, nil); err != nil {
+		if _, err := db.FinishAssistant(tsk.ID, tsk.Version, "继续深入一轮", BrowseReceipt{}, "", "", nil); err != nil {
 			t.Fatal(err)
 		}
 		if err := db.AdvanceGroupRun(tsk.ID, roundTurn == 4); err != nil {

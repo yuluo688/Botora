@@ -87,7 +87,10 @@ func (a *ApplicationSettings) EnableBrowserLogin(ctx context.Context, exe, entry
 	return nil
 }
 
-const desktopUnavailable = "已配置的隔离编辑器当前不可用。"
+const (
+	desktopUnavailable  = "已配置的隔离编辑器当前不可用。"
+	settingsUnavailable = "无法读取已保存的应用设置，请重新配置模型 API 和其他所需设置。"
+)
 
 func NewApplicationSettings(db *store.Store, dir, origin string, initial appsettings.Settings, profiles *browser.Profiles) (*ApplicationSettings, tasks.Options, error) {
 	skills, err := skill.NewStore(dir)
@@ -97,10 +100,12 @@ func NewApplicationSettings(db *store.Store, dir, origin string, initial appsett
 	a := &ApplicationSettings{db: db, vault: appsettings.NewVault(db, dir), skills: skills, origin: origin, dir: dir, profiles: profiles}
 	a.websiteVault = a.vault.WebsiteVault()
 	saved, exists, err := a.vault.Load()
-	if err != nil {
+	switch {
+	case errors.Is(err, appsettings.ErrSettingsAuthentication):
+		a.notice = settingsUnavailable
+	case err != nil:
 		return nil, tasks.Options{}, fmt.Errorf("读取本机应用设置失败：%w", err)
-	}
-	if !exists {
+	case !exists:
 		saved = initial
 	}
 	active := saved
@@ -155,18 +160,7 @@ func (a *ApplicationSettings) options(s appsettings.Settings) (tasks.Options, *G
 	var opt tasks.Options
 	opt.WebsiteVault = a.websiteVault
 	var err error
-	s.SyncModels()
 	opt.DefaultFallbackDisabled = !s.UseDefaultEnabled()
-	var defaultProviderName string
-	for _, p := range s.Providers {
-		if p.ID == s.DefaultProvider {
-			defaultProviderName = p.Name
-			break
-		}
-	}
-	if opt.ProductionModel, err = configuredModel(s.Model, s.DefaultProvider, defaultProviderName); err != nil {
-		return opt, nil, fmt.Errorf("对话模型：%w", err)
-	}
 	if len(s.Providers) > 0 {
 		opt.Models = make(map[string]model.ToolCallingChatModel)
 		opt.DefaultProviderID = s.DefaultProvider
@@ -200,6 +194,7 @@ func (a *ApplicationSettings) options(s appsettings.Settings) (tasks.Options, *G
 				})
 			}
 		}
+		opt.ProductionModel = opt.Models[tasks.ModelKey(s.DefaultProvider, s.DefaultModel)]
 	}
 	if opt.FixtureModel, err = configuredModel(s.Diagnostic, "", "诊断模型"); err != nil {
 		return opt, nil, fmt.Errorf("诊断模型：%w", err)
@@ -277,88 +272,62 @@ func keepProviderSecrets(next []appsettings.ModelProvider, old []appsettings.Mod
 }
 
 func (a *API) normalizeProviders(next *appsettings.Settings, old appsettings.Settings) error {
-	if len(next.Providers) > 0 {
-		seenProviders := make(map[string]bool, len(next.Providers))
-		for i := range next.Providers {
-			p := &next.Providers[i]
-			p.ID = strings.TrimSpace(p.ID)
-			p.Name = strings.TrimSpace(p.Name)
-			p.Protocol = strings.TrimSpace(p.Protocol)
-			p.Endpoint = strings.TrimSpace(p.Endpoint)
-			p.Key = strings.TrimSpace(p.Key)
-			p.HasKey = false
-			if !validText(p.ID, 64) || seenProviders[p.ID] {
-				return errors.New("提供商 ID 无效或重复")
-			}
-			seenProviders[p.ID] = true
-			if !validText(p.Name, 80) {
-				return errors.New("请填写提供商名称（不超过 80 字符）")
-			}
-			if p.Protocol == "" {
-				p.Protocol = "responses"
-			}
-			if !validModelProtocol(p.Protocol) {
-				return errors.New("协议类型仅支持 responses、chat_completions、anthropic 或 gemini")
-			}
-			endpoint, err := provider.NormalizeEndpoint(p.Endpoint, p.Protocol)
-			if err != nil {
-				return fmt.Errorf("提供商 %s：%w", p.Name, err)
-			}
-			p.Endpoint = endpoint
-			if len(p.Models) == 0 {
-				return fmt.Errorf("提供商 %s：请至少配置一个模型 ID", p.Name)
-			}
-			seenModels := make(map[string]bool, len(p.Models))
-			for j := range p.Models {
-				m := &p.Models[j]
-				m.ID = strings.TrimSpace(m.ID)
-				if !validText(m.ID, 256) || seenModels[m.ID] {
-					return fmt.Errorf("提供商 %s：模型列表包含无效或重复的 ID", p.Name)
-				}
-				seenModels[m.ID] = true
-				if m.ContextTokens != 0 && (m.ContextTokens < 16384 || m.ContextTokens > 1048576) {
-					return fmt.Errorf("提供商 %s：上下文窗口须留空，或填写 16384 至 1048576", p.Name)
-				}
-				m.Effort = strings.TrimSpace(m.Effort)
-				if !provider.ValidEffort(m.Effort) {
-					return fmt.Errorf("提供商 %s：不支持的思考程度", p.Name)
-				}
-			}
+	seenProviders := make(map[string]bool, len(next.Providers))
+	for i := range next.Providers {
+		p := &next.Providers[i]
+		p.ID = strings.TrimSpace(p.ID)
+		p.Name = strings.TrimSpace(p.Name)
+		p.Protocol = strings.TrimSpace(p.Protocol)
+		p.Endpoint = strings.TrimSpace(p.Endpoint)
+		p.Key = strings.TrimSpace(p.Key)
+		p.HasKey = false
+		if !validText(p.ID, 64) || seenProviders[p.ID] {
+			return errors.New("提供商 ID 无效或重复")
 		}
-		keepProviderSecrets(next.Providers, old.Providers)
-		next.DefaultProvider = strings.TrimSpace(next.DefaultProvider)
-		next.DefaultModel = strings.TrimSpace(next.DefaultModel)
-		if (next.DefaultProvider == "") != (next.DefaultModel == "") {
-			return errors.New("全局默认提供商与模型须成对指定")
+		seenProviders[p.ID] = true
+		if !validText(p.Name, 80) {
+			return errors.New("请填写提供商名称（不超过 80 字符）")
 		}
-		next.SyncModels()
-		if next.DefaultProvider != "" && next.Model == nil {
-			return errors.New("全局默认模型必须在已配置提供商的模型列表中")
+		if p.Protocol == "" {
+			p.Protocol = "responses"
 		}
-		return nil
-	}
-
-	next.DefaultProvider, next.DefaultModel = "", ""
-	if next.Model != nil {
-		endpoint, err := provider.NormalizeEndpoint(next.Model.Endpoint, next.Model.Protocol)
+		if !validModelProtocol(p.Protocol) {
+			return errors.New("协议类型仅支持 responses、chat_completions、anthropic 或 gemini")
+		}
+		endpoint, err := provider.NormalizeEndpoint(p.Endpoint, p.Protocol)
 		if err != nil {
-			return errors.New("对话模型：" + err.Error())
+			return fmt.Errorf("提供商 %s：%w", p.Name, err)
 		}
-		next.Model.Endpoint = endpoint
-		seen := map[string]bool{}
-		for i, name := range next.Model.Models {
-			name = strings.TrimSpace(name)
-			if !validText(name, 256) || seen[name] {
-				return errors.New("模型列表包含无效或重复的 ID")
+		p.Endpoint = endpoint
+		if len(p.Models) == 0 {
+			return fmt.Errorf("提供商 %s：请至少配置一个模型 ID", p.Name)
+		}
+		seenModels := make(map[string]bool, len(p.Models))
+		for j := range p.Models {
+			m := &p.Models[j]
+			m.ID = strings.TrimSpace(m.ID)
+			if !validText(m.ID, 256) || seenModels[m.ID] {
+				return fmt.Errorf("提供商 %s：模型列表包含无效或重复的 ID", p.Name)
 			}
-			next.Model.Models[i], seen[name] = name, true
-		}
-		if len(seen) > 0 && !seen[strings.TrimSpace(next.Model.Name)] {
-			return errors.New("当前模型必须在模型列表中")
+			seenModels[m.ID] = true
+			if m.ContextTokens != 0 && (m.ContextTokens < 16384 || m.ContextTokens > 1048576) {
+				return fmt.Errorf("提供商 %s：上下文窗口须留空，或填写 16384 至 1048576", p.Name)
+			}
+			m.Effort = strings.TrimSpace(m.Effort)
+			if !provider.ValidEffort(m.Effort) {
+				return fmt.Errorf("提供商 %s：不支持的思考程度", p.Name)
+			}
 		}
 	}
-	keepModelSecret(next.Model, old.Model)
-	next.SyncModels()
+	keepProviderSecrets(next.Providers, old.Providers)
+	next.DefaultProvider = strings.TrimSpace(next.DefaultProvider)
+	next.DefaultModel = strings.TrimSpace(next.DefaultModel)
+	if (next.DefaultProvider == "") != (next.DefaultModel == "") {
+		return errors.New("全局默认提供商与模型须成对指定")
+	}
+	if next.DefaultProvider != "" && next.FindModel(next.DefaultProvider, next.DefaultModel) == nil {
+		return errors.New("全局默认模型必须在已配置提供商的模型列表中")
+	}
 	return nil
 }
 
@@ -447,6 +416,9 @@ func (a *ApplicationSettings) MCPServers() []mcp.ServerConfig {
 func (a *ApplicationSettings) InstallMCP(ctx context.Context, task store.Task, cfg mcp.ServerConfig) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.notice == settingsUnavailable {
+		return errors.New(settingsUnavailable)
+	}
 	if slices.ContainsFunc(a.current.MCPServers, func(srv appsettings.MCPServer) bool { return srv.ID == cfg.ID }) {
 		return errors.New("MCP 服务 ID 已存在，请使用已注册的服务或换一个 ID")
 	}
@@ -611,10 +583,6 @@ func (a *API) appSettings(w http.ResponseWriter, r *http.Request, info authInfo)
 		next.GitHubSecret = old.GitHubSecret
 	}
 	next.DesktopImage = strings.TrimSpace(next.DesktopImage)
-	if next.PreviewProxy == "" {
-		next.PreviewProxy = old.PreviewProxy // retained for backup/rollback only
-	}
-	next.Browse = next.Browse || old.Browse
 	if !strings.HasPrefix(a.origin, "https://") {
 		// Keep disabled HTTPS-only settings on a loopback restore, but don't
 		// accept a new Webhook configuration over plain HTTP.

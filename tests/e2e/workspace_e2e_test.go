@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -27,14 +28,20 @@ import (
 )
 
 func TestBotWorkspaceSwitchesVerifiedPages(t *testing.T) {
-	if os.Getenv("BOTORA_WORKSPACE_E2E") != "1" {
-		t.Skip("set BOTORA_WORKSPACE_E2E=1 to use two live same-host pages in Chromium")
+	if os.Getenv("BOTORA_E2E") != "1" {
+		t.Skip("set BOTORA_E2E=1 to verify multi-page takeover in Chromium")
 	}
 	ctx, stop := context.WithTimeout(t.Context(), 95*time.Second)
 	defer stop()
-	const home, china = "https://www.chinadaily.com.cn/", "https://www.chinadaily.com.cn/china/"
-	const otherHost = "https://www.zhihu.com/explore"
-	const password = "workspace synthetic password"
+	const host = "example.org"
+	const home, china = "https://" + host + "/", "https://" + host + "/china/"
+	const otherHost = "https://example.net/"
+	site, roots := scopedHTTPSFixture(t, host, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, `<!doctype html><title>Fixture</title><link rel="icon" href="data:,"><main>示例网页 %s</main>`, r.URL.Path)
+	}))
+	gateway := isolatedHTTPSGateway(t, host, site)
+	const password = "Workspace-Fixture1!"
 	var rounds atomic.Int32
 	parked := make(chan struct{})
 	reobserved := make(chan string, 1)
@@ -98,7 +105,17 @@ func TestBotWorkspaceSwitchesVerifiedPages(t *testing.T) {
 	}
 	defer db.Close()
 	addTestBots(t, db)
-	br := browser.New(ctx, exe, "", time.Second)
+	br := browser.NewWithConfig(ctx, exe, "", time.Second, browser.ManagerConfig{
+		WebGateway: func(name string) (string, func(), error) {
+			if name != host {
+				return "", nil, fmt.Errorf("unexpected test host %q", name)
+			}
+			return gateway, func() {}, nil
+		},
+		ManualGateway: func() (string, func(), error) { return gateway, func() {}, nil },
+		Allocator:     []chromedp.ExecAllocatorOption{testChromiumCertificate(site)},
+		AssetRoots:    roots,
+	})
 	defer br.Close()
 	svc := tasks.New(ctx, db, br, tasks.Options{ProductionModel: m, Grace: 4 * time.Second})
 	defer svc.Close()
@@ -113,7 +130,7 @@ func TestBotWorkspaceSwitchesVerifiedPages(t *testing.T) {
 		go srv.Serve(l)
 		return origin, srv
 	}
-	origin, srv := serve(db, svc)
+	origin, _ := serve(db, svc)
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar, Timeout: 60 * time.Second}
 	var session struct{ CSRF string }
@@ -271,25 +288,46 @@ func TestBotWorkspaceSwitchesVerifiedPages(t *testing.T) {
 		t.Fatal("disconnect resumed the model", work, rounds.Load())
 	}
 	call("POST", "/bots/b2/workspace/release", parent(claim.Task), nil, 404)
-	// Drive the actual mobile workspace. A manual task remains claimable
-	// when the prior operator's disconnected lease expires.
+	// Reconnect the same administrator session in the mobile workspace.
+	panelURL, err := url.Parse(origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookies := jar.Cookies(panelURL)
+	if len(cookies) != 1 {
+		t.Fatal("missing administrator session")
+	}
 	opts := append(chromedp.DefaultExecAllocatorOptions[:len(chromedp.DefaultExecAllocatorOptions):len(chromedp.DefaultExecAllocatorOptions)],
 		chromedp.ExecPath(exe), chromedp.Flag("no-sandbox", false), chromedp.Flag("no-proxy-server", true))
 	alloc, closeAlloc := chromedp.NewExecAllocator(ctx, opts...)
 	defer closeAlloc()
 	panel, closePanel := chromedp.NewContext(alloc, chromedp.WithErrorf(func(string, ...any) {}))
 	defer closePanel()
-	if err := chromedp.Do(panel, setDeviceMetrics(390, 844, true), chromedp.Navigate(origin),
-		chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, password), chromedp.Click(`.login form button[type="submit"]`),
-		chromedp.WaitVisible(`.header-inspector`), chromedp.Click(`.header-inspector`),
-		chromedp.WaitVisible(`.bot-screen .workspace-actions .accent`), chromedp.Click(`.bot-screen .workspace-actions .accent`),
-		chromedp.WaitVisible(`.viewer canvas`), chromedp.Click(`.workspace-tabs > span:nth-child(2) > button:first-child`),
+	run := func(stage string, actions ...chromedp.Action[chromedp.Void]) {
+		t.Helper()
+		step, cancel := context.WithTimeout(panel, 15*time.Second)
+		defer cancel()
+		if err := chromedp.Do(step, actions...); err != nil {
+			current, _ := db.Task(task.ID)
+			snapshot, stop := context.WithTimeout(panel, time.Second)
+			defer stop()
+			status, _ := chromedp.Run(snapshot, chromedp.Evaluate[string](`document.querySelector('.viewer-control-state')?.textContent.trim() || ''`))
+			t.Fatalf("mobile workspace %s: %v (task %s: %s, control %s)", stage, err, current.State, current.Message, status)
+		}
+	}
+	// Allocate Chromium with the persistent test context before using step deadlines.
+	if err := chromedp.Do(panel, setDeviceMetrics(390, 844, true), setHTTPOnlyCookie(cookies[0].Name, cookies[0].Value, origin), chromedp.Navigate(origin)); err != nil {
+		t.Fatal(err)
+	}
+	run("takeover", chromedp.WaitVisible(`.header-inspector`), chromedp.Click(`.header-inspector`),
+		chromedp.WaitVisible(`.bot-screen .workspace-actions .accent:not([disabled])`),
+		chromedp.Click(`.bot-screen .workspace-actions .accent`), chromedp.WaitVisible(`.viewer canvas`))
+	run("tab selection", chromedp.Click(`.workspace-tabs > span:nth-child(2) > button:first-child`),
 		pollJS(`document.querySelector('.workspace-tabs > span:nth-child(2) > button:first-child')?.getAttribute('aria-pressed') === 'true'`),
 		chromedp.WaitVisible(`.viewer canvas`), chromedp.Click(`.workspace-tabs > span:first-child > button:first-child`),
-		pollJS(`document.querySelector('.workspace-tabs > span:first-child > button:first-child')?.getAttribute('aria-pressed') === 'true'`),
-		chromedp.WaitVisible(`.viewer canvas`), chromedp.Click(`.control-row .accent`), chromedp.WaitVisible(`.bot-screen h2`)); err != nil {
-		t.Fatal("mobile workspace takeover, page selection and handback:", err)
-	}
+		pollJS(`document.querySelector('.workspace-tabs > span:first-child > button:first-child')?.getAttribute('aria-pressed') === 'true'`))
+	run("handback", chromedp.WaitVisible(`.viewer canvas`), chromedp.WaitVisible(`.handback .accent:not([disabled])`),
+		chromedp.Click(`.handback .accent`), pollJS(`!document.querySelector('.workspace.in-control')`))
 	select {
 	case address := <-reobserved:
 		if address != home {
@@ -297,15 +335,6 @@ func TestBotWorkspaceSwitchesVerifiedPages(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
-	}
-	checkSaved := func(selected string) {
-		t.Helper()
-		work, other = tasks.Workspace{}, tasks.Workspace{}
-		call("GET", route, nil, &work, 200)
-		call("GET", "/bots/b2/workspace", nil, &other, 200)
-		if work.Task != nil || len(work.Pages) != 2 || work.Pages[0].ID != first || work.Pages[0].URL != home || work.Pages[1].ID != second || work.Pages[1].URL != china || work.Selected != selected || !work.Takeover || work.SavedRevision == "" || work.SavedState != "saved" || len(other.Pages) != 0 || other.SavedRevision != "" {
-			t.Fatal("unexpected saved workspace", work, other)
-		}
 	}
 	for {
 		updated, err := db.Task(task.ID)
@@ -325,130 +354,10 @@ func TestBotWorkspaceSwitchesVerifiedPages(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	checkSaved(first)
-	revision := work.SavedRevision
-	_ = srv.Close()
-	svc.Close()
-	br.Close()
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	db, err = store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	br = browser.New(ctx, exe, "", time.Second)
-	defer br.Close()
-	// No model is configured after restart: reviewing a workspace does not
-	// rerun the model or the completed task.
-	svc = tasks.New(ctx, db, br, tasks.Options{Grace: 4 * time.Second})
-	defer svc.Close()
-	origin, srv = serve(db, svc)
-	defer srv.Close()
-	checkSaved(first)
-	if work.SavedRevision != revision || svc.Usage().BrowserSessions != 0 {
-		t.Fatal("checkpoint changed or used a browser while idle", work, svc.Usage())
-	}
-	saved := map[string]string{"saved_revision": revision}
-	call("POST", "/bots/b2/workspace/takeover", saved, nil, 409)
-	call("POST", "/bots/b2/workspace/clear", saved, nil, 409)
-	call("POST", route+"/takeover", saved, &claim, 200)
-	if claim.Token == "" || svc.Usage().ActiveTasks != 0 || svc.Usage().BrowserSessions != 1 {
-		t.Fatal("review did not use exactly one browser and no workers", svc.Usage())
-	}
-	call("POST", "/bots/b2/workspace/release", saved, nil, 409)
-	hello = map[string]string{"saved_revision": revision, "token": claim.Token}
-	assertDenied := func(socket *websocket.Conn, label string) {
-		t.Helper()
-		c, cancel := context.WithTimeout(ctx, 3*time.Second)
-		defer cancel()
-		defer socket.CloseNow()
-		_, _, err := socket.Read(c)
-		if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
-			t.Fatal(label, err)
-		}
-	}
-	assertDenied(dial("b2", client), "saved token was accepted for a different Bot")
-	otherJar, _ := cookiejar.New(nil)
-	mainClient := client
-	client = &http.Client{Jar: otherJar, Timeout: 5 * time.Second}
-	call("POST", "/session", map[string]string{"password": password}, nil, 200)
-	assertDenied(dial("b1", client), "saved token was accepted from another session")
-	client = mainClient
-	ws = dial("b1", client)
-	defer ws.CloseNow()
-	if p := ack(0); p.PageID != first {
-		t.Fatal("restored wrong page", p.PageID)
-	}
-	reopened := frame()
-	if reopened.Target == firstCast.Target || reopened.JPEG == "" {
-		t.Fatal("expected a newly rendered Chromium page, not a saved frame")
-	}
-	input(1, "tap", reopened)
-	if p := ack(1); p.Notice != "" {
-		t.Fatal("restored human page rejected fresh input", p.Notice)
-	}
-	if p := switchTo(2, second); p.Notice != "" || p.PageID != second {
-		t.Fatal(p)
-	}
-	if next := frame(); next.Target == reopened.Target || next.Target == secondCast.Target {
-		t.Fatal("second saved page was not reopened in a fresh browser")
-	}
-	call("POST", route+"/release", saved, nil, 200)
-	checkSaved(second)
-	if svc.Usage().BrowserSessions != 0 {
-		t.Fatal("review did not free the browser slot", svc.Usage())
-	}
-	t.Log("reopened both verified pages after restarting SQLite and the application, zero idle browsers and no review worker; across Bot/session control denied")
-	if err := chromedp.Do(panel, chromedp.Navigate(origin), chromedp.WaitVisible(`.header-inspector`),
-		chromedp.Click(`.header-inspector`), chromedp.WaitVisible(`.bot-screen .workspace-actions .accent`),
-		pollJS(`document.querySelector('.workspace-actions .accent')?.textContent.includes('接管已保存页面')`),
-		chromedp.Click(`.bot-screen .workspace-actions .accent`), chromedp.WaitVisible(`.viewer canvas`), chromedp.WaitVisible(`.browser-toolbar`),
-		pollJS(`document.querySelector('.workspace-tabs > span:nth-child(2) > button:first-child')?.getAttribute('aria-pressed') === 'true'`),
-		chromedp.Click(`.workspace-tabs > span:first-child > button:first-child`), chromedp.WaitVisible(`.viewer canvas`),
-		pollJS(`document.querySelector('.workspace-tabs > span:first-child > button:first-child')?.getAttribute('aria-pressed') === 'true'`),
-		chromedp.Click(`.control-row .accent`), chromedp.WaitVisible(`.bot-screen .workspace-actions .accent:not([disabled])`)); err != nil {
-		t.Fatal("mobile saved workspace:", err)
-	}
-	checkSaved(first)
-	call("POST", route+"/takeover", saved, &claim, 200)
-	hello["token"] = claim.Token
-	ws = dial("b1", client)
-	defer ws.CloseNow()
-	_ = ack(0)
-	_ = frame()
-	call("POST", route+"/clear", saved, nil, 409)
-	var queued store.Task
-	call("POST", "/bots/b1/messages", map[string]string{"text": home, "client_request_id": "queued-during-review"}, &queued, 202)
-	select {
-	case <-time.After(450 * time.Millisecond): // allow workers several claim ticks
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	if job, err := db.Task(queued.ID); err != nil || job.State != "queued" || svc.Usage().ActiveTasks != 0 {
-		t.Fatal("review should pause only new claims for its Bot", job, err, svc.Usage())
-	}
-	call("POST", "/tasks/"+queued.ID+"/cancel", map[string]int{"version": queued.Version}, nil, 200)
-	_ = ws.CloseNow()
-	expires, cancelExpiry := context.WithTimeout(ctx, 10*time.Second)
-	defer cancelExpiry()
-	for svc.Usage().BrowserSessions != 0 {
-		select {
-		case <-time.After(75 * time.Millisecond):
-		case <-expires.Done():
-			t.Fatal("disconnected review did not free the browser slot", svc.Usage())
-		}
-	}
-	checkSaved(first)
-	call("POST", route+"/clear", saved, nil, 200)
 	work = tasks.Workspace{}
 	call("GET", route, nil, &work, 200)
-	if work.SavedRevision != "" || len(work.Pages) != 0 || work.Takeover || rounds.Load() != 7 {
-		t.Fatal("clearing the checkpoint left pages or reran the model", work, rounds.Load())
+	if work.Task != nil || work.SavedRevision != "" || len(work.Pages) != 0 || work.Takeover {
+		t.Fatal("finished public pages were still offered for takeover", work)
 	}
-	if task, err := db.Task(task.ID); err != nil || task.State != "succeeded" {
-		t.Fatal("review affected the historical task", task, err)
-	}
-	t.Log("390 px UI reattached and switched pages; review paused new claims for its Bot, disconnect expiry freed the slot, and clearing pages preserved the completed task")
+	call("POST", route+"/clear", map[string]string{}, nil, 404)
 }

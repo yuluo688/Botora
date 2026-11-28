@@ -18,6 +18,7 @@ import (
 	"botora/internal/agent"
 	"botora/internal/browser"
 	"botora/internal/store"
+	"botora/internal/teststore"
 	"github.com/cloudwego/eino/components/tool"
 )
 
@@ -330,7 +331,7 @@ func TestExperimentalFollowupHistoryCannotGuaranteeOriginalConstraints(t *testin
 	a := newTestAssistant(t)
 	const constraint = "不得自行点击确认按钮"
 	// Use a fresh thread so the original constrained task is the first turn.
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +422,7 @@ func experimentContinuationInput(db *store.Store, bot, parentID, childID string,
 }
 
 func TestExperimentalContinuationIncludesWholeOriginalAndNotes(t *testing.T) {
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

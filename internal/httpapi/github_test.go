@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"botora/internal/provider"
-	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 )
 
 func TestGitHubHookSignatureScopeAndReplay(t *testing.T) {
@@ -22,7 +22,7 @@ func TestGitHubHookSignatureScopeAndReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

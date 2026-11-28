@@ -20,6 +20,7 @@ import (
 	"botora/internal/httpapi"
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	"github.com/chromedp/chromedp"
 )
 
@@ -31,7 +32,7 @@ func TestLiveModelWorkspaceAttachmentThroughChatUI(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +66,7 @@ func TestLiveModelWorkspaceAttachmentThroughChatUI(t *testing.T) {
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
 	var auth struct{ CSRF string }
-	body, _ := json.Marshal(map[string]string{"password": "fixture-password", "confirm_password": "fixture-password"})
+	body, _ := json.Marshal(map[string]string{"password": "Fixture-Password1!", "confirm_password": "Fixture-Password1!"})
 	req, _ := http.NewRequestWithContext(ctx, "POST", origin+"/api/setup", bytes.NewReader(body))
 	req.Header.Set("Origin", origin)
 	res, err := client.Do(req)
@@ -91,7 +92,7 @@ func TestLiveModelWorkspaceAttachmentThroughChatUI(t *testing.T) {
 		allowDownloads(downloads),
 		chromedp.Navigate(origin),
 		chromedp.WaitVisible(`#password`),
-		chromedp.SendKeys(`#password`, "fixture-password"),
+		chromedp.SendKeys(`#password`, "Fixture-Password1!"),
 		chromedp.Click(`.login form button[type="submit"]`),
 		chromedp.WaitVisible(`.header-inspector`),
 		evalVoid(`if (document.querySelector('.header-inspector')?.getAttribute('aria-expanded') !== 'true') document.querySelector('.header-inspector')?.click()`),

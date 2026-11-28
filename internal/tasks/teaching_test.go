@@ -8,6 +8,7 @@ import (
 
 	"botora/internal/browser"
 	"botora/internal/store"
+	"botora/internal/teststore"
 )
 
 const lessonStart = "https://github.com/topics"
@@ -72,7 +73,7 @@ func TestLessonRechecksPageAfterWaitingForScrollableLayout(t *testing.T) {
 
 func TestTeachingRequiresCurrentLeaseAndReplaysCheckedActions(t *testing.T) {
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

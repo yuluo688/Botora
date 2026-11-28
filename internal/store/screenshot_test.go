@@ -8,21 +8,15 @@ import (
 	"testing"
 )
 
-func TestScreenshotViewportMigrationPreservesLegacyJPEG(t *testing.T) {
+func TestHistoricalScreenshotViewportSurvivesRestart(t *testing.T) {
 	dir := t.TempDir()
-	s, err := Open(dir)
+	s, err := openWithTestBot(dir)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`DROP TABLE chat_attachment_extras; DROP TABLE public_screenshots;
- CREATE TABLE public_screenshots(task_id TEXT PRIMARY KEY REFERENCES tasks(id), source_url TEXT NOT NULL,
- reopened INTEGER NOT NULL CHECK(reopened IN (0,1)), jpeg BLOB NOT NULL CHECK(length(jpeg) BETWEEN 1 AND 393216));
- PRAGMA user_version=11;`); err != nil {
 		t.Fatal(err)
 	}
 	legacy := shotJPEG(t, 520, 760)
 	if _, err := s.db.Exec(`INSERT INTO tasks(id,bot_id,client_request_id,goal,state,version,run_id,message,created_at,updated_at) VALUES('shot','b1','shot','legacy','succeeded',1,'','','','');
- INSERT INTO public_screenshots VALUES('shot','https://example.org/',0,?)`, legacy); err != nil {
+ INSERT INTO public_screenshots(task_id,source_url,reopened,jpeg,width,height) VALUES('shot','https://example.org/',1,?,520,760)`, legacy); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -34,11 +28,11 @@ func TestScreenshotViewportMigrationPreservesLegacyJPEG(t *testing.T) {
 	}
 	defer s.Close()
 	info, err := s.ScreenshotInfo("shot")
-	if err != nil || info == nil || info.Width != 520 || info.Height != 760 || info.URL != "https://example.org/" {
+	if err != nil || info == nil || info.Width != 520 || info.Height != 760 || info.URL != "https://example.org/" || !info.Reopened {
 		t.Fatal("legacy viewport was not preserved", info, err)
 	}
 	if actual, err := s.ScreenshotJPEG("b1", "shot"); err != nil || !bytes.Equal(legacy, actual) {
-		t.Fatal("migration changed screenshot bytes", err)
+		t.Fatal("reopening changed screenshot bytes", err)
 	}
 	tx, err := s.db.BeginTx(context.Background(), nil)
 	if err != nil {
@@ -65,7 +59,7 @@ func TestScreenshotViewportMigrationPreservesLegacyJPEG(t *testing.T) {
 }
 
 func TestWorkspaceScreenshotPersistsAsDistinctAttachment(t *testing.T) {
-	s, err := Open(t.TempDir())
+	s, err := openWithTestBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +73,7 @@ func TestWorkspaceScreenshotPersistsAsDistinctAttachment(t *testing.T) {
 		t.Fatal(err)
 	}
 	shot := PublicScreenshot{ScreenshotInfo: ScreenshotInfo{URL: "https://example.org/login", Workspace: true}, JPEG: shotJPEG(t, 1440, 2200)}
-	if _, err := s.FinishAssistant(task.ID, running.Version, "截图已附上", BrowseReceipt{}, "", "", nil, &shot); err != nil {
+	if _, err := s.FinishAssistant(task.ID, running.Version, "截图已附上", BrowseReceipt{}, "", "", &shot); err != nil {
 		t.Fatal(err)
 	}
 	info, err := s.ScreenshotInfo(task.ID)

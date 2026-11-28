@@ -15,6 +15,7 @@ import (
 
 	"botora/internal/host"
 	"botora/internal/store"
+	"botora/internal/teststore"
 
 	"github.com/cloudwego/eino/components/tool"
 )
@@ -34,7 +35,7 @@ func desktopToolNames(t *testing.T, a *assistantRun) map[string]bool {
 
 func newHostTestRun(t *testing.T, hostControl string) (*Service, *store.Store, *run, *assistantRun) {
 	t.Helper()
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

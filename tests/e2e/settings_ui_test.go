@@ -19,6 +19,16 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
+func responseProviderSettings(endpoint, modelID, key string) appsettings.Settings {
+	return appsettings.Settings{
+		Providers: []appsettings.ModelProvider{{
+			ID: "test-provider", Name: "测试提供商", Protocol: "responses", Endpoint: endpoint, Key: key,
+			Models: []appsettings.ProviderModel{{ID: modelID}},
+		}},
+		DefaultProvider: "test-provider", DefaultModel: modelID,
+	}
+}
+
 func TestAppSettingsDialogDesktopAndMobile(t *testing.T) {
 	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("set BOTORA_E2E=1 and build Vue to test the application settings dialog in Chromium")
@@ -48,14 +58,7 @@ func TestAppSettingsDialogDesktopAndMobile(t *testing.T) {
 		t.Fatal(err)
 	}
 	origin := "http://" + l.Addr().String()
-	initial := appsettings.Settings{
-		Model: &appsettings.Model{
-			Endpoint: "http://127.0.0.1:54233/v1/responses",
-			Protocol: "responses",
-			Name:     "ui-acceptance-model",
-			Key:      "synthetic-key",
-		},
-	}
+	initial := responseProviderSettings("http://127.0.0.1:54233/v1/responses", "ui-acceptance-model", "synthetic-key")
 	settings, opt, err := httpapi.NewApplicationSettings(db, dir, origin, initial, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +99,7 @@ func TestAppSettingsDialogDesktopAndMobile(t *testing.T) {
 		}
 	}
 
-	const password = "synthetic test password"
+	const password = "Synthetic-Test1!"
 	run(
 		setDeviceMetrics(1440, 900, false),
 		chromedp.Navigate(origin),
@@ -149,4 +152,24 @@ func TestAppSettingsDialogDesktopAndMobile(t *testing.T) {
 		pollJS(`(() => { const d = document.querySelector('.app-settings'); const m = document.querySelector('.app-settings-main'); return document.documentElement.scrollWidth <= 390 && d.scrollWidth <= d.clientWidth && m.scrollWidth <= m.clientWidth; })()`),
 	)
 	capture("settings-mobile-model.png")
+
+	run(
+		chromedp.Click(chromedp.Search(`//nav[contains(@class,'app-settings-nav')]//button[contains(.,'管理员密码')]`)),
+		chromedp.WaitVisible(`#current-password`),
+		pollJS(`document.querySelector('#next-password-requirements')?.textContent.includes('至少 8 位')`),
+		pollJS(`(() => { const d = document.querySelector('.app-settings'); const m = document.querySelector('.app-settings-main'); return d.scrollWidth <= d.clientWidth && m.scrollWidth <= m.clientWidth; })()`),
+	)
+	capture("settings-mobile-password.png")
+
+	run(
+		chromedp.SendKeys(`#current-password`, password),
+		chromedp.SendKeys(`#next-password`, "Abcdef12"),
+		chromedp.SendKeys(`#confirm-next-password`, "Abcdef12"),
+		pollJS(`document.querySelector('#next-password-requirements')?.textContent.includes('还需包含符号') &&
+			document.querySelector('.password-settings button[type="submit"]')?.disabled`),
+		chromedp.Clear(`#next-password`), chromedp.Clear(`#confirm-next-password`),
+		chromedp.SendKeys(`#next-password`, "Update1!"), chromedp.SendKeys(`#confirm-next-password`, "Update1!"),
+		chromedp.Click(`.password-settings button[type="submit"]`),
+		pollJS(`document.querySelector('.password-settings [role="status"]')?.textContent.includes('密码已更新')`),
+	)
 }

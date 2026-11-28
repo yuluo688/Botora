@@ -161,7 +161,7 @@ func (a *assistantRun) appendHostTools(gen uint64, out []tool.BaseTool) []tool.B
 			a.runHostScreen,
 		),
 		newGatedTool(a, gen, "host_mouse",
-			"Control desktop mouse (position/move/click/double_click/right_click/drag/scroll) in screen pixels.",
+			"Control desktop mouse (position/move/click/double_click/right_click/drag/scroll) in coordinates reported by host_screen.",
 			a.runHostMouse,
 		),
 		newGatedTool(a, gen, "host_keyboard",

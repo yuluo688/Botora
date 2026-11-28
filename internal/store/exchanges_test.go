@@ -6,7 +6,7 @@ import (
 )
 
 func TestDelegatedTaskIsQueuedOnceAndReturnsItsReply(t *testing.T) {
-	db, err := Open(t.TempDir())
+	db, err := openWithTestBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

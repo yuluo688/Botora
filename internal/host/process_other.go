@@ -56,7 +56,7 @@ func listProcessesPlatform(ctx context.Context) ([]ProcessDetail, error) {
 			return out, nil
 		}
 	}
-	out, err := exec.CommandContext(ctx, "ps", "-eo", "pid=,ppid=,rss=,comm=").Output()
+	out, err := exec.CommandContext(ctx, "ps", "-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "rss=", "-o", "comm=").Output()
 	if err != nil {
 		return nil, err
 	}
@@ -72,12 +72,17 @@ func listProcessesPlatform(ctx context.Context) ([]ProcessDetail, error) {
 		if err1 != nil || pid <= 0 {
 			continue
 		}
-		list = append(list, ProcessDetail{
+		entry := ProcessDetail{
 			PID:       pid,
 			ParentPID: ppid,
 			Name:      strings.Join(fields[3:], " "),
 			MemoryMB:  round1(rssKB / 1024),
-		})
+		}
+		if runtime.GOOS == "darwin" && filepath.IsAbs(entry.Name) {
+			entry.ExePath = entry.Name
+			entry.Name = filepath.Base(entry.ExePath)
+		}
+		list = append(list, entry)
 	}
 	return list, nil
 }

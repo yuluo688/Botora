@@ -3,6 +3,7 @@ package httpapi
 import (
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	"botora/internal/xpost"
 	"context"
 	"encoding/json"
@@ -26,7 +27,7 @@ func (f fakePublisher) Verify(_ context.Context, post, text string, started int6
 }
 
 func TestPublicationRequiresExactAuthenticatedApproval(t *testing.T) {
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

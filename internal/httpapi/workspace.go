@@ -21,12 +21,9 @@ func (a *API) bots(w http.ResponseWriter, r *http.Request, _ authInfo) {
 
 func (a *API) submit(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	var in struct {
-		Goal     string   `json:"goal"`
-		Key      string   `json:"client_request_id"`
-		Caps     []string `json:"capabilities"`
-		Site     string   `json:"site"`
-		Tabs     int      `json:"tabs"`
-		Automate bool     `json:"automate"`
+		Goal string   `json:"goal"`
+		Key  string   `json:"client_request_id"`
+		Caps []string `json:"capabilities"`
 	}
 	bot := r.PathValue("bot")
 	if !a.requireBot(w, r, bot) {
@@ -40,10 +37,6 @@ func (a *API) submit(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	in.Key = strings.TrimSpace(in.Key)
 	if in.Key == "" || len(in.Key) > 128 || len(in.Caps) > 1 || (len(in.Caps) == 1 && in.Caps[0] != "browser") {
 		a.problem(w, r, 400, "invalid_request", "请输入请求编号；当前仅支持浏览器任务", nil)
-		return
-	}
-	if in.Automate || in.Site != "" || in.Tabs != 0 {
-		a.problem(w, r, 410, "site_preview_removed", "旧站点预览已移除，请在聊天中发送公开网址", nil)
 		return
 	}
 	if in.Goal == "" || len(in.Goal) > 4096 {
@@ -204,7 +197,7 @@ func (a *API) action(kind string) authenticated {
 			}
 			id = in.TaskID
 		}
-		if in.SavedRevision != "" || kind == "clear" {
+		if in.SavedRevision != "" {
 			if kind == "authorize-login-read" || bot == "" || len(in.SavedRevision) != 48 || id != "" || in.Version != 0 {
 				a.problem(w, r, 400, "invalid_request", "需要当前保存的工作区版本", nil)
 				return
@@ -292,8 +285,6 @@ func (a *API) savedWorkspaceAction(w http.ResponseWriter, r *http.Request, kind,
 		token, err = a.tasks.TakeoverSavedWorkspace(r.Context(), bot, revision, owner)
 	case "release":
 		err = a.tasks.ReleaseSavedWorkspace(r.Context(), bot, revision, owner)
-	case "clear":
-		err = a.tasks.ClearSavedWorkspace(bot, revision)
 	}
 	if err != nil {
 		a.fail(w, r, err, "")

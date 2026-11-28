@@ -5,15 +5,13 @@ import { setCsrfProvider } from '@/api/client'
 import {
   analyzeEndpoint,
   formatContextWindowHint,
-  isModelConfigEqual,
-  parseModelList,
 } from '@/utils/settings'
 import type { AppSettings, SessionInfo } from '@/types'
 
 const sampleSession: SessionInfo = {
   csrf: 'token-123',
   settings: true,
-  password_minimum: 14,
+  password_minimum: 8,
   chat: true,
   chat_open: true,
   x_account_id: '',
@@ -23,11 +21,12 @@ const sampleSession: SessionInfo = {
   browser_login_url: '',
 }
 
-function makeSettingsResponse(settings: AppSettings, session = sampleSession) {
+function makeSettingsResponse(settings: AppSettings, session = sampleSession, notice = '') {
   return new Response(
     JSON.stringify({
       settings,
       session,
+      notice,
       https: false,
       linux: false,
     }),
@@ -73,25 +72,7 @@ describe('settings utilities', () => {
     expect(withQuery.status).toBe('invalid')
   })
 
-  it('deduplicates model lists and reports duplicates', () => {
-    const parsed = parseModelList(' gpt-4o \n\ngpt-4o-mini\ngpt-4o\n')
-    expect(parsed.unique).toEqual(['gpt-4o', 'gpt-4o-mini'])
-    expect(parsed.duplicates).toEqual(['gpt-4o'])
-  })
-
-  it('compares model configs and formats context window hints', () => {
-    const base = {
-      endpoint: 'https://api.example.com/v1/responses',
-      model: 'gpt-4o',
-      models: ['gpt-4o', 'gpt-4o-mini'],
-      protocol: 'responses' as const,
-      reasoning_effort: 'medium' as const,
-      api_key: '',
-      include_encrypted_reasoning: false,
-      context_tokens: 131072,
-    }
-    expect(isModelConfigEqual({ ...base }, base, ['gpt-4o', 'gpt-4o-mini'])).toBe(true)
-    expect(isModelConfigEqual({ ...base, api_key: 'sk-new' }, base, ['gpt-4o', 'gpt-4o-mini'])).toBe(false)
+  it('formats context window hints', () => {
     expect(formatContextWindowHint(0)).toContain('默认值')
     expect(formatContextWindowHint(131072)).toBe('约 128K tokens')
     expect(formatContextWindowHint(1048576)).toBe('约 1M tokens')
@@ -104,11 +85,21 @@ describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
     vi.unstubAllGlobals()
   })
 
+  it('shows a settings notice while keeping model configuration available', async () => {
+    const notice = '无法读取已保存的应用设置，请重新配置模型 API 和其他所需设置。'
+    vi.stubGlobal('fetch', vi.fn(async () => makeSettingsResponse({ revision: 0 }, sampleSession, notice)))
+    const wrapper = mount(ApplicationSettings, { props: { session: sampleSession } })
+    await flushPromises()
+    expect(wrapper.get('.app-settings-panel [role="status"]').text()).toBe(notice)
+    await wrapper.get('#add-provider-btn').trigger('click')
+    expect(wrapper.find('#model-endpoint').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('opens on list view, supports dirty guard on default switch, and reverts cleanly', async () => {
     setCsrfProvider(() => 'csrf-abc')
     const initialSettings: AppSettings = {
       revision: 1,
-      production_model: null,
       providers: [
         {
           id: 'p1',
@@ -179,13 +170,6 @@ describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
     const savedBodies: AppSettings[] = []
     const existing: AppSettings = {
       revision: 3,
-      production_model: {
-        endpoint: 'https://api.example.com/v1/responses',
-        model: 'gpt-4o',
-        models: ['gpt-4o'],
-        protocol: 'responses',
-        include_encrypted_reasoning: false,
-      },
       providers: [
         {
           id: 'p1',
@@ -301,7 +285,7 @@ describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
           { status: 200 },
         )
       }
-      return makeSettingsResponse({ revision: 1, production_model: null })
+      return makeSettingsResponse({ revision: 1 })
     })
     vi.stubGlobal('fetch', fetchMock)
 
@@ -320,11 +304,17 @@ describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
     await wrapper.find('#next-password').setValue('short')
     await wrapper.find('#confirm-next-password').setValue('short')
     await wrapper.find('form.password-settings').trigger('submit')
-    expect(wrapper.find('form.password-settings [role="alert"]').text()).toContain('至少需要 14 个字符')
+    expect(wrapper.find('form.password-settings [role="alert"]').text()).toContain('至少需要 8 位')
     expect(fetchMock).toHaveBeenCalledTimes(1)
 
-    await wrapper.find('#next-password').setValue('new-strong-password-14')
-    await wrapper.find('#confirm-next-password').setValue('new-strong-password-14')
+    await wrapper.find('#next-password').setValue('Abcdef12')
+    await wrapper.find('#confirm-next-password').setValue('Abcdef12')
+    expect(wrapper.find('#next-password-requirements').text()).toContain('还需包含符号')
+    await wrapper.find('form.password-settings').trigger('submit')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    await wrapper.find('#next-password').setValue('Update1!')
+    await wrapper.find('#confirm-next-password').setValue('Update1!')
     await wrapper.find('form.password-settings').trigger('submit')
     await flushPromises()
 
@@ -373,7 +363,7 @@ describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
           skillsState = [...skillsState.filter((s) => s.id !== saved.id), saved]
           return new Response(JSON.stringify(saved), { status: 200 })
         }
-        return makeSettingsResponse({ revision: 1, production_model: null, mcp_servers: [] })
+        return makeSettingsResponse({ revision: 1, mcp_servers: [] })
       }),
     )
 

@@ -17,6 +17,7 @@ import (
 	"botora/internal/provider"
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 )
 
 // The upstream is scripted: real HTTP product queue, Eino, searches and
@@ -117,7 +118,7 @@ func TestGeneralPublicWebThroughChat(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			db, err := store.Open(t.TempDir())
+			db, err := teststore.OpenWithBot(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -150,7 +151,7 @@ func TestGeneralPublicWebThroughChat(t *testing.T) {
 				}
 				return w
 			}
-			w := call("POST", "/api/setup", `{"password":"synthetic test password","confirm_password":"synthetic test password"}`, 201, &auth)
+			w := call("POST", "/api/setup", `{"password":"Synthetic-Test1!","confirm_password":"Synthetic-Test1!"}`, 201, &auth)
 			session = w.Result().Cookies()[0]
 			body, _ := json.Marshal(map[string]string{"text": tc.prompt, "client_request_id": tc.name})
 			var task store.Task

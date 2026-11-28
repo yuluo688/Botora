@@ -138,8 +138,7 @@ begin
     Result := '本地数据目录包含目录联接或符号链接，不能在此向导中删除。';
     exit;
   end;
-  if OpenFileBlocked(AddBackslash(DataPath) + '.botora.lock')
-    or OpenFileBlocked(AddBackslash(DataPath) + '.bothub.lock') then
+  if OpenFileBlocked(AddBackslash(DataPath) + '.botora.lock') then
     Result := '本地数据正在使用。请关闭使用该目录的 Botora，再重试。';
 end;
 

@@ -31,16 +31,34 @@ func TestPanelStaticAndUnauthenticatedAPI(t *testing.T) {
 	}
 }
 
-func TestLocalPasswordPolicy(t *testing.T) {
-	const local = "http://127.0.0.1:8787"
-	const remote = "https://botora.example.test"
-	const sample = "testonly"
-	for _, tt := range []struct{ password, origin string }{{sample[:7], local}, {sample, remote}} {
-		if _, err := HashPassword(tt.password, tt.origin); err == nil {
-			t.Fatalf("accepted short password for %s", tt.origin)
-		}
+func TestPasswordValidation(t *testing.T) {
+	const minLength = "Abcdef1!"
+	maxBytes := "Ab1!xy" + strings.Repeat("界", 22)
+	for _, tc := range []struct {
+		name, password string
+		valid          bool
+	}{
+		{"eight characters", minLength, true},
+		{"seven characters", "Abcde1!", false},
+		{"missing uppercase", "abcdef1!", false},
+		{"missing lowercase", "ABCDEF1!", false},
+		{"missing digit", "Abcdefg!", false},
+		{"missing symbol", "Abcdef12", false},
+		{"space alone is not a symbol", "Abcde1  ", false},
+		{"Unicode categories", "Àà９🔒用户密码", true},
+		{"72 bytes", maxBytes, true},
+		{"over 72 bytes", maxBytes + "z", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := validatePassword(tc.password); (err == nil) != tc.valid {
+				t.Fatalf("valid = %t, want %t (error %v)", err == nil, tc.valid, err)
+			}
+		})
 	}
-	hash, err := HashPassword(sample, local)
+}
+
+func TestLoginAcceptsEightCharacterPasswordAcrossOrigins(t *testing.T) {
+	hash, err := HashPassword("Abcdef1!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,18 +70,17 @@ func TestLocalPasswordPolicy(t *testing.T) {
 	if err := db.SetPassword(hash); err != nil {
 		t.Fatal(err)
 	}
-	for _, tt := range []struct {
-		origin string
-		code   int
-	}{{local, 200}, {remote, 403}} {
-		w := httptest.NewRecorder()
-		r := httptest.NewRequest("POST", tt.origin+"/api/session", strings.NewReader(`{"password":"testonly"}`))
-		r.Header.Set("Origin", tt.origin)
-		New(db, nil, tt.origin).ServeHTTP(w, r)
-		if w.Code != tt.code {
-			t.Fatalf("%s: got %d want %d", tt.origin, w.Code, tt.code)
+	for _, origin := range []string{"http://127.0.0.1:8787", "https://botora.example.test"} {
+		h := New(db, nil, origin)
+		w := webCall(h, http.MethodPost, origin, "/api/session", `{"password":"Abcdef1!","new_password":"Abcdef2!","confirm_password":"Abcdef2!"}`, nil, "")
+		if w.Code != http.StatusBadRequest || len(w.Result().Cookies()) != 0 {
+			t.Fatalf("%s: login accepted password change fields: %d", origin, w.Code)
 		}
-		if w.Code == 200 && (!strings.Contains(w.Body.String(), `"chat_open":false`) || strings.Contains(w.Body.String(), `"public_browsing"`)) {
+		w = webCall(h, http.MethodPost, origin, "/api/session", `{"password":"Abcdef1!"}`, nil, "")
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"password_minimum":8`) {
+			t.Fatalf("%s: login did not use the 8-character policy: %d %s", origin, w.Code, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), `"chat_open":false`) || strings.Contains(w.Body.String(), `"public_browsing"`) {
 			t.Fatal("default login advertises a missing browser or a retired site setting")
 		}
 	}

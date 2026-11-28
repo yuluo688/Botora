@@ -18,8 +18,8 @@ import (
 	"botora/internal/browser"
 	"botora/internal/httpapi"
 	"botora/internal/provider"
-	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	"github.com/chromedp/chromedp"
 )
 
@@ -76,7 +76,7 @@ func TestTakeoverWorkflowThroughUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestTakeoverWorkflowThroughUI(t *testing.T) {
 	server.Config.Handler = httpapi.NewApplication(db, svc, origin, "", nil)
 	server.Start()
 	defer server.Close()
-	body, _ := json.Marshal(map[string]string{"password": "fixture-password", "confirm_password": "fixture-password"})
+	body, _ := json.Marshal(map[string]string{"password": "Fixture-Password1!", "confirm_password": "Fixture-Password1!"})
 	req, _ := http.NewRequestWithContext(ctx, "POST", origin+"/api/setup", bytes.NewReader(body))
 	req.Header.Set("Origin", origin)
 	res, err := http.DefaultClient.Do(req)
@@ -106,16 +106,32 @@ func TestTakeoverWorkflowThroughUI(t *testing.T) {
 	if res.StatusCode != 201 {
 		t.Fatal("setup", res.StatusCode)
 	}
-	opts := append(chromedp.DefaultExecAllocatorOptions[:len(chromedp.DefaultExecAllocatorOptions):len(chromedp.DefaultExecAllocatorOptions)], chromedp.Flag("no-proxy-server", true))
+	opts := append(chromedp.DefaultExecAllocatorOptions[:len(chromedp.DefaultExecAllocatorOptions):len(chromedp.DefaultExecAllocatorOptions)],
+		chromedp.Flag("no-sandbox", false), chromedp.Flag("no-proxy-server", true))
 	alloc, stop := chromedp.NewExecAllocator(ctx, opts...)
 	defer stop()
 	panel, closePanel := chromedp.NewContext(alloc)
 	defer closePanel()
 	downloads := t.TempDir()
 	goal := "打开 " + site.URL + "，请我接管并确认，然后交付截图。"
-	if err := chromedp.Do(panel, chromedp.EmulateViewport(1280, 900), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`), chromedp.WaitVisible(`.takeover-card button`), chromedp.Click(`.takeover-card button`), chromedp.WaitVisible(`canvas`), pollJS(`document.querySelector('.view-head')?.textContent.includes('由你控制')`)); err != nil {
-		t.Fatal("takeover UI", err)
+	run := func(stage string, actions ...chromedp.Action[chromedp.Void]) {
+		t.Helper()
+		if err := chromedp.Do(panel, actions...); err != nil {
+			thread, _ := db.Conversation("b1", 0)
+			t.Fatalf("%s: %v (model calls %d, turns %+v)", stage, err, calls.Load(), thread.Turns)
+		}
 	}
+	run("sign in",
+		chromedp.EmulateViewport(1280, 900), allowDownloads(downloads), chromedp.Navigate(origin),
+		chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "Fixture-Password1!"),
+		chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`))
+	run("request handoff",
+		chromedp.SendKeys(`#chat-message`, goal),
+		chromedp.WaitVisible(`.send-button:not([disabled])`), chromedp.Click(`.send-button`),
+		pollJS(`document.querySelector('.takeover-card button')?.getClientRects().length > 0`, chromedp.WithPollingTimeout(12*time.Second)))
+	run("connect control",
+		chromedp.Click(`.takeover-card button`),
+		pollJS(`document.querySelector('.viewer canvas') && document.querySelector('.view-head')?.textContent.includes('由你控制')`, chromedp.WithPollingTimeout(12*time.Second)))
 	thread, err := db.Conversation("b1", 0)
 	if err != nil || len(thread.Turns) != 1 || thread.Turns[0].State != "manual" {
 		t.Fatal("not manual", thread, err)

@@ -1,9 +1,7 @@
 import type {
   AppSettings,
   HostControlLevel,
-  ModelConfig,
   ModelProvider,
-  ProviderModel,
   ReasoningEffort,
 } from '@/types'
 
@@ -86,57 +84,6 @@ export interface EndpointAnalysis {
   normalized: string
   suggestedEndpoint: string
   message: string
-}
-
-export interface ParsedModelList {
-  unique: string[]
-  duplicates: string[]
-}
-
-export function blankModelConfig(): ModelConfig {
-  return {
-    endpoint: '',
-    model: '',
-    models: [],
-    protocol: 'responses',
-    reasoning_effort: '',
-    api_key: '',
-    include_encrypted_reasoning: false,
-    context_tokens: 0,
-  }
-}
-
-export function cloneModelConfig(model: ModelConfig | null | undefined): ModelConfig | null {
-  if (!model) return null
-  return {
-    endpoint: model.endpoint ?? '',
-    model: model.model ?? '',
-    models: [...(model.models ?? [])],
-    protocol: model.protocol || 'responses',
-    reasoning_effort: model.reasoning_effort ?? '',
-    api_key: '',
-    include_encrypted_reasoning: Boolean(model.include_encrypted_reasoning),
-    context_tokens: model.context_tokens || 0,
-  }
-}
-
-export function parseModelList(raw: string): ParsedModelList {
-  const seen = new Set<string>()
-  const unique: string[] = []
-  const duplicates: string[] = []
-
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim()
-    if (!trimmed) continue
-    if (seen.has(trimmed)) {
-      if (!duplicates.includes(trimmed)) duplicates.push(trimmed)
-      continue
-    }
-    seen.add(trimmed)
-    unique.push(trimmed)
-  }
-
-  return { unique, duplicates }
 }
 
 function isLoopbackIpHost(hostname: string): boolean {
@@ -339,30 +286,6 @@ export function analyzeEndpoint(raw: string, protocolInput?: string): EndpointAn
   }
 }
 
-export function isModelConfigEqual(
-  current: ModelConfig | null | undefined,
-  saved: ModelConfig | null | undefined,
-  currentModels: string[],
-): boolean {
-  if (!current && !saved) return true
-  if (!current || !saved) return false
-  if ((current.api_key ?? '').trim() !== '') return false
-  if (normalizeProtocol(current.protocol) !== normalizeProtocol(saved.protocol)) return false
-  if ((current.endpoint ?? '').trim() !== (saved.endpoint ?? '').trim()) return false
-  if ((current.model ?? '').trim() !== (saved.model ?? '').trim()) return false
-  if ((current.context_tokens || 0) !== (saved.context_tokens || 0)) return false
-  if ((current.reasoning_effort ?? '') !== (saved.reasoning_effort ?? '')) return false
-  const currentEncrypted =
-    normalizeProtocol(current.protocol) === 'chat_completions'
-      ? false
-      : Boolean(current.include_encrypted_reasoning)
-  if (currentEncrypted !== Boolean(saved.include_encrypted_reasoning)) return false
-
-  const savedModels = saved.models ?? []
-  if (currentModels.length !== savedModels.length) return false
-  return currentModels.every((item, idx) => item === savedModels[idx])
-}
-
 export function formatContextWindowHint(tokens?: number): string {
   if (!tokens || tokens <= 0) return '留空时由模型默认值决定'
   if (tokens === 1048576) return '约 1M tokens'
@@ -437,41 +360,7 @@ export function cloneProvider(p: ModelProvider): ModelProvider {
 }
 
 export function extractProvidersFromSettings(s: AppSettings | null | undefined): ModelProvider[] {
-  if (!s) return []
-  if (s.providers && s.providers.length > 0) {
-    return s.providers.map(cloneProvider)
-  }
-  if (!s.production_model?.endpoint) return []
-  const m = s.production_model
-  const seen = new Set<string>()
-  const models: ProviderModel[] = []
-  for (const id of [...(m.models ?? []), m.model]) {
-    const trimmed = id.trim()
-    if (!trimmed || seen.has(trimmed)) continue
-    seen.add(trimmed)
-    models.push({
-      id: trimmed,
-      context_tokens: m.context_tokens || 0,
-      reasoning_effort: (m.reasoning_effort ?? '').trim(),
-    })
-  }
-  let hostName = '默认提供商'
-  try {
-    hostName = new URL(m.endpoint).hostname || hostName
-  } catch {
-    // keep default label
-  }
-  return [
-    {
-      id: s.default_provider_id || 'default',
-      name: hostName,
-      protocol: normalizeProtocol(m.protocol),
-      endpoint: m.endpoint,
-      api_key: '',
-      has_key: true,
-      models,
-    },
-  ]
+  return (s?.providers ?? []).map(cloneProvider)
 }
 
 export function isProvidersStateEqual(
@@ -482,9 +371,8 @@ export function isProvidersStateEqual(
   saved: AppSettings | null | undefined,
 ): boolean {
   const bProviders = extractProvidersFromSettings(saved)
-  const bDefaultProvider = saved?.default_provider_id ?? (bProviders[0]?.id || '')
-  const bDefaultModel =
-    saved?.default_model_id ?? saved?.production_model?.model ?? ''
+  const bDefaultProvider = saved?.default_provider_id ?? ''
+  const bDefaultModel = saved?.default_model_id ?? ''
   const bFallback = saved?.use_default_for_unspecified ?? true
 
   if (aDefaultProvider !== bDefaultProvider) return false

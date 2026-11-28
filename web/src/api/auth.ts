@@ -17,11 +17,7 @@ export function setupAdmin(payload: {
   return apiRequest<SessionInfo>('/setup', 'POST', payload)
 }
 
-export function loginSession(payload: {
-  password: string
-  new_password?: string
-  confirm_password?: string
-}): Promise<SessionInfo> {
+export function loginSession(payload: { password: string }): Promise<SessionInfo> {
   return apiRequest<SessionInfo>('/session', 'POST', payload)
 }
 

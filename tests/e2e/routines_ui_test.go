@@ -15,8 +15,8 @@ import (
 	"botora/internal/httpapi"
 	"botora/internal/platform"
 	"botora/internal/provider"
-	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	"github.com/chromedp/chromedp"
 )
 
@@ -83,7 +83,7 @@ func TestBotCreatesReminderThroughChatUI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestBotCreatesReminderThroughChatUI(t *testing.T) {
 			}
 		}
 	}
-	const password = "synthetic test password"
+	const password = "Synthetic-Test1!"
 	const routineNav = `.global-rail [aria-label="全部定时任务"]`
 	const viewFits = `document.documentElement.scrollWidth <= innerWidth &&
 		document.querySelector('.global-hub-body').scrollWidth <= document.querySelector('.global-hub-body').clientWidth`

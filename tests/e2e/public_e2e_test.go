@@ -24,7 +24,7 @@ import (
 )
 
 func TestThreeBotsLiveChatBrowsing(t *testing.T) {
-	const configEnv, keyEnv = "BOTORA_CHAT_E2E_CONFIG", "BOTORA_MODEL_API_KEY"
+	const configEnv, keyEnv = "BOTORA_CHAT_E2E_CONFIG", "RAINCPA_API_KEY"
 	path := os.Getenv(configEnv)
 	if path == "" {
 		t.Skipf("set %s to exercise public websites with a real browser and model", configEnv)
@@ -35,9 +35,9 @@ func TestThreeBotsLiveChatBrowsing(t *testing.T) {
 	}
 	key := os.Getenv(keyEnv)
 	t.Setenv(keyEnv, "")
-	m, err := cfg.NewProductionModel(key)
+	m, err := cfg.NewFixtureModel(key)
 	if err != nil || m == nil {
-		t.Fatal("a real production model is required", err)
+		t.Fatal("configure fixture_model for this test", err)
 	}
 	list := strings.Split(os.Getenv("BOTORA_CHAT_E2E_URLS"), ",")
 	if len(list) != 3 {
@@ -70,8 +70,8 @@ func TestThreeBotsLiveChatBrowsing(t *testing.T) {
 	}
 	defer db.Close()
 	addTestBots(t, db)
-	const password = "local integration test password"
-	hash, err := httpapi.HashPassword(password, "http://127.0.0.1")
+	const password = "Local-Integration1!"
+	hash, err := httpapi.HashPassword(password)
 	if err != nil {
 		t.Fatal(err)
 	}

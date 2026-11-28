@@ -7,32 +7,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
-	"strings"
 
 	"botora/internal/store"
 	"botora/internal/tasks"
-	"golang.org/x/crypto/bcrypt"
 )
-
-func PasswordMinimum(origin string) int {
-	// HTTP origins are restricted by config to a loopback listener.
-	if strings.HasPrefix(origin, "http://") {
-		return 8
-	}
-	return 14
-}
-
-func HashPassword(password, origin string) (string, error) {
-	minimum := PasswordMinimum(origin)
-	if len([]rune(password)) < minimum || len(password) > 72 {
-		return "", fmt.Errorf("密码至少 %d 个字符，且不超过 72 字节", minimum)
-	}
-	b, err := bcrypt.GenerateFromPassword([]byte(password), 12)
-	return string(b), err
-}
 
 func digest(value string) string { h := sha256.Sum256([]byte(value)); return hex.EncodeToString(h[:]) }
 

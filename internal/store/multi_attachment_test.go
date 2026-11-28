@@ -8,23 +8,20 @@ import (
 	"testing"
 )
 
-func TestAttachmentMigrationAndAtomicCommit(t *testing.T) {
+func TestAttachmentPersistenceAndAtomicCommit(t *testing.T) {
 	dir := t.TempDir()
-	s, err := Open(dir)
+	s, err := openWithTestBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.SubmitChat("b1", "legacy", "old", ""); err != nil {
+	if _, err = s.SubmitChat("b1", "first", "old", ""); err != nil {
 		t.Fatal(err)
 	}
 	job, err := s.Claim(context.Background(), "b1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.FinishAssistant(job.ID, job.Version, "old reply", BrowseReceipt{}, "", "", nil, nil, &ChatAttachment{Name: "old.txt", Data: []byte("old")}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.db.Exec(`DROP TABLE chat_attachment_extras; PRAGMA user_version=16`); err != nil {
+	if _, err = s.FinishAssistant(job.ID, job.Version, "old reply", BrowseReceipt{}, "", "", nil, &ChatAttachment{Name: "old.txt", Data: []byte("old")}); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Close(); err != nil {
@@ -46,7 +43,7 @@ func TestAttachmentMigrationAndAtomicCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.FinishAssistant(job.ID, job.Version, "reply", BrowseReceipt{}, "", "", nil, nil, &ChatAttachment{Name: "valid.txt", Data: []byte("valid")}, &ChatAttachment{Name: "../invalid", Data: []byte("invalid")})
+	_, err = s.FinishAssistant(job.ID, job.Version, "reply", BrowseReceipt{}, "", "", nil, &ChatAttachment{Name: "valid.txt", Data: []byte("valid")}, &ChatAttachment{Name: "../invalid", Data: []byte("invalid")})
 	if !errors.Is(err, ErrConflict) {
 		t.Fatal("expected invalid file rejection", err)
 	}
@@ -62,7 +59,7 @@ func TestAttachmentMigrationAndAtomicCommit(t *testing.T) {
 			t.Fatal("partial reply committed", turn)
 		}
 	}
-	if _, err = s.FinishAssistant(job.ID, job.Version, "reply", BrowseReceipt{}, "", "", nil, nil, &ChatAttachment{Name: "one.txt", Data: []byte("1")}, &ChatAttachment{Name: "two.txt", Data: []byte("2")}); err != nil {
+	if _, err = s.FinishAssistant(job.ID, job.Version, "reply", BrowseReceipt{}, "", "", nil, &ChatAttachment{Name: "one.txt", Data: []byte("1")}, &ChatAttachment{Name: "two.txt", Data: []byte("2")}); err != nil {
 		t.Fatal(err)
 	}
 	thread, err = s.Conversation("b1", 0)
@@ -83,5 +80,4 @@ func TestAttachmentMigrationAndAtomicCommit(t *testing.T) {
 	if err != nil || len(files) != 0 {
 		t.Fatal("deleted reply attachment metadata visible in task detail", files, err)
 	}
-	t.Log("schema 16 legacy attachment preserved; invalid second attachment rolls back reply and first file; two-file commit succeeds")
 }

@@ -20,6 +20,7 @@ import (
 	"botora/internal/platform"
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -35,13 +36,13 @@ func TestPublicLessonOnLivePage(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 95*time.Second)
 	defer cancel()
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	const password = "local integration test password"
-	hash, err := httpapi.HashPassword(password, "http://127.0.0.1")
+	const password = "Local-Integration1!"
+	hash, err := httpapi.HashPassword(password)
 	if err != nil {
 		t.Fatal(err)
 	}

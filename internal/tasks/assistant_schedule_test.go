@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"botora/internal/store"
+	"botora/internal/teststore"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
@@ -78,7 +79,7 @@ func (m scheduleModel) Generate(_ context.Context, messages []*schema.Message, _
 }
 
 func TestDirectChatCreatesAndDeliversNativeSchedule(t *testing.T) {
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

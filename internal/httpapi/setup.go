@@ -4,14 +4,56 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"botora/internal/store"
 	"golang.org/x/crypto/bcrypt"
 )
+
+const (
+	passwordMinimum  = 8
+	passwordMaxBytes = 72 // bcrypt input limit
+)
+
+func validatePassword(password string) error {
+	if utf8.RuneCountInString(password) < passwordMinimum {
+		return fmt.Errorf("密码至少需要 %d 位", passwordMinimum)
+	}
+	if len(password) > passwordMaxBytes {
+		return fmt.Errorf("密码不能超过 %d 字节", passwordMaxBytes)
+	}
+	var upper, lower, digit, symbol bool
+	for _, ch := range password {
+		switch {
+		case unicode.IsUpper(ch):
+			upper = true
+		case unicode.IsLower(ch):
+			lower = true
+		case unicode.IsDigit(ch):
+			digit = true
+		case unicode.IsPunct(ch) || unicode.IsSymbol(ch):
+			symbol = true
+		}
+	}
+	if !upper || !lower || !digit || !symbol {
+		return errors.New("密码必须包含大写字母、小写字母、数字和符号")
+	}
+	return nil
+}
+
+func HashPassword(password string) (string, error) {
+	if err := validatePassword(password); err != nil {
+		return "", err
+	}
+	b, err := bcrypt.GenerateFromPassword([]byte(password), 12)
+	return string(b), err
+}
 
 func (a *API) setupStatus(w http.ResponseWriter, r *http.Request) {
 	_, err := a.db.Password()
@@ -19,7 +61,7 @@ func (a *API) setupStatus(w http.ResponseWriter, r *http.Request) {
 		a.problem(w, r, 500, "storage_error", "无法读取初始化状态", nil)
 		return
 	}
-	jsonOut(w, 200, map[string]any{"required": errors.Is(err, sql.ErrNoRows), "password_minimum": PasswordMinimum(a.origin), "setup_link_required": strings.HasPrefix(a.origin, "https://")})
+	jsonOut(w, 200, map[string]any{"required": errors.Is(err, sql.ErrNoRows), "password_minimum": passwordMinimum, "setup_link_required": strings.HasPrefix(a.origin, "https://")})
 }
 
 func (a *API) setup(w http.ResponseWriter, r *http.Request) {
@@ -76,26 +118,11 @@ func (a *API) passwordHash(w http.ResponseWriter, r *http.Request, password, con
 		a.problem(w, r, 400, "password_mismatch", "两次输入的密码不一致", nil)
 		return "", false
 	}
-	hash, err := HashPassword(password, a.origin)
+	hash, err := HashPassword(password)
 	if err != nil {
 		a.problem(w, r, 400, "invalid_password", err.Error(), nil)
 	}
 	return hash, err == nil
-}
-
-func (a *API) replacePassword(w http.ResponseWriter, r *http.Request, password, confirm string) bool {
-	hash, ok := a.passwordHash(w, r, password, confirm)
-	if !ok {
-		return false
-	}
-	if err := a.db.SetPassword(hash); err != nil {
-		a.problem(w, r, 500, "storage_error", "无法保存管理员密码", nil)
-		return false
-	}
-	if a.tasks != nil {
-		a.tasks.RevokeControl()
-	}
-	return true
 }
 
 func (a *API) changePassword(w http.ResponseWriter, r *http.Request, info authInfo) {
@@ -104,7 +131,7 @@ func (a *API) changePassword(w http.ResponseWriter, r *http.Request, info authIn
 		New     string `json:"new_password"`
 		Confirm string `json:"confirm_password"`
 	}
-	if decode(w, r, &in) != nil || len(in.Current) == 0 || len(in.Current) > 72 {
+	if decode(w, r, &in) != nil || len(in.Current) == 0 || len(in.Current) > passwordMaxBytes {
 		a.problem(w, r, 400, "invalid_request", "请输入当前密码和新密码", nil)
 		return
 	}
@@ -128,7 +155,16 @@ func (a *API) changePassword(w http.ResponseWriter, r *http.Request, info authIn
 		a.problem(w, r, 403, "invalid_login", "当前密码错误", nil)
 		return
 	}
-	if a.replacePassword(w, r, in.New, in.Confirm) {
-		a.issueSession(w, r, 200)
+	nextHash, ok := a.passwordHash(w, r, in.New, in.Confirm)
+	if !ok {
+		return
 	}
+	if err := a.db.SetPassword(nextHash); err != nil {
+		a.problem(w, r, 500, "storage_error", "无法保存管理员密码", nil)
+		return
+	}
+	if a.tasks != nil {
+		a.tasks.RevokeControl()
+	}
+	a.issueSession(w, r, 200)
 }

@@ -17,13 +17,12 @@ import (
 	"testing"
 	"time"
 
-	"botora/internal/appsettings"
 	"botora/internal/browser"
 	"botora/internal/fixture"
 	"botora/internal/httpapi"
 	"botora/internal/platform"
-	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	"github.com/chromedp/chromedp"
 )
 
@@ -329,7 +328,7 @@ func main() {
 	defer upstream.Close()
 
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,14 +347,7 @@ func main() {
 		t.Fatal(err)
 	}
 	origin := "http://" + l.Addr().String()
-	initial := appsettings.Settings{
-		Model: &appsettings.Model{
-			Endpoint: upstream.URL + "/v1/responses",
-			Protocol: "responses",
-			Name:     "coding-e2e-model",
-			Key:      "synthetic-key",
-		},
-	}
+	initial := responseProviderSettings(upstream.URL+"/v1/responses", "coding-e2e-model", "synthetic-key")
 	settings, opt, err := httpapi.NewApplicationSettings(db, dir, origin, initial, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -378,7 +370,7 @@ func main() {
 	defer closePanel()
 
 	downloads := t.TempDir()
-	const password = "synthetic test password"
+	const password = "Synthetic-Test1!"
 	step := func(label string, actions ...chromedp.Action[chromedp.Void]) {
 		t.Helper()
 		t.Logf("Coding E2E step start: %s", label)

@@ -138,9 +138,7 @@ func (s *Service) browse(r *run, task store.Task) {
 		}
 		_ = s.record(r, "public_ready", "已打开公开页面 · "+initial.URL)
 		if openOnly {
-			id := store.ID()
-			snapshot := &store.BrowserWorkspace{Pages: []store.BrowserPage{{ID: id, Title: initial.Title, URL: initial.URL}}, Selected: id}
-			s.saveBrowse(r, "已打开「"+site.Name+"」的页面，未核对正文。", initial.URL, snapshot)
+			s.saveBrowse(r, "已打开「"+site.Name+"」的页面，未核对正文。", initial.URL)
 		} else {
 			_ = s.change(r, "failed", "已打开公开页面，但未配置对话模型，无法分析正文；可在「应用设置」配置后重试")
 		}
@@ -291,7 +289,7 @@ func (s *Service) browse(r *run, task store.Task) {
 		} else if expected != "" && initial.URL != expected {
 			_ = s.change(r, "failed", "最后观察到的页面没有达到例程检查点；未将结果标记为完成")
 		} else {
-			s.saveBrowse(r, result, initial.URL, nil)
+			s.saveBrowse(r, result, initial.URL)
 		}
 		s.mu.Unlock()
 		return
@@ -299,8 +297,8 @@ func (s *Service) browse(r *run, task store.Task) {
 }
 
 // saveBrowse commits the observed URL and the chat reply together. Caller holds s.mu.
-func (s *Service) saveBrowse(r *run, reply, address string, snapshot *store.BrowserWorkspace) {
-	updated, err := s.db.CompleteBrowse(r.t.ID, r.t.Version, reply, address, snapshot)
+func (s *Service) saveBrowse(r *run, reply, address string) {
+	updated, err := s.db.CompleteBrowse(r.t.ID, r.t.Version, reply, address)
 	if err != nil {
 		_ = s.change(r, "interrupted", "无法保存浏览回执；未自动重试")
 		return

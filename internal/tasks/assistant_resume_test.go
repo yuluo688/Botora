@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"botora/internal/store"
+	"botora/internal/teststore"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
@@ -91,7 +92,7 @@ func waitAssistantState(t *testing.T, db *store.Store, id, want string) store.Ta
 
 func TestAssistantInputAndWriteCheckpointSurviveRestart(t *testing.T) {
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

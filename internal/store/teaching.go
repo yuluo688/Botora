@@ -8,15 +8,6 @@ import (
 	"botora/internal/sites"
 )
 
-func migrateTeaching(tx *sql.Tx) error {
-	_, err := tx.Exec(`CREATE TABLE lessons(task_id TEXT PRIMARY KEY REFERENCES tasks(id), steps TEXT NOT NULL);
-CREATE TABLE lesson_sessions(task_id TEXT PRIMARY KEY REFERENCES tasks(id));
-CREATE TABLE lesson_runs(task_id TEXT PRIMARY KEY REFERENCES tasks(id), source_task TEXT NOT NULL REFERENCES lessons(task_id));
-ALTER TABLE routines ADD COLUMN lesson_task TEXT REFERENCES lessons(task_id);
-PRAGMA user_version=6;`)
-	return err
-}
-
 func (s *Store) StartLesson(bot, key, site string) (Task, error) {
 	address, ok := sites.PublicWeb(site)
 	if !ok {

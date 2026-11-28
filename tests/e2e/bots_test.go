@@ -16,7 +16,7 @@ import (
 
 func addTestBots(t *testing.T, db *store.Store) {
 	t.Helper()
-	for _, name := range []string{"Second", "Third"} {
+	for _, name := range []string{"通用助手", "Second", "Third"} {
 		if _, err := db.CreateBot(name, name, ""); err != nil {
 			t.Fatal(err)
 		}
@@ -63,7 +63,7 @@ func TestBotSelectionSurvivesPageReload(t *testing.T) {
 			document.querySelector('.header-inspector')?.getAttribute('aria-expanded') === 'false' &&
 			document.documentElement.scrollWidth <= document.documentElement.clientWidth`, name))
 	}
-	const password = "synthetic test password"
+	const password = "Synthetic-Test1!"
 	run(setDeviceMetrics(1280, 800, false), chromedp.Navigate(origin),
 		chromedp.WaitVisible(`#setup-password`), chromedp.SendKeys(`#setup-password`, password),
 		chromedp.SendKeys(`#confirm-password`, password), chromedp.Click(`.login form button[type="submit"]`),

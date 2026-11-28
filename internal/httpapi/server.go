@@ -64,7 +64,6 @@ func newAPI(a *API, hook *GitHubHook) http.Handler {
 	m.HandleFunc("POST /api/bots/{bot}/workspace/takeover", a.auth(a.action("takeover")))
 	m.HandleFunc("POST /api/bots/{bot}/workspace/release", a.auth(a.action("release")))
 	m.HandleFunc("POST /api/bots/{bot}/workspace/authorize-login-read", a.auth(a.action("authorize-login-read")))
-	m.HandleFunc("POST /api/bots/{bot}/workspace/clear", a.auth(a.action("clear")))
 	m.HandleFunc("POST /api/bots/{bot}/workspace/restore", a.auth(a.restoreWorkspace))
 	m.HandleFunc("GET /api/bots/{bot}/workspace/control", a.auth(a.control))
 	m.HandleFunc("GET /api/files", a.auth(a.allWorkspaceFiles))

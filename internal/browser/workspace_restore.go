@@ -5,9 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"strings"
-	"time"
 
-	"botora/internal/sites"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 )
@@ -90,38 +88,17 @@ func (p *Profiles) RestoreWorkspace(ctx context.Context, bot string, saved Works
 	if len(saved.Origins) == 0 || !ValidWorkspaceRestore(saved) {
 		return nil, errors.New("没有可恢复的浏览器标签")
 	}
-	session, _, err := p.reopenWorkspaceTabs(ctx, bot, saved.Origins, saved.Selected, false)
-	return session, err
-}
-
-// ReopenSavedWorkspace opens the exact URLs from a legacy public checkpoint
-// in one Bot workspace. All pages must be verified before review opens.
-func (p *Profiles) ReopenSavedWorkspace(ctx context.Context, bot string, addresses []string, selected int) (*ProfileSession, []WorkspaceTab, error) {
-	if len(addresses) < 1 || len(addresses) > 3 || selected < 0 || selected >= len(addresses) {
-		return nil, nil, errors.New("没有有效的已保存页面")
-	}
-	var host string
-	for _, address := range addresses {
-		site, ok := sites.PublicWeb(address)
-		if !ok || address != site.URL || sites.IsAccessPage("", address) || (host != "" && host != site.Name) {
-			return nil, nil, errors.New("已保存页面地址不在原站点范围内")
-		}
-		host = site.Name
-	}
-	return p.reopenWorkspaceTabs(ctx, bot, addresses, selected, true)
-}
-
-func (p *Profiles) reopenWorkspaceTabs(ctx context.Context, bot string, addresses []string, selected int, exact bool) (*ProfileSession, []WorkspaceTab, error) {
+	addresses, selected := saved.Origins, saved.Selected
 	session, err := p.OpenWorkspace(ctx, bot, addresses[0])
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	pages := []*Page{session.Page}
 	for _, address := range addresses[1:] {
 		page, err := session.workspaceGroup.newTab(ctx, PublicWidth, PublicHeight)
 		if err != nil {
 			_ = session.Finish()
-			return nil, nil, err
+			return nil, err
 		}
 		page.trackWorkspaceNavigation()
 		if err = page.configureWorkspace(ctx); err == nil {
@@ -129,7 +106,7 @@ func (p *Profiles) reopenWorkspaceTabs(ctx context.Context, bot string, addresse
 		}
 		if err != nil {
 			_ = session.Finish()
-			return nil, nil, err
+			return nil, err
 		}
 		id := chromedp.FromContext(page.ctx).Target.TargetID
 		session.workspacePages[target.ID(id)] = page
@@ -138,32 +115,5 @@ func (p *Profiles) reopenWorkspaceTabs(ctx context.Context, bot string, addresse
 	if selected >= 0 {
 		session.Page = pages[selected]
 	}
-	if !exact {
-		return session, nil, nil
-	}
-	tabs := make([]WorkspaceTab, 0, len(pages))
-	for i, page := range pages {
-		tab, err := verifySavedWorkspaceTab(ctx, page, addresses[i])
-		if err != nil {
-			_ = session.Finish()
-			return nil, nil, err
-		}
-		tabs = append(tabs, tab)
-	}
-	return session, tabs, nil
-}
-
-func verifySavedWorkspaceTab(ctx context.Context, page *Page, expected string) (WorkspaceTab, error) {
-	// Workspace views redact query strings and fragments. Compare the actual
-	// URL here so a redirect to the same path with extra data still fails.
-	view, err := pageRun(ctx, page, 5*time.Second, evaluateIsolated[WorkspaceView]("botora-saved-workspace-review", nil,
-		`({url: location.href, title: document.title.slice(0, 200)})`))
-	if err != nil {
-		return WorkspaceTab{}, err
-	}
-	status := page.httpStatus.Load()
-	if view.URL != expected || status < 200 || status >= 300 || strings.TrimSpace(view.Title) == "" || sites.IsAccessPage(view.Title, view.URL) {
-		return WorkspaceTab{}, errors.New("重新打开的页面与已保存记录不符")
-	}
-	return WorkspaceTab{ID: string(chromedp.FromContext(page.ctx).Target.TargetID), Title: view.Title, URL: view.URL, Page: page}, nil
+	return session, nil
 }

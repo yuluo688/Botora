@@ -82,7 +82,6 @@ export interface ModelConfig {
 
 export interface AppSettings {
   revision: number
-  production_model: ModelConfig | null
   providers?: ModelProvider[]
   mcp_servers?: MCPServer[]
   default_provider_id?: string

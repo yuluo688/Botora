@@ -2,9 +2,9 @@ package store
 
 import "testing"
 
-func TestTokenUsageSurvivesUpgradeAndRestart(t *testing.T) {
+func TestTokenUsageSurvivesRestart(t *testing.T) {
 	dir := t.TempDir()
-	db, err := Open(dir)
+	db, err := openWithTestBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -13,25 +13,12 @@ func TestTokenUsageSurvivesUpgradeAndRestart(t *testing.T) {
 			_ = db.Close()
 		}
 	}()
-	task, err := db.SubmitChat("b1", "legacy", "升级前的任务", "")
+	task, err := db.SubmitChat("b1", "usage", "统计用任务", "")
 	if err != nil {
 		t.Fatal(err)
-	}
-	if _, err = db.db.Exec(`DROP TABLE model_token_usage; PRAGMA user_version=24;`); err != nil {
-		t.Fatal(err)
-	}
-	if err = db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	db, err = Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if saved, err := db.Task(task.ID); err != nil || saved.Goal != task.Goal {
-		t.Fatalf("existing task lost on upgrade: %+v %v", saved, err)
 	}
 	if usage, err := db.TaskTokenUsage(t.Context(), task.ID); err != nil || usage.Responses != 0 {
-		t.Fatalf("legacy task has fabricated usage: %+v %v", usage, err)
+		t.Fatalf("task without responses has unexpected usage: %+v %v", usage, err)
 	}
 	bot, err := db.CreateBot("usage-bot", "协作 Bot", "")
 	if err != nil {

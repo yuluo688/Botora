@@ -200,6 +200,8 @@ export function useEventSync(options: UseEventSyncOptions) {
         if (options.auth.value !== session || marker !== selection.value) return
         bots.value = initialList
         groups.value = initialGroups
+        syncError.value = ''
+        updated.value = new Date().toLocaleTimeString('zh-CN')
         options.activeBot.value = initialList[0]?.id || ''
         conversation.value = null
         workspace.value = null

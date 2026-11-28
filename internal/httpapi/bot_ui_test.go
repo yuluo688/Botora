@@ -2,19 +2,20 @@ package httpapi
 
 import (
 	"botora/internal/store"
+	"botora/internal/teststore"
 	"encoding/json"
 	"testing"
 )
 
 func TestBotUIEndpointsRequireSessionAndCSRF(t *testing.T) {
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	const origin = "http://127.0.0.1:8792"
 	h := New(db, nil, origin)
-	login := webCall(h, "POST", origin, "/api/setup", `{"password":"ui-test-password","confirm_password":"ui-test-password"}`, nil, "")
+	login := webCall(h, "POST", origin, "/api/setup", `{"password":"Ui-Test1!","confirm_password":"Ui-Test1!"}`, nil, "")
 	if login.Code != 201 {
 		t.Fatal("setup", login.Code)
 	}
@@ -66,7 +67,7 @@ func TestBotMemoryEndpoints(t *testing.T) {
 	defer db.Close()
 	const origin = "http://127.0.0.1:8792"
 	h := New(db, nil, origin)
-	login := webCall(h, "POST", origin, "/api/setup", `{"password":"ui-test-password","confirm_password":"ui-test-password"}`, nil, "")
+	login := webCall(h, "POST", origin, "/api/setup", `{"password":"Ui-Test1!","confirm_password":"Ui-Test1!"}`, nil, "")
 	if login.Code != 201 {
 		t.Fatal("setup", login.Code)
 	}
@@ -142,7 +143,7 @@ func TestCreateBotAutoGeneratesRoleRandomAppearanceAndWelcome(t *testing.T) {
 	defer db.Close()
 	const origin = "http://127.0.0.1:8792"
 	h := New(db, nil, origin)
-	login := webCall(h, "POST", origin, "/api/setup", `{"password":"ui-test-password","confirm_password":"ui-test-password"}`, nil, "")
+	login := webCall(h, "POST", origin, "/api/setup", `{"password":"Ui-Test1!","confirm_password":"Ui-Test1!"}`, nil, "")
 	if login.Code != 201 {
 		t.Fatal("setup", login.Code)
 	}

@@ -51,7 +51,7 @@ Botora 是一款开箱即用的自托管 AI 工作台。后端采用 **Go + 纯 
 
 ### 持久浏览器工作区与人工接管
 
-- **持久会话状态**：每 Bot 拥有独立 Chromium 资料目录（`bots/<Bot ID>/browser-workspace`），Cookie 与 `localStorage` 跨任务与重启持久保留；支持多标签页管理及受控根地址恢复候选。
+- **持久会话状态**：每 Bot 拥有独立 Chromium 资料目录（`bots/<Bot ID>/browser-workspace`），Cookie 与 `localStorage` 跨任务与重启保留；支持多标签页管理、闲置浏览器接管及受控根地址恢复。
 - **完整页面操作与交付**：支持控件点击与坐标交互、JS 求值、视觉识图、**1440 × 810 桌面横屏视口截图**与整页滚动截图，以及将浏览器下载文件（≤ 8 MiB）附带回原对话。
 - **CDP 实时人工接管**：在右侧「画面」栏即可接管当前同一浏览器页面，支持铺满窗口、**保留人工控制返回聊天**、本地保存当前画面截图，以及不落库的账号密码安全输入卡片。
 - **检查点断点恢复**：支持各类网页验证的自动优先检查，并在需要人工介入或补充信息时保存检查点，恢复或重启后继续执行。
@@ -115,9 +115,9 @@ cp deploy/botora.example.json config.json
 
 ### 首次初始化（3 步完成）
 
-1. **设置管理员密码**：首次访问网页时在欢迎页创建管理员密码（至少 8 字符）；若部署于 HTTPS 域名之后，请使用服务端启动日志输出的一次性 `#setup=` 链接完成设置。后续可在「应用设置 → 管理员密码」修改并自动撤销旧会话。
-2. **配置模型服务商**：打开「应用设置 → 模型配置」，选择协议并填写服务端点与 API Key（填写 `/v1` 等基础路径时会自动补全协议路径，点击「测试连接」可拉取模型列表）。外部模型端点须使用 **HTTPS**，仅本机回环地址允许 HTTP。
-3. **开始协作**：选择默认通用助手直接对话，或创建专属 Bot 与群聊，按需配置外观、模型、MCP、Skill、宿主机权限与定时任务。
+1. 首次访问网页时在欢迎页设置**管理员密码**。密码至少 8 位，包含大写字母、小写字母、数字和符号。HTTPS 部署请使用服务端启动日志输出的一次性 `#setup=` 链接。可在「应用设置 → 管理员密码」修改，更新后其他会话会失效。
+2. **配置模型 API**：在首次设置中点击「配置 API」，选择协议并填写 API 地址与密钥。点击「测试并拉取模型」可获取模型列表，也可手动填写模型 ID。选择模型后点击「保存并继续」。外部模型端点须使用 **HTTPS**，仅本机回环地址允许 HTTP。
+3. **创建第一个 Bot**：点击「新建 Bot」并填写名称，保存后即可开始对话。可按需配置外观、模型、MCP、Skill、宿主机权限与定时任务。
 
 ---
 
@@ -139,7 +139,7 @@ Botora 默认仅允许监听回环地址（如 `127.0.0.1`），适合本机使�
 | [botora.local-trial.example.json](deploy/botora.local-trial.example.json) | 独立并行实例配置（监听 `127.0.0.1:8794`，数据目录 `./data/local-trial`） |
 | [botora.mobile-trial.example.json](deploy/botora.mobile-trial.example.json) | 配合 HTTPS 反向代理的远程访问配置模板 |
 | [botora.source-dev.example.json](deploy/botora.source-dev.example.json) | 源码联调后端配置（监听 `127.0.0.1:8796`，数据目录 `./data/ui-dev-preview`） |
-| [botora.preview.example.json](deploy/botora.preview.example.json) | 兼容预览实例配置（监听 `127.0.0.1:8791`） |
+| [botora.preview.example.json](deploy/botora.preview.example.json) | 预览实例配置（监听 `127.0.0.1:8791`） |
 | [botora.service.example](deploy/botora.service.example) | Linux systemd 服务单元模板 |
 | [Caddyfile.example](deploy/Caddyfile.example) | Caddy HTTPS 反向代理配置模板 |
 | [rainprobe.example.json](deploy/rainprobe.example.json) | `rainprobe` 协议探针配置模板 |
@@ -175,7 +175,7 @@ Botora 默认仅允许监听回环地址（如 `127.0.0.1`），适合本机使�
 │   ├── httpapi/             # HTTP/WebSocket/SSE 路由、鉴权与嵌入前端产物 ui/dist
 │   ├── mcp/ & skill/        # MCP 客户端接入与 Skill 解析安装
 │   ├── provider/            # Responses / Chat Completions / Anthropic / Gemini 协议适配
-│   ├── store/               # SQLite 存储、向后兼容迁移、队列调度、群聊、记忆与用量统计
+│   ├── store/               # SQLite 存储、结构初始化、队列调度、群聊、记忆与用量统计
 │   ├── tasks/               # 按 Bot 串行执行器、工具门控、人工确认与检查点恢复
 │   └── workspace/           # Bot 隔离工作区安全文件操作与 WebAssembly 检查
 ├── web/                     # Vue 3 + TypeScript 前端工程（产物输出至 internal/httpapi/ui/dist）
@@ -193,14 +193,16 @@ Botora 默认仅允许监听回环地址（如 `127.0.0.1`），适合本机使�
 
 | 命令 | 说明 |
 | --- | --- |
-| `botora serve -config <path> [-open]` | 启动服务（`-open` 可在 Windows 下自动打开本地网页） |
+| `botora serve -config <path> [-open]` | 启动服务（`-open` 可在 Windows 和 macOS 下自动打开本地网页） |
 | `botora doctor -config <path>` | 检查系统架构、数据目录、SQLite、浏览器可执行路径与容器环境 |
 | `botora backup -config <path> -to <dir>` | 对停机状态的数据目录执行完整备份 |
 | `botora workspace-check -config <path> -bot <id> -module <wasm> -input <file>` | 在无 WASI 沙箱内执行 Bot 工作区中的单文件 WebAssembly 检查 |
 | `botora version` | 打印版本信息 |
 
 > [!CAUTION]
-> **升级、备份与回滚注意**：备份或升级前请**先停止服务**，并完整保存整个数据目录（须同时包含 `botora.sqlite`、WAL/SHM 伴随文件与 `.application-key`）。运行 `doctor` 也会打开并迁移数据库，请勿直接对未备份的旧库试跑；不可用旧版本程序打开已升级至 schema 30 的数据库。系统启动时会自动将历史 `bothub.sqlite` 平滑迁移为 `botora.sqlite`。
+> 备份前请先停止服务并完整保存数据目录，包括 `botora.sqlite`、存在的 WAL/SHM 文件及 `.application-key`。新安装直接初始化 schema 30，已有 schema 30 的 `botora.sqlite` 可继续使用。更早的数据库需要由对应版本的程序打开。
+
+对话模型通过「应用设置」中的提供商配置。若页面提示已保存的应用设置无法读取，请重新填写模型 API 和其他所需配置。
 
 ### `rainprobe` 模型协议探针
 
@@ -297,7 +299,7 @@ BOTORA_E2E=1 BOTORA_LOGIN_E2E=1 go test -p 1 ./internal/browser ./tests/e2e -v -
 | --- | --- |
 | `BOTORA_BROWSER_EXECUTABLE` | 显式指定 Chrome、Edge 或 `chrome-headless-shell` 路径 |
 | `BOTORA_LIVE_E2E_CONFIG` + `RAINCPA_API_KEY` | 运行 `TestThreeBotsLiveModelTakeover`（使用 `fixture_model` 发起真实 API 与浏览器接管测试） |
-| `BOTORA_CHAT_E2E_CONFIG` + `BOTORA_MODEL_API_KEY` + `BOTORA_CHAT_E2E_URLS` | 运行 `TestThreeBotsLiveChatBrowsing`（使用 `production_model` 对逗号分隔的公开 HTTPS 网址进行真实浏览联测） |
+| `BOTORA_CHAT_E2E_CONFIG` + `RAINCPA_API_KEY` + `BOTORA_CHAT_E2E_URLS` | 运行 `TestThreeBotsLiveChatBrowsing`（通过 `fixture_model` 配置联测模型，使用逗号分隔的公开 HTTPS 网址） |
 
 </details>
 

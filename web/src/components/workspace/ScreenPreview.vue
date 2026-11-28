@@ -31,7 +31,6 @@ const emit = defineEmits<{
   task: [task: Task]
   takeover: [entry: ScreenEntry]
   release: [entry: ScreenEntry]
-  clear: [entry: ScreenEntry]
   login: []
   restore: [candidates: WorkspaceRestore]
 }>()
@@ -47,22 +46,12 @@ const hostDesktopOnly = computed(() => hasHostDesktop.value && !hasWebPages.valu
 const selectedHostDesktop = computed(() =>
   pages.value.some((p) => p.id === props.workspace?.selected_page && p.host_desktop),
 )
-const saved = computed<{ saved_revision: string } | null>(() =>
-  props.workspace?.saved_revision
-    ? { saved_revision: props.workspace.saved_revision }
-    : null,
-)
 const live = computed(
   () => props.workspace?.saved_revision === LIVE_WORKSPACE_REVISION,
 )
-const entry = computed<ScreenEntry>(() => task.value ?? saved.value)
-
-const savedStatus: Record<string, string> = {
-  saved: '页面已保存',
-  opening: '正在重新核对',
-  manual: '复查中',
-  closing: '正在结束复查',
-}
+const entry = computed<ScreenEntry>(() =>
+  task.value ?? (live.value ? { saved_revision: LIVE_WORKSPACE_REVISION } : null),
+)
 
 const status = computed(() => {
   if (live.value) return props.workspace?.can_release ? '人工控制' : '浏览器已打开'
@@ -72,14 +61,13 @@ const status = computed(() => {
     return props.workspace?.can_takeover ? '等待人工' : '等待回复'
   }
   if (task.value) return '运行中'
-  return savedStatus[props.workspace?.saved_state ?? ''] || '空闲'
+  return '空闲'
 })
 
 const takeoverLabel = computed(() => {
   if (props.opening) return '正在连接…'
   if (props.locked) return '处理中…'
   if (live.value) return '接管浏览器'
-  if (saved.value) return '接管已保存页面'
   if (props.workspace?.login_read_url) return '接管并登录'
   const target = hostDesktopOnly.value ? '桌面' : hasWebPages.value ? '浏览器' : 'Bot'
   return `${task.value?.state === 'manual' ? '重新' : ''}接管${target === 'Bot' ? ' Bot' : target}`
@@ -212,13 +200,11 @@ onBeforeUnmount(() => {
             {{
               live
                 ? '接管后可见当前页面'
-                : saved
-                  ? '在 Bot 浏览器中重新打开并核对'
-                  : workspace?.login_read_url ||
-                      ['profile', 'desktop'].includes(task?.kind ?? '') ||
-                      task?.state === 'manual'
-                    ? '接管后可见'
-                    : '暂无预览'
+                : workspace?.login_read_url ||
+                    ['profile', 'desktop'].includes(task?.kind ?? '') ||
+                    task?.state === 'manual'
+                  ? '接管后可见'
+                  : '暂无预览'
             }}
           </p>
         </div>
@@ -248,7 +234,7 @@ onBeforeUnmount(() => {
           type="button"
           @click="emit('release', entry)"
         >
-          {{ live ? '交还 Bot' : saved ? '结束复查' : releaseButtonLabel(task) }}
+          {{ live ? '交还 Bot' : releaseButtonLabel(task) }}
         </button>
         <button
           v-if="task"
@@ -282,23 +268,10 @@ onBeforeUnmount(() => {
       </aside>
 
       <footer
-        v-if="
-          workspace?.can_clear ||
-          (image && pages.some((p) => p.id === workspace?.selected_page && (p.public_frame || p.host_desktop)))
-        "
+        v-if="image && pages.some((p) => p.id === workspace?.selected_page && (p.public_frame || p.host_desktop))"
         class="workspace-actions"
       >
-        <button
-          v-if="workspace?.can_clear"
-          class="text-button"
-          :disabled="locked"
-          type="button"
-          @click="emit('clear', saved)"
-        >
-          清空已保存页面
-        </button>
         <a
-          v-if="image && pages.some((p) => p.id === workspace?.selected_page && (p.public_frame || p.host_desktop))"
           class="save-preview text-button"
           :href="image"
           :download="selectedHostDesktop ? 'botora-host-screen.jpg' : 'botora-public-page.jpg'"
@@ -319,7 +292,7 @@ onBeforeUnmount(() => {
         workspace &&
         !task &&
         !bot.queued &&
-        !['opening', 'manual', 'closing'].includes(workspace.saved_state ?? '')
+        workspace.saved_state !== 'manual'
       "
     >
       <p class="muted small workspace-address">

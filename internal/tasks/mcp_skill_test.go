@@ -14,6 +14,7 @@ import (
 	"botora/internal/provider"
 	"botora/internal/skill"
 	"botora/internal/store"
+	"botora/internal/teststore"
 	mcpproto "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 )
@@ -120,7 +121,7 @@ func TestAssistantMCPConfirmationAndSkillExecution(t *testing.T) {
 		defer upstream.Close()
 
 		dir := t.TempDir()
-		db, err := store.Open(dir)
+		db, err := teststore.OpenWithBot(dir)
 		if err != nil {
 			t.Fatal(err)
 		}

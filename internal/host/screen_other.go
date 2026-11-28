@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !darwin
 
 package host
 
@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 )
@@ -18,22 +17,6 @@ import (
 func EnsureDPIAwareness() {}
 
 func getScreenInfoPlatform(ctx context.Context) (ScreenInfo, error) {
-	if runtime.GOOS == "darwin" {
-		info := ScreenInfo{Displays: []DisplayInfo{{Index: 0, Name: "Main", Primary: true, Scale: 1}}}
-		if out, err := exec.CommandContext(ctx, "osascript", "-e", `tell application "Finder" to get bounds of window of desktop`).Output(); err == nil {
-			parts := strings.Split(strings.TrimSpace(string(out)), ",")
-			if len(parts) == 4 {
-				w, _ := strconv.Atoi(strings.TrimSpace(parts[2]))
-				h, _ := strconv.Atoi(strings.TrimSpace(parts[3]))
-				if w > 0 && h > 0 {
-					info.VirtualWidth, info.VirtualHeight = w, h
-					info.Displays[0].Width, info.Displays[0].Height = w, h
-					info.Displays[0].WorkWidth, info.Displays[0].WorkHeight = w, h
-				}
-			}
-		}
-		return info, nil
-	}
 	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 		return ScreenInfo{}, errors.New("当前环境未检测到图形显示会话（DISPLAY / WAYLAND_DISPLAY 为空）")
 	}
@@ -78,33 +61,25 @@ func captureScreenPlatform(ctx context.Context, req CaptureScreenRequest) (Captu
 	defer os.RemoveAll(tmpDir)
 	imgPath := filepath.Join(tmpDir, "screen.png")
 
+	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		return CaptureScreenResult{}, errors.New("当前环境未检测到图形显示会话（DISPLAY / WAYLAND_DISPLAY 为空）")
+	}
 	var captured bool
-	if runtime.GOOS == "darwin" {
-		if exe, err := exec.LookPath("screencapture"); err == nil {
-			if err := exec.CommandContext(ctx, exe, "-x", "-t", "png", imgPath).Run(); err == nil {
+	for _, candidate := range [][]string{
+		{"grim", imgPath},
+		{"scrot", "-z", imgPath},
+		{"import", "-window", "root", imgPath},
+		{"gnome-screenshot", "-f", imgPath},
+	} {
+		if exe, err := exec.LookPath(candidate[0]); err == nil {
+			if err := exec.CommandContext(ctx, exe, candidate[1:]...).Run(); err == nil {
 				captured = true
-			}
-		}
-	} else {
-		if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
-			return CaptureScreenResult{}, errors.New("当前环境未检测到图形显示会话（DISPLAY / WAYLAND_DISPLAY 为空）")
-		}
-		for _, candidate := range [][]string{
-			{"grim", imgPath},
-			{"scrot", "-z", imgPath},
-			{"import", "-window", "root", imgPath},
-			{"gnome-screenshot", "-f", imgPath},
-		} {
-			if exe, err := exec.LookPath(candidate[0]); err == nil {
-				if err := exec.CommandContext(ctx, exe, candidate[1:]...).Run(); err == nil {
-					captured = true
-					break
-				}
+				break
 			}
 		}
 	}
 	if !captured {
-		return CaptureScreenResult{}, errors.New("未找到可用的屏幕截图工具（Linux 请安装 grim/scrot/imagemagick，macOS 使用 screencapture）")
+		return CaptureScreenResult{}, errors.New("未找到可用的屏幕截图工具（请安装 grim、scrot 或 ImageMagick）")
 	}
 	f, err := os.Open(imgPath)
 	if err != nil {

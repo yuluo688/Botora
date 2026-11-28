@@ -1,6 +1,5 @@
 {
   "listen": "127.0.0.1:8796",
   "public_origin": "http://127.0.0.1:8796",
-  "data_dir": "./data/ui-dev-preview",
-  "production_model": null
+  "data_dir": "./data/ui-dev-preview"
 }

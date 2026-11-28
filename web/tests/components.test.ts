@@ -14,7 +14,7 @@ import WorkspaceFiles from '@/components/workspace/WorkspaceFiles.vue'
 import { setCsrfProvider } from '@/api/client'
 import { syncChatLogScrollbarVar } from '@/utils/chatTurn'
 import { formatSidebarPreview, formatTaskState } from '@/utils/format'
-import type { Bot, Routine, SessionInfo } from '@/types'
+import type { Bot, Routine, SessionInfo, Task } from '@/types'
 
 const sampleBot: Bot = {
   id: 'b1',
@@ -28,7 +28,7 @@ const sampleBot: Bot = {
 const sampleSession: SessionInfo = {
   csrf: 'token-123',
   settings: true,
-  password_minimum: 14,
+  password_minimum: 8,
   chat: true,
   chat_open: true,
   x_account_id: '',
@@ -121,12 +121,12 @@ describe('Vue components', () => {
     expect(wrapper.find('.document-content').text()).toContain('Body text')
   })
 
-  it('renders BotSidebar without any legacy 3-task capacity limit block', () => {
+  function mountBotSidebar(bots: Bot[] = [sampleBot]) {
     const noop = (): void => {}
-    const wrapper = mount(BotSidebar, {
+    return mount(BotSidebar, {
       props: {
-        bots: [sampleBot],
-        filteredBots: [sampleBot],
+        bots,
+        filteredBots: bots,
         activeBot: 'b1',
         search: '',
         globalPage: 'chat',
@@ -145,6 +145,10 @@ describe('Vue components', () => {
         onMenuClick: () => true,
       },
     })
+  }
+
+  it('renders BotSidebar without any legacy 3-task capacity limit block', () => {
+    const wrapper = mountBotSidebar()
 
     expect(wrapper.find('.capacity-block').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('后台任务')
@@ -153,6 +157,38 @@ describe('Vue components', () => {
     expect(wrapper.text()).not.toContain('回收站')
     expect(wrapper.find('.sidebar-foot').text()).toContain('管理员')
     expect(wrapper.find('.global-rail [aria-current="page"]').text()).toBe('对话')
+  })
+
+  it('keeps activity visible for pinned Bots and updates it with task and queue changes', async () => {
+    const task: Task = {
+      id: 't1',
+      bot_id: sampleBot.id,
+      goal: '',
+      kind: 'chat',
+      state: 'running',
+      version: 1,
+      message: '',
+      created_at: '',
+      updated_at: '',
+    }
+    const bot: Bot = { ...sampleBot, pinned: true, queued: 2, task }
+    const wrapper = mountBotSidebar([bot])
+
+    expect(wrapper.get('.bot-activity-badge').text()).toBe('工作中')
+    expect(wrapper.get('.bot-activity-badge').attributes('data-state')).toBe('running')
+    expect(wrapper.find('.bot-pin').exists()).toBe(true)
+    expect(wrapper.get('.bot-snippet').text()).toBe(`2 排队 · ${bot.role}`)
+
+    await wrapper.setProps({ filteredBots: [{ ...bot, task: { ...task, state: 'waiting_user' } }] })
+    expect(wrapper.get('.bot-activity-badge').text()).toBe('等待人工')
+
+    const completedBot: Bot = { ...bot, task: { ...task, state: 'succeeded' } }
+    await wrapper.setProps({ filteredBots: [completedBot] })
+    expect(wrapper.get('.bot-activity-badge').text()).toBe('排队中')
+
+    await wrapper.setProps({ filteredBots: [{ ...completedBot, queued: 0 }] })
+    expect(wrapper.find('.bot-activity-badge').exists()).toBe(false)
+    expect(wrapper.find('.bot-pin').exists()).toBe(true)
   })
 
   it('renders stacked conversational progress bubbles without legacy process or claim copy', () => {

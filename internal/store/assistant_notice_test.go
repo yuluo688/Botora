@@ -7,7 +7,7 @@ import (
 
 func TestAssistantNoticeRoundTripAndResume(t *testing.T) {
 	dir := t.TempDir()
-	db, err := Open(dir)
+	db, err := openWithTestBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -21,8 +21,8 @@ import (
 	"botora/internal/httpapi"
 	"botora/internal/platform"
 	"botora/internal/provider"
-	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	"github.com/chromedp/cdproto/cdp"
 	cdpinput "github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/network"
@@ -164,7 +164,7 @@ document.body.style.background = '#26be5e';
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ document.body.style.background = '#26be5e';
 
 	// Chromium talks only to the TLS reverse proxy. The real application
 	// serves plain HTTP on a separate loopback listener, as in deployment.
-	const setupToken, password = "isolated-setup-token", "mobile transport test password"
+	const setupToken, password = "isolated-setup-token", "Mobile-Transport1!"
 	type clientConnKey struct{}
 	streams := make(chan net.Conn, 2)
 	front := httptest.NewUnstartedServer(nil)

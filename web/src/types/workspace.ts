@@ -26,7 +26,6 @@ export interface Workspace {
   can_release: boolean
   saved_revision?: string
   saved_state?: string
-  can_clear: boolean
   login_read_url?: string
   restore_candidates?: WorkspaceRestore
 }

@@ -20,6 +20,7 @@ import (
 	"botora/internal/provider"
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 )
 
 func TestChatOpensZhihuWithoutModel(t *testing.T) {
@@ -41,7 +42,7 @@ func testChatOnLiveZhihu(t *testing.T, automate bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +139,7 @@ func testChatOnLiveZhihu(t *testing.T, automate bool) {
 		ChatOpen bool `json:"chat_open"`
 		Chat     bool
 	}
-	w := call("POST", "/api/setup", `{"password":"synthetic test password","confirm_password":"synthetic test password"}`, nil, "", 201, &session)
+	w := call("POST", "/api/setup", `{"password":"Synthetic-Test1!","confirm_password":"Synthetic-Test1!"}`, nil, "", 201, &session)
 	cookie := w.Result().Cookies()[0]
 	if !session.ChatOpen || session.Chat != automate {
 		t.Fatal("unexpected chat or browser capability")

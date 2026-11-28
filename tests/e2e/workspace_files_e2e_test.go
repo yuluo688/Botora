@@ -81,7 +81,7 @@ func TestWorkspaceFilesThroughUI(t *testing.T) {
 			}
 		}
 	}
-	call("POST", "/setup", map[string]string{"password": "fixture-password", "confirm_password": "fixture-password"}, &session, 201)
+	call("POST", "/setup", map[string]string{"password": "Fixture-Password1!", "confirm_password": "Fixture-Password1!"}, &session, 201)
 	call("POST", "/bots/b1/files/directories", map[string]string{"parent": "../b2/workspace/docs", "name": "escaped"}, nil, 400)
 	call("POST", "/bots/b1/files/directories", map[string]string{"parent": "docs", "name": "../escaped"}, nil, 400)
 	call("POST", "/bots/b1/files/directories", map[string]string{"parent": "docs", "name": "report.txt"}, nil, 409)
@@ -184,7 +184,7 @@ func TestWorkspaceFilesThroughUI(t *testing.T) {
 	if err := os.WriteFile(input, fixture, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Do(panel, chromedp.EmulateViewport(1440, 900), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-password"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`.header-inspector`), evalVoid(`if (document.querySelector('.header-inspector')?.getAttribute('aria-expanded') !== 'true') document.querySelector('.header-inspector')?.click()`), chromedp.WaitVisible(`[data-tab="files"]`), chromedp.Click(`[data-tab="files"]`), chromedp.WaitVisible(`.workspace-files`), chromedp.Click(chromedp.Search(`//section[contains(@class,'workspace-files')]//button[normalize-space(.)='docs']`)), chromedp.WaitVisible(chromedp.Search(`//section[contains(@class,'workspace-files')]//button[normalize-space(.)='report.txt']`)), chromedp.Click(chromedp.Search(`//section[contains(@class,'workspace-files')]//button[normalize-space(.)='report.txt']`)), chromedp.WaitVisible(`.file-preview a[download]`), chromedp.Click(`.file-preview a[download]`)); err != nil {
+	if err := chromedp.Do(panel, chromedp.EmulateViewport(1440, 900), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "Fixture-Password1!"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`.header-inspector`), evalVoid(`if (document.querySelector('.header-inspector')?.getAttribute('aria-expanded') !== 'true') document.querySelector('.header-inspector')?.click()`), chromedp.WaitVisible(`[data-tab="files"]`), chromedp.Click(`[data-tab="files"]`), chromedp.WaitVisible(`.workspace-files`), chromedp.Click(chromedp.Search(`//section[contains(@class,'workspace-files')]//button[normalize-space(.)='docs']`)), chromedp.WaitVisible(chromedp.Search(`//section[contains(@class,'workspace-files')]//button[normalize-space(.)='report.txt']`)), chromedp.Click(chromedp.Search(`//section[contains(@class,'workspace-files')]//button[normalize-space(.)='report.txt']`)), chromedp.WaitVisible(`.file-preview a[download]`), chromedp.Click(`.file-preview a[download]`)); err != nil {
 		t.Fatal(err)
 	}
 	for {

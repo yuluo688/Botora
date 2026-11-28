@@ -2,17 +2,10 @@ package store
 
 import (
 	"crypto/sha256"
-	"database/sql"
 	"fmt"
 	"strings"
 	"unicode/utf8"
 )
-
-func migrateDesktop(tx *sql.Tx) error {
-	_, err := tx.Exec(`CREATE TABLE desktop_notes(task_id TEXT PRIMARY KEY REFERENCES tasks(id), content TEXT, digest TEXT);
-PRAGMA user_version=7;`)
-	return err
-}
 
 func (s *Store) SubmitDesktop(bot, key, goal string) (Task, error) {
 	return s.submitDesktop(bot, "internal:desktop:"+bot+":"+key, goal, false)

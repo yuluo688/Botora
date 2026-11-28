@@ -39,5 +39,5 @@ func (s *Store) WorkPatch(id string) (WorkPatch, error) {
 }
 
 func (s *Store) CompletePatch(id string, version int, hash, diff string) (Task, error) {
-	return s.completeChat(id, version, "补丁已生成，可在任务详情核对内容和原文件 SHA-256。未写入原文件，未运行测试。", hash, diff, "", nil)
+	return s.completeChat(id, version, "补丁已生成，可在任务详情核对内容和原文件 SHA-256。未写入原文件，未运行测试。", hash, diff, "")
 }

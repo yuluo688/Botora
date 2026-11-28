@@ -116,7 +116,6 @@ describe('Host desktop UI & bot permissions', () => {
       ],
       can_takeover: true,
       can_release: false,
-      can_clear: false,
     }
 
     const preview = mount(ScreenPreview, {

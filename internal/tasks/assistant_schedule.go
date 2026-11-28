@@ -27,7 +27,6 @@ type scheduleInput struct {
 	Zone            string `json:"zone,omitempty" jsonschema_description:"每日或每周的 IANA 时区，如 Asia/Shanghai；绝对时间的一次性任务也可用它显示时间。"`
 	Weekdays        []int  `json:"weekdays,omitempty" jsonschema_description:"每周触发日，0 为周日、1 为周一，依次到 6 为周六。"`
 	IntervalSeconds int64  `json:"interval_seconds,omitempty" jsonschema_description:"interval 的固定秒数间隔。"`
-	Site            string `json:"site,omitempty" jsonschema_description:"兼容旧的固定公开网页流程。新任务直接在 goal 保留用户提供的网址，无需填写此字段。"`
 }
 
 // Route standalone schedule requests into a new task when a Bot is busy.
@@ -81,9 +80,6 @@ func (a *assistantRun) createSchedule(ctx context.Context, in scheduleInput) (an
 		runAt = value.Unix()
 		zone = value.Location()
 	}
-	if in.Site != "" && !a.s.ChatOpenEnabled() {
-		return nil, errors.New("这条公开网页任务需要可用的 Bot 浏览器")
-	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -103,10 +99,10 @@ func (a *assistantRun) createSchedule(ctx context.Context, in scheduleInput) (an
 	item, err := a.s.db.AddRoutineForTask(store.Routine{
 		BotID: task.BotID, Name: in.Name, Goal: in.Goal, Kind: in.Kind, Schedule: in.Schedule,
 		RunAt: runAt, IntervalSeconds: in.IntervalSeconds, Weekdays: in.Weekdays,
-		Zone: in.Zone, At: in.At, Site: in.Site,
+		Zone: in.Zone, At: in.At,
 	}, task.ID, task.Version, time.Now(), in.DelaySeconds)
 	if err != nil {
-		if errors.Is(err, store.ErrSchedule) || errors.Is(err, store.ErrRoutineSpec) || errors.Is(err, store.ErrRoutineSite) {
+		if errors.Is(err, store.ErrSchedule) || errors.Is(err, store.ErrRoutineSpec) {
 			return nil, err
 		}
 		return nil, errors.New("未能保存 Botora 定时任务")

@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !darwin
 
 package host
 
@@ -7,31 +7,11 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"runtime"
 	"strconv"
 	"strings"
 )
 
 func listWindowsPlatform(ctx context.Context, filter string, _ bool) ([]WindowInfo, error) {
-	if runtime.GOOS == "darwin" {
-		out, err := exec.CommandContext(ctx, "osascript", "-e", `tell application "System Events" to get {name, unix id} of every application process whose background only is false`).Output()
-		if err != nil {
-			return nil, errors.New("无法枚举 macOS 窗口，请确认系统辅助功能权限")
-		}
-		var list []WindowInfo
-		needle := strings.ToLower(strings.TrimSpace(filter))
-		for line := range strings.SplitSeq(string(out), "\n") {
-			name := strings.TrimSpace(line)
-			if name == "" {
-				continue
-			}
-			if needle != "" && !strings.Contains(strings.ToLower(name), needle) {
-				continue
-			}
-			list = append(list, WindowInfo{Title: name, ProcessName: name})
-		}
-		return list, nil
-	}
 	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 		return nil, errors.New("当前环境未检测到图形显示会话")
 	}
@@ -69,24 +49,6 @@ func listWindowsPlatform(ctx context.Context, filter string, _ bool) ([]WindowIn
 }
 
 func controlWindowPlatform(ctx context.Context, req WindowActionRequest) (WindowInfo, error) {
-	if runtime.GOOS == "darwin" {
-		target := strings.TrimSpace(req.Title)
-		if target == "" {
-			target = strings.TrimSpace(req.ProcessName)
-		}
-		if target == "" {
-			return WindowInfo{}, errors.New("macOS 请提供 title 或 process")
-		}
-		switch req.Action {
-		case "focus", "activate":
-			if err := exec.CommandContext(ctx, "osascript", "-e", `tell application "`+strings.ReplaceAll(target, `"`, `\"`)+`" to activate`).Run(); err != nil {
-				return WindowInfo{}, err
-			}
-			return WindowInfo{Title: target, ProcessName: target, Active: true}, nil
-		default:
-			return WindowInfo{}, errors.New("macOS 暂仅支持 focus/activate 窗口操作")
-		}
-	}
 	list, err := listWindowsPlatform(ctx, "", true)
 	if err != nil {
 		return WindowInfo{}, err

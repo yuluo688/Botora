@@ -17,6 +17,7 @@ import (
 	"botora/internal/browser"
 	"botora/internal/platform"
 	"botora/internal/store"
+	"botora/internal/teststore"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
@@ -84,7 +85,7 @@ func (m scheduledReportModel) Generate(_ context.Context, messages []*schema.Mes
 }
 
 func TestScheduledPromptReadsWorkspaceAndDeliversReport(t *testing.T) {
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +225,7 @@ func TestScheduledWorkspaceBrowserDeliversScreenshot(t *testing.T) {
 	}))
 	defer page.Close()
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +284,7 @@ func TestScheduledWorkspaceBrowserDeliversScreenshot(t *testing.T) {
 }
 
 func TestSchedulerDeliversOneTimeReminderWithoutModel(t *testing.T) {
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

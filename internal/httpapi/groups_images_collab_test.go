@@ -18,6 +18,7 @@ import (
 	"botora/internal/provider"
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 )
 
 func samplePNGBytes(w, h int) []byte {
@@ -110,7 +111,7 @@ func TestImageUploadMultimodalChatAndBotCollaboration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +228,7 @@ func TestGroupChatEndToEndHTTPAndMultiBotDiscussion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +306,7 @@ func TestAllRoutinesAndAllWorkspaceFilesEndpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +390,7 @@ func TestAllUnifiedFilesEndpoint(t *testing.T) {
 	const session = "012345678901234567890123456789012345678901234567"
 	const csrf = "csrf-token"
 
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,7 +423,7 @@ func TestAllUnifiedFilesEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.FinishAssistant(claimed.ID, claimed.Version, "收到，附件在此", store.BrowseReceipt{}, "", "", nil, nil, &store.ChatAttachment{Name: "report.pdf", Data: []byte("%PDF-1.4")}); err != nil {
+	if _, err := db.FinishAssistant(claimed.ID, claimed.Version, "收到，附件在此", store.BrowseReceipt{}, "", "", nil, &store.ChatAttachment{Name: "report.pdf", Data: []byte("%PDF-1.4")}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -548,7 +549,7 @@ func TestChatFileUploadSingleAndGroupChats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(t.TempDir())
+	db, err := teststore.OpenWithBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

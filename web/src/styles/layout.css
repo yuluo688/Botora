@@ -195,7 +195,7 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   width: 100%;
   height: 42px;
   min-height: 42px;
@@ -282,6 +282,40 @@
 .bot-pin {
   flex: none;
   color: var(--accent);
+}
+
+.bot-row-trailing {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.bot-activity-badge {
+  padding-inline: 7px;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.bot-activity-badge[data-state='running'] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bot-activity-badge[data-state='running'] {
+    animation: bot-activity-pulse 1.8s ease-in-out infinite;
+  }
+}
+
+@keyframes bot-activity-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+
+  50% {
+    box-shadow: 0 0 0 2px var(--accent-border);
+  }
 }
 
 .bot-activity-dot {

@@ -23,7 +23,7 @@ export function restoreWorkspacePages(
 
 export function runWorkspaceAction(
   botId: string,
-  kind: 'takeover' | 'release' | 'authorize-login-read' | 'clear',
+  kind: 'takeover' | 'release' | 'authorize-login-read',
   payload: { saved_revision?: string; task_id?: string; version?: number },
 ): Promise<TaskActionResult> {
   return apiRequest<TaskActionResult>(`/bots/${botId}/workspace/${kind}`, 'POST', payload)

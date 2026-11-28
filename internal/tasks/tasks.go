@@ -124,7 +124,7 @@ type Service struct {
 	idleOrder       map[string]int64
 	idleSeq         int64
 	closingBrowsers map[string]chan struct{}
-	idleControl     *run // a manually reopened public workspace, outside the worker pool
+	idleControl     *run // a browser being restored or controlled outside the worker pool
 	lease           *lease
 	wg              sync.WaitGroup
 	closing         bool
@@ -168,11 +168,10 @@ type run struct {
 	lesson                 *lessonRecording
 	editor                 *desktop.Session
 	profile                *browser.ProfileSession
-	login                  *taskLogin        // temporary login for just this claimed run
-	savedRevision          string            // nonempty only for an idle workspace; no task row
-	savedPageIDs           map[string]string // maps current browser tab IDs to saved checkpoint IDs
-	pendingInputResult     string            // in-memory user-input submission delivered only to active run
-	pendingInputSecrets    []string          // password fields redacted from notices
+	login                  *taskLogin // temporary login for just this claimed run
+	savedRevision          string     // nonempty only for an idle workspace; no task row
+	pendingInputResult     string     // in-memory user-input submission delivered only to active run
+	pendingInputSecrets    []string   // password fields redacted from notices
 	pendingHostApproval    *hostApproval
 	checkpointSaved        bool
 	browserCheckpoint      bool

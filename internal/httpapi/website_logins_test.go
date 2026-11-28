@@ -12,13 +12,14 @@ import (
 
 	"botora/internal/appsettings"
 	"botora/internal/store"
+	"botora/internal/teststore"
 )
 
 func TestPasswordVaultSharedAccessAndUpdates(t *testing.T) {
 	const origin = "http://127.0.0.1:8787"
 	const account, initial, rotated = "fixture-login-user", "fixture-initial-password", "fixture-rotated-password"
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

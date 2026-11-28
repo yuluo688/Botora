@@ -26,6 +26,7 @@ import (
 	"botora/internal/platform"
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	"github.com/chromedp/chromedp"
 )
 
@@ -40,26 +41,19 @@ func TestWorkspaceDeliveryContinuesAcrossModelSwitchAndRestart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	const (
-		host         = "example.org"
-		path         = "/workspace-delivery"
-		page         = "https://" + host + path
-		first        = "请打开并核对这页公告，附原链接和正文摘录：" + page
-		evidence     = "周三上午十点开始接受新的登记。"
-		reply        = "公告已核对，原链接和摘录见交付。"
-		next         = "不用重新打开，刚才交付里的那句话怎么写？"
-		last         = "再把公告出处给我，不用再访问。"
-		requestShot  = "把刚才那页截给我。"
-		shotReply    = "已重新打开并附上公开页面截图。"
-		again        = "上次那个页面现在还能截吗？"
-		blockedReply = "页面已不再直接可读，未另截一张。"
-		gatePrompt   = "再试一下刚才的公告截图。"
-		gateReply    = "需要访客验证，未保存截图。"
-		password     = "workspace continuity fixture"
+		host     = "example.org"
+		path     = "/workspace-delivery"
+		page     = "https://" + host + path
+		first    = "请打开并核对这页公告，附原链接、正文摘录和截图：" + page
+		evidence = "周三上午十点开始接受新的登记。"
+		reply    = "公告已核对，原链接和摘录见交付。"
+		next     = "不用重新打开，刚才交付里的那句话怎么写？"
+		last     = "再把公告出处给我，不用再访问。"
+		password = "Workspace-Continuity1!"
 	)
 	front := httptest.NewUnstartedServer(nil)
 	origin := "http://" + front.Listener.Addr().String()
-	var hits, redirects, cssHits, imageHits, scriptHits, dataHits, blockedHits atomic.Int32
-	var moved, challenge atomic.Bool
+	var hits, cssHits, imageHits, scriptHits, dataHits, blockedHits atomic.Int32
 	var pngBytes bytes.Buffer
 	picture := image.NewRGBA(image.Rect(0, 0, 140, 100))
 	for y := 0; y < 100; y++ {
@@ -105,8 +99,6 @@ func TestWorkspaceDeliveryContinuesAcrossModelSwitchAndRestart(t *testing.T) {
 					w.Header().Set("Content-Length", "3145728")
 				}
 				return
-			case "/redirected":
-				redirects.Add(1)
 			default:
 				blockedHits.Add(1)
 				t.Logf("unexpected render request %s %s", r.Method, r.URL.Path)
@@ -122,16 +114,8 @@ func TestWorkspaceDeliveryContinuesAcrossModelSwitchAndRestart(t *testing.T) {
 			return
 		}
 		hits.Add(1)
-		if moved.Load() {
-			http.Redirect(w, r, "/redirected", http.StatusFound)
-			return
-		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Set-Cookie", "document_cookie=not_forwarded; Secure; Path=/")
-		if challenge.Load() {
-			fmt.Fprint(w, "<!doctype html><title>访客验证</title><main><h1>本页不是原公告</h1></main>")
-			return
-		}
 		fmt.Fprint(w, `<!doctype html><title>登记公告</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/fixture.css"><main><h1>登记公告</h1><p id="dynamic"></p><img id="hero" src="/fixture.png"><img src="/never-query.png?q=1"><img src="/never.svg"><img src="/asset-redirect.png"><img src="/wrong-type.png"><img src="/oversized.png"><iframe src="/never-frame"></iframe></main><script>const body=document.getElementById('dynamic'); fetch('/data.json?view=public').then(r=>r.json()).then(j=>body.textContent=j.body); fetch('/never-post',{method:'POST',body:'never'}); window.open('/never-popup'); if (document.cookie.includes('document_cookie')) fetch('/never-cookie'); navigator.sendBeacon('/never-beacon','never');</script><script src="/render.js?v=1"></script>`)
 	}))
 	gateway := isolatedHTTPSGateway(t, host, site)
@@ -183,6 +167,11 @@ func TestWorkspaceDeliveryContinuesAcrossModelSwitchAndRestart(t *testing.T) {
 			}
 		case 4:
 			if input.Type == "function_call_output" && strings.Contains(input.Output, page) {
+				tool("capture", "capture_public_screenshot", `{}`)
+				return
+			}
+		case 5:
+			if input.Type == "function_call_output" && strings.Contains(input.Output, `"captured":true`) {
 				answer(w, reply)
 				return
 			}
@@ -193,58 +182,6 @@ func TestWorkspaceDeliveryContinuesAcrossModelSwitchAndRestart(t *testing.T) {
 	replacement := serveModel("replacement", "replacement-fixture-key", func(w http.ResponseWriter, req modelInput) {
 		call := replacementCalls.Add(1)
 		input := req.Input[len(req.Input)-1]
-		tool := func(name string, args any) {
-			raw, _ := json.Marshal(args)
-			writeAssistantOutput(w, map[string]any{"type": "function_call", "call_id": fmt.Sprint(call), "name": name, "arguments": string(raw)})
-		}
-		if call > 2 {
-			switch call {
-			case 3, 7, 11:
-				if input.Role == "user" && (call == 3 && input.Content == requestShot || call == 7 && input.Content == again || call == 11 && input.Content == gatePrompt) {
-					tool("list_saved_public_pages", struct{}{})
-					return
-				}
-			case 4, 8, 12:
-				var saved struct{ Pages []store.BrowserPage }
-				if json.Unmarshal([]byte(input.Output), &saved) == nil && len(saved.Pages) == 1 && saved.Pages[0].URL == page {
-					tool("reopen_saved_public_page", map[string]string{"page_id": saved.Pages[0].ID})
-					return
-				}
-			case 5:
-				if strings.Contains(input.Output, page) && strings.Contains(input.Output, `"fresh_reopen":true`) {
-					tool("capture_public_screenshot", struct{}{})
-					return
-				}
-			case 6:
-				if strings.Contains(input.Output, `"captured":true`) && strings.Contains(input.Output, page) {
-					answer(w, shotReply)
-					return
-				}
-			case 9:
-				if strings.Contains(input.Output, "重定向") {
-					tool("report_blocked", map[string]string{"reason": "unverified", "message": "原公开页面返回跳转。"})
-					return
-				}
-			case 10:
-				if input.Output == `{"blocked":true}` {
-					answer(w, blockedReply)
-					return
-				}
-			case 13:
-				if strings.Contains(input.Output, "访客验证") && !strings.Contains(input.Output, "本页不是原公告") {
-					tool("capture_public_screenshot", struct{}{})
-					return
-				}
-			case 14:
-				if strings.Contains(input.Output, `"error"`) {
-					answer(w, gateReply)
-					return
-				}
-			}
-			t.Errorf("unexpected screenshot tool state at step %d: %s", call, input.Output)
-			w.WriteHeader(400)
-			return
-		}
 		wantPrompt, wantReply := next, evidence
 		if call == 2 {
 			wantPrompt, wantReply = last, page
@@ -279,7 +216,7 @@ func TestWorkspaceDeliveryContinuesAcrossModelSwitchAndRestart(t *testing.T) {
 	var gateways atomic.Int32
 	start := func() func() {
 		t.Helper()
-		db, err := store.Open(dir)
+		db, err := teststore.OpenWithBot(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -339,9 +276,11 @@ func TestWorkspaceDeliveryContinuesAcrossModelSwitchAndRestart(t *testing.T) {
 	defer front.Close()
 	setup := call("POST", "/setup", map[string]string{"password": password, "confirm_password": password}, 201, &auth)
 	session = setup.Result().Cookies()[0]
-	setModel := func(revision int, endpoint, model, key string) {
+	setModel := func(revision int, endpoint, modelID, key string) {
 		t.Helper()
-		call("PUT", "/settings", appsettings.Settings{Revision: revision, Model: &appsettings.Model{Endpoint: endpoint + "/responses", Name: model, Key: key}}, 200, nil)
+		initial := responseProviderSettings(endpoint+"/responses", modelID, key)
+		initial.Revision = revision
+		call("PUT", "/settings", initial, 200, nil)
 	}
 	setModel(0, original.URL, "original", "original-fixture-key")
 	const bot = "/bots/b1"
@@ -372,35 +311,13 @@ func TestWorkspaceDeliveryContinuesAcrossModelSwitchAndRestart(t *testing.T) {
 	}
 	thread := submit("check", first, reply, "succeeded", 1)
 	verified := thread.Turns[0]
-	var work tasks.Workspace
-	call("GET", bot+"/workspace", nil, 200, &work)
+	shot := verified.Screenshot
 	before := hits.Load()
-	if before == 0 || gateways.Load() != 1 || verified.Browse != page || verified.Evidence != evidence || work.SavedRevision == "" || len(work.Pages) != 1 || work.Pages[0].URL != page {
-		t.Fatal("missing Chromium receipt or saved workspace", verified, work)
+	if before == 0 || gateways.Load() != 1 || verified.Browse != page || verified.Evidence != evidence ||
+		shot == nil || shot.URL != page || shot.Reopened || shot.Width != browser.PublicWidth || shot.Height != browser.PublicHeight {
+		t.Fatal("missing Chromium receipt or current-page screenshot", verified)
 	}
-	setModel(1, replacement.URL, "replacement", "replacement-fixture-key")
-	if changed := submit("follow-up", next, evidence, "succeeded", 2); changed.ID != thread.ID || !reflect.DeepEqual(changed.Turns[0], verified) || changed.Turns[1].Browse != "" {
-		t.Fatal("changing the model rewrote the conversation or created a new receipt", changed)
-	}
-	closeApp()
-	closeApp = start() // Reopen SQLite, settings, workers, browser manager and API.
-	defer closeApp()
-	if restarted := submit("after-restart", last, page, "succeeded", 3); restarted.ID != thread.ID || !reflect.DeepEqual(restarted.Turns[0], verified) || restarted.Turns[2].Browse != "" {
-		t.Fatal("restarting rewrote the conversation or created a new receipt", restarted)
-	}
-	var restored tasks.Workspace
-	call("GET", bot+"/workspace", nil, 200, &restored)
-	if restored.Task != nil || restored.SavedRevision != work.SavedRevision || restored.Selected != work.Selected || len(restored.Pages) != 1 || restored.Pages[0] != work.Pages[0] ||
-		hits.Load() != before || gateways.Load() != 1 || originalCalls.Load() != 4 || replacementCalls.Load() != 2 || svc.Usage().BrowserSessions != 0 {
-		t.Fatalf("follow-ups altered or reopened the saved workspace: %+v; site requests %d → %d, browser gateways %d, model calls %d/%d, usage %+v",
-			restored, before, hits.Load(), gateways.Load(), originalCalls.Load(), replacementCalls.Load(), svc.Usage())
-	}
-	t.Log("same conversation and verified receipt after switching Responses endpoints and reopening SQLite; no follow-up navigation or browser session")
-	shot := submit("shot", requestShot, shotReply, "succeeded", 4).Turns[3]
-	if shot.Browse != "" || shot.Screenshot == nil || shot.Screenshot.URL != page || !shot.Screenshot.Reopened || shot.Screenshot.Width != browser.PublicWidth || shot.Screenshot.Height != browser.PublicHeight || hits.Load() != before+1 {
-		t.Fatal("screenshot was not attached as a fresh capture, or was misreported as a browse receipt", shot, hits.Load())
-	}
-	shotPath := bot + "/tasks/" + shot.TaskID + "/screenshot"
+	shotPath := bot + "/tasks/" + verified.TaskID + "/screenshot"
 	jpegResponse := call("GET", shotPath+"?download=1", nil, 200, nil)
 	image, err := jpeg.Decode(bytes.NewReader(jpegResponse.Body.Bytes()))
 	if err != nil || image.Bounds().Dx() != browser.PublicWidth || image.Bounds().Dy() != browser.PublicHeight || jpegResponse.Header().Get("Content-Type") != "image/jpeg" ||
@@ -412,35 +329,37 @@ func TestWorkspaceDeliveryContinuesAcrossModelSwitchAndRestart(t *testing.T) {
 		diff := func(a, b uint8) bool { d := int(a) - int(b); return d >= -12 && d <= 12 }
 		return diff(c.R, r) && diff(c.G, g) && diff(c.B, b)
 	}
-	if cssHits.Load() != 2 || imageHits.Load() != 2 || scriptHits.Load() != 2 || dataHits.Load() != 2 || blockedHits.Load() != 0 || !near(1160, 40, 22, 54, 87) || !near(1000, 60, 12, 170, 70) {
+	if cssHits.Load() != 1 || imageHits.Load() != 1 || scriptHits.Load() != 1 || dataHits.Load() != 1 || blockedHits.Load() != 0 || !near(1160, 40, 22, 54, 87) || !near(1000, 60, 12, 170, 70) {
 		if path := os.Getenv("BOTORA_VISUAL_E2E_JPEG"); path != "" {
 			_ = os.WriteFile(path, jpegResponse.Body.Bytes(), 0600)
 		}
 		t.Fatal("JPEG did not show the actual desktop CSS/JS or unapproved requests escaped", cssHits.Load(), imageHits.Load(), scriptHits.Load(), dataHits.Load(), blockedHits.Load(), image.At(1160, 40), image.At(1000, 60))
 	}
-	call("GET", "/bots/b2/tasks/"+shot.TaskID+"/screenshot", nil, 404, nil)
+	call("GET", "/bots/b2/tasks/"+verified.TaskID+"/screenshot", nil, 404, nil)
 	savedSession := session
 	session = nil
 	call("GET", shotPath, nil, 401, nil)
 	session = savedSession
+	setModel(1, replacement.URL, "replacement", "replacement-fixture-key")
+	if changed := submit("follow-up", next, evidence, "succeeded", 2); changed.ID != thread.ID || !reflect.DeepEqual(changed.Turns[0], verified) || changed.Turns[1].Browse != "" {
+		t.Fatal("changing the model rewrote the conversation or created a new receipt", changed)
+	}
 	closeApp()
-	stopLastApp := start()
-	defer stopLastApp()
+	closeApp = start()
+	defer closeApp()
+	if restarted := submit("after-restart", last, page, "succeeded", 3); restarted.ID != thread.ID || !reflect.DeepEqual(restarted.Turns[0], verified) || restarted.Turns[2].Browse != "" {
+		t.Fatal("restarting rewrote the conversation or created a new receipt", restarted)
+	}
+	var workspace tasks.Workspace
+	call("GET", bot+"/workspace", nil, 200, &workspace)
+	if workspace.Task != nil || workspace.SavedRevision != "" || len(workspace.Pages) != 0 || hits.Load() != before ||
+		gateways.Load() != 1 || originalCalls.Load() != 5 || replacementCalls.Load() != 2 || svc.Usage().BrowserSessions != 0 {
+		t.Fatalf("unexpected workspace or follow-up navigation: %+v; site requests %d → %d, gateways %d, model calls %d/%d, usage %+v",
+			workspace, before, hits.Load(), gateways.Load(), originalCalls.Load(), replacementCalls.Load(), svc.Usage())
+	}
 	if reopened := call("GET", shotPath, nil, 200, nil); !bytes.Equal(reopened.Body.Bytes(), jpegResponse.Body.Bytes()) {
 		t.Fatal("screenshot bytes changed on restart")
 	}
-	moved.Store(true)
-	failed := submit("moved", again, blockedReply, "failed", 5).Turns[4]
-	if failed.Screenshot != nil || redirects.Load() != 0 || hits.Load() != before+2 {
-		t.Fatal("reopen followed a redirect or produced a screenshot", failed, hits.Load(), redirects.Load())
-	}
-	moved.Store(false)
-	challenge.Store(true)
-	gate := submit("gated", gatePrompt, gateReply, "failed", 6).Turns[5]
-	if gate.Screenshot != nil || gate.Browse != "" || hits.Load() != before+3 {
-		t.Fatal("verification page was captured or treated as a verified source", gate)
-	}
-	call("GET", bot+"/tasks/"+gate.TaskID+"/screenshot", nil, 404, nil)
 	opts := append(chromedp.DefaultExecAllocatorOptions[:len(chromedp.DefaultExecAllocatorOptions):len(chromedp.DefaultExecAllocatorOptions)],
 		chromedp.ExecPath(exe), chromedp.Flag("no-sandbox", false), chromedp.Flag("no-proxy-server", true))
 	alloc, stop := chromedp.NewExecAllocator(ctx, opts...)
@@ -450,8 +369,8 @@ func TestWorkspaceDeliveryContinuesAcrossModelSwitchAndRestart(t *testing.T) {
 	if err := chromedp.Do(panel, setDeviceMetrics(390, 844, true), chromedp.Navigate(origin),
 		chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, password), chromedp.Click(`.login form button[type="submit"]`),
 		chromedp.WaitVisible(`.chat-log .screenshot-attachment`),
-		pollJS(fmt.Sprintf(`(() => { const f = document.querySelector('.chat-log .screenshot-attachment'); const image = f?.querySelector('img'); return image?.naturalWidth === %d && image.naturalHeight === %d && image.getBoundingClientRect().width > image.getBoundingClientRect().height && f.textContent.includes('不是之前的画面') && f.querySelector('.screenshot-preview')?.target === '_blank' && f.querySelector('a[download]')?.href.endsWith('?download=1') && document.documentElement.scrollWidth <= 390 })()`, browser.PublicWidth, browser.PublicHeight))); err != nil {
-		t.Fatal("mobile-width chat did not show the saved capture and download link", err)
+		pollJS(fmt.Sprintf(`(() => { const f = document.querySelector('.chat-log .screenshot-attachment'); const image = f?.querySelector('img'); return image?.naturalWidth === %d && image.naturalHeight === %d && image.getBoundingClientRect().width > image.getBoundingClientRect().height && f.querySelector('.screenshot-preview')?.target === '_blank' && f.querySelector('a[download]')?.href.endsWith('?download=1') && document.documentElement.scrollWidth <= 390 })()`, browser.PublicWidth, browser.PublicHeight))); err != nil {
+		t.Fatal("mobile-width chat did not show the captured page and download link", err)
 	}
 	t.Log("anonymous JS and JSON hydrated the evidence and image; requests carried no cookies/referrers and blocked POST, popups, beacon and asset redirects; attachment survived restart")
 }

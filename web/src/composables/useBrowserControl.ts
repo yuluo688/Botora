@@ -16,7 +16,7 @@ import type {
   WorkspacePage,
 } from '@/types'
 
-export type ControlActionKind = 'takeover' | 'release' | 'authorize-login-read' | 'cancel' | 'clear'
+export type ControlActionKind = 'takeover' | 'release' | 'authorize-login-read' | 'cancel'
 
 export interface UseBrowserControlOptions {
   activeBot: Ref<string>
@@ -450,7 +450,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
       address.value = ''
       dialogText.value = ''
       controlState.value = savedReview.value
-        ? '连接中断 · 原页面仍已保存'
+        ? '连接中断 · Bot 浏览器'
         : '连接中断 · 任务仍暂停'
       controlHint.value = '短时间内可重连，超时请回到工作区重新接管。'
       options.scheduleSync()
@@ -862,21 +862,14 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     if ((!targetEntry && !revision) || locking.value) return
     const marker = options.selection.value
     const bot = options.activeBot.value
-    if (kind === 'clear' || kind === 'cancel') {
+    if (kind === 'cancel') {
       cancelGesture()
-      const confirmed = await options.requestConfirmation(kind === 'clear'
-        ? {
-            title: '清空已保存页面',
-            text: '清空当前 Bot 的已保存页面？\n对话和交付文件会保留。',
-            confirm: '清空页面',
-            icon: 'delete',
-          }
-        : {
-            title: '取消任务',
-            text: '任务会停止，已完成的操作保留。\n未保存的网页内容可能丢失。',
-            confirm: '取消任务',
-            icon: 'stop',
-          })
+      const confirmed = await options.requestConfirmation({
+        title: '取消任务',
+        text: '任务会停止，已完成的操作保留。\n未保存的网页内容可能丢失。',
+        confirm: '取消任务',
+        icon: 'stop',
+      })
       const currentTask = options.task.value?.id === targetEntry?.id
         ? options.task.value
         : options.workspace.value?.task
@@ -885,8 +878,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
         locking.value ||
         marker !== options.selection.value ||
         bot !== options.activeBot.value ||
-        (kind === 'clear' && entryRevision !== options.workspace.value?.saved_revision) ||
-        (kind === 'cancel' && currentTask?.id === targetEntry?.id && currentTask?.version !== targetEntry?.version)
+        (currentTask?.id === targetEntry?.id && currentTask?.version !== targetEntry?.version)
       ) return
     }
 

@@ -34,7 +34,7 @@ func addSampleBots(t *testing.T, db *Store) {
 
 func TestPersistentWorkflowLimitsAndRecovery(t *testing.T) {
 	dir := t.TempDir()
-	db, err := Open(dir)
+	db, err := openWithTestBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestRoutineDST(t *testing.T) {
 }
 
 func TestRecurringRoutineFieldsAndIntervalPhase(t *testing.T) {
-	db, err := Open(t.TempDir())
+	db, err := openWithTestBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestRecurringRoutineFieldsAndIntervalPhase(t *testing.T) {
 }
 
 func TestSavePublicBrowseAsCheckedRoutine(t *testing.T) {
-	db, err := Open(t.TempDir())
+	db, err := openWithTestBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestSavePublicBrowseAsCheckedRoutine(t *testing.T) {
 		t.Fatal(err)
 	}
 	const observed = "https://github.com/topics/go"
-	if _, err = db.CompleteBrowse(job.ID, job.Version, "结果", observed, nil); err != nil {
+	if _, err = db.CompleteBrowse(job.ID, job.Version, "结果", observed); err != nil {
 		t.Fatal(err)
 	}
 	at := time.Date(2026, 1, 1, 0, 59, 0, 0, time.UTC)
@@ -212,8 +212,8 @@ func TestSavePublicBrowseAsCheckedRoutine(t *testing.T) {
 	}
 }
 
-func TestLegacySiteRoutinesPreserveRecordsAndUseVerifiedLessonOrigin(t *testing.T) {
-	db, err := Open(t.TempDir())
+func TestRetiredSiteRoutineIsSkippedAndLessonUsesVerifiedOrigin(t *testing.T) {
+	db, err := openWithTestBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,19 +240,16 @@ func TestLegacySiteRoutinesPreserveRecordsAndUseVerifiedLessonOrigin(t *testing.
 		t.Fatal(err)
 	}
 	routines, err := db.Routines("b1")
-	if err != nil || len(routines) != 2 {
+	if err != nil || len(routines) != 1 || routines[0].ID != "replay" || routines[0].Last == "" {
 		t.Fatal(routines, err)
 	}
-	for _, r := range routines {
-		if r.Site != "old-site" || (r.Last != "") != (r.ID == "replay") {
-			t.Fatal(r)
-		}
-		if r.Last != "" {
-			run, err := db.Task(r.Last)
-			if err != nil || run.Site != start || run.Kind != KindChatBrowse {
-				t.Fatal(run, err)
-			}
-		}
+	run, err := db.Task(routines[0].Last)
+	if err != nil || run.Site != start || run.Kind != KindChatBrowse {
+		t.Fatal(run, err)
+	}
+	var last string
+	if err := db.db.QueryRow(`SELECT COALESCE(last_task,'') FROM routines WHERE id='old'`).Scan(&last); err != nil || last != "" {
+		t.Fatal("retired schedule changed or dispatched", last, err)
 	}
 	if replay, err := db.TestLesson(job.ID, "manual"); err != nil || replay.Site != start {
 		t.Fatal(replay, err)
@@ -260,7 +257,7 @@ func TestLegacySiteRoutinesPreserveRecordsAndUseVerifiedLessonOrigin(t *testing.
 }
 
 func TestPublicationFencing(t *testing.T) {
-	db, err := Open(t.TempDir())
+	db, err := openWithTestBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

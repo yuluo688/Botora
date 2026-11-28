@@ -20,6 +20,7 @@ import (
 	"botora/internal/provider"
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -66,7 +67,7 @@ func TestHumanPopupThroughWorkspaceWebsocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +116,7 @@ func TestHumanPopupThroughWorkspaceWebsocket(t *testing.T) {
 			}
 		}
 	}
-	call("POST", "/setup", map[string]string{"password": "fixture-password", "confirm_password": "fixture-password"}, &session, 201)
+	call("POST", "/setup", map[string]string{"password": "Fixture-Password1!", "confirm_password": "Fixture-Password1!"}, &session, 201)
 	var task store.Task
 	call("POST", "/bots/b1/messages", map[string]string{"text": "打开 " + site.URL + " 并等待接管", "client_request_id": "popup-test"}, &task, 202)
 	var work tasks.Workspace

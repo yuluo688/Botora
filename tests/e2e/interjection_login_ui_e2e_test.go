@@ -21,6 +21,7 @@ import (
 	"botora/internal/provider"
 	"botora/internal/store"
 	"botora/internal/tasks"
+	"botora/internal/teststore"
 	"github.com/chromedp/chromedp"
 )
 
@@ -368,7 +369,7 @@ func testWaitingLoginThroughChat(t *testing.T, challenge string) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	db, err := store.Open(dir)
+	db, err := teststore.OpenWithBot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +388,7 @@ func testWaitingLoginThroughChat(t *testing.T, challenge string) {
 	server.Config.Handler = httpapi.NewApplication(db, svc, origin, "", nil)
 	server.Start()
 	defer server.Close()
-	body := strings.NewReader(`{"password":"fixture-panel-password","confirm_password":"fixture-panel-password"}`)
+	body := strings.NewReader(`{"password":"Fixture-Panel1!","confirm_password":"Fixture-Panel1!"}`)
 	req, _ := http.NewRequestWithContext(ctx, "POST", origin+"/api/setup", body)
 	req.Header.Set("Origin", origin)
 	res, err := http.DefaultClient.Do(req)
@@ -407,7 +408,7 @@ func testWaitingLoginThroughChat(t *testing.T, challenge string) {
 	if challenge == "progress" {
 		goal = "请核对这项任务并告诉我进展。"
 	}
-	if err := chromedp.Do(panel, chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "fixture-panel-password"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`)); err != nil {
+	if err := chromedp.Do(panel, chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "Fixture-Panel1!"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`)); err != nil {
 		t.Fatal("waiting login UI", err)
 	}
 	if challenge == "progress" {

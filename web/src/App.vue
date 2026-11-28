@@ -59,7 +59,6 @@ import WorkspaceFiles from '@/components/workspace/WorkspaceFiles.vue'
 import {
   ATTENTION_STATES,
   BUSY_BOT_STATES,
-  LIVE_WORKSPACE_REVISION,
 } from '@/constants/taskStates'
 import { useBrowserControl, type ControlActionKind } from '@/composables/useBrowserControl'
 import { useConfirmation } from '@/composables/useConfirmation'
@@ -112,8 +111,8 @@ setCsrfProvider(() => auth.value?.csrf)
 const sessionCheck = ref<'checking' | 'ready' | 'failed'>('checking')
 const message = ref('')
 const setup = ref<SetupStatus | null>(null)
-const upgradePassword = ref(false)
-const appSettings = ref(false)
+const appSettings = ref<'general' | 'first-model' | null>(null)
+const createFirstBotButton = ref<HTMLButtonElement | null>(null)
 const authScreen = ref<InstanceType<typeof AuthScreen> | null>(null)
 
 let setupToken =
@@ -128,10 +127,9 @@ type GroupSubmissionState = Omit<MessageSubmissionState, 'request'> & {
   request?: GroupMessageSubmissionRequest
 }
 
-const defaultBotId = 'b1'
 const activeBotStorageKey = 'botora.activeBot'
 const activeMode = ref<'bot' | 'group'>('bot')
-const activeBot = ref(defaultBotId)
+const activeBot = ref('')
 const activeGroup = ref('')
 const selected = ref('')
 const view = ref<'dashboard' | 'detail' | 'control'>('dashboard')
@@ -203,11 +201,8 @@ async function loadModelProviders(): Promise<void> {
     modelProviders.value = extracted
     availableMCPServers.value = res.settings.mcp_servers ?? []
     availableSkills.value = skillRes.skills ?? []
-    defaultProviderId.value = res.settings.default_provider_id || (extracted[0]?.id ?? '')
-    defaultModelId.value =
-      res.settings.default_model_id ||
-      res.settings.production_model?.model ||
-      (extracted[0]?.models[0]?.id ?? '')
+    defaultProviderId.value = res.settings.default_provider_id ?? ''
+    defaultModelId.value = res.settings.default_model_id ?? ''
   } catch {
     // ignore transient settings lookup failure
   }
@@ -282,6 +277,10 @@ const {
   stopEvents,
   resetSyncState,
 } = syncState
+
+const needsModelSetup = computed(() =>
+  Boolean(auth.value?.settings && !auth.value.chat && !bots.value.length),
+)
 
 const control = reactive(
   useBrowserControl({
@@ -680,9 +679,9 @@ watch(mobilePane, (pane) => {
 
 function restoreActiveBot(): void {
   try {
-    activeBot.value = window.sessionStorage.getItem(activeBotStorageKey) || defaultBotId
+    activeBot.value = window.sessionStorage.getItem(activeBotStorageKey) || ''
   } catch {
-    // Keep the default when browser storage is unavailable.
+    // The first available Bot is selected during synchronization.
   }
 }
 
@@ -692,7 +691,7 @@ async function handleLogin(payload: AuthSubmitPayload): Promise<void> {
   message.value = ''
   try {
     const first = Boolean(setup.value?.required)
-    if ((first || upgradePassword.value) && payload.newPassword !== payload.confirmPassword) {
+    if (first && payload.newPassword !== payload.confirmPassword) {
       throw new Error('两次输入的密码不一致')
     }
     const nextAuth = first
@@ -701,18 +700,11 @@ async function handleLogin(payload: AuthSubmitPayload): Promise<void> {
           confirm_password: payload.confirmPassword,
           setup_token: setupToken,
         })
-      : upgradePassword.value
-        ? await loginSession({
-            password: payload.password,
-            new_password: payload.newPassword,
-            confirm_password: payload.confirmPassword,
-          })
-        : await loginSession({ password: payload.password })
+      : await loginSession({ password: payload.password })
 
     auth.value = nextAuth
     restoreActiveBot()
     authScreen.value?.clearInputs()
-    upgradePassword.value = false
     setupToken = ''
     setup.value = {
       required: false,
@@ -721,14 +713,10 @@ async function handleLogin(payload: AuthSubmitPayload): Promise<void> {
     }
     startEvents()
     void loadModelProviders()
-    if (first && nextAuth.settings && !nextAuth.chat) appSettings.value = true
   } catch (err) {
-    if (err instanceof ApiError) {
-      if (err.code === 'password_upgrade_required') upgradePassword.value = true
-      if (err.code === 'already_initialized' && setup.value) {
-        setup.value.required = false
-        authScreen.value?.clearInputs()
-      }
+    if (err instanceof ApiError && err.code === 'already_initialized' && setup.value) {
+      setup.value.required = false
+      authScreen.value?.clearInputs()
     }
     message.value = formatErrorMessage(err)
   } finally {
@@ -744,6 +732,18 @@ function updateSession(session: SessionInfo): void {
   else scheduleSync()
 }
 
+function startModelSetup(): void {
+  navigateGlobal('chat')
+  appSettings.value = 'first-model'
+}
+
+function closeSettings(): void {
+  const advanceToBot = appSettings.value === 'first-model' && auth.value?.chat
+  appSettings.value = null
+  void loadModelProviders()
+  if (advanceToBot) void nextTick(() => createFirstBotButton.value?.focus())
+}
+
 function signedOut(): void {
   control.stopControl()
   resetSyncState()
@@ -752,7 +752,7 @@ function signedOut(): void {
   sessionCycle += 1
   view.value = 'dashboard'
   activeMode.value = 'bot'
-  activeBot.value = defaultBotId
+  activeBot.value = ''
   activeGroup.value = ''
   returnGroupId.value = ''
   modelProviders.value = []
@@ -784,7 +784,7 @@ function signedOut(): void {
   inspectorTab.value = 'screen'
   manageMounted.value = false
   loginRequests.clear()
-  appSettings.value = false
+  appSettings.value = null
 }
 
 async function logout(): Promise<void> {
@@ -1279,6 +1279,10 @@ async function continueCurrentGroupRun(): Promise<void> {
 
 function showBotDialog(edit = false, tab: BotDialogTab = 'profile', focusName = false): void {
   if (edit && !currentBot.value) return
+  if (!edit && needsModelSetup.value) {
+    startModelSetup()
+    return
+  }
   editing.value = edit
   botName.value = edit && currentBot.value ? currentBot.value.name : ''
   botRole.value = edit && currentBot.value ? currentBot.value.role : ''
@@ -1519,7 +1523,6 @@ onBeforeUnmount(() => {
     v-else-if="!auth"
     ref="authScreen"
     :setup="setup"
-    :upgrade-password="upgradePassword"
     :setup-token="setupToken"
     :locking="control.locking"
     :message="message"
@@ -1553,6 +1556,7 @@ onBeforeUnmount(() => {
       :search="search"
       :global-page="globalPage"
       :can-manage-settings="Boolean(auth.settings)"
+      :needs-model-setup="needsModelSetup"
       :view="view"
       :locking="control.locking"
       :status="status"
@@ -1575,7 +1579,7 @@ onBeforeUnmount(() => {
       @select="selectBot"
       @select-group="selectGroup"
       @navigate="navigateGlobal"
-      @settings="appSettings = true"
+      @settings="appSettings = 'general'"
       @account="openAccountMenu"
     />
 
@@ -1789,7 +1793,7 @@ onBeforeUnmount(() => {
         @forward-image-group="forwardImageToGroup"
         @consume-forwarded-images="consumeForwardedImages(currentGroup.id)"
         @edit-group="showGroupDialog(true)"
-        @settings="appSettings = true"
+        @settings="appSettings = 'general'"
       />
       <ChatPanel
         v-else-if="currentBot"
@@ -1814,15 +1818,26 @@ onBeforeUnmount(() => {
         @task="openChatTask"
         @takeover="action('takeover', $event)"
         @forward-image-group="forwardImageToGroup"
-        @settings="appSettings = true"
+        @settings="appSettings = 'general'"
       />
-      <div v-else-if="!syncError" class="no-bots">
-        <Icon name="bot" :size="40" />
-        <h2>新建第一个 Bot</h2>
-        <button type="button" class="accent" @click="showBotDialog()">
+      <section v-else-if="updated && !syncError && !bots.length" class="no-bots" aria-labelledby="first-bot-title">
+        <span class="no-bots-icon">
+          <Icon :name="needsModelSetup ? 'sparkle' : 'bot'" :size="24" />
+        </span>
+        <p v-if="auth.settings" class="no-bots-step">第 {{ needsModelSetup ? 1 : 2 }} 步，共 2 步</p>
+        <h2 id="first-bot-title">{{ needsModelSetup ? '配置模型 API' : '创建第一个 Bot' }}</h2>
+        <p v-if="auth.settings">
+          {{ needsModelSetup
+            ? '填写 API 地址和密钥，然后选择模型。'
+            : '给 Bot 起个名字，就可以开始对话。' }}
+        </p>
+        <button v-if="needsModelSetup" type="button" class="accent" @click="startModelSetup">
+          <Icon name="arrowRight" :size="14" />配置 API
+        </button>
+        <button v-else ref="createFirstBotButton" type="button" class="accent" @click="showBotDialog(false, 'profile', true)">
           <Icon name="plus" :size="14" />新建 Bot
         </button>
-      </div>
+      </section>
       <p v-if="message && view === 'dashboard'" role="alert" class="error chat-error">
         {{ message }}
       </p>
@@ -1988,7 +2003,6 @@ onBeforeUnmount(() => {
           @task="openTask"
           @takeover="action('takeover', $event)"
           @release="action('release', $event)"
-          @clear="action('clear', $event)"
           @login="openLoginSession"
           @restore="restoreWorkspace"
         />
@@ -2078,11 +2092,9 @@ onBeforeUnmount(() => {
                   {{
                     control.locking
                       ? '处理中…'
-                      : control.savedReview === LIVE_WORKSPACE_REVISION
+                      : control.savedReview
                         ? '交还 Bot'
-                        : control.savedReview
-                          ? '结束复查'
-                          : releaseButtonLabel(task)
+                        : releaseButtonLabel(task)
                   }}
                 </button>
               </template>
@@ -2194,13 +2206,14 @@ onBeforeUnmount(() => {
       @update:mobile-pane="globalPage = 'chat'; mobilePane = $event"
       @inspector="globalPage = 'chat'; sidebarOpen = true; mobilePane = 'inspector'"
       @usage="openTokenUsage"
-      @settings="appSettings = true"
+      @settings="appSettings = 'general'"
     />
 
     <ApplicationSettings
       v-if="appSettings && auth.settings"
       :session="auth"
-      @close="appSettings = false; void loadModelProviders()"
+      :setup-model="appSettings === 'first-model'"
+      @close="closeSettings"
       @session="updateSession"
       @expired="signedOut"
     />
