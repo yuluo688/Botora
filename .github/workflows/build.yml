@@ -1,4 +1,4 @@
-name: Linux and Windows
+name: Linux, Windows, and macOS
 
 on:
   workflow_dispatch:
@@ -14,7 +14,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025]
+        include:
+          - os: ubuntu-24.04
+            arch: amd64-arm64
+          - os: windows-2025
+            arch: amd64-arm64
+          - os: macos-15
+            arch: amd64-arm64
     runs-on: ${{ matrix.os }}
     env:
       CGO_ENABLED: '0'
@@ -57,44 +63,85 @@ jobs:
       - name: Linux native build and smoke
         if: runner.os == 'Linux'
         run: |
-          mkdir -p bin
           LDFLAGS="-s -w -X botora/internal/buildinfo.Version=${{ steps.meta.outputs.version }} -X botora/internal/buildinfo.Commit=${{ steps.meta.outputs.commit }} -X botora/internal/buildinfo.BuildTime=${{ steps.meta.outputs.build_time }}"
           if [[ -n "${{ vars.BOTORA_UPDATE_PUBLIC_KEY }}" ]]; then
             LDFLAGS="$LDFLAGS -X botora/internal/updater.DefaultPublicKeyHex=${{ vars.BOTORA_UPDATE_PUBLIC_KEY }}"
           fi
-          go build -trimpath -ldflags="$LDFLAGS" -o bin/botora ./cmd/botora
-          go build -trimpath -ldflags="$LDFLAGS" -o bin/rainprobe ./cmd/rainprobe
-          bin/botora -help
-          bin/botora version
-          bin/rainprobe -help
-          (cd bin && sha256sum botora rainprobe > SHA256SUMS)
+          for arch in amd64 arm64; do
+            out="bin/linux-$arch"
+            mkdir -p "$out"
+            GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="$LDFLAGS" -o "$out/botora" ./cmd/botora
+            GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="$LDFLAGS" -o "$out/rainprobe" ./cmd/rainprobe
+            if [[ "$arch" == "amd64" ]]; then
+              "$out/botora" -help
+              "$out/botora" version
+              "$out/rainprobe" -help
+            fi
+            (cd "$out" && sha256sum botora rainprobe > SHA256SUMS)
+          done
       - name: Windows native build and smoke
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force bin | Out-Null
+          $ErrorActionPreference = 'Stop'
           $ldflags = "-s -w -X botora/internal/buildinfo.Version=${{ steps.meta.outputs.version }} -X botora/internal/buildinfo.Commit=${{ steps.meta.outputs.commit }} -X botora/internal/buildinfo.BuildTime=${{ steps.meta.outputs.build_time }}"
           if ("${{ vars.BOTORA_UPDATE_PUBLIC_KEY }}" -ne "") {
             $ldflags += " -X botora/internal/updater.DefaultPublicKeyHex=${{ vars.BOTORA_UPDATE_PUBLIC_KEY }}"
           }
-          go build -trimpath -ldflags="$ldflags" -o bin/botora.exe ./cmd/botora
-          go build -trimpath -ldflags="$ldflags" -o bin/rainprobe.exe ./cmd/rainprobe
-          go build -trimpath -ldflags="-s -w -H=windowsgui" -o bin/botora-tray.exe ./cmd/botora-tray
-          ./bin/botora.exe -help
-          ./bin/botora.exe version
-          ./bin/rainprobe.exe -help
-          ./deploy/windows/build-installer.ps1 -Binary bin/botora.exe -OutputDirectory bin
-          Get-ChildItem bin/*.exe | Sort-Object Name | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" } | Set-Content -Encoding ascii bin/SHA256SUMS
+          foreach ($arch in @('amd64', 'arm64')) {
+            $outDir = "bin/windows-$arch"
+            New-Item -ItemType Directory -Force $outDir | Out-Null
+            $env:GOOS = 'windows'
+            $env:GOARCH = $arch
+            go build -trimpath -ldflags="$ldflags" -o "$outDir/botora.exe" ./cmd/botora
+            if ($LASTEXITCODE -ne 0) { throw "go build botora ($arch) failed" }
+            go build -trimpath -ldflags="$ldflags" -o "$outDir/rainprobe.exe" ./cmd/rainprobe
+            if ($LASTEXITCODE -ne 0) { throw "go build rainprobe ($arch) failed" }
+            go build -trimpath -ldflags="-s -w -H=windowsgui" -o "$outDir/botora-tray.exe" ./cmd/botora-tray
+            if ($LASTEXITCODE -ne 0) { throw "go build botora-tray ($arch) failed" }
+            if ($arch -eq 'amd64') {
+              & "$outDir/botora.exe" -help
+              if ($LASTEXITCODE -ne 0) { throw "botora -help failed" }
+              & "$outDir/botora.exe" version
+              if ($LASTEXITCODE -ne 0) { throw "botora version failed" }
+              & "$outDir/rainprobe.exe" -help
+              if ($LASTEXITCODE -ne 0) { throw "rainprobe -help failed" }
+              ./deploy/windows/build-installer.ps1 -Binary "$outDir/botora.exe" -OutputDirectory $outDir -Arch $arch
+            } else {
+              ./deploy/windows/build-installer.ps1 -Binary "$outDir/botora.exe" -OutputDirectory $outDir -Arch $arch -Version "${{ steps.meta.outputs.version }}"
+            }
+            Get-ChildItem "$outDir/*.exe" | Sort-Object Name | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" } | Set-Content -Encoding ascii "$outDir/SHA256SUMS"
+          }
+          Remove-Item Env:GOOS, Env:GOARCH -ErrorAction SilentlyContinue
           Copy-Item deploy/start-v1-dev.cmd bin/
           New-Item -ItemType Directory -Force bin/deploy | Out-Null
           Copy-Item deploy/botora.v1-dev.example.json bin/deploy/
+      - name: macOS native build and smoke
+        if: runner.os == 'macOS'
+        run: |
+          LDFLAGS="-s -w -X botora/internal/buildinfo.Version=${{ steps.meta.outputs.version }} -X botora/internal/buildinfo.Commit=${{ steps.meta.outputs.commit }} -X botora/internal/buildinfo.BuildTime=${{ steps.meta.outputs.build_time }}"
+          if [[ -n "${{ vars.BOTORA_UPDATE_PUBLIC_KEY }}" ]]; then
+            LDFLAGS="$LDFLAGS -X botora/internal/updater.DefaultPublicKeyHex=${{ vars.BOTORA_UPDATE_PUBLIC_KEY }}"
+          fi
+          for arch in arm64 amd64; do
+            out="bin/darwin-$arch"
+            mkdir -p "$out"
+            GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags="$LDFLAGS" -o "$out/botora" ./cmd/botora
+            GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags="$LDFLAGS" -o "$out/rainprobe" ./cmd/rainprobe
+            if [[ "$arch" == "arm64" ]]; then
+              "$out/botora" -help
+              "$out/botora" version
+              "$out/rainprobe" -help
+            fi
+            (cd "$out" && shasum -a 256 botora rainprobe > SHA256SUMS)
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: botora-${{ matrix.os }}-x64-${{ steps.meta.outputs.version }}
+          name: botora-${{ matrix.os }}-${{ matrix.arch }}-${{ steps.meta.outputs.version }}
           path: |
-            bin/botora*
-            bin/rainprobe*
-            bin/SHA256SUMS
+            bin/linux-*/*
+            bin/windows-*/*
+            bin/darwin-*/*
             bin/start-v1-dev.cmd
             bin/deploy/botora.v1-dev.example.json
             deploy/
@@ -122,18 +169,24 @@ jobs:
             CHANNEL="beta"
             PRERELEASE="true"
           fi
-          chmod +x "artifacts/botora-ubuntu-24.04-x64-${VER}/bin/botora"
+          chmod +x "artifacts/botora-ubuntu-24.04-amd64-arm64-${VER}/bin/linux-amd64/botora"
           python3 deploy/package-release.py \
-            --linux "artifacts/botora-ubuntu-24.04-x64-${VER}/bin/botora" \
-            --windows "artifacts/botora-windows-2025-x64-${VER}/bin/botora.exe" \
-            --windows-tray "artifacts/botora-windows-2025-x64-${VER}/bin/botora-tray.exe" \
-            --windows-installer "artifacts/botora-windows-2025-x64-${VER}/bin/botora-setup.exe" \
+            --linux "artifacts/botora-ubuntu-24.04-amd64-arm64-${VER}/bin/linux-amd64/botora" \
+            --linux-arm64 "artifacts/botora-ubuntu-24.04-amd64-arm64-${VER}/bin/linux-arm64/botora" \
+            --windows "artifacts/botora-windows-2025-amd64-arm64-${VER}/bin/windows-amd64/botora.exe" \
+            --windows-tray "artifacts/botora-windows-2025-amd64-arm64-${VER}/bin/windows-amd64/botora-tray.exe" \
+            --windows-installer "artifacts/botora-windows-2025-amd64-arm64-${VER}/bin/windows-amd64/botora-setup.exe" \
+            --windows-arm64 "artifacts/botora-windows-2025-amd64-arm64-${VER}/bin/windows-arm64/botora.exe" \
+            --windows-arm64-tray "artifacts/botora-windows-2025-amd64-arm64-${VER}/bin/windows-arm64/botora-tray.exe" \
+            --windows-arm64-installer "artifacts/botora-windows-2025-amd64-arm64-${VER}/bin/windows-arm64/botora-setup-arm64.exe" \
+            --darwin-arm64 "artifacts/botora-macos-15-amd64-arm64-${VER}/bin/darwin-arm64/botora" \
+            --darwin-amd64 "artifacts/botora-macos-15-amd64-arm64-${VER}/bin/darwin-amd64/botora" \
             --output release-assets \
             --version "$VER" \
             --tag "${GITHUB_REF_NAME}" \
             --channel "$CHANNEL" \
             --repo "${{ github.repository }}" \
-            --signer "artifacts/botora-ubuntu-24.04-x64-${VER}/bin/botora"
+            --signer "artifacts/botora-ubuntu-24.04-amd64-arm64-${VER}/bin/linux-amd64/botora"
           echo "PRERELEASE=$PRERELEASE" >> "$GITHUB_ENV"
       - uses: softprops/action-gh-release@v2
         with:

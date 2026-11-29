@@ -67,7 +67,31 @@ func IsSensitiveReadPath(dataDir, baseWorkspace, absPath string) (bool, string) 
 	if strings.HasPrefix(base, ".env.") {
 		return true, "目标为环境变量配置文件（" + filepath.Base(resolved) + "）"
 	}
+	if reason := darwinSensitiveReadReason(slash); reason != "" {
+		return true, reason
+	}
 	return false, ""
+}
+
+func darwinSensitiveReadReason(slash string) string {
+	slashLower := strings.ToLower(slash)
+	for _, marker := range []struct {
+		pattern string
+		reason  string
+	}{
+		{"/library/keychains/", "目标位于 macOS 钥匙串目录（Library/Keychains）"},
+		{"/library/cookies/", "目标位于 macOS 系统 Cookie 目录（Library/Cookies）"},
+		{"/library/safari/", "目标位于 Safari 浏览器数据目录（Library/Safari）"},
+		{"/library/application support/google/chrome/", "目标位于 Chrome 浏览器个人资料目录"},
+		{"/library/application support/microsoft edge/", "目标位于 Edge 浏览器个人资料目录"},
+		{"/library/application support/firefox/", "目标位于 Firefox 浏览器个人资料目录"},
+	} {
+		trimmed := strings.TrimSuffix(marker.pattern, "/")
+		if strings.Contains(slashLower, marker.pattern) || strings.HasSuffix(slashLower, trimmed) {
+			return marker.reason
+		}
+	}
+	return ""
 }
 
 // StatPath inspects metadata of a host path.

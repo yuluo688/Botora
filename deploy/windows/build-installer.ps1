@@ -1,7 +1,10 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
   [string] $Binary = 'bin/botora.exe',
   [string] $OutputDirectory = 'bin',
+  [ValidateSet('amd64', 'arm64')]
+  [string] $Arch = 'amd64',
+  [string] $Version,
   [string] $Compiler,
   [string] $AcceptanceRoot
 )
@@ -9,11 +12,18 @@ param(
 $ErrorActionPreference = 'Stop'
 $binaryPath = (Resolve-Path -LiteralPath $Binary).Path
 $outputPath = [IO.Directory]::CreateDirectory([IO.Path]::GetFullPath($OutputDirectory)).FullName
-$versionText = & $binaryPath version
-if ($LASTEXITCODE -ne 0 -or $versionText -cnotmatch '^Botora ([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?)$') {
-  throw '无法从 botora.exe 读取有效版本号。'
+if ($Version) {
+  if ($Version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$') {
+    throw '指定的版本号格式无效。'
+  }
+  $version = $Version
+} else {
+  $versionText = & $binaryPath version
+  if ($LASTEXITCODE -ne 0 -or $versionText -cnotmatch '^Botora ([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?)$') {
+    throw '无法从 botora.exe 读取有效版本号。'
+  }
+  $version = $Matches[1]
 }
-$version = $Matches[1]
 
 function Get-InstallerCompiler {
   $compilerVersion = '7.1.1'
@@ -78,9 +88,19 @@ $tray = Join-Path ([IO.Path]::GetTempPath()) "botora-tray-$([guid]::NewGuid().To
 try {
   Push-Location (Join-Path $PSScriptRoot '../..')
   try {
-    go build -trimpath -ldflags '-s -w -H=windowsgui' -o $tray ./cmd/botora-tray
-    if ($LASTEXITCODE -ne 0) {
-      throw "Windows 托盘启动器构建失败（退出码 $LASTEXITCODE）。"
+    $prevGoArch = $env:GOARCH
+    try {
+      $env:GOARCH = $Arch
+      go build -trimpath -ldflags '-s -w -H=windowsgui' -o $tray ./cmd/botora-tray
+      if ($LASTEXITCODE -ne 0) {
+        throw "Windows 托盘启动器构建失败（退出码 $LASTEXITCODE）。"
+      }
+    } finally {
+      if ($null -eq $prevGoArch) {
+        Remove-Item Env:GOARCH -ErrorAction SilentlyContinue
+      } else {
+        $env:GOARCH = $prevGoArch
+      }
     }
     $trayModule = go list -m -f '{{.Dir}}' fyne.io/systray
     if ($LASTEXITCODE -ne 0 -or -not $trayModule) {
@@ -93,6 +113,7 @@ try {
   Write-AppIcon $logo $icon
   $arguments = @(
     "/O$outputPath"
+    "/DBotoraArch=$Arch"
     "/DBotoraBinary=$binaryPath"
     "/DBotoraTray=$tray"
     "/DBotoraTrayLicense=$trayLicense"

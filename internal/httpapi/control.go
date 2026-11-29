@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -208,6 +209,7 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 		PublicFrame    bool   `json:"public_frame,omitempty"`
 		InteractiveWeb bool   `json:"interactive_web,omitempty"`
 		HostDesktop    bool   `json:"host_desktop,omitempty"`
+		HostOS         string `json:"host_os,omitempty"`
 	}
 	type webUpdate struct {
 		Web browser.ManualState `json:"web"`
@@ -235,7 +237,11 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 			inputs.push(in)
 		}
 	}()
-	if bot != "" && write(inputResult{PageID: c.PageID(), PublicFrame: c.PublicFrame(), InteractiveWeb: c.InteractiveWeb(), HostDesktop: c.HostDesktop()}) != nil {
+	hostOS := ""
+	if c.HostDesktop() {
+		hostOS = runtime.GOOS
+	}
+	if bot != "" && write(inputResult{PageID: c.PageID(), PublicFrame: c.PublicFrame(), InteractiveWeb: c.InteractiveWeb(), HostDesktop: c.HostDesktop(), HostOS: hostOS}) != nil {
 		return
 	}
 	var lastTabs string
@@ -404,8 +410,12 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 			if activeFrames != nil {
 				activeFrames = c.Frames()
 			}
+			tabHostOS := ""
+			if c.HostDesktop() {
+				tabHostOS = runtime.GOOS
+			}
 			result := inputResult{Seq: in.Seq, PageID: c.PageID(), PublicFrame: c.PublicFrame(),
-				InteractiveWeb: c.InteractiveWeb(), HostDesktop: c.HostDesktop()}
+				InteractiveWeb: c.InteractiveWeb(), HostDesktop: c.HostDesktop(), HostOS: tabHostOS}
 			if err != nil {
 				result.Notice = "页面操作未完成：标签可能已关闭或是最后一个标签"
 			}

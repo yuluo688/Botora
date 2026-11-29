@@ -74,6 +74,9 @@ func launchDarwinApp(ctx context.Context, cwd, target string, appArgs []string) 
 		}
 		isApp = strings.EqualFold(filepath.Ext(target), ".app") || !looksLikePathRef(target)
 	}
+	if strings.HasPrefix(target, "-") {
+		return LaunchResult{}, errors.New("启动目标名称不能以 - 开头")
+	}
 	args := []string{"--", target}
 	if isApp {
 		args = []string{"-a", target}
@@ -85,6 +88,7 @@ func launchDarwinApp(ctx context.Context, cwd, target string, appArgs []string) 
 	}
 	cmd := exec.CommandContext(ctx, "/usr/bin/open", args...)
 	cmd.Dir = cwd
+	cmd.Env = sanitizedEnv()
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return LaunchResult{}, ctx.Err()

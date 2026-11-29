@@ -278,4 +278,80 @@ describe('useBrowserControl host desktop fixes', () => {
       expect.objectContaining({ kind: 'key', key: 'Ctrl+plus' }),
     )
   })
+
+  it('tracks darwin host_os and maps Option+letter codes and Cmd chords cleanly', async () => {
+    vi.stubGlobal('WebSocket', MockWebSocket)
+    vi.stubGlobal(
+      'Image',
+      class MockImage {
+        src = ''
+        width = 1280
+        height = 720
+        async decode(): Promise<void> {}
+      },
+    )
+
+    const { wrapper, ctrl } = createControlHarness()
+    wrappers.push(wrapper)
+
+    const { canvas } = createMockCanvas()
+    ctrl.canvas.value = canvas
+    ctrl.controlToken.value = 'tok-mac'
+    ctrl.connect()
+
+    const ws = MockWebSocket.instances[0]
+    ws.emitOpen()
+    ws.emitJSON({
+      ack: 0,
+      host_desktop: true,
+      host_os: 'darwin',
+      selected_page: 'host-desktop',
+    })
+    ws.emitJSON({
+      frame_id: 1,
+      navigation: 1,
+      viewport: 1,
+      target_id: 'host-desktop',
+      width: 1280,
+      height: 720,
+      css_width: 1280,
+      css_height: 720,
+      jpeg: 'AAAA',
+    })
+    await flushMicrotasks()
+
+    expect(ctrl.hostOS.value).toBe('darwin')
+
+    const preventDefault = vi.fn()
+    ctrl.sendKey({
+      key: 'c',
+      code: 'KeyC',
+      ctrlKey: false,
+      altKey: false,
+      metaKey: true,
+      shiftKey: false,
+      isComposing: false,
+      preventDefault,
+    } as unknown as KeyboardEvent)
+
+    // macOS Option+C produces e.key === 'ç' in browser, must normalize to Alt+c via e.code.
+    ctrl.sendKey({
+      key: 'ç',
+      code: 'KeyC',
+      ctrlKey: false,
+      altKey: true,
+      metaKey: false,
+      shiftKey: false,
+      isComposing: false,
+      preventDefault,
+    } as unknown as KeyboardEvent)
+
+    const sentPackets = ws.sent.slice(1).map((raw) => JSON.parse(raw))
+    expect(sentPackets).toContainEqual(expect.objectContaining({ kind: 'key', key: 'Cmd+c' }))
+    expect(sentPackets).toContainEqual(expect.objectContaining({ kind: 'key', key: 'Alt+c' }))
+
+    ws.close()
+    await nextTick()
+    expect(ctrl.hostOS.value).toBe('')
+  })
 })

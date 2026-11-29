@@ -44,7 +44,7 @@ type hostMouseInput struct {
 type hostKeyboardInput struct {
 	Action string `json:"action" jsonschema:"required" jsonschema_description:"type|press|down|up"`
 	Text   string `json:"text,omitempty" jsonschema_description:"Text for type"`
-	Key    string `json:"key,omitempty" jsonschema_description:"Key/chord e.g. Ctrl+C, Win+R, Enter"`
+	Key    string `json:"key,omitempty" jsonschema_description:"Key/chord e.g. Ctrl+C, Cmd+C, Win+R, Cmd+Space, Enter"`
 }
 
 type hostWindowsInput struct {

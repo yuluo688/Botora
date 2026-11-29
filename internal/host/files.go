@@ -569,6 +569,30 @@ func IsSensitiveWritePath(dataDir, baseWorkspace, absPath string) (bool, string)
 				return true, "目标位于系统目录（" + sysDir + "）"
 			}
 		}
+		if reason := darwinSensitiveWriteReason(slash); reason != "" {
+			return true, reason
+		}
 	}
 	return false, ""
+}
+
+func darwinSensitiveWriteReason(slash string) string {
+	slashLower := strings.ToLower(slash)
+	for _, marker := range []struct {
+		pattern string
+		reason  string
+	}{
+		{"/library/launchagents/", "目标位于 macOS 自启动代理目录（LaunchAgents）"},
+		{"/library/launchdaemons/", "目标位于 macOS 系统守护进程目录（LaunchDaemons）"},
+		{"/library/keychains/", "目标位于 macOS 钥匙串目录（Library/Keychains）"},
+	} {
+		trimmed := strings.TrimSuffix(marker.pattern, "/")
+		if strings.Contains(slashLower, marker.pattern) || strings.HasSuffix(slashLower, trimmed) {
+			return marker.reason
+		}
+	}
+	if slashLower == "/applications" || strings.HasPrefix(slashLower, "/applications/") {
+		return "目标位于 macOS 应用程序目录（/Applications）"
+	}
+	return ""
 }

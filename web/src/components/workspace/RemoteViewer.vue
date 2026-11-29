@@ -443,20 +443,45 @@ function toggleCredentialCard(): void {
           <Icon name="lock" :size="14" /> 输入账号或密码
         </button>
         <template v-if="control.hostDesktop">
-          <button
-            type="button"
-            :disabled="!control.controllable || control.teaching"
-            @click="control.moreControls = false; control.send('key', { key: 'Win' })"
-          >
-            <Icon name="keyboard" :size="14" /> 发送 Win 键
-          </button>
-          <button
-            type="button"
-            :disabled="!control.controllable || control.teaching"
-            @click="control.moreControls = false; control.send('key', { key: 'Alt+Tab' })"
-          >
-            <Icon name="keyboard" :size="14" /> 切换窗口 (Alt+Tab)
-          </button>
+          <template v-if="control.hostOS === 'darwin'">
+            <button
+              type="button"
+              :disabled="!control.controllable || control.teaching"
+              @click="control.moreControls = false; control.send('key', { key: 'Cmd' })"
+            >
+              <Icon name="keyboard" :size="14" /> 发送 Cmd 键
+            </button>
+            <button
+              type="button"
+              :disabled="!control.controllable || control.teaching"
+              @click="control.moreControls = false; control.send('key', { key: 'Cmd+Tab' })"
+            >
+              <Icon name="keyboard" :size="14" /> 切换应用 (Cmd+Tab)
+            </button>
+            <button
+              type="button"
+              :disabled="!control.controllable || control.teaching"
+              @click="control.moreControls = false; control.send('key', { key: 'Cmd+Space' })"
+            >
+              <Icon name="search" :size="14" /> 聚焦搜索 (Cmd+Space)
+            </button>
+          </template>
+          <template v-else>
+            <button
+              type="button"
+              :disabled="!control.controllable || control.teaching"
+              @click="control.moreControls = false; control.send('key', { key: 'Win' })"
+            >
+              <Icon name="keyboard" :size="14" /> 发送 Win 键
+            </button>
+            <button
+              type="button"
+              :disabled="!control.controllable || control.teaching"
+              @click="control.moreControls = false; control.send('key', { key: 'Alt+Tab' })"
+            >
+              <Icon name="keyboard" :size="14" /> 切换窗口 (Alt+Tab)
+            </button>
+          </template>
           <button
             type="button"
             :disabled="!control.controllable || control.teaching"
@@ -474,16 +499,16 @@ function toggleCredentialCard(): void {
           <button
             type="button"
             :disabled="!control.controllable || control.teaching"
-            @click="control.moreControls = false; control.send('key', { key: 'Ctrl+c' })"
+            @click="control.moreControls = false; control.send('key', { key: control.hostOS === 'darwin' ? 'Cmd+c' : 'Ctrl+c' })"
           >
-            <Icon name="copy" :size="14" /> 复制 (Ctrl+C)
+            <Icon name="copy" :size="14" /> {{ control.hostOS === 'darwin' ? '复制 (Cmd+C)' : '复制 (Ctrl+C)' }}
           </button>
           <button
             type="button"
             :disabled="!control.controllable || control.teaching"
-            @click="control.moreControls = false; control.send('key', { key: 'Ctrl+v' })"
+            @click="control.moreControls = false; control.send('key', { key: control.hostOS === 'darwin' ? 'Cmd+v' : 'Ctrl+v' })"
           >
-            <Icon name="edit" :size="14" /> 粘贴 (Ctrl+V)
+            <Icon name="edit" :size="14" /> {{ control.hostOS === 'darwin' ? '粘贴 (Cmd+V)' : '粘贴 (Ctrl+V)' }}
           </button>
         </template>
       </div>

@@ -37,7 +37,7 @@ ObjC.import('AppKit');
 
 function run() {
     const screens = $.NSScreen.screens;
-    if (screens.count === 0) return '{}';
+    if (!screens || screens.count === 0) return '{}';
     const primary = screens.objectAtIndex(0).frame;
     // AppKit's vertical axis points up. Quartz mouse events measure from the top.
     const top = primary.origin.y + primary.size.height;
@@ -125,23 +125,30 @@ func darwinCaptureBounds(ctx context.Context, req CaptureScreenRequest, info Scr
 	virtual := image.Rect(info.VirtualX, info.VirtualY, info.VirtualX+info.VirtualWidth, info.VirtualY+info.VirtualHeight)
 	switch {
 	case req.WindowHWND != "":
-		windows, err := listWindowsPlatform(ctx, "", false)
+		windows, err := listWindowsPlatform(ctx, "", true)
 		if err != nil {
 			return image.Rectangle{}, err
 		}
 		for _, w := range windows {
 			if w.HWND == req.WindowHWND {
+				if w.Minimized {
+					return image.Rectangle{}, errors.New("目标窗口已最小化或不在当前桌面空间，请先恢复或聚焦窗口再截图")
+				}
 				return image.Rect(w.X, w.Y, w.X+w.Width, w.Y+w.Height), nil
 			}
 		}
 		return image.Rectangle{}, errors.New("未找到可截图的 macOS 窗口")
 	case req.Width > 0:
 		area := image.Rectangle{Min: image.Pt(req.X, req.Y), Max: image.Pt(req.X+req.Width, req.Y+req.Height)}
-		return area.Intersect(virtual), nil
+		inter := area.Intersect(virtual)
+		if inter.Empty() {
+			return image.Rectangle{}, errors.New("目标截图区域不在当前桌面可见范围内")
+		}
+		return inter, nil
 	case req.AllMonitors || (req.Monitor != nil && *req.Monitor < 0):
 		return virtual, nil
 	case req.Monitor != nil:
-		if *req.Monitor >= len(info.Displays) {
+		if *req.Monitor < 0 || *req.Monitor >= len(info.Displays) {
 			return image.Rectangle{}, errors.New("显示器编号超出范围")
 		}
 		return darwinDisplayBounds(info.Displays[*req.Monitor]), nil
@@ -158,22 +165,28 @@ func captureDarwinDisplays(ctx context.Context, path string, area image.Rectangl
 		if part.Empty() {
 			continue
 		}
-		shot, err := darwinScreenshot(ctx, path, "-D", strconv.Itoa(d.Index+1))
+		// Prefer -R x,y,w,h in Quartz screen coordinates so multi-display ordering
+		// mismatches between NSScreen.screens and screencapture -D never grab the wrong monitor.
+		rectArg := fmt.Sprintf("%d,%d,%d,%d", part.Min.X, part.Min.Y, part.Dx(), part.Dy())
+		shot, err := darwinScreenshot(ctx, path, "-R", rectArg)
 		if err != nil {
-			return nil, err
+			full, dErr := darwinScreenshot(ctx, path, "-D", strconv.Itoa(d.Index+1))
+			if dErr != nil {
+				return nil, err
+			}
+			pixels := darwinPixelBounds(part.Sub(frame.Min), frame.Size(), full.Bounds().Size())
+			shot = full.SubImage(pixels).(*image.RGBA)
 		}
-		pixels := darwinPixelBounds(part.Sub(frame.Min), frame.Size(), shot.Bounds().Size())
-		cropped := shot.SubImage(pixels).(*image.RGBA)
 		if part == area {
-			return cropped, nil
+			return shot, nil
 		}
 		if combined == nil {
 			combined = image.NewRGBA(area.Sub(area.Min))
 		}
-		if cropped.Bounds().Size() != part.Size() {
-			cropped = downscaleRGBA(cropped, part.Dx(), part.Dy())
+		if shot.Bounds().Size() != part.Size() {
+			shot = downscaleRGBA(shot, part.Dx(), part.Dy())
 		}
-		draw.Draw(combined, part.Sub(area.Min), cropped, cropped.Bounds().Min, draw.Src)
+		draw.Draw(combined, part.Sub(area.Min), shot, shot.Bounds().Min, draw.Src)
 	}
 	if combined == nil {
 		return nil, errors.New("截图区域未与显示器重叠")

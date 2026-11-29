@@ -165,7 +165,7 @@ func (a *assistantRun) appendHostTools(gen uint64, out []tool.BaseTool) []tool.B
 			a.runHostMouse,
 		),
 		newGatedTool(a, gen, "host_keyboard",
-			"Type UTF-8/Chinese text or press global keys/chords (e.g. Ctrl+C, Alt+Tab, Win+R).",
+			"Type UTF-8/Chinese text or press global keys/chords (e.g. Ctrl+C / Win+R on Windows, Cmd+C / Cmd+Space on macOS).",
 			a.runHostKeyboard,
 		),
 		newGatedTool(a, gen, "host_windows",

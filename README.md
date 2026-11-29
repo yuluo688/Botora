@@ -309,5 +309,5 @@ BOTORA_E2E=1 BOTORA_LOGIN_E2E=1 go test -p 1 ./internal/browser ./tests/e2e -v -
 
 - 开发约定、前后端契约与提交规范见 [AGENTS.md](AGENTS.md)
 - 版本变更记录见 [CHANGELOG.md](CHANGELOG.md)
-- 双平台原生构建与冒烟流程见 [GitHub Actions 工作流](.github/workflows/build.yml)
+- 三平台原生构建与冒烟流程见 [GitHub Actions 工作流](.github/workflows/build.yml)
 - 欢迎通过 [GitHub Issues](https://github.com/yuluo688/Botora/issues) 提交问题反馈与改进建议

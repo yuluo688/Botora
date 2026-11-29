@@ -32,13 +32,18 @@ func collectPlatformStatus(ctx context.Context, st *Status) {
 			}
 		}
 	}
-	home, _ := os.UserHomeDir()
-	for _, path := range []string{st.DefaultWorkspace, home, "/"} {
-		var info unix.Statfs_t
-		if path != "" && unix.Statfs(path, &info) == nil && info.Blocks > 0 {
-			size := uint64(info.Bsize)
-			st.Disks = []DiskStatus{buildDiskStatus(unix.ByteSliceToString(info.Mntonname[:]), info.Blocks*size, info.Bavail*size)}
-			break
+	if dfOut, err := exec.CommandContext(ctx, "/bin/df", "-kP").Output(); err == nil {
+		st.Disks = darwinParseDFDisks(string(dfOut))
+	}
+	if len(st.Disks) == 0 {
+		home, _ := os.UserHomeDir()
+		for _, path := range []string{st.DefaultWorkspace, home, "/"} {
+			var info unix.Statfs_t
+			if path != "" && unix.Statfs(path, &info) == nil && info.Blocks > 0 {
+				size := uint64(info.Bsize)
+				st.Disks = []DiskStatus{buildDiskStatus(unix.ByteSliceToString(info.Mntonname[:]), info.Blocks*size, info.Bavail*size)}
+				break
+			}
 		}
 	}
 	if procs, err := ListProcesses(ctx, "", "memory", 5); err == nil {
@@ -52,7 +57,7 @@ func collectPlatformStatus(ctx context.Context, st *Status) {
 func darwinCPUUsage(ctx context.Context) *float64 {
 	// top computes utilization from the delta between its two samples.
 	cmd := exec.CommandContext(ctx, "/usr/bin/top", "-l", "2", "-s", "1", "-n", "0")
-	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
+	cmd.Env = darwinReplaceEnv(cmd.Environ(), "LC_ALL", "C")
 	out, err := cmd.Output()
 	if err != nil {
 		return nil
@@ -73,7 +78,7 @@ func darwinCPUUsage(ctx context.Context) *float64 {
 
 func availableMemoryDarwin(vmStat string) (uint64, bool) {
 	// vm_stat reports kernel page size, which can differ from the process page
-	// size under Rosetta. It reports speculative pages separately from free pages.
+	// size under Rosetta. Include purgeable cache alongside free/inactive/speculative.
 	_, details, ok := strings.Cut(vmStat, "(page size of ")
 	if !ok {
 		return 0, false
@@ -88,7 +93,7 @@ func availableMemoryDarwin(vmStat string) (uint64, bool) {
 	for line := range strings.SplitSeq(vmStat, "\n") {
 		label, value, _ := strings.Cut(line, ":")
 		switch label {
-		case "Pages free", "Pages inactive", "Pages speculative":
+		case "Pages free", "Pages inactive", "Pages speculative", "Pages purgeable":
 			pages, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimSpace(value), "."), 10, 64)
 			if err != nil {
 				return 0, false

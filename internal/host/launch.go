@@ -39,13 +39,31 @@ func LaunchApp(ctx context.Context, baseWorkspace string, req LaunchRequest) (La
 }
 
 func looksLikeURLOrURI(target string) bool {
-	lower := strings.ToLower(target)
-	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") ||
-		strings.HasPrefix(lower, "mailto:") || strings.HasPrefix(lower, "file://") ||
-		strings.HasPrefix(lower, "ms-settings:") || strings.HasPrefix(lower, "ms-") {
+	if len(target) >= 2 && target[1] == ':' {
+		return false // Windows drive path such as C:\ or D:/
+	}
+	colon := strings.IndexByte(target, ':')
+	if colon < 2 {
+		return false
+	}
+	scheme := target[:colon]
+	for i := 0; i < len(scheme); i++ {
+		c := scheme[i]
+		isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		isDigit := c >= '0' && c <= '9'
+		if i == 0 && !isAlpha {
+			return false
+		}
+		if !isAlpha && !isDigit && c != '+' && c != '-' && c != '.' {
+			return false
+		}
+	}
+	rest := target[colon+1:]
+	if strings.HasPrefix(rest, "//") {
 		return true
 	}
-	return false
+	lower := strings.ToLower(scheme)
+	return lower == "mailto" || lower == "tel" || lower == "x-apple.systempreferences" || strings.HasPrefix(lower, "ms-")
 }
 
 func looksLikePathRef(target string) bool {

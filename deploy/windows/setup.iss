@@ -1,3 +1,16 @@
+#ifdef BotoraArch
+  #if BotoraArch == "arm64"
+    #define BotoraAllowedArch "arm64"
+    #define BotoraSetupSuffix "-arm64"
+  #else
+    #define BotoraAllowedArch "x64compatible"
+    #define BotoraSetupSuffix ""
+  #endif
+#else
+  #define BotoraAllowedArch "x64compatible"
+  #define BotoraSetupSuffix ""
+#endif
+
 #ifdef BotoraAcceptanceRoot
   #define BotoraAppId "Botora.Installer.Acceptance"
   #define BotoraDataDir BotoraAcceptanceRoot + "\data"
@@ -26,8 +39,8 @@ DisableReadyPage=yes
 DisableReadyMemo=yes
 AppendDefaultDirName=no
 PrivilegesRequired=lowest
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed={#BotoraAllowedArch}
+ArchitecturesInstallIn64BitMode={#BotoraAllowedArch}
 SetupArchitecture=x64
 SetupMutex={#BotoraAppId}.Setup
 CloseApplications=no
@@ -41,7 +54,7 @@ SetupIconFile={#BotoraIcon}
 #ifdef BotoraAcceptanceRoot
 OutputBaseFilename=botora-setup-acceptance
 #else
-OutputBaseFilename=botora-setup
+OutputBaseFilename=botora-setup{#BotoraSetupSuffix}
 #endif
 Compression=lzma2/fast
 SolidCompression=yes

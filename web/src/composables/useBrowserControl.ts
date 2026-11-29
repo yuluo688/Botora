@@ -67,6 +67,40 @@ const DESKTOP_EXTRA_KEYS = new Set([
   'F12',
 ])
 
+const CODE_CHAR_MAP: Record<string, string> = {
+  Space: 'Space',
+  Minus: '-',
+  Equal: '=',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Backslash: '\\',
+  Semicolon: ';',
+  Quote: "'",
+  Comma: ',',
+  Period: '.',
+  Slash: '/',
+  Backquote: '`',
+}
+
+function resolveDesktopChordKey(e: KeyboardEvent): string {
+  if (e.key === ' ') return 'Space'
+  if (e.key === '+') return 'plus'
+  if (
+    e.key === 'Enter' ||
+    e.key === 'Backspace' ||
+    SPECIAL_KEYS.has(e.key) ||
+    DESKTOP_EXTRA_KEYS.has(e.key)
+  ) {
+    return e.key
+  }
+  if (e.altKey && e.code) {
+    if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3).toLowerCase()
+    if (/^Digit[0-9]$/.test(e.code)) return e.code.slice(5)
+    if (CODE_CHAR_MAP[e.code]) return CODE_CHAR_MAP[e.code]
+  }
+  return [...e.key].length === 1 ? e.key : ''
+}
+
 const utf8Encoder = new TextEncoder()
 
 function utf8Chunks(value: string, maxBytes = 512): string[] {
@@ -106,6 +140,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
   const switchingPage = ref('')
   const interactiveWeb = ref(false)
   const hostDesktop = ref(false)
+  const hostOS = ref('')
   const webState = ref<WebDialogState | null>(null)
   const address = ref('')
   const dialogText = ref('')
@@ -355,6 +390,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     publicFrame.value = false
     interactiveWeb.value = false
     hostDesktop.value = false
+    hostOS.value = ''
     webState.value = null
     latest = null
     paintEpoch += 1
@@ -400,6 +436,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
           publicFrame.value = packet.public_frame === true
           interactiveWeb.value = packet.interactive_web === true
           hostDesktop.value = packet.host_desktop === true
+          hostOS.value = packet.host_desktop === true ? (packet.host_os ?? '') : ''
           switchingPage.value = ''
           if (changed) {
             frame = null
@@ -449,6 +486,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
       typed.value = ''
       interactiveWeb.value = false
       hostDesktop.value = false
+      hostOS.value = ''
       webState.value = null
       address.value = ''
       dialogText.value = ''
@@ -490,6 +528,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     savedReview.value = ''
     interactiveWeb.value = false
     hostDesktop.value = false
+    hostOS.value = ''
     webState.value = null
     address.value = ''
     dialogText.value = ''
@@ -788,21 +827,12 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     }
     if (hostDesktop.value && (e.ctrlKey || e.altKey || e.metaKey)) {
       if (['Control', 'Alt', 'Meta', 'Shift'].includes(e.key)) return
-      const keyName =
-        e.key === ' '
-          ? 'Space'
-          : e.key === '+'
-            ? 'plus'
-            : e.key === 'Enter' || e.key === 'Backspace' || SPECIAL_KEYS.has(e.key) || DESKTOP_EXTRA_KEYS.has(e.key)
-              ? e.key
-              : [...e.key].length === 1
-                ? e.key
-                : ''
+      const keyName = resolveDesktopChordKey(e)
       if (!keyName) return
       const parts: string[] = []
       if (e.ctrlKey) parts.push('Ctrl')
       if (e.altKey) parts.push('Alt')
-      if (e.metaKey) parts.push('Win')
+      if (e.metaKey) parts.push(hostOS.value === 'darwin' ? 'Cmd' : 'Win')
       if (e.shiftKey) parts.push('Shift')
       parts.push(keyName)
       e.preventDefault()
@@ -1012,6 +1042,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     switchingPage,
     interactiveWeb,
     hostDesktop,
+    hostOS,
     webState,
     address,
     dialogText,

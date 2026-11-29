@@ -447,6 +447,57 @@ func classifySegment(seg string, depth int, hasNetFetch *bool) RiskAssessment {
 				return RiskAssessment{HighRisk: true, Category: "container", Reason: "包含容器或镜像清理/终止操作"}
 			}
 		}
+	case "osascript":
+		return RiskAssessment{HighRisk: true, Category: "desktop_gui", Reason: "包含 macOS AppleScript/JXA 自动化脚本执行（osascript）"}
+	case "tccutil", "spctl", "csrutil", "bless", "nvram":
+		return RiskAssessment{HighRisk: true, Category: "system_config", Reason: "包含 macOS 系统安全、隐私权限或启动配置变更（" + tokens[0] + "）"}
+	case "pfctl":
+		return RiskAssessment{HighRisk: true, Category: "firewall", Reason: "包含 macOS 防火墙规则修改（pfctl）"}
+	case "dscl", "sysadminctl":
+		return RiskAssessment{HighRisk: true, Category: "permissions", Reason: "包含 macOS 系统账户或权限配置变更（" + tokens[0] + "）"}
+	case "security":
+		if isDarwinSecurityRisky(lowerArgs) {
+			return RiskAssessment{HighRisk: true, Category: "credentials", Reason: "包含 macOS 钥匙串凭据读取、导出或变更操作（security）"}
+		}
+	case "diskutil":
+		if isDarwinDiskutilRisky(lowerArgs) {
+			return RiskAssessment{HighRisk: true, Category: "disk", Reason: "包含 macOS 磁盘或分区变更操作（diskutil）"}
+		}
+	case "defaults":
+		if len(lowerArgs) > 0 {
+			switch lowerArgs[0] {
+			case "write", "delete", "import", "rename":
+				return RiskAssessment{HighRisk: true, Category: "system_config", Reason: "包含 macOS 系统或应用偏好写入/删除（defaults " + lowerArgs[0] + "）"}
+			}
+		}
+	case "pmset":
+		if !isDarwinReadOnlyPMSet(lowerArgs) {
+			return RiskAssessment{HighRisk: true, Category: "system_config", Reason: "包含 macOS 电源或休眠策略修改（pmset）"}
+		}
+	case "networksetup":
+		if isDarwinNetworksetupRisky(lowerArgs) {
+			return RiskAssessment{HighRisk: true, Category: "network", Reason: "包含 macOS 网络或代理配置修改（networksetup）"}
+		}
+	case "scutil":
+		if isDarwinSCUtilRisky(lowerArgs) {
+			return RiskAssessment{HighRisk: true, Category: "network", Reason: "包含 macOS 系统网络配置修改（scutil）"}
+		}
+	case "softwareupdate":
+		for _, a := range lowerArgs {
+			if a == "-i" || a == "--install" || a == "-d" || a == "--download" || a == "--schedule" || a == "--fetch-full-installer" {
+				return RiskAssessment{HighRisk: true, Category: "package", Reason: "包含 macOS 系统软件更新下载或安装（softwareupdate）"}
+			}
+		}
+	case "tmutil":
+		if isDarwinTMUtilRisky(lowerArgs) {
+			return RiskAssessment{HighRisk: true, Category: "system_config", Reason: "包含 macOS 时间机器备份或策略修改（tmutil）"}
+		}
+	case "xattr":
+		for _, a := range lowerArgs {
+			if a == "-d" || a == "-w" || a == "-c" || strings.HasPrefix(a, "-dr") || strings.HasPrefix(a, "-cr") {
+				return RiskAssessment{HighRisk: true, Category: "file_modify", Reason: "包含文件扩展属性修改或清除隔离标记（xattr）"}
+			}
+		}
 	}
 	lowerSeg := strings.ToLower(seg)
 	if strings.Contains(lowerSeg, "[environment]::setenvironmentvariable") {
@@ -564,4 +615,83 @@ func classifyPackageManager(verb, rawVerb string, args []string) RiskAssessment 
 		}
 	}
 	return RiskAssessment{}
+}
+
+func isDarwinSecurityRisky(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "help", "list-keychains", "default-keychain", "login-keychain", "show-keychain-info", "verify-cert", "cms":
+		return false
+	default:
+		return true
+	}
+}
+
+func isDarwinDiskutilRisky(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "list", "info", "information", "activity", "listfilesystems":
+		return false
+	case "apfs", "corestorage", "cs", "appleRAID":
+		if len(args) > 1 && (args[1] == "list" || args[1] == "listvolumes" || args[1] == "listsnapshots") {
+			return false
+		}
+		return true
+	default:
+		return true
+	}
+}
+
+func isDarwinReadOnlyPMSet(args []string) bool {
+	if len(args) == 0 {
+		return true
+	}
+	return args[0] == "-g"
+}
+
+func isDarwinNetworksetupRisky(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	for _, a := range args {
+		if strings.HasPrefix(a, "-list") || strings.HasPrefix(a, "-get") || a == "-version" || a == "-help" {
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			return true
+		}
+	}
+	return false
+}
+
+func isDarwinSCUtilRisky(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	for _, a := range args {
+		switch a {
+		case "--get", "--dns", "--proxy", "--nwi", "--nc", "-h", "--help":
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			return true
+		}
+	}
+	return false
+}
+
+func isDarwinTMUtilRisky(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "version", "status", "listbackups", "latestbackup", "destinationinfo", "listlocalsnapshots", "listlocalsnapshotdates":
+		return false
+	default:
+		return true
+	}
 }

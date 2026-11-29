@@ -247,6 +247,7 @@ func (c *ScreenCast) Apply(ctx context.Context, in browser.Input) error {
 	case "move":
 		c.mu.Lock()
 		down := c.pointer
+		btn = normalizeCastButton(c.pointerButton)
 		if down {
 			c.pointerX, c.pointerY = sx, sy
 		}
@@ -254,7 +255,7 @@ func (c *ScreenCast) Apply(ctx context.Context, in browser.Input) error {
 		if !down {
 			return nil
 		}
-		_, err := MouseControl(ctx, MouseRequest{Action: "move", X: sx, Y: sy})
+		_, err := MouseControl(ctx, MouseRequest{Action: "move", Button: btn, X: sx, Y: sy})
 		return err
 	case "up":
 		c.mu.Lock()
