@@ -34,7 +34,7 @@ export function formatLiveStatusLabel(state?: TaskState | string | null, message
     case 'manual':
       return '正在由你手动操作'
     case 'running':
-      return '正在处理中'
+      return '等待任务报告进度'
     default:
       return ''
   }
@@ -51,7 +51,7 @@ export function sanitizeTerminalMessage(state?: TaskState | string | null, messa
     case 'interrupted':
       return '处理意外中断，请重试'
     case 'failed':
-      return '处理失败，请重试或补充说明'
+      return '任务失败，未记录具体原因。'
     default:
       return clean
   }

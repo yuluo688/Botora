@@ -6,10 +6,13 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -17,6 +20,115 @@ import (
 )
 
 const maxResponseBytes = 4 << 20
+
+var (
+	ErrInvalidRequest     = errors.New("无法构建模型接口请求")
+	ErrReadResponse       = errors.New("模型响应读取中断")
+	ErrResponseTooLarge   = errors.New("模型响应超过大小上限")
+	ErrInvalidResponse    = errors.New("模型响应格式无效")
+	ErrIncompleteResponse = errors.New("模型响应未完成")
+	ErrEmptyResponse      = errors.New("模型没有返回文本或工具调用")
+	ErrInvalidToolCall    = errors.New("模型返回了无效的工具调用，操作未执行")
+)
+
+type RequestStage uint32
+
+const (
+	StageSendRequest RequestStage = iota
+	StageWaitResponse
+	StageReadResponse
+)
+
+func (s RequestStage) String() string {
+	switch s {
+	case StageWaitResponse:
+		return "wait_response"
+	case StageReadResponse:
+		return "read_response"
+	default:
+		return "send_request"
+	}
+}
+
+type RequestTimeoutError struct {
+	Stage   RequestStage
+	Timeout time.Duration
+}
+
+func (e RequestTimeoutError) Error() string {
+	switch e.Stage {
+	case StageWaitResponse:
+		return "等待模型接口响应超时"
+	case StageReadResponse:
+		return "接收模型响应超时"
+	default:
+		return "连接或发送模型请求超时"
+	}
+}
+
+func (e RequestTimeoutError) Unwrap() error { return context.DeadlineExceeded }
+
+type requestTiming struct {
+	started   time.Time
+	protocol  string
+	host      string
+	stage     atomic.Uint32
+	firstByte atomic.Int64
+}
+
+func trackRequest(ctx context.Context, endpoint, protocol string) (context.Context, *requestTiming) {
+	timing := &requestTiming{started: time.Now(), protocol: protocol}
+	if u, err := url.Parse(endpoint); err == nil {
+		timing.host = u.Hostname()
+	}
+	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GetConn: func(string) { timing.stage.Store(uint32(StageSendRequest)) },
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				timing.stage.CompareAndSwap(uint32(StageSendRequest), uint32(StageWaitResponse))
+			}
+		},
+		GotFirstResponseByte: func() {
+			timing.firstByte.CompareAndSwap(0, int64(time.Since(timing.started)))
+			timing.stage.Store(uint32(StageReadResponse))
+		},
+	}), timing
+}
+
+func (t *requestTiming) failure(reason string, attrs ...any) {
+	fields := []any{
+		"protocol", t.protocol, "host", t.host, "stage", RequestStage(t.stage.Load()).String(),
+		"elapsed", time.Since(t.started).Round(time.Millisecond), "reason", reason,
+	}
+	if first := time.Duration(t.firstByte.Load()); first > 0 {
+		fields = append(fields, "first_byte", first.Round(time.Millisecond))
+	}
+	slog.Warn("model request failed", append(fields, attrs...)...)
+}
+
+func (t *requestTiming) completed() {
+	if elapsed := time.Since(t.started); elapsed >= 15*time.Second {
+		fields := []any{"protocol", t.protocol, "host", t.host, "elapsed", elapsed.Round(time.Millisecond)}
+		if first := time.Duration(t.firstByte.Load()); first > 0 {
+			fields = append(fields, "first_byte", first.Round(time.Millisecond))
+		}
+		slog.Info("model request completed", fields...)
+	}
+}
+
+func (t *requestTiming) stopped(parent, request context.Context, err error, timeout time.Duration) error {
+	if parent.Err() != nil {
+		return parent.Err()
+	}
+	if errors.Is(context.Cause(request), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		t.failure("timeout", "timeout", timeout)
+		return RequestTimeoutError{Stage: RequestStage(t.stage.Load()), Timeout: timeout}
+	}
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	return nil
+}
 
 func newNoRedirectClient() *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
@@ -140,84 +252,136 @@ func isTransientConnectionError(err error) bool {
 		strings.Contains(msg, "http2: server sent GOAWAY")
 }
 
-func doJSONPostOnce(ctx context.Context, client *http.Client, endpoint, apiKey, protocol string, timeout time.Duration, payload []byte) ([]byte, bool, error) {
-	started := time.Now()
-	reqCtx := ctx
-	cancel := func() {}
-	if timeout > 0 {
-		reqCtx, cancel = context.WithTimeout(ctx, timeout)
-	}
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
+func doModelPostOnce(ctx context.Context, client *http.Client, endpoint, apiKey, protocol, accept string, payload []byte, readResponse func(*http.Response) ([]byte, error)) ([]byte, bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return nil, false, err
+		return nil, false, ErrInvalidRequest
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
+	if accept != "" {
+		req.Header.Set("Accept", accept)
+	}
 	res, err := client.Do(req)
 	if err != nil {
-		if reqCtx.Err() != nil {
-			if errors.Is(reqCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-				slog.Warn("model request timed out", "protocol", protocol, "host", req.URL.Hostname(), "timeout", timeout)
-			}
-			return nil, false, reqCtx.Err()
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, false, err
 		}
-		cause := unwrapURLError(err)
-		if isTransientConnectionError(cause) {
-			return nil, true, cause
-		}
-		slog.Warn("model request connection failed", "protocol", protocol, "host", req.URL.Hostname(), "error", cause)
-		return nil, false, ErrConnection
+		return nil, isTransientConnectionError(err), ErrConnection
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		return nil, false, HTTPError{Status: res.StatusCode, Protocol: protocol}
 	}
+	data, err := readResponse(res)
+	return data, false, err
+}
+
+func readJSONResponse(res *http.Response) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
 	if err != nil {
-		if reqCtx.Err() != nil {
-			if errors.Is(reqCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-				slog.Warn("model response stream timed out", "protocol", protocol, "host", req.URL.Hostname(), "timeout", timeout)
-			}
-			return nil, false, reqCtx.Err()
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
 		}
-		return nil, false, errors.New("无法读取模型输出")
+		return nil, ErrReadResponse
 	}
 	if len(data) > maxResponseBytes {
-		return nil, false, errors.New("模型输出过大")
+		return nil, ErrResponseTooLarge
 	}
-	if elapsed := time.Since(started); elapsed >= 15*time.Second {
-		slog.Info("model request completed", "protocol", protocol, "host", req.URL.Hostname(), "elapsed", elapsed.Round(time.Millisecond))
-	}
-	return data, false, nil
+	return data, nil
+}
+
+func isEventStreamResponse(res *http.Response) bool {
+	mediaType, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
+	return mediaType == "text/event-stream"
+}
+
+type modelResponseReader struct {
+	accept        string
+	streamTimeout time.Duration
+	read          func(*http.Response) ([]byte, error)
 }
 
 func doJSONPost(ctx context.Context, client *http.Client, endpoint, apiKey, protocol string, timeout time.Duration, payload []byte) ([]byte, error) {
-	u, _ := url.Parse(endpoint)
-	host := ""
-	if u != nil {
-		host = u.Hostname()
+	return doModelPost(ctx, client, endpoint, apiKey, protocol, timeout, payload, modelResponseReader{read: readJSONResponse})
+}
+
+func doModelPost(ctx context.Context, client *http.Client, endpoint, apiKey, protocol string, timeout time.Duration, payload []byte, reader modelResponseReader) ([]byte, error) {
+	request, timing := trackRequest(ctx, endpoint, protocol)
+	activeTimeout := timeout
+	readResponse := reader.read
+	if timeout > 0 {
+		absoluteTimeout := max(timeout, reader.streamTimeout)
+		var cancel context.CancelFunc
+		request, cancel = context.WithDeadline(request, timing.started.Add(absoluteTimeout))
+		defer cancel()
+		if absoluteTimeout > timeout {
+			// Only a successful SSE response can extend the initial request
+			// budget. The extended deadline remains relative to request start.
+			var cancelInitial context.CancelCauseFunc
+			request, cancelInitial = context.WithCancelCause(request)
+			defer cancelInitial(nil)
+			initialDeadline := timing.started.Add(timeout)
+			initial := time.AfterFunc(time.Until(initialDeadline), func() { cancelInitial(context.DeadlineExceeded) })
+			defer initial.Stop()
+			readResponse = func(res *http.Response) ([]byte, error) {
+				if !time.Now().Before(initialDeadline) {
+					return nil, context.DeadlineExceeded
+				}
+				if isEventStreamResponse(res) {
+					if !initial.Stop() {
+						return nil, context.DeadlineExceeded
+					}
+					activeTimeout = absoluteTimeout
+				}
+				data, err := reader.read(res)
+				if !time.Now().Before(timing.started.Add(activeTimeout)) {
+					return nil, context.DeadlineExceeded
+				}
+				return data, err
+			}
+		}
 	}
-	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
-		if attempt > 0 {
+	for attempt := 1; ; attempt++ {
+		if attempt > 1 {
 			timer := time.NewTimer(200 * time.Millisecond)
 			select {
-			case <-ctx.Done():
+			case <-request.Done():
 				timer.Stop()
-				return nil, ctx.Err()
+				return nil, timing.stopped(ctx, request, request.Err(), activeTimeout)
 			case <-timer.C:
 			}
 		}
-		data, retry, err := doJSONPostOnce(ctx, client, endpoint, apiKey, protocol, timeout, payload)
+		data, retry, err := doModelPostOnce(request, client, endpoint, apiKey, protocol, reader.accept, payload, readResponse)
 		if err == nil {
+			timing.completed()
 			return data, nil
 		}
-		if !retry {
+		var status HTTPError
+		if errors.As(err, &status) {
+			timing.failure("http_status", "status", status.Status)
 			return nil, err
 		}
-		lastErr = err
+		if stopped := timing.stopped(ctx, request, err, activeTimeout); stopped != nil {
+			return nil, stopped
+		}
+		if retry && attempt < 3 {
+			continue
+		}
+		switch {
+		case errors.Is(err, ErrReadResponse):
+			timing.failure("response_read")
+		case errors.Is(err, ErrResponseTooLarge):
+			timing.failure("response_too_large")
+		case errors.Is(err, ErrInvalidResponse):
+			timing.failure("response_format")
+		case errors.Is(err, ErrIncompleteResponse):
+			timing.failure("response_incomplete")
+		case errors.Is(err, ErrInvalidRequest):
+			timing.failure("request_format")
+		default:
+			timing.failure("connection", "attempts", attempt)
+		}
+		return data, err
 	}
-	slog.Warn("model request connection failed", "protocol", protocol, "host", host, "error", lastErr)
-	return nil, ErrConnection
 }

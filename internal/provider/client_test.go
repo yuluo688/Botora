@@ -1,16 +1,22 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -155,4 +161,102 @@ func TestDoJSONPostExhaustsRetriesAndSkipsPermanentErrors(t *testing.T) {
 			t.Fatalf("expected slow response to succeed when Timeout=0, got data=%q err=%v", data, err)
 		}
 	})
+}
+
+func TestModelRequestDeadlineCoversWaitingAndResponseRead(t *testing.T) {
+	for _, stage := range []RequestStage{StageWaitResponse, StageReadResponse} {
+		t.Run(stage.String(), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				if stage == StageReadResponse {
+					_, _ = io.WriteString(w, `{"partial":`)
+					if err := http.NewResponseController(w).Flush(); err != nil {
+						t.Error(err)
+					}
+				}
+				<-r.Context().Done()
+			}))
+			defer srv.Close()
+
+			const limit = 150 * time.Millisecond
+			_, err := doJSONPost(t.Context(), srv.Client(), srv.URL, "k", "Responses", limit, []byte(`{}`))
+			var timeout RequestTimeoutError
+			if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &timeout) || timeout.Stage != stage || timeout.Timeout != limit {
+				t.Fatalf("got %v (%+v), want deadline at %v", err, timeout, stage)
+			}
+		})
+	}
+}
+
+func TestModelRequestDeadlineCoversRetryBackoff(t *testing.T) {
+	var calls int
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		return nil, io.ErrUnexpectedEOF
+	})}
+	_, err := doJSONPost(t.Context(), client, "https://api.example/v1/responses", "k", "Responses", 40*time.Millisecond, []byte(`{}`))
+	var timeout RequestTimeoutError
+	if !errors.As(err, &timeout) || timeout.Stage != StageSendRequest || calls != 1 {
+		t.Fatalf("got %v (%+v) after %d calls, want a timeout before retrying", err, timeout, calls)
+	}
+}
+
+func TestModelGatewayTimeoutIsReportedWithoutRetryOrSensitiveLog(t *testing.T) {
+	cases := []struct {
+		protocol string
+		endpoint string
+		label    string
+		newModel func(Config) (model.ToolCallingChatModel, error)
+	}{
+		{"responses", "/v1/responses", "Responses", func(c Config) (model.ToolCallingChatModel, error) { return NewResponses(c) }},
+		{"chat_completions", "/v1/chat/completions", `"Chat Completions"`, func(c Config) (model.ToolCallingChatModel, error) { return NewChatCompletions(c) }},
+		{"anthropic", "/v1/messages", "Anthropic", NewAnthropic},
+		{"gemini", "/v1beta", "Gemini", NewGemini},
+	}
+	for _, tc := range cases {
+		t.Run(tc.protocol, func(t *testing.T) {
+			const key = "private-api-key"
+			const body = "private-provider-body"
+			const prompt = "private-test-prompt"
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.Header().Set("x-should-retry", "true")
+				w.WriteHeader(524)
+				_, _ = io.WriteString(w, body)
+			}))
+			defer srv.Close()
+
+			var logs bytes.Buffer
+			original := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			defer slog.SetDefault(original)
+			upstream, err := tc.newModel(Config{
+				Endpoint: srv.URL + "/private-route" + tc.endpoint,
+				Model:    "test-model",
+				Protocol: tc.protocol,
+				APIKey:   key,
+				Timeout:  3 * time.Second,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = upstream.Generate(t.Context(), []*schema.Message{schema.UserMessage(prompt)})
+			var status HTTPError
+			if !errors.As(err, &status) || status.Status != 524 || calls.Load() != 1 {
+				t.Fatalf("got %v after %d calls, want HTTP 524 after one call", err, calls.Load())
+			}
+			line := logs.String()
+			for _, want := range []string{"protocol=" + tc.label, "host=127.0.0.1", "stage=read_response", "status=524", "elapsed="} {
+				if !strings.Contains(line, want) {
+					t.Errorf("log missing %q: %s", want, line)
+				}
+			}
+			for _, private := range []string{key, body, prompt, "/private-route"} {
+				if strings.Contains(line, private) || strings.Contains(err.Error(), private) {
+					t.Errorf("error or log disclosed %q", private)
+				}
+			}
+		})
+	}
 }

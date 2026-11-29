@@ -774,7 +774,7 @@ func (s *Service) releaseBot(bot, id string, version int, owner string, authoriz
 		if r.t.State != "pausing" || r.ctx.Err() != nil {
 			return r.t, store.ErrConflict
 		}
-		err := s.change(r, "running", "人工已交还电脑桌面；Bot 将重新观察屏幕")
+		err := s.change(r, "running", "人工已交还电脑桌面，Bot 正在恢复任务")
 		if err == nil {
 			r.hostResumeHandback = true
 		}

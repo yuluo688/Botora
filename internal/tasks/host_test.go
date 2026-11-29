@@ -107,6 +107,27 @@ func TestAssistantHostToolsScopeAndDirectExecution(t *testing.T) {
 	if err != nil || !strings.Contains(out, "host-exec-ok") {
 		t.Fatalf("host_exec failed: %s %v", out, err)
 	}
+
+	args, _ := json.Marshal(map[string]string{"command": "echo host-exec-diagnostic-secret; exit 7"})
+	out, err = tools["host_exec"].InvokableRun(t.Context(), string(args))
+	if err != nil || !strings.Contains(out, `"exit_code":7`) {
+		t.Fatalf("host_exec should preserve the failed command's exit code: %s %v", out, err)
+	}
+	events, err := a.s.db.Events(a.r.t.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var completed, failed bool
+	for _, event := range events {
+		completed = completed || event.Type == "tool_step" && strings.Contains(event.Message, "宿主机命令执行完成")
+		failed = failed || event.Type == "tool_error" && strings.Contains(event.Message, "退出码 7")
+		if strings.Contains(event.Message, "host-exec-diagnostic-secret") {
+			t.Fatal("task events exposed a raw command or command output")
+		}
+	}
+	if !completed || !failed {
+		t.Fatalf("expected distinct success and exit code events from host_exec, got %+v", events)
+	}
 }
 
 func TestHighRiskHostCommandConfirmationApproveAndDeny(t *testing.T) {

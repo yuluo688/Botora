@@ -170,12 +170,18 @@ func (c *ChatCompletions) Generate(ctx context.Context, msgs []*schema.Message, 
 	decodeErr := json.Unmarshal(data, &result)
 	usage := decodeOpenAIUsage(result.Usage)
 	c.config.recordUsage(ctx, usage)
-	if decodeErr != nil || len(result.Choices) != 1 || result.Choices[0].Message.Role != "assistant" {
-		return nil, errors.New("Chat Completions 输出非法")
+	if decodeErr != nil || len(result.Choices) > 1 {
+		return nil, ErrInvalidResponse
+	}
+	if len(result.Choices) == 0 {
+		return nil, ErrEmptyResponse
 	}
 	choice := result.Choices[0]
+	if choice.Message.Role != "assistant" {
+		return nil, ErrInvalidResponse
+	}
 	if choice.Finish != "stop" && choice.Finish != "tool_calls" {
-		return nil, errors.New("Chat Completions 输出未完成")
+		return nil, ErrIncompleteResponse
 	}
 	out := schema.AssistantMessage("", nil)
 	if choice.Message.Content != nil {
@@ -185,13 +191,13 @@ func (c *ChatCompletions) Generate(ctx context.Context, msgs []*schema.Message, 
 	for _, call := range choice.Message.ToolCalls {
 		var args map[string]json.RawMessage
 		if call.Type != "function" || call.ID == "" || seen[call.ID] || !allowed[call.Function.Name] || json.Unmarshal([]byte(call.Function.Arguments), &args) != nil || args == nil {
-			return nil, errors.New("Chat Completions 函数调用非法，未执行")
+			return nil, ErrInvalidToolCall
 		}
 		seen[call.ID] = true
 		out.ToolCalls = append(out.ToolCalls, schema.ToolCall{ID: call.ID, Type: "function", Function: schema.FunctionCall{Name: call.Function.Name, Arguments: call.Function.Arguments}})
 	}
 	if out.Content == "" && len(out.ToolCalls) == 0 {
-		return nil, errors.New("模型没有有效的文本或工具调用")
+		return nil, ErrEmptyResponse
 	}
 	if usage != nil {
 		out.ResponseMeta = &schema.ResponseMeta{Usage: usage}

@@ -104,11 +104,13 @@ const liveStatusText = computed(() =>
   formatLiveStatusLabel(props.state, props.progress || props.message),
 )
 
-const showTerminalNote = computed(
-  () => !hasVisibleReply.value && !props.replyDeleted && isTerminalErrorState(props.state),
-)
-
 const terminalNoteText = computed(() => sanitizeTerminalMessage(props.state, props.message))
+const showTerminalNote = computed(
+  () =>
+    !props.replyDeleted &&
+    isTerminalErrorState(props.state) &&
+    props.reply?.trim() !== terminalNoteText.value,
+)
 
 function findBot(id: string): Bot | undefined {
   return props.bots.find((item) => item.id === id)

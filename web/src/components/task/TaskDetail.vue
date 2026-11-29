@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import ScreenshotAttachment from '@/components/chat/ScreenshotAttachment.vue'
 import UserInputCard from '@/components/chat/UserInputCard.vue'
 import Icon from '@/components/common/Icon.vue'
+import { formatLiveStatusLabel } from '@/utils/chatTurn'
 import { formatFileSize, getFileBadgeInfo } from '@/utils/fileTypes'
 import { formatCount, formatTaskState, releaseButtonLabel } from '@/utils/format'
 import { isHttpUrl, isHttpsUrl } from '@/utils/url'
@@ -42,10 +43,31 @@ const canTakeover = computed(() =>
 const reversedEvents = computed(() =>
   props.task ? props.task.recent_events.filter((event) => event.message?.trim()).reverse() : [],
 )
+const eventClock = new Intl.DateTimeFormat('zh-CN', {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+})
+
+const statusMessage = computed(() => {
+  const task = props.task
+  if (!task) return ''
+  if (task.state !== 'running') return task.message
+  const progress = reversedEvents.value.find(
+    (event) => ['thinking', 'tool_step', 'tool_error'].includes(event.type),
+  )
+  return formatLiveStatusLabel(task.state, progress?.message || task.message)
+})
 
 function attachmentUrl(task: TaskDetail, position: number): string {
   const base = `/api/bots/${encodeURIComponent(task.bot_id)}/tasks/${encodeURIComponent(task.id)}`
   return position === 0 ? `${base}/attachment` : `${base}/attachments/${position}`
+}
+
+function formatEventTime(value: string): string {
+  const time = new Date(value)
+  return Number.isNaN(time.valueOf()) ? '' : eventClock.format(time)
 }
 </script>
 
@@ -71,7 +93,9 @@ function attachmentUrl(task: TaskDetail, position: number): string {
       <section class="panel detail">
         <span class="badge" :data-state="task.state">{{ formatTaskState(task) }}</span>
         <h1>{{ task.goal }}</h1>
-        <p v-if="task.message" class="muted">{{ task.message }}</p>
+        <p v-if="statusMessage" class="muted" :role="task.state === 'running' ? 'status' : undefined">
+          {{ statusMessage }}
+        </p>
         <p v-if="message" role="alert" class="error">{{ message }}</p>
         <footer>
           <button
@@ -237,7 +261,7 @@ function attachmentUrl(task: TaskDetail, position: number): string {
         <ol>
           <li v-for="event in reversedEvents" :key="event.id">
             <time :datetime="event.time">
-              {{ new Date(event.time).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }}
+              {{ formatEventTime(event.time) }}
             </time>
             <span>{{ event.message }}</span>
           </li>

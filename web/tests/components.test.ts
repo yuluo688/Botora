@@ -11,11 +11,12 @@ import GlobalFilesView from '@/components/global/GlobalFilesView.vue'
 import GlobalRoutinesView from '@/components/global/GlobalRoutinesView.vue'
 import BotSidebar from '@/components/layout/BotSidebar.vue'
 import MobileNav from '@/components/layout/MobileNav.vue'
+import TaskDetail from '@/components/task/TaskDetail.vue'
 import WorkspaceFiles from '@/components/workspace/WorkspaceFiles.vue'
 import { setCsrfProvider } from '@/api/client'
 import { syncChatLogScrollbarVar } from '@/utils/chatTurn'
 import { formatSidebarPreview, formatTaskState } from '@/utils/format'
-import type { Bot, Routine, SessionInfo, Task } from '@/types'
+import type { Bot, Routine, SessionInfo, Task, TaskDetail as TaskDetailData } from '@/types'
 
 const sampleBot: Bot = {
   id: 'b1',
@@ -245,8 +246,65 @@ describe('Vue components', () => {
     })
 
     expect(running.find('.bot-notice .chat-bubble.reply').text()).toBe('我正在核对账号状态')
-    expect(running.find('.bot-live-status').text()).toContain('正在处理中')
+    expect(running.find('.bot-live-status').text()).toContain('等待任务报告进度')
     expect(running.find('.bot-live-status').text()).not.toContain('已领取')
+  })
+
+  it('keeps the terminal failure reason beside a partial reply', async () => {
+    const failure = '模型接口等待上游响应超时（HTTP 524）'
+    const wrapper = mount(BotTurnBody, {
+      props: { state: 'failed', reply: '已创建工作目录。', message: failure },
+    })
+
+    expect(wrapper.get('.chat-bubble.reply').text()).toBe('已创建工作目录。')
+    expect(wrapper.get('.bot-terminal-note').text()).toBe(failure)
+    await wrapper.setProps({ reply: failure })
+    expect(wrapper.find('.bot-terminal-note').exists()).toBe(false)
+    await wrapper.setProps({ message: '' })
+    expect(wrapper.get('.bot-terminal-note').text()).toBe('任务失败，未记录具体原因。')
+  })
+
+  it('shows the latest running step and precise timestamps in task details', async () => {
+    const wait = '正在等待模型接口返回 HTTP 响应（已等待 15 秒）'
+    const failure = '模型接口等待上游响应超时（HTTP 524）'
+    const task: TaskDetailData = {
+      id: 't1',
+      bot_id: 'b1',
+      goal: '在工作区编写页面',
+      state: 'running',
+      version: 1,
+      message: '正在思考',
+      created_at: '2026-11-29T05:30:06Z',
+      updated_at: '2026-11-29T05:30:06Z',
+      kind: 'chat',
+      allowed_actions: ['cancel'],
+      recent_events: [
+        { id: 1, task_id: 't1', type: 'thinking', message: wait, time: '2026-11-29T05:30:21Z' },
+        { id: 2, task_id: 't1', type: 'assistant_notice', message: '已准备好目录。', time: '2026-11-29T05:30:24Z' },
+      ],
+    }
+    const wrapper = mount(TaskDetail, {
+      props: { task, bots: [], session: sampleSession, locking: false, message: '' },
+    })
+
+    expect(wrapper.get('.detail [role="status"]').text()).toBe(wait)
+    expect(wrapper.findAll('.events time').map((event) => event.text())).toEqual([
+      expect.stringMatching(/^\d{2}:\d{2}:24$/),
+      expect.stringMatching(/^\d{2}:\d{2}:21$/),
+    ])
+    const toolError = '宿主机命令执行失败，退出码为 1。'
+    const events = [
+      ...task.recent_events,
+      { id: 3, task_id: 't1', type: 'tool_error', message: toolError, time: '2026-11-29T05:30:27Z' },
+      { id: 4, task_id: 't1', type: 'assistant_notice', message: '我将检查原因。', time: '2026-11-29T05:30:30Z' },
+    ]
+    await wrapper.setProps({ task: { ...task, recent_events: events } })
+    expect(wrapper.get('.detail [role="status"]').text()).toBe(toolError)
+    const next = { id: 5, task_id: 't1', type: 'thinking', message: wait, time: '2026-11-29T05:30:45Z' }
+    await wrapper.setProps({ task: { ...task, recent_events: [...events, next] } })
+    expect(wrapper.get('.detail [role="status"]').text()).toBe(wait)
+    await wrapper.setProps({ task: { ...task, state: 'failed', message: failure, allowed_actions: [] } })
+    expect(wrapper.get('.detail p').text()).toBe(failure)
   })
 
   it('submits UserInputCard option + masked password fields and renders redacted receipt', async () => {

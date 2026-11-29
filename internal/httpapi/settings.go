@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"botora/internal/appsettings"
 	"botora/internal/browser"
@@ -157,7 +158,7 @@ func configuredModel(m *appsettings.Model, providerID, providerName string) (mod
 	}
 	cfg := provider.Config{Endpoint: m.Endpoint, Model: m.Name, Protocol: protocol, APIKey: m.Key,
 		ProviderID: providerID, ProviderName: providerName, IncludeEncryptedReasoning: m.Reason,
-		ContextTokens: m.ContextTokens, ReasoningEffort: m.Effort}
+		ContextTokens: m.ContextTokens, ReasoningEffort: m.Effort, Timeout: 150 * time.Second}
 	switch protocol {
 	case "chat_completions":
 		return provider.NewChatCompletions(cfg)
@@ -166,6 +167,7 @@ func configuredModel(m *appsettings.Model, providerID, providerName string) (mod
 	case "gemini":
 		return provider.NewGemini(cfg)
 	default:
+		cfg.StreamTimeout = 5 * time.Minute
 		return provider.NewResponses(cfg)
 	}
 }

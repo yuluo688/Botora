@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
+	"io"
 	"net/url"
 	"strings"
 
@@ -111,10 +111,10 @@ func (w *budgetModel) Generate(ctx context.Context, msgs []*schema.Message, opts
 		}
 	}
 
-	reqCtx := ctx
-	var cancel context.CancelFunc
+	reqCtx, timing := trackRequest(ctx, w.config.Endpoint, w.protocol)
 	if w.config.Timeout > 0 {
-		reqCtx, cancel = context.WithTimeout(ctx, w.config.Timeout)
+		var cancel context.CancelFunc
+		reqCtx, cancel = context.WithTimeout(reqCtx, w.config.Timeout)
 		defer cancel()
 	}
 
@@ -124,7 +124,7 @@ func (w *budgetModel) Generate(ctx context.Context, msgs []*schema.Message, opts
 	}
 	out, err := target.Generate(reqCtx, msgs, opts...)
 	if err != nil {
-		return nil, w.classifyError(reqCtx, err)
+		return nil, w.classifyError(ctx, reqCtx, timing, err)
 	}
 	var usage *schema.TokenUsage
 	if out != nil && out.ResponseMeta != nil {
@@ -132,34 +132,37 @@ func (w *budgetModel) Generate(ctx context.Context, msgs []*schema.Message, opts
 	}
 	w.config.recordUsage(ctx, usage)
 	if out == nil || (out.Content == "" && len(out.ToolCalls) == 0) {
-		return nil, errors.New("模型没有有效的文本或工具调用")
+		timing.failure("empty_output")
+		return nil, ErrEmptyResponse
 	}
+	timing.completed()
 	return out, nil
 }
 
-func (w *budgetModel) classifyError(reqCtx context.Context, err error) error {
-	if reqCtx.Err() != nil {
-		return reqCtx.Err()
-	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return err
-	}
+func (w *budgetModel) classifyError(ctx, reqCtx context.Context, timing *requestTiming, err error) error {
 	if w.mapAPIError != nil {
 		if httpErr, ok := w.mapAPIError(err); ok && httpErr.Status > 0 {
+			timing.failure("http_status", "status", httpErr.Status)
 			return httpErr
 		}
 	}
-	cause := unwrapURLError(err)
-	if isTransientConnectionError(cause) || isNetworkDialError(cause) {
-		u, _ := url.Parse(w.config.Endpoint)
-		host := ""
-		if u != nil {
-			host = u.Hostname()
+	if stopped := timing.stopped(ctx, reqCtx, err, w.config.Timeout); stopped != nil {
+		return stopped
+	}
+	if RequestStage(timing.stage.Load()) == StageReadResponse {
+		if errors.Is(err, io.ErrUnexpectedEOF) || isTransientConnectionError(err) {
+			timing.failure("response_read")
+			return ErrReadResponse
 		}
-		slog.Warn("model request connection failed", "protocol", w.protocol, "host", host, "error", cause)
+		timing.failure("response_format")
+		return ErrInvalidResponse
+	}
+	if isTransientConnectionError(err) || isNetworkDialError(err) {
+		timing.failure("connection")
 		return ErrConnection
 	}
-	return err
+	timing.failure("request_format")
+	return ErrInvalidRequest
 }
 
 func isNetworkDialError(err error) bool {

@@ -83,6 +83,7 @@ func NewAnthropic(c Config) (model.ToolCallingChatModel, error) {
 			rawTarget: u.RawPath,
 		}
 	}
+	client.Transport = anthropicRetryPolicy{client.Transport}
 
 	var thinking *anthropic.ThinkingConfigParamUnion
 	switch c.ReasoningEffort {
@@ -131,6 +132,18 @@ func NewAnthropic(c Config) (model.ToolCallingChatModel, error) {
 			return HTTPError{}, false
 		},
 	}, nil
+}
+
+type anthropicRetryPolicy struct{ http.RoundTripper }
+
+func (rt anthropicRetryPolicy) RoundTrip(req *http.Request) (*http.Response, error) {
+	res, err := rt.RoundTripper.RoundTrip(req)
+	if err == nil && res.StatusCode == 524 {
+		// The SDK retries all 5xx statuses unless a response opts out. A 524
+		// already waited for the upstream model, so report it to the caller.
+		res.Header.Set("x-should-retry", "false")
+	}
+	return res, err
 }
 
 type rewritePathRoundTripper struct {

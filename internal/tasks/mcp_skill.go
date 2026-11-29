@@ -41,9 +41,14 @@ func (a *assistantRun) initExtensions(ctx context.Context) {
 		if !srv.Enabled || !slices.Contains(a.botMCPIDs, srv.ID) {
 			continue
 		}
+		finishWait := beginTaskWait(ctx, "正在连接 MCP 服务")
 		conn, err := mcp.Connect(ctx, srv)
+		finishWait()
 		if err != nil {
-			msg := fmt.Sprintf("MCP 服务「%s」连接失败：%v", srv.Name, err)
+			if ctx.Err() != nil {
+				return
+			}
+			msg := fmt.Sprintf("未能连接 MCP 服务「%s」。%s", srv.Name, mcpFailureReason(err))
 			a.mcpWarnings = append(a.mcpWarnings, msg)
 			a.event("tool_error", msg)
 			continue
@@ -68,6 +73,7 @@ func (a *assistantRun) runAssistantTurn(ctx context.Context, gen uint64, convers
 	for {
 		tools := a.tools(gen)
 		handlers := a.skillHandlers(ctx, chatModel, tools, notify)
+		handlers = append(handlers, &toolWaitMiddleware{})
 		if a.loginView.URL == "" && (a.r.opt.MCPCatalog != nil || a.r.opt.Skills != nil) {
 			handlers = append(handlers, &refreshExtensions{run: a})
 		}
@@ -161,24 +167,26 @@ func (t *guardedMCPTool) InvokableRun(ctx context.Context, argumentsInJSON strin
 			summary := fmt.Sprintf("%s / %s", t.server.Name, t.origName)
 			desc := fmt.Sprintf("即将调用 MCP 服务「%s」工具 `%s`。\n参数：%s", t.server.Name, t.origName, clipHostNotice(strings.TrimSpace(argumentsInJSON), 300))
 			res, err := a.requestHostConfirmation(ctx, approvalKey, approvalCategory, "确认调用 MCP 工具："+summary, desc, "MCP 工具 "+summary)
-			a.r.gate.Unlock()
 			if err != nil {
-				b, _ := json.Marshal(map[string]string{"error": err.Error()})
-				return string(b), nil
+				a.reportToolFailure(t.info.Name, argumentsInJSON, err)
+				a.r.gate.Unlock()
+				return `{"error":"无法生成 MCP 工具调用的审批请求"}`, nil
 			}
+			a.r.gate.Unlock()
 			b, err := json.Marshal(res)
 			return string(b), err
 		}
 	}
 	a.calls++
+	a.event("tool_step", fmt.Sprintf("调用 MCP 工具 · %s / %s", t.server.Name, t.info.Name))
 	a.r.gate.Unlock()
-
-	a.event("tool_step", fmt.Sprintf("调用 MCP 工具 · %s / %s", t.server.Name, t.origName))
 
 	callCtx, cancel := context.WithTimeout(ctx, mcpCallTimeout)
 	defer cancel()
 	out, err := t.inner.InvokableRun(callCtx, argumentsInJSON, opts...)
 
+	a.r.gate.Lock()
+	defer a.r.gate.Unlock()
 	a.s.mu.Lock()
 	stillValid := a.r.gen == t.gen && a.r.t.State == "running" && ctx.Err() == nil
 	a.s.mu.Unlock()
@@ -186,7 +194,12 @@ func (t *guardedMCPTool) InvokableRun(ctx context.Context, argumentsInJSON strin
 		return "", errFenced
 	}
 	if err != nil {
-		b, _ := json.Marshal(map[string]string{"error": err.Error()})
+		if callCtx.Err() != nil {
+			err = callCtx.Err()
+		}
+		reason := mcpFailureReason(err)
+		a.event("tool_error", fmt.Sprintf("MCP 工具「%s」调用失败。%s", t.info.Name, reason))
+		b, _ := json.Marshal(map[string]string{"error": reason})
 		return string(b), nil
 	}
 	a.recordToolTaint(t.info.Name, argumentsInJSON, out)

@@ -30,12 +30,15 @@ func (m countedModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChat
 }
 
 func (m countedModel) Generate(ctx context.Context, in []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	defer beginModelWait(ctx)()
 	m.active.Add(1)
 	defer m.active.Add(-1)
 	return m.ToolCallingChatModel.Generate(ctx, in, opts...)
 }
 
 func (m countedModel) Stream(ctx context.Context, in []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	// The current providers return the reader after receiving the complete response.
+	defer beginModelWait(ctx)()
 	m.active.Add(1)
 	defer m.active.Add(-1)
 	return m.ToolCallingChatModel.Stream(ctx, in, opts...)

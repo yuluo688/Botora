@@ -95,6 +95,7 @@ func (t *gatedTypedTool[In]) InvokableRun(ctx context.Context, raw string, _ ...
 		return "", ctx.Err()
 	}
 	if err != nil {
+		a.reportToolFailure(t.info.Name, rawBody, err)
 		result = map[string]any{"error": err.Error()}
 	} else {
 		a.recordToolTaint(t.info.Name, rawBody, result)
