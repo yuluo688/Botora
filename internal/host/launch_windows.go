@@ -5,12 +5,16 @@ package host
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 var (
@@ -77,6 +81,26 @@ func launchAppPlatform(ctx context.Context, baseWorkspace string, req LaunchRequ
 				return LaunchResult{Target: exePath, PID: pid, Method: "detached_process"}, nil
 			}
 		}
+		if regPath := findAppPathRegistry(resolvedTarget); regPath != "" {
+			if len(req.Args) > 0 {
+				if pid, sErr := spawnDetachedExe(regPath, req.Args, cwd); sErr == nil {
+					return LaunchResult{Target: regPath, PID: pid, Method: "detached_process"}, nil
+				}
+			} else if pid, sErr := shellExecuteOpen(regPath, cwd); sErr == nil {
+				return LaunchResult{Target: regPath, PID: pid, Method: "registry_app_path"}, nil
+			}
+		}
+		if shortcut := findAppShortcut(defaultAppSearchRoots(), resolvedTarget); shortcut != "" {
+			if strings.EqualFold(filepath.Ext(shortcut), ".exe") && len(req.Args) > 0 {
+				if pid, sErr := spawnDetachedExe(shortcut, req.Args, cwd); sErr == nil {
+					return LaunchResult{Target: shortcut, PID: pid, Method: "detached_process"}, nil
+				}
+			} else if len(req.Args) == 0 {
+				if pid, sErr := shellExecuteOpen(shortcut, cwd); sErr == nil {
+					return LaunchResult{Target: shortcut, PID: pid, Method: "shortcut_open"}, nil
+				}
+			}
+		}
 	}
 
 	if len(req.Args) > 0 {
@@ -84,10 +108,176 @@ func launchAppPlatform(ctx context.Context, baseWorkspace string, req LaunchRequ
 	}
 
 	pid, err := shellExecuteOpen(resolvedTarget, cwd)
-	if err != nil {
-		return LaunchResult{}, err
+	if err == nil {
+		return LaunchResult{Target: resolvedTarget, PID: pid, Method: "shell_open"}, nil
 	}
-	return LaunchResult{Target: resolvedTarget, PID: pid, Method: "shell_open"}, nil
+	if !looksLikeURLOrURI(resolvedTarget) && !looksLikePathRef(resolvedTarget) {
+		if appID := findStartAppID(ctx, resolvedTarget); appID != "" {
+			appsTarget := `shell:AppsFolder\` + appID
+			if uwpPID, uwpErr := shellExecuteOpen(appsTarget, cwd); uwpErr == nil {
+				return LaunchResult{Target: appsTarget, PID: uwpPID, Method: "apps_folder"}, nil
+			}
+		}
+	}
+	return LaunchResult{}, err
+}
+
+func defaultAppSearchRoots() []string {
+	var roots []string
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			roots = append(roots, p)
+		}
+	}
+	if v := os.Getenv("APPDATA"); v != "" {
+		add(filepath.Join(v, "Microsoft", "Windows", "Start Menu", "Programs"))
+	}
+	if v := os.Getenv("ProgramData"); v != "" {
+		add(filepath.Join(v, "Microsoft", "Windows", "Start Menu", "Programs"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		add(filepath.Join(home, "Desktop"))
+	}
+	if v := os.Getenv("PUBLIC"); v != "" {
+		add(filepath.Join(v, "Desktop"))
+	}
+	return roots
+}
+
+func findAppPathRegistry(target string) string {
+	clean := strings.TrimSpace(target)
+	if clean == "" {
+		return ""
+	}
+	candidates := []string{clean}
+	if !strings.HasSuffix(strings.ToLower(clean), ".exe") {
+		candidates = append(candidates, clean+".exe")
+	}
+	const subPath = `SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths`
+	for _, root := range []registry.Key{registry.CURRENT_USER, registry.LOCAL_MACHINE} {
+		for _, cand := range candidates {
+			k, err := registry.OpenKey(root, subPath+`\`+cand, registry.QUERY_VALUE)
+			if err != nil {
+				continue
+			}
+			val, _, valErr := k.GetStringValue("")
+			_ = k.Close()
+			if valErr != nil {
+				continue
+			}
+			val = strings.Trim(strings.TrimSpace(val), `"`)
+			if expanded, expErr := registry.ExpandString(val); expErr == nil && expanded != "" {
+				val = expanded
+			}
+			if val != "" {
+				if info, statErr := os.Stat(val); statErr == nil && !info.IsDir() {
+					return val
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func findAppShortcut(roots []string, target string) string {
+	needle := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(target), filepath.Ext(strings.TrimSpace(target))))
+	if needle == "" {
+		return ""
+	}
+	const maxEntries = 2000
+	visited := 0
+	var bestPath string
+	bestRank := 999
+	bestLen := 999
+
+	for _, root := range roots {
+		if root == "" {
+			continue
+		}
+		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return nil
+			}
+			visited++
+			if visited > maxEntries {
+				return fs.SkipAll
+			}
+			if d.IsDir() {
+				return nil
+			}
+			ext := strings.ToLower(filepath.Ext(d.Name()))
+			if ext != ".lnk" && ext != ".exe" && ext != ".url" {
+				return nil
+			}
+			stem := strings.ToLower(strings.TrimSuffix(d.Name(), ext))
+			if stem == "" {
+				return nil
+			}
+			for _, skip := range []string{"uninstall", "卸载", "readme", "自述"} {
+				if strings.Contains(stem, skip) && !strings.Contains(needle, skip) {
+					return nil
+				}
+			}
+			rank := 0
+			switch {
+			case stem == needle:
+				rank = 1
+			case strings.HasPrefix(stem, needle):
+				rank = 2
+			case strings.Contains(stem, needle):
+				rank = 3
+			default:
+				return nil
+			}
+			if ext == ".url" {
+				rank += 3
+			}
+			if rank < bestRank || (rank == bestRank && len(stem) < bestLen) {
+				bestPath = path
+				bestRank = rank
+				bestLen = len(stem)
+			}
+			if bestRank == 1 && ext != ".url" {
+				return fs.SkipAll
+			}
+			return nil
+		})
+		if bestRank == 1 {
+			break
+		}
+	}
+	return bestPath
+}
+
+func findStartAppID(ctx context.Context, target string) string {
+	shellPath, err := findWindowsShell()
+	if err != nil {
+		return ""
+	}
+	query := strings.TrimSpace(target)
+	if query == "" {
+		return ""
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	const script = `$q = $env:BOTORA_APP_QUERY
+$apps = Get-StartApps | Where-Object { $_.Name -and $_.AppID }
+$exact = $apps | Where-Object { $_.Name -ieq $q } | Select-Object -First 1
+if ($exact) { $exact.AppID; exit 0 }
+$prefix = $apps | Where-Object { $_.Name.StartsWith($q, [System.StringComparison]::OrdinalIgnoreCase) } | Sort-Object { $_.Name.Length } | Select-Object -First 1
+if ($prefix) { $prefix.AppID; exit 0 }
+$partial = $apps | Where-Object { $_.Name.IndexOf($q, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 } | Sort-Object { $_.Name.Length } | Select-Object -First 1
+if ($partial) { $partial.AppID }`
+	cmd := exec.CommandContext(lookupCtx, shellPath, "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd.Env = append(sanitizedEnv(), "BOTORA_APP_QUERY="+query)
+	cmd.SysProcAttr = &windows.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	line := strings.TrimSpace(strings.Split(string(out), "\n")[0])
+	return strings.TrimSpace(line)
 }
 
 func spawnDetachedExe(exe string, args []string, cwd string) (int, error) {

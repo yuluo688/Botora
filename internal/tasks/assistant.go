@@ -17,6 +17,7 @@ import (
 	"botora/internal/browser"
 	"botora/internal/desktop"
 	"botora/internal/sites"
+	"botora/internal/skill"
 	"botora/internal/store"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
@@ -73,6 +74,7 @@ type assistantRun struct {
 	inputRuntime                  string
 	botMCPIDs                     []string
 	botSkillIDs                   []string
+	publishedSkills               []skill.Item
 	extensionsChanged             atomic.Bool
 	hostControl                   string
 	chatModel                     model.ToolCallingChatModel

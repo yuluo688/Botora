@@ -148,6 +148,7 @@ export interface TaskDetail extends Task {
   input_images?: ChatImageInfo[]
   exchanges?: BotExchange[]
   token_usage?: TokenUsageTotals
+  can_draft_skill?: boolean
 }
 
 export interface TaskActionResult extends Partial<Task> {

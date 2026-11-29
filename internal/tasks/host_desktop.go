@@ -233,7 +233,7 @@ func (a *assistantRun) runHostScreen(ctx context.Context, in hostScreenInput) (a
 		}
 		res, err := visionModel.Generate(provider.WithoutContextBudget(ctx), []*schema.Message{msg})
 		if err != nil {
-			return nil, errors.New("桌面视觉请求失败：当前模型可能不支持图片输入，请检查模型配置或改用窗口/命令行信息")
+			return nil, fmt.Errorf("桌面视觉请求失败（当前模型可能不支持图片输入或网络异常）：%w", err)
 		}
 		if res == nil || strings.TrimSpace(res.Content) == "" {
 			return nil, errors.New("视觉模型未返回分析结果")
@@ -742,6 +742,9 @@ func (a *assistantRun) runRequestHostTakeover(ctx context.Context, in hostTakeov
 	}
 	if _, err := host.GetScreenInfo(ctx); err != nil {
 		return nil, err
+	}
+	if _, err := host.CaptureScreen(ctx, host.CaptureScreenRequest{MaxWidth: 320, Quality: 30, IncludeCursor: false}); err != nil {
+		return nil, fmt.Errorf("当前无法开启桌面接管画面：%w", err)
 	}
 	a.markHostScreenActive(true)
 	if err := a.publishNotice(ctx, msg, true); err != nil {

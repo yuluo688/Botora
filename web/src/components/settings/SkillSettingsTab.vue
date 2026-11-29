@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { deleteSkill, listSkills, saveSkill } from '@/api'
+import { deleteSkill, listSkillDrafts, listSkills, saveSkill } from '@/api'
 import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
 import { formatErrorMessage } from '@/utils/format'
-import type { SkillItem } from '@/types'
+import type { SkillDraftSummary, SkillItem } from '@/types'
 
-defineProps<{ page?: boolean }>()
+const props = defineProps<{ page?: boolean; draftRefresh?: number }>()
 
 const emit = defineEmits<{
   close: []
@@ -14,6 +14,7 @@ const emit = defineEmits<{
   changed: []
   loaded: [count: number]
   dirtyChange: [dirty: boolean]
+  skillDraft: [taskId: string]
 }>()
 
 const CONTEXT_OPTIONS = [
@@ -23,6 +24,8 @@ const CONTEXT_OPTIONS = [
 ] as const
 
 const skills = ref<SkillItem[]>([])
+const taskSkills = ref<SkillDraftSummary[]>([])
+const draftError = ref('')
 const loading = ref(false)
 const busy = ref(false)
 const error = ref('')
@@ -58,6 +61,17 @@ async function refresh(): Promise<void> {
     loading.value = false
   }
 }
+
+async function refreshDrafts(): Promise<void> {
+  draftError.value = ''
+  try {
+    taskSkills.value = await listSkillDrafts()
+  } catch (err) {
+    draftError.value = formatErrorMessage(err)
+  }
+}
+
+watch(() => props.draftRefresh, () => void refreshDrafts())
 
 function openCreate(): void {
   error.value = ''
@@ -217,6 +231,7 @@ async function handleImportFile(event: Event): Promise<void> {
 
 onMounted(() => {
   void refresh()
+  void refreshDrafts()
 })
 
 defineExpose({ cancelEdit })
@@ -254,6 +269,22 @@ defineExpose({ cancelEdit })
         </tbody>
       </table>
     </div>
+    <section v-if="taskSkills.length || draftError" class="skill-draft-library">
+      <h3>从任务保存的 Skill</h3>
+      <p v-if="draftError" class="error small" role="alert">{{ draftError }}</p>
+      <ul v-else>
+        <li v-for="item in taskSkills" :key="item.task_id">
+          <div>
+            <strong>{{ item.name }}</strong>
+            <span class="muted small">
+              {{ item.latest_version ? `已发布 v${item.latest_version}` : '未发布草稿' }}
+              {{ item.latest_version && item.published_revision !== item.revision ? ' · 有新草稿' : '' }}
+            </span>
+          </div>
+          <button type="button" @click="emit('skillDraft', item.task_id)">打开</button>
+        </li>
+      </ul>
+    </section>
     <footer v-if="!page" class="settings-footer">
       <div class="settings-footer-actions"><button type="button" :disabled="anyBusy" @click="emit('close')">完成</button></div>
     </footer>

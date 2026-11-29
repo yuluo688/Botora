@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,6 +33,9 @@ var (
 	procShowWindow               = user32.NewProc("ShowWindow")
 	procSetForegroundWindow      = user32.NewProc("SetForegroundWindow")
 	procBringWindowToTop         = user32.NewProc("BringWindowToTop")
+	procSetActiveWindow          = user32.NewProc("SetActiveWindow")
+	procAllowSetForegroundWindow = user32.NewProc("AllowSetForegroundWindow")
+	procSwitchToThisWindow       = user32.NewProc("SwitchToThisWindow")
 	procSetWindowPos             = user32.NewProc("SetWindowPos")
 	procPostMessageW             = user32.NewProc("PostMessageW")
 	procAttachThreadInput        = user32.NewProc("AttachThreadInput")
@@ -50,6 +54,7 @@ const (
 	swpNoActivate           = 0x0010
 	wmClose                 = 0x0010
 	dwmwaExtendedFrameBound = 9
+	dwmwaCloaked            = 14
 )
 
 func formatHWND(hwnd uintptr) string {
@@ -205,11 +210,23 @@ var (
 	enumWindowsCB = syscall.NewCallback(enumWindowsCallbackProc)
 )
 
+func isWindowCloaked(hwnd uintptr) bool {
+	if procDwmGetWindowAttribute.Find() != nil {
+		return false
+	}
+	var cloaked uint32
+	hr, _, _ := procDwmGetWindowAttribute.Call(hwnd, dwmwaCloaked, uintptr(unsafe.Pointer(&cloaked)), uintptr(unsafe.Sizeof(cloaked)))
+	return hr == 0 && cloaked != 0
+}
+
 func enumWindowsCallbackProc(hwnd, _ uintptr) uintptr {
 	if enumWindowsCtx != nil && enumWindowsCtx.Err() != nil {
 		return 0
 	}
 	if r, _, _ := procIsWindowVisible.Call(hwnd); r == 0 {
+		return 1
+	}
+	if isWindowCloaked(hwnd) {
 		return 1
 	}
 	idx := int32(gwlExStyle)
@@ -304,10 +321,23 @@ func resolveTargetWindow(ctx context.Context, req WindowActionRequest) (WindowIn
 			return w, nil
 		}
 	}
+	if strings.ToLower(strings.TrimSpace(req.Action)) != "restore" {
+		for _, w := range matches {
+			if !w.Minimized && w.Width > 1 && w.Height > 1 {
+				return w, nil
+			}
+		}
+	}
 	return matches[0], nil
 }
 
 func focusWindowHWND(hwnd uintptr) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	if procAllowSetForegroundWindow.Find() == nil {
+		_, _, _ = procAllowSetForegroundWindow.Call(^uintptr(0))
+	}
 	if r, _, _ := procIsIconic.Call(hwnd); r != 0 {
 		_, _, _ = procShowWindow.Call(hwnd, swRestore)
 	} else {
@@ -315,24 +345,49 @@ func focusWindowHWND(hwnd uintptr) error {
 	}
 	fg, _, _ := procGetForegroundWindow.Call()
 	curThread, _, _ := procGetCurrentThreadId.Call()
-	var fgThread uintptr
+	var fgThread, targetThread uintptr
 	if fg != 0 {
 		fgThread, _, _ = procGetWindowThreadProcessId.Call(fg, 0)
 	}
-	attached := false
+	targetThread, _, _ = procGetWindowThreadProcessId.Call(hwnd, 0)
+
+	attachedFG := false
 	if fgThread != 0 && fgThread != curThread {
 		if r, _, _ := procAttachThreadInput.Call(curThread, fgThread, 1); r != 0 {
-			attached = true
+			attachedFG = true
 		}
 	}
+	attachedTarget := false
+	if targetThread != 0 && targetThread != curThread && targetThread != fgThread {
+		if r, _, _ := procAttachThreadInput.Call(curThread, targetThread, 1); r != 0 {
+			attachedTarget = true
+		}
+	}
+	defer func() {
+		if attachedTarget {
+			_, _, _ = procAttachThreadInput.Call(curThread, targetThread, 0)
+		}
+		if attachedFG {
+			_, _, _ = procAttachThreadInput.Call(curThread, fgThread, 0)
+		}
+	}()
+
 	_, _, _ = procBringWindowToTop.Call(hwnd)
 	r1, _, _ := procSetForegroundWindow.Call(hwnd)
-	if attached {
-		_, _, _ = procAttachThreadInput.Call(curThread, fgThread, 0)
+	if procSetActiveWindow.Find() == nil {
+		_, _, _ = procSetActiveWindow.Call(hwnd)
 	}
 	if r1 == 0 {
 		if curFg, _, _ := procGetForegroundWindow.Call(); curFg != hwnd {
-			return errors.New("无法将该窗口置顶聚焦（可能被系统权限隔离，如管理员窗口）")
+			if procSwitchToThisWindow.Find() == nil {
+				_, _, _ = procSwitchToThisWindow.Call(hwnd, 1)
+				r1, _, _ = procSetForegroundWindow.Call(hwnd)
+			}
+		}
+	}
+	if r1 == 0 {
+		if curFg, _, _ := procGetForegroundWindow.Call(); curFg != hwnd {
+			return desktopContextError(errors.New("无法将该窗口置顶聚焦（可能被系统权限隔离，如管理员窗口）"))
 		}
 	}
 	return nil

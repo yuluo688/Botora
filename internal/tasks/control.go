@@ -82,6 +82,13 @@ func (c *Control) CastDone() <-chan struct{} {
 	return c.cast.Done()
 }
 
+func (c *Control) CastError() error {
+	if c.hostCast != nil {
+		return c.hostCast.Err()
+	}
+	return nil
+}
+
 func (c *Control) stopCapture() {
 	if c.hostCast != nil {
 		c.hostCast.Stop()
@@ -102,15 +109,15 @@ func (c *Control) stopCapture() {
 func (c *Control) startCapture(p controlPage) error {
 	c.workspace, c.page, c.editor = p, p.page, p.editor
 	c.cast, c.desktopCast, c.hostCast, c.pt = nil, nil, nil, browser.Pointer{}
+	var err error
 	if p.hostDesktop {
-		c.hostCast = host.StartScreenCast(c.ctx, 1)
-		return nil
+		c.hostCast, err = host.StartScreenCastChecked(c.ctx, 1)
+		return err
 	}
 	if c.editor != nil {
 		c.desktopCast = c.editor.Start(c.ctx)
 		return nil
 	}
-	var err error
 	c.cast, err = c.page.Start(c.ctx)
 	return err
 }
@@ -339,6 +346,9 @@ func (s *Service) connect(ctx context.Context, bot, id, revision, owner, token s
 			slog.Warn("control capture failed", "error", err)
 		}
 		s.Disconnect(control)
+		if err != nil && c.Err() == nil {
+			return nil, fmt.Errorf("无法开启接管画面：%w", err)
+		}
 		return nil, errors.New("无法开启接管画面；可以重连或取消任务")
 	}
 	return control, nil

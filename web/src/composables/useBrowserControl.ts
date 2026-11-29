@@ -1,4 +1,4 @@
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import { cancelTask, runWorkspaceAction } from '@/api'
 import type { ConfirmationRequest } from '@/composables/useConfirmation'
 import { formatErrorMessage } from '@/utils/format'
@@ -432,6 +432,9 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
 
     socket.onclose = () => {
       if (ws !== socket) return
+      const hadFrame = hasFrame.value || frame !== null || latest !== null
+      const priorHint = controlHint.value.trim()
+      const defaultDisconnectHint = '短时间内可重连，超时请回到工作区重新接管。'
       clearPassiveTimers()
       ws = null
       socketActive.value = false
@@ -451,8 +454,15 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
       dialogText.value = ''
       controlState.value = savedReview.value
         ? '连接中断 · Bot 浏览器'
-        : '连接中断 · 任务仍暂停'
-      controlHint.value = '短时间内可重连，超时请回到工作区重新接管。'
+        : hadFrame
+          ? '连接中断 · 任务仍暂停'
+          : '无法开启接管画面'
+      controlHint.value =
+        priorHint && priorHint !== defaultDisconnectHint
+          ? priorHint
+          : hadFrame
+            ? defaultDisconnectHint
+            : '未能获取接管画面，请确认桌面会话或页面状态后重试。'
       options.scheduleSync()
     }
   }
@@ -617,7 +627,14 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     }
   }
 
+  function pointerButton(button: number): 'left' | 'right' | 'middle' {
+    if (button === 1) return 'middle'
+    if (button === 2) return 'right'
+    return 'left'
+  }
+
   function down(e: PointerEvent): void {
+    const allowExtraButton = hostDesktop.value && (e.button === 1 || e.button === 2)
     if (
       !frame ||
       !canvas.value ||
@@ -625,7 +642,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
       teaching.value ||
       webState.value?.dialog ||
       gesture ||
-      e.button !== 0
+      (e.button !== 0 && !allowExtraButton)
     ) {
       return
     }
@@ -647,14 +664,16 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     }
     canvas.value.setPointerCapture(e.pointerId)
     const p = point(e)
+    const button = pointerButton(e.button)
     gesture = {
       id: e.pointerId,
       x: p.x,
       y: p.y,
       moved: false,
       scroll: scrolling.value || (directInput && e.pointerType === 'touch'),
+      button,
     }
-    if (!gesture.scroll) send('down', p)
+    if (!gesture.scroll) send('down', button === 'left' ? p : { ...p, button })
   }
 
   function move(e: PointerEvent): void {
@@ -711,10 +730,13 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
       moveTimer = null
     }
     pendingMove = null
-    if (!current.scroll) send('up', point(e))
+    const p = point(e)
+    const payload =
+      current.button && current.button !== 'left' ? { ...p, button: current.button } : p
+    if (!current.scroll) send('up', payload)
     else {
       if (pendingScroll) flushScroll()
-      if (!current.moved && !isReadOnly(options.task.value)) send('tap', point(e))
+      if (!current.moved && !isReadOnly(options.task.value)) send('tap', payload)
     }
   }
 
@@ -769,11 +791,13 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
       const keyName =
         e.key === ' '
           ? 'Space'
-          : e.key === 'Enter' || e.key === 'Backspace' || SPECIAL_KEYS.has(e.key) || DESKTOP_EXTRA_KEYS.has(e.key)
-            ? e.key
-            : [...e.key].length === 1
+          : e.key === '+'
+            ? 'plus'
+            : e.key === 'Enter' || e.key === 'Backspace' || SPECIAL_KEYS.has(e.key) || DESKTOP_EXTRA_KEYS.has(e.key)
               ? e.key
-              : ''
+              : [...e.key].length === 1
+                ? e.key
+                : ''
       if (!keyName) return
       const parts: string[] = []
       if (e.ctrlKey) parts.push('Ctrl')
@@ -963,6 +987,12 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
       void options.sync()
     }
   }
+
+  watch(canvas, (el) => {
+    if (el && latest && !painting) {
+      void paint()
+    }
+  })
 
   onMounted(() => {
     window.addEventListener('resize', cancelGesture)

@@ -165,12 +165,31 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 		err = tasks.ErrControl
 	}
 	if err != nil {
+		noticeCtx, noticeCancel := context.WithTimeout(context.Background(), time.Second)
+		_ = wsjson.Write(noticeCtx, conn, struct {
+			Seq    uint64 `json:"ack"`
+			Notice string `json:"notice,omitempty"`
+		}{Notice: err.Error()})
+		noticeCancel()
 		_ = conn.Close(websocket.StatusPolicyViolation, "control unavailable")
 		return
 	}
 	defer conn.CloseNow()
 	defer a.tasks.Disconnect(c)
 	ctx, cancel := context.WithCancel(r.Context())
+	var closeNotice string
+	defer func() {
+		if closeNotice == "" || r.Context().Err() != nil {
+			return
+		}
+		noticeCtx, noticeCancel := context.WithTimeout(context.Background(), time.Second)
+		_ = wsjson.Write(noticeCtx, conn, struct {
+			Seq    uint64 `json:"ack"`
+			Notice string `json:"notice,omitempty"`
+		}{Notice: closeNotice})
+		noticeCancel()
+		_ = conn.Close(websocket.StatusPolicyViolation, "control unavailable")
+	}()
 	var wg sync.WaitGroup
 	inputs := newControlInputQueue()
 	defer wg.Wait()
@@ -365,6 +384,9 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 		case <-c.Done():
 			return
 		case <-c.CastDone():
+			if err := c.CastError(); err != nil {
+				closeNotice = err.Error()
+			}
 			return
 		case action := <-tabActions:
 			// Switch the capture in the same loop that watches its lifetime.

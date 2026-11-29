@@ -43,4 +43,5 @@ export interface ControlGesture {
   y: number
   moved: boolean
   scroll: boolean
+  button?: 'left' | 'right' | 'middle'
 }

@@ -80,6 +80,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   task: [target: { id: string; bot_id: string }]
+  skillDraft: [taskId: string]
   send: [payload: { imageIds: string[]; fileIds: string[]; newTask?: boolean }]
   'retry-send': []
   'abandon-send': []
@@ -235,6 +236,10 @@ function buildActions(turn: ChatTurn, role: MessageRole): ContextMenuItem[] {
             disabled: botBusy.value || !turn.prompt,
             hint: botBusy.value ? '工作中' : '',
           },
+          ...(props.session.settings && turn.state === 'succeeded' && !turn.prompt_deleted && !isDeleted(turn, 'user') &&
+            (turn.prompt || turn.input_images?.length || turn.input_files?.length)
+            ? [{ id: 'skill-draft', label: '保存为 Skill', icon: 'file' as const }]
+            : []),
         ]),
     { separator: true },
     {
@@ -285,6 +290,10 @@ async function runMessageAction(id: string, data: MessageContextData): Promise<v
   }
   if (id === 'retry') {
     if (turn.prompt) emit('resend', turn.prompt)
+    return
+  }
+  if (id === 'skill-draft') {
+    emit('skillDraft', turn.task_id)
     return
   }
   try {

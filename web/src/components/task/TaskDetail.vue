@@ -32,6 +32,7 @@ const emit = defineEmits<{
   refresh: []
   action: [kind: 'takeover' | 'release' | 'cancel']
   task: [target: Partial<Task> & { id: string }]
+  skillDraft: [taskId: string]
 }>()
 
 const canTakeover = computed(() =>
@@ -103,6 +104,14 @@ function attachmentUrl(task: TaskDetail, position: number): string {
             @click="emit('action', 'cancel')"
           >
             取消任务
+          </button>
+          <button
+            v-if="task.can_draft_skill"
+            type="button"
+            :disabled="locking"
+            @click="emit('skillDraft', task.id)"
+          >
+            <Icon name="file" :size="14" /> 保存为 Skill
           </button>
         </footer>
       </section>

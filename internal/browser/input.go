@@ -17,6 +17,7 @@ type Input struct {
 	Viewport   uint64  `json:"viewport"`
 	Target     string  `json:"target_id"`
 	Kind       string  `json:"kind"`
+	Button     string  `json:"button,omitempty"`
 	X          float64 `json:"x"`
 	Y          float64 `json:"y"`
 	Delta      float64 `json:"delta"`

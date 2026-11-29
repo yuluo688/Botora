@@ -154,6 +154,14 @@ func (a *API) task(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	if usage.Responses > 0 {
 		tokenUsage = &usage
 	}
+	var canDraftSkill bool
+	if a.settings != nil && t.State == "succeeded" {
+		_, err := a.db.SkillDraftSource(r.Context(), id)
+		if errors.Is(err, sql.ErrNoRows) {
+			_, err = a.db.SkillDraft(r.Context(), id)
+		}
+		canDraftSkill = err == nil
+	}
 	jsonOut(w, 200, struct {
 		store.Task
 		Events           []store.Event              `json:"recent_events"`
@@ -175,7 +183,8 @@ func (a *API) task(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		InputFiles       []store.ChatInputFileInfo  `json:"input_files,omitempty"`
 		Exchanges        []store.BotExchange        `json:"exchanges,omitempty"`
 		TokenUsage       *store.TokenUsageTotals    `json:"token_usage,omitempty"`
-	}{t, e, actions, parent, child, patch, browse.URL, browse.Evidence, screenshot, reply, attachments, lesson, len(lesson) == 0 && a.tasks.CanTeach(id), noteSHA, authorizedRead, authorizedSource, inputImages, inputFiles, exchanges, tokenUsage})
+		CanDraftSkill    bool                       `json:"can_draft_skill,omitempty"`
+	}{t, e, actions, parent, child, patch, browse.URL, browse.Evidence, screenshot, reply, attachments, lesson, len(lesson) == 0 && a.tasks.CanTeach(id), noteSHA, authorizedRead, authorizedSource, inputImages, inputFiles, exchanges, tokenUsage, canDraftSkill})
 }
 
 func (a *API) action(kind string) authenticated {

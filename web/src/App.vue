@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   computed,
+  defineAsyncComponent,
   nextTick,
   onBeforeUnmount,
   onMounted,
@@ -102,6 +103,8 @@ type InspectorTabId = 'screen' | 'files' | 'manage'
 type GlobalPage = 'chat' | 'routines' | 'files' | 'usage' | 'settings'
 type BotDialogTab = 'profile' | 'appearance' | 'permissions'
 
+const SkillDraftDialog = defineAsyncComponent(() => import('@/components/settings/SkillDraftDialog.vue'))
+
 const inspectorTabs = [
   { id: 'screen', name: '画面', icon: 'screen' },
   { id: 'files', name: '文件', icon: 'folder' },
@@ -121,6 +124,8 @@ const updateBannerDismissed = ref('')
 const restartingUpdate = reactive({ active: false, version: '' })
 const updateApplying = ref(false)
 const appSettingsRef = ref<InstanceType<typeof ApplicationSettings> | null>(null)
+const skillDraft = ref<{ taskId: string; create: boolean } | null>(null)
+const skillDraftRefresh = ref(0)
 const settingsReturnPane = ref<'list' | 'chat'>('chat')
 const createFirstBotButton = ref<HTMLButtonElement | null>(null)
 const authScreen = ref<InstanceType<typeof AuthScreen> | null>(null)
@@ -870,6 +875,15 @@ function closeSettings(): void {
   if (advanceToBot) void nextTick(() => createFirstBotButton.value?.focus())
 }
 
+function openSkillDraft(taskId: string, create = true): void {
+  skillDraft.value = { taskId, create }
+}
+
+function closeSkillDraft(): void {
+  skillDraft.value = null
+  skillDraftRefresh.value += 1
+}
+
 function signedOut(): void {
   control.stopControl()
   resetSyncState()
@@ -911,6 +925,7 @@ function signedOut(): void {
   manageMounted.value = false
   loginRequests.clear()
   appSettings.value = null
+  skillDraft.value = null
   settingsInitialTab.value = 'model'
   systemUpdate.value = null
   updateBannerDismissed.value = ''
@@ -1991,6 +2006,7 @@ onBeforeUnmount(() => {
         @retry-send="sendMessage(currentBot.id, true)"
         @abandon-send="abandonSend(currentBot.id)"
         @task="openChatTask"
+        @skill-draft="openSkillDraft"
         @takeover="action('takeover', $event)"
         @forward-image-group="forwardImageToGroup"
         @settings="openSettings('general', 'chat')"
@@ -2220,6 +2236,7 @@ onBeforeUnmount(() => {
           @refresh="sync"
           @action="action($event)"
           @task="openTask"
+          @skill-draft="openSkillDraft"
         />
 
         <RemoteViewer
@@ -2392,10 +2409,22 @@ onBeforeUnmount(() => {
       :page="isNarrow"
       :update-status="systemUpdate"
       :initial-tab="settingsInitialTab"
+      :skill-draft-refresh="skillDraftRefresh"
       @close="closeSettings"
       @session="updateSession"
       @update-status="systemUpdate = $event"
       @restarting="handleRestartForUpdate"
+      @skill-draft="openSkillDraft($event, false)"
+      @expired="signedOut"
+    />
+
+    <SkillDraftDialog
+      v-if="skillDraft"
+      :key="skillDraft.taskId"
+      :task-id="skillDraft.taskId"
+      :create="skillDraft.create"
+      :bots="bots"
+      @close="closeSkillDraft"
       @expired="signedOut"
     />
 

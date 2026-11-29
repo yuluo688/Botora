@@ -133,6 +133,7 @@ func newAPI(a *API, hook *GitHubHook) http.Handler {
 		m.HandleFunc("POST /api/skills", a.auth(a.saveSkill))
 		m.HandleFunc("PUT /api/skills/{id}", a.auth(a.saveSkill))
 		m.HandleFunc("DELETE /api/skills/{id}", a.auth(a.deleteSkill))
+		a.skillDraftRoutes(m)
 		m.HandleFunc("POST /api/hooks/github", func(w http.ResponseWriter, r *http.Request) {
 			hook := a.settings.hook.Load()
 			if hook == nil {

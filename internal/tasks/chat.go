@@ -311,12 +311,13 @@ func (s *Service) chat(r *run, task store.Task) {
 		return
 	}
 	a := &assistantRun{s: s, r: r, runID: task.RunID, goal: promptGoal, allowed: make(map[string]sites.Site), isGroup: isGroup, isDelegated: delegated,
-		botChain:      append(ancestors, task.BotID),
-		historyBudget: min(32<<10, max(1024, inputBudget/12)),
-		botMCPIDs:     botMCPIDs,
-		botSkillIDs:   botSkillIDs,
-		hostControl:   hostControl,
-		chatModel:     chatModel}
+		botChain:        append(ancestors, task.BotID),
+		historyBudget:   min(32<<10, max(1024, inputBudget/12)),
+		botMCPIDs:       botMCPIDs,
+		botSkillIDs:     botSkillIDs,
+		publishedSkills: s.publishedSkills(r.ctx, task.BotID),
+		hostControl:     hostControl,
+		chatModel:       chatModel}
 	if hasTextFilePreview(history.CurrentFiles) || strings.TrimSpace(history.Handoff) != "" || isGroup {
 		a.taintedUntrusted.Store(true)
 		a.taintedExternal.Store(true)

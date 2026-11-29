@@ -15,7 +15,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var procSendInput = user32.NewProc("SendInput")
+var (
+	procSendInput      = user32.NewProc("SendInput")
+	procMapVirtualKeyW = user32.NewProc("MapVirtualKeyW")
+)
 
 const (
 	inputTypeMouse    = 0
@@ -79,9 +82,9 @@ func sendMouseInputs(items ...inputMouse) error {
 	)
 	if sent == 0 {
 		if err != nil && !errors.Is(err, windows.ERROR_SUCCESS) {
-			return err
+			return desktopContextError(err)
 		}
-		return errors.New("鼠标输入发送失败（系统可能处于锁屏或受保护桌面）")
+		return desktopContextError(errors.New("鼠标输入发送失败（系统可能处于锁屏或受保护桌面）"))
 	}
 	return nil
 }
@@ -101,9 +104,9 @@ func sendKeybdInputs(items []inputKeybd) error {
 		)
 		if sent == 0 {
 			if err != nil && !errors.Is(err, windows.ERROR_SUCCESS) {
-				return err
+				return desktopContextError(err)
 			}
-			return errors.New("键盘输入发送失败（系统可能处于锁屏或受保护桌面）")
+			return desktopContextError(errors.New("键盘输入发送失败（系统可能处于锁屏或受保护桌面）"))
 		}
 		if end < len(items) {
 			time.Sleep(2 * time.Millisecond)
@@ -339,17 +342,23 @@ var windowsKeyMap = map[string]winKeySpec{
 	"ctrl":           {0x11, false},
 	"control":        {0x11, false},
 	"lctrl":          {0xA2, false},
+	"lcontrol":       {0xA2, false},
 	"rctrl":          {0xA3, true},
+	"rcontrol":       {0xA3, true},
 	"shift":          {0x10, false},
 	"lshift":         {0xA0, false},
 	"rshift":         {0xA1, true},
 	"alt":            {0x12, false},
 	"menu":           {0x12, false},
+	"option":         {0x12, false},
 	"lalt":           {0xA4, false},
 	"ralt":           {0xA5, true},
 	"win":            {0x5B, true},
+	"windows":        {0x5B, true},
 	"meta":           {0x5B, true},
 	"super":          {0x5B, true},
+	"cmd":            {0x5B, true},
+	"command":        {0x5B, true},
 	"lwin":           {0x5B, true},
 	"rwin":           {0x5C, true},
 	"enter":          {0x0D, false},
@@ -360,6 +369,7 @@ var windowsKeyMap = map[string]winKeySpec{
 	"space":          {0x20, false},
 	" ":              {0x20, false},
 	"backspace":      {0x08, false},
+	"clear":          {0x0C, false},
 	"delete":         {0x2E, true},
 	"del":            {0x2E, true},
 	"insert":         {0x2D, true},
@@ -383,6 +393,7 @@ var windowsKeyMap = map[string]winKeySpec{
 	"scrolllock":     {0x91, false},
 	"printscreen":    {0x2C, true},
 	"prtsc":          {0x2C, true},
+	"snapshot":       {0x2C, true},
 	"pause":          {0x13, false},
 	"apps":           {0x5D, true},
 	"contextmenu":    {0x5D, true},
@@ -395,10 +406,27 @@ var windowsKeyMap = map[string]winKeySpec{
 	"mediaprev":      {0xB1, true},
 	"mediastop":      {0xB2, true},
 	"mediaplaypause": {0xB3, true},
+	"numpad0":        {0x60, false},
+	"numpad1":        {0x61, false},
+	"numpad2":        {0x62, false},
+	"numpad3":        {0x63, false},
+	"numpad4":        {0x64, false},
+	"numpad5":        {0x65, false},
+	"numpad6":        {0x66, false},
+	"numpad7":        {0x67, false},
+	"numpad8":        {0x68, false},
+	"numpad9":        {0x69, false},
+	"multiply":       {0x6A, false},
+	"add":            {0x6B, false},
+	"separator":      {0x6C, false},
+	"subtract":       {0x6D, false},
+	"decimal":        {0x6E, false},
+	"divide":         {0x6F, true},
 	"-":              {0xBD, false},
 	"minus":          {0xBD, false},
 	"=":              {0xBB, false},
 	"equal":          {0xBB, false},
+	"+":              {0xBB, false},
 	"plus":           {0xBB, false},
 	"[":              {0xDB, false},
 	"]":              {0xDD, false},
@@ -441,7 +469,15 @@ func parseWinKeyChord(combo string) ([]winKeySpec, error) {
 	if spec, ok := lookupWinKey(raw); ok {
 		return []winKeySpec{spec}, nil
 	}
+	trailingPlus := false
+	if strings.HasSuffix(raw, "++") {
+		raw = strings.TrimSuffix(raw, "++")
+		trailingPlus = true
+	}
 	parts := strings.Split(raw, "+")
+	if trailingPlus {
+		parts = append(parts, "+")
+	}
 	specs := make([]winKeySpec, 0, len(parts))
 	for _, part := range parts {
 		p := strings.TrimSpace(part)
@@ -465,10 +501,12 @@ func makeVKInput(spec winKeySpec, keyUp bool) inputKeybd {
 	if keyUp {
 		flags |= keyEventfKeyUp
 	}
+	scan, _, _ := procMapVirtualKeyW.Call(uintptr(spec.vk), 0)
 	return inputKeybd{
 		typ: inputTypeKeyboard,
 		ki: keybdInput{
 			wVk:     spec.vk,
+			wScan:   uint16(scan),
 			dwFlags: flags,
 		},
 	}

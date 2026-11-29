@@ -527,7 +527,7 @@ func (s *Service) BrowserReady(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := s.active[id]
-	return r != nil && r.page != nil
+	return r != nil && (r.page != nil || r.hostScreenActive)
 }
 
 func (s *Service) dispatch() {

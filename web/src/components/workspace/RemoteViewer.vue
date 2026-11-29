@@ -141,7 +141,7 @@ function toggleCredentialCard(): void {
           :disabled="!control.controllable || control.teaching || control.locking"
           @click="control.switchPage(p.id)"
         >
-          <Icon name="globe" :size="12" />
+          <Icon :name="p.host_desktop ? 'screen' : 'globe'" :size="12" />
           {{ p.title || p.url }}
         </button>
         <button
@@ -329,6 +329,7 @@ function toggleCredentialCard(): void {
         @pointerup.prevent="control.up"
         @pointercancel="control.cancelGesture"
         @lostpointercapture="control.cancelGesture"
+        @contextmenu="control.hostDesktop && $event.preventDefault()"
         @wheel.prevent="control.wheel"
       />
     </div>
@@ -441,6 +442,50 @@ function toggleCredentialCard(): void {
         >
           <Icon name="lock" :size="14" /> 输入账号或密码
         </button>
+        <template v-if="control.hostDesktop">
+          <button
+            type="button"
+            :disabled="!control.controllable || control.teaching"
+            @click="control.moreControls = false; control.send('key', { key: 'Win' })"
+          >
+            <Icon name="keyboard" :size="14" /> 发送 Win 键
+          </button>
+          <button
+            type="button"
+            :disabled="!control.controllable || control.teaching"
+            @click="control.moreControls = false; control.send('key', { key: 'Alt+Tab' })"
+          >
+            <Icon name="keyboard" :size="14" /> 切换窗口 (Alt+Tab)
+          </button>
+          <button
+            type="button"
+            :disabled="!control.controllable || control.teaching"
+            @click="control.moreControls = false; control.send('key', { key: 'Escape' })"
+          >
+            <Icon name="keyboard" :size="14" /> 发送 Esc
+          </button>
+          <button
+            type="button"
+            :disabled="!control.controllable || control.teaching"
+            @click="control.moreControls = false; control.send('key', { key: 'Tab' })"
+          >
+            <Icon name="keyboard" :size="14" /> 发送 Tab
+          </button>
+          <button
+            type="button"
+            :disabled="!control.controllable || control.teaching"
+            @click="control.moreControls = false; control.send('key', { key: 'Ctrl+c' })"
+          >
+            <Icon name="copy" :size="14" /> 复制 (Ctrl+C)
+          </button>
+          <button
+            type="button"
+            :disabled="!control.controllable || control.teaching"
+            @click="control.moreControls = false; control.send('key', { key: 'Ctrl+v' })"
+          >
+            <Icon name="edit" :size="14" /> 粘贴 (Ctrl+V)
+          </button>
+        </template>
       </div>
     </div>
   </div>

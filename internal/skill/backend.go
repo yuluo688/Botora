@@ -94,23 +94,37 @@ func (s *Store) Get(_ context.Context, name string) (einoskill.Skill, error) {
 
 // ForBot returns a skill.Backend scoped strictly to the Bot's allowed skill IDs
 // (and still respecting global enabled status).
-func (s *Store) ForBot(allowedIDs []string) einoskill.Backend {
+func (s *Store) ForBot(allowedIDs []string, published ...Item) einoskill.Backend {
 	return &filteredBackend{
-		store:   s,
-		allowed: slices.Clone(allowedIDs),
+		store:     s,
+		allowed:   slices.Clone(allowedIDs),
+		published: slices.Clone(published),
 	}
 }
 
 type filteredBackend struct {
-	store   *Store
-	allowed []string
+	store     *Store
+	allowed   []string
+	published []Item
 }
 
 func (f *filteredBackend) List(_ context.Context) ([]einoskill.FrontMatter, error) {
-	return f.store.listFrontMatters(f.allowed, true)
+	items, err := f.store.listFrontMatters(f.allowed, true)
+	if err != nil {
+		return nil, err
+	}
+	for _, published := range f.published {
+		items = append(items, toEinoFrontMatter(published))
+	}
+	return items, nil
 }
 
 func (f *filteredBackend) Get(_ context.Context, name string) (einoskill.Skill, error) {
+	for _, item := range f.published {
+		if item.Name == name {
+			return einoskill.Skill{FrontMatter: toEinoFrontMatter(item), Content: item.Content}, nil
+		}
+	}
 	return f.store.getEnabledSkill(f.allowed, true, name)
 }
 

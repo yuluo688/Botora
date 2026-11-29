@@ -3378,3 +3378,271 @@ button.danger-button:hover:not(:disabled) {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+
+.bot-dialog.skill-draft-dialog {
+  width: min(960px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  min-height: 190px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 16px;
+}
+
+.skill-draft-dialog[open] {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+
+.skill-draft-dialog.is-ready {
+  height: min(670px, calc(100dvh - 32px));
+}
+
+.bot-dialog.skill-draft-dialog > .section-header {
+  grid-row: 1;
+  min-height: 66px;
+  height: auto;
+  margin: 0;
+  padding: 12px 20px;
+}
+
+.skill-draft-title {
+  min-width: 0;
+}
+
+.skill-draft-title h2 {
+  overflow-wrap: anywhere;
+}
+
+.skill-draft-title h2:focus {
+  outline: none;
+}
+
+.skill-draft-nav {
+  grid-row: 2;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin: 14px 20px 0;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--rail);
+}
+
+.skill-draft-nav button {
+  min-height: 36px;
+  padding: 4px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.skill-draft-nav button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.skill-draft-body {
+  grid-row: 3;
+  min-width: 0;
+  overflow: auto;
+  padding: 16px 20px;
+}
+
+.skill-draft-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 12px;
+}
+
+.skill-draft-grid > .modal-card {
+  min-width: 0;
+}
+
+.skill-draft-grid p,
+.skill-draft-grid h4 {
+  margin: 0;
+}
+
+.skill-draft-grid textarea {
+  resize: vertical;
+}
+
+.skill-draft-grid #skill-draft-markdown {
+  min-height: min(44dvh, 360px);
+  line-height: 1.6;
+}
+
+.skill-draft-preview {
+  max-height: 340px;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--main);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.skill-draft-preview span {
+  display: block;
+}
+
+.skill-draft-preview [data-change="+"] {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+
+.skill-draft-preview [data-change="-"] {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.skill-draft-inline,
+.skill-draft-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.skill-draft-inline .dark-select {
+  flex: 1 1 130px;
+  min-width: 0;
+}
+
+.skill-draft-grid button {
+  min-height: 36px;
+}
+
+.skill-draft-targets {
+  display: grid;
+  gap: 4px;
+  max-height: 224px;
+  overflow: auto;
+}
+
+.skill-draft-targets label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  margin: 0;
+}
+
+.skill-draft-targets input {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  margin: 2px;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.skill-draft-targets label span {
+  overflow-wrap: anywhere;
+}
+
+.skill-draft-versions,
+.skill-draft-library ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.skill-draft-versions li,
+.skill-draft-library li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.skill-draft-versions li > :first-child,
+.skill-draft-library li > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.skill-draft-library li strong,
+.skill-draft-library li .small {
+  display: block;
+}
+
+.skill-draft-version-preview {
+  grid-column: 1 / -1;
+}
+
+.skill-draft-footer {
+  grid-row: 4;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 60px;
+  padding: 10px 20px;
+  border-top: 1px solid var(--line);
+}
+
+.skill-draft-footer p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.skill-draft-footer-actions {
+  margin-inline-start: auto;
+}
+
+.skill-draft-footer-actions button {
+  min-height: 38px;
+}
+
+@media (max-width: 650px) {
+  .bot-dialog.skill-draft-dialog {
+    width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+
+  .skill-draft-dialog.is-ready {
+    height: calc(100dvh - 16px);
+  }
+
+  .bot-dialog.skill-draft-dialog > .section-header {
+    padding: 12px 14px;
+  }
+
+  .skill-draft-dialog .section-header.modal-header::before {
+    display: none;
+  }
+
+  .skill-draft-nav {
+    margin: 10px 12px 0;
+  }
+
+  .skill-draft-body,
+  .skill-draft-footer {
+    padding-inline: 12px;
+  }
+
+  .skill-draft-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .skill-draft-grid #skill-draft-markdown {
+    min-height: 200px;
+    height: 250px;
+  }
+}

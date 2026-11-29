@@ -5,8 +5,10 @@ package host
 import (
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -30,6 +32,9 @@ var (
 	procSetCursorPos                  = user32.NewProc("SetCursorPos")
 	procGetDC                         = user32.NewProc("GetDC")
 	procReleaseDC                     = user32.NewProc("ReleaseDC")
+	procGetThreadDesktop              = user32.NewProc("GetThreadDesktop")
+	procGetUserObjectInformationW     = user32.NewProc("GetUserObjectInformationW")
+	procPrintWindow                   = user32.NewProc("PrintWindow")
 	procCreateCompatibleDC            = gdi32.NewProc("CreateCompatibleDC")
 	procDeleteDC                      = gdi32.NewProc("DeleteDC")
 	procSelectObject                  = gdi32.NewProc("SelectObject")
@@ -49,6 +54,8 @@ const (
 	srccopy            = 0x00CC0020
 	captureblt         = 0x40000000
 	dibRGBColors       = 0
+	uoiName            = 2
+	pwRenderFull       = 0x00000002
 )
 
 type winPoint struct {
@@ -297,21 +304,149 @@ func captureScreenPlatform(ctx context.Context, req CaptureScreenRequest) (Captu
 	if err := ctx.Err(); err != nil {
 		return CaptureScreenResult{}, err
 	}
-	rgba, err := captureDesktopRegionRGBA(capX, capY, capW, capH)
-	if err != nil {
-		return CaptureScreenResult{}, err
+	var rgba *image.RGBA
+	if req.WindowHWND != "" {
+		if hwnd, pErr := parseHWND(req.WindowHWND); pErr == nil {
+			rgba = captureWindowRGBA(hwnd, capX, capY, capW, capH)
+		}
+	}
+	if rgba == nil {
+		rgba, err = captureDesktopRegionRGBA(capX, capY, capW, capH)
+		if err != nil {
+			return CaptureScreenResult{}, err
+		}
 	}
 	cx, cy := getCursorPosition()
 	return encodeCapturedImage(rgba, capX, capY, cx, cy, req.IncludeCursor, req.MaxWidth, req.Quality, displays)
+}
+
+func currentThreadDesktopName() string {
+	tid, _, _ := procGetCurrentThreadId.Call()
+	if tid == 0 {
+		return ""
+	}
+	hDesk, _, _ := procGetThreadDesktop.Call(tid)
+	if hDesk == 0 {
+		return ""
+	}
+	var buf [256]uint16
+	var needed uint32
+	r1, _, _ := procGetUserObjectInformationW.Call(
+		hDesk,
+		uoiName,
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)*2),
+		uintptr(unsafe.Pointer(&needed)),
+	)
+	if r1 == 0 {
+		return ""
+	}
+	return windows.UTF16ToString(buf[:])
+}
+
+func desktopContextError(fallback error) error {
+	if desk := currentThreadDesktopName(); desk != "" && !strings.EqualFold(desk, "Default") {
+		return fmt.Errorf("当前进程运行在隔离或非交互式桌面（%s），无法访问用户真实桌面；请从本机正常桌面终端或托盘启动 Botora 服务", desk)
+	}
+	return fallback
+}
+
+func captureWindowRGBA(hwnd uintptr, targetX, targetY, targetW, targetH int) *image.RGBA {
+	if procPrintWindow.Find() != nil || targetW <= 0 || targetH <= 0 {
+		return nil
+	}
+	var wr winRect
+	r1, _, _ := procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&wr)))
+	if r1 == 0 {
+		return nil
+	}
+	winW := int(wr.Right - wr.Left)
+	winH := int(wr.Bottom - wr.Top)
+	if winW <= 0 || winH <= 0 || int64(winW)*int64(winH) > 64_000_000 {
+		return nil
+	}
+	hdcScreen, _, _ := procGetDC.Call(0)
+	if hdcScreen == 0 {
+		return nil
+	}
+	defer procReleaseDC.Call(0, hdcScreen)
+
+	hdcMem, _, _ := procCreateCompatibleDC.Call(hdcScreen)
+	if hdcMem == 0 {
+		return nil
+	}
+	defer procDeleteDC.Call(hdcMem)
+
+	var bi bitmapInfo
+	bi.bmiHeader.biSize = uint32(unsafe.Sizeof(bi.bmiHeader))
+	bi.bmiHeader.biWidth = int32(winW)
+	bi.bmiHeader.biHeight = -int32(winH)
+	bi.bmiHeader.biPlanes = 1
+	bi.bmiHeader.biBitCount = 32
+	bi.bmiHeader.biCompression = 0
+
+	var bits unsafe.Pointer
+	hBitmap, _, _ := procCreateDIBSection.Call(hdcMem, uintptr(unsafe.Pointer(&bi)), dibRGBColors, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if hBitmap == 0 || bits == nil {
+		return nil
+	}
+	defer procDeleteObject.Call(hBitmap)
+
+	oldObj, _, _ := procSelectObject.Call(hdcMem, hBitmap)
+	defer procSelectObject.Call(hdcMem, oldObj)
+
+	ok, _, _ := procPrintWindow.Call(hwnd, hdcMem, pwRenderFull)
+	if ok == 0 {
+		ok, _, _ = procPrintWindow.Call(hwnd, hdcMem, 0)
+	}
+	if ok == 0 {
+		return nil
+	}
+
+	byteLen := winW * winH * 4
+	src := unsafe.Slice((*byte)(bits), byteLen)
+	nonZero := false
+	for i := 0; i < byteLen; i += 4 {
+		if src[i] != 0 || src[i+1] != 0 || src[i+2] != 0 || src[i+3] != 0 {
+			nonZero = true
+			break
+		}
+	}
+	if !nonZero {
+		runtime.KeepAlive(bits)
+		return nil
+	}
+
+	offX := targetX - int(wr.Left)
+	offY := targetY - int(wr.Top)
+	if offX < 0 || offY < 0 || offX+targetW > winW || offY+targetH > winH {
+		offX, offY, targetW, targetH = 0, 0, winW, winH
+	}
+	img := image.NewRGBA(image.Rect(0, 0, targetW, targetH))
+	dst := img.Pix
+	for y := 0; y < targetH; y++ {
+		srcRow := ((offY+y)*winW + offX) * 4
+		dstRow := y * img.Stride
+		for x := 0; x < targetW; x++ {
+			si := srcRow + x*4
+			di := dstRow + x*4
+			dst[di] = src[si+2]
+			dst[di+1] = src[si+1]
+			dst[di+2] = src[si]
+			dst[di+3] = 255
+		}
+	}
+	runtime.KeepAlive(bits)
+	return img
 }
 
 func captureDesktopRegionRGBA(x, y, w, h int) (*image.RGBA, error) {
 	hdcScreen, _, err := procGetDC.Call(0)
 	if hdcScreen == 0 {
 		if err != nil && !errors.Is(err, windows.ERROR_SUCCESS) {
-			return nil, err
+			return nil, desktopContextError(err)
 		}
-		return nil, errors.New("无法获取桌面显示设备上下文（当前会话可能未连接到图形桌面或处于锁屏状态）")
+		return nil, desktopContextError(errors.New("无法获取桌面显示设备上下文（当前会话可能未连接到图形桌面或处于锁屏状态）"))
 	}
 	defer procReleaseDC.Call(0, hdcScreen)
 
@@ -357,9 +492,9 @@ func captureDesktopRegionRGBA(x, y, w, h int) (*image.RGBA, error) {
 	}
 	if ok == 0 {
 		if bitErr != nil && !errors.Is(bitErr, windows.ERROR_SUCCESS) {
-			return nil, bitErr
+			return nil, desktopContextError(bitErr)
 		}
-		return nil, errors.New("屏幕捕获失败（系统可能处于锁屏或 UAC 安全桌面）")
+		return nil, desktopContextError(errors.New("屏幕捕获失败（系统可能处于锁屏或 UAC 安全桌面）"))
 	}
 
 	byteLen := w * h * 4

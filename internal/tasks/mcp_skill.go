@@ -209,14 +209,14 @@ func (a *assistantRun) skillStore() *skill.Store {
 }
 
 func (a *assistantRun) skillHandlers(ctx context.Context, chatModel model.ToolCallingChatModel, tools []tool.BaseTool, notify bool) []adk.ChatModelAgentMiddleware {
-	if a.loginView.URL != "" || len(a.botSkillIDs) == 0 {
+	if a.loginView.URL != "" || (len(a.botSkillIDs) == 0 && len(a.publishedSkills) == 0) {
 		return nil
 	}
 	skillStore := a.skillStore()
 	if skillStore == nil {
 		return nil
 	}
-	scoped := skillStore.ForBot(a.botSkillIDs)
+	scoped := skillStore.ForBot(a.botSkillIDs, a.publishedSkills...)
 	items, err := scoped.List(ctx)
 	if err != nil || len(items) == 0 {
 		return nil

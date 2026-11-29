@@ -53,6 +53,7 @@ const props = defineProps<{
   page?: boolean
   updateStatus?: SystemUpdateStatus | null
   initialTab?: SettingsTab
+  skillDraftRefresh?: number
 }>()
 
 const emit = defineEmits<{
@@ -61,6 +62,7 @@ const emit = defineEmits<{
   expired: []
   updateStatus: [status: SystemUpdateStatus]
   restarting: [version: string]
+  skillDraft: [taskId: string]
 }>()
 
 const dialog = ref<HTMLDialogElement | null>(null)
@@ -1333,9 +1335,11 @@ defineExpose({ requestLeave, hasUnsavedChanges })
             v-if="skillsTabVisited"
             ref="skillTab"
             :page="Boolean(page)"
+            :draft-refresh="skillDraftRefresh"
             @close="requestClose"
             @subpage="childTitles.skills = $event"
             @dirty-change="skillDirty = $event"
+            @skill-draft="emit('skillDraft', $event)"
           />
         </section>
 
