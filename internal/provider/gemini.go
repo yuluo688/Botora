@@ -84,11 +84,6 @@ func NewGemini(c Config) (model.ToolCallingChatModel, error) {
 		baseURL.Path = strings.TrimSuffix(prefix, "/") + "/"
 	}
 
-	var thinking *genai.ThinkingConfig
-	if c.ReasoningEffort != "" {
-		thinking = buildGeminiThinkingConfig(c.Model, c.ReasoningEffort)
-	}
-
 	client := newNoRedirectClient()
 	client.Transport = geminiTransport{client.Transport}
 	cli, err := genai.NewClient(context.Background(), &genai.ClientConfig{
@@ -105,10 +100,9 @@ func NewGemini(c Config) (model.ToolCallingChatModel, error) {
 	}
 
 	cm, err := geminimodel.NewChatModel(context.Background(), &geminimodel.Config{
-		Client:         cli,
-		Model:          c.Model,
-		MaxTokens:      &maxTokens,
-		ThinkingConfig: thinking,
+		Client:    cli,
+		Model:     c.Model,
+		MaxTokens: &maxTokens,
 	})
 	if err != nil {
 		return nil, err

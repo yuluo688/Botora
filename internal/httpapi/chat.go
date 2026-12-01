@@ -21,6 +21,7 @@ type botFields struct {
 	Appearance      *store.BotAppearance `json:"appearance,omitempty"`
 	ModelProviderID *string              `json:"model_provider_id,omitempty"`
 	ModelID         *string              `json:"model_id,omitempty"`
+	ReasoningEffort *string              `json:"reasoning_effort,omitempty"`
 	MCPServers      *[]string            `json:"mcp_servers,omitempty"`
 	Skills          *[]string            `json:"skills,omitempty"`
 	HostControl     *string              `json:"host_control,omitempty"`
@@ -71,6 +72,13 @@ func (in *botFields) valid() bool {
 			return false
 		}
 	}
+	if in.ReasoningEffort != nil {
+		effort := strings.TrimSpace(*in.ReasoningEffort)
+		*in.ReasoningEffort = effort
+		if !store.ValidReasoningEffort(effort) {
+			return false
+		}
+	}
 	if in.HostControl != nil {
 		hc := strings.TrimSpace(*in.HostControl)
 		*in.HostControl = hc
@@ -84,7 +92,7 @@ func (in *botFields) valid() bool {
 func (in botFields) config() store.BotConfigUpdate {
 	return store.BotConfigUpdate{
 		Appearance: in.Appearance, ModelProviderID: in.ModelProviderID, ModelID: in.ModelID,
-		MCPServers: in.MCPServers, Skills: in.Skills, HostControl: in.HostControl,
+		ReasoningEffort: in.ReasoningEffort, MCPServers: in.MCPServers, Skills: in.Skills, HostControl: in.HostControl,
 	}
 }
 

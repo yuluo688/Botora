@@ -328,6 +328,9 @@ func RunAssistantWithProgress(ctx context.Context, m model.ToolCallingChatModel,
 	if hasTool["report_task_progress"] || hasTool["request_user_input"] {
 		policies = append(policies, "所有面向用户的任务提示都由你用自己的话自然表达。纯聊天直接回复即可，不必调用 report_task_progress；只要准备调用工具开始干活，必须在真正跑工具前先简短回用户一句准备先做什么（可在首次调用工具时附带一句简短说明文字，或先调 report_task_progress 告知），不要一声不吭直接闷头跑工具，关键阶段再同步进展。需要用户做选择或提供密码/验证码/参数时，调用 request_user_input 发送卡片（口令设 type=\"password\"），不要复述密码或密钥。")
 	}
+	if hasTool["read_vault_entry"] || hasTool["write_vault_entry"] {
+		policies = append(policies, "涉及保管库读取或写入时，调用 list_vault_entries、read_vault_entry、write_vault_entry 或 save_vault_login；登录凭据密码不明文返回，网页登录须调用 use_saved_login。")
+	}
 	if hasBuiltInBrowser || hasTool["inspect_authorized_page"] {
 		browserPolicy := "需要访问网页时默认使用 Bot 内置浏览工具；搜索结果不是原网页，没看到原文不要把摘要作为原帖交付，遇同名且无法区分时不要猜。若提供了持久浏览器工具，所有浏览操作使用同一个 Bot 浏览器；已有页面先观察并继续，用户可随时接管。"
 		if hasHostTools {

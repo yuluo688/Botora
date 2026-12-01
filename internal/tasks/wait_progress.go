@@ -153,6 +153,11 @@ var taskToolLabels = map[string]string{
 	"request_browser_takeover":       "准备浏览器接管",
 	"ask_other_bot":                  "等待协作 Bot 回复",
 	"get_delegated_task":             "等待委派任务返回结果",
+	"list_vault_entries":             "查看保管库目录",
+	"read_vault_entry":               "读取保管库条目",
+	"write_vault_entry":              "写入保管库资料",
+	"save_vault_login":               "保存保管库登录凭据",
+	savedLoginTool:                   "使用保管库登录",
 }
 
 func taskToolLabel(name, arguments string) string {

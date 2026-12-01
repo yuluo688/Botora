@@ -188,7 +188,7 @@
     gap: 4px;
   }
 
-  .bot-model-pill {
+  .bot-model-controls {
     margin-inline-start: 8px;
   }
 
@@ -515,12 +515,16 @@
     display: none;
   }
 
-  .bot-model-pill {
+  .bot-model-controls {
     margin-inline-start: 8px;
   }
 
-  .bot-model-pill .dark-select.variant-pill .dark-select-menu {
-    max-width: min(380px, calc(100vw - 96px));
+  .bot-model-trigger {
+    max-width: min(280px, 48vw);
+  }
+
+  .bot-model-pill .bot-model-menu {
+    max-width: min(380px, calc(100vw - 32px));
   }
 
   .chat-head-actions {
@@ -1190,7 +1194,7 @@
 }
 
 @media (max-width: 640px) {
-  .chat-head .bot-model-pill {
+  .chat-head .bot-model-controls {
     display: none;
   }
 

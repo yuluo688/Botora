@@ -85,33 +85,12 @@ func NewAnthropic(c Config) (model.ToolCallingChatModel, error) {
 		}
 	}
 
-	var thinking *anthropic.ThinkingConfigParamUnion
-	switch c.ReasoningEffort {
-	case "none":
-		thinking = &anthropic.ThinkingConfigParamUnion{
-			OfDisabled: &anthropic.ThinkingConfigDisabledParam{Type: "disabled"},
-		}
-	case "minimal", "low":
-		t := anthropic.ThinkingConfigParamOfEnabled(1024)
-		thinking = &t
-	case "medium":
-		t := anthropic.ThinkingConfigParamOfEnabled(2048)
-		thinking = &t
-	case "high":
-		t := anthropic.ThinkingConfigParamOfEnabled(int64(min(4096, maxTokens-1024)))
-		thinking = &t
-	case "xhigh", "max":
-		t := anthropic.ThinkingConfigParamOfEnabled(int64(max(3072, maxTokens-1024)))
-		thinking = &t
-	}
-
 	baseStr := baseURL.String()
 	cm, err := claudemodel.NewChatModel(context.Background(), &claudemodel.Config{
 		BaseURL:        &baseStr,
 		APIKey:         c.APIKey,
 		Model:          c.Model,
 		MaxTokens:      maxTokens,
-		ThinkingConfig: thinking,
 		HTTPClient:     client,
 		RequestTimeout: c.Timeout,
 	})
@@ -120,10 +99,11 @@ func NewAnthropic(c Config) (model.ToolCallingChatModel, error) {
 	}
 
 	return &budgetModel{
-		config:   c,
-		protocol: "Anthropic",
-		base:     cm,
-		bound:    cm,
+		config:    c,
+		protocol:  "Anthropic",
+		maxTokens: maxTokens,
+		base:      cm,
+		bound:     cm,
 		mapAPIError: func(err error) (HTTPError, bool) {
 			var ptrErr *anthropic.Error
 			if errors.As(err, &ptrErr) && ptrErr != nil {
@@ -140,6 +120,29 @@ func NewAnthropic(c Config) (model.ToolCallingChatModel, error) {
 			return HTTPError{}, false
 		},
 	}, nil
+}
+
+func buildAnthropicThinkingConfig(effort string, maxTokens int) *anthropic.ThinkingConfigParamUnion {
+	switch effort {
+	case "none":
+		return &anthropic.ThinkingConfigParamUnion{
+			OfDisabled: &anthropic.ThinkingConfigDisabledParam{Type: "disabled"},
+		}
+	case "minimal", "low":
+		t := anthropic.ThinkingConfigParamOfEnabled(1024)
+		return &t
+	case "medium":
+		t := anthropic.ThinkingConfigParamOfEnabled(2048)
+		return &t
+	case "high":
+		t := anthropic.ThinkingConfigParamOfEnabled(int64(min(4096, maxTokens-1024)))
+		return &t
+	case "xhigh", "max":
+		t := anthropic.ThinkingConfigParamOfEnabled(int64(max(3072, maxTokens-1024)))
+		return &t
+	default:
+		return nil
+	}
 }
 
 type anthropicTransport struct{ base http.RoundTripper }

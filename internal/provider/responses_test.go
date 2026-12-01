@@ -247,3 +247,146 @@ func TestResponsesBudgetsSerializedRequestsAndReadsUsage(t *testing.T) {
 		t.Fatal("bounded observation should fit the provider request", calls.Load(), err)
 	}
 }
+
+func TestWithReasoningEffortOverridesPerRequestAcrossProtocols(t *testing.T) {
+	t.Run("responses", func(t *testing.T) {
+		var efforts []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				Reasoning *struct {
+					Effort string `json:"effort"`
+				} `json:"reasoning"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				t.Error(err)
+			}
+			if in.Reasoning != nil {
+				efforts = append(efforts, in.Reasoning.Effort)
+			} else {
+				efforts = append(efforts, "")
+			}
+			_, _ = io.WriteString(w, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}]}`)
+		}))
+		defer srv.Close()
+		cfg := probeConfig(srv)
+		cfg.ReasoningEffort = "low"
+		m, err := NewResponses(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		msgs := []*schema.Message{schema.UserMessage("hi")}
+		if _, err := m.Generate(WithReasoningEffort(t.Context(), "high"), msgs); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Generate(WithReasoningEffort(t.Context(), ""), msgs); err != nil {
+			t.Fatal(err)
+		}
+		if len(efforts) != 2 || efforts[0] != "high" || efforts[1] != "" {
+			t.Fatalf("unexpected responses efforts: %+v", efforts)
+		}
+	})
+
+	t.Run("chat_completions", func(t *testing.T) {
+		var efforts []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				Effort string `json:"reasoning_effort"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				t.Error(err)
+			}
+			efforts = append(efforts, in.Effort)
+			_, _ = io.WriteString(w, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"OK"}}]}`)
+		}))
+		defer srv.Close()
+		m, err := NewChatCompletions(Config{Endpoint: srv.URL + "/chat/completions", Protocol: "chat_completions", Model: "m", APIKey: "k", ReasoningEffort: "low"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		msgs := []*schema.Message{schema.UserMessage("hi")}
+		if _, err := m.Generate(WithReasoningEffort(t.Context(), "xhigh"), msgs); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Generate(WithReasoningEffort(t.Context(), ""), msgs); err != nil {
+			t.Fatal(err)
+		}
+		if len(efforts) != 2 || efforts[0] != "xhigh" || efforts[1] != "" {
+			t.Fatalf("unexpected chat_completions efforts: %+v", efforts)
+		}
+	})
+
+	t.Run("anthropic", func(t *testing.T) {
+		var budgets []int
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				Thinking *struct {
+					Type   string `json:"type"`
+					Budget int    `json:"budget_tokens"`
+				} `json:"thinking"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				t.Error(err)
+			}
+			if in.Thinking != nil {
+				budgets = append(budgets, in.Thinking.Budget)
+			} else {
+				budgets = append(budgets, -1)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"OK"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+		}))
+		defer srv.Close()
+		m, err := NewAnthropic(Config{Endpoint: srv.URL + "/v1/messages", Protocol: "anthropic", Model: "claude-sonnet-4-5", APIKey: "k", ReasoningEffort: "low"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		msgs := []*schema.Message{schema.UserMessage("hi")}
+		if _, err := m.Generate(WithReasoningEffort(t.Context(), "high"), msgs); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Generate(WithReasoningEffort(t.Context(), ""), msgs); err != nil {
+			t.Fatal(err)
+		}
+		if len(budgets) != 2 || budgets[0] != 4096 || budgets[1] != -1 {
+			t.Fatalf("unexpected anthropic thinking budgets: %+v", budgets)
+		}
+	})
+
+	t.Run("gemini", func(t *testing.T) {
+		var budgets []int
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				GenerationConfig *struct {
+					ThinkingConfig *struct {
+						Budget *int `json:"thinkingBudget"`
+					} `json:"thinkingConfig"`
+				} `json:"generationConfig"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				t.Error(err)
+			}
+			if in.GenerationConfig != nil && in.GenerationConfig.ThinkingConfig != nil && in.GenerationConfig.ThinkingConfig.Budget != nil {
+				budgets = append(budgets, *in.GenerationConfig.ThinkingConfig.Budget)
+			} else {
+				budgets = append(budgets, -1)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP"}]}`)
+		}))
+		defer srv.Close()
+		m, err := NewGemini(Config{Endpoint: srv.URL + "/v1beta", Protocol: "gemini", Model: "gemini-2.5-flash", APIKey: "k", ReasoningEffort: "low"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		msgs := []*schema.Message{schema.UserMessage("hi")}
+		if _, err := m.Generate(WithReasoningEffort(t.Context(), "medium"), msgs); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Generate(WithReasoningEffort(t.Context(), ""), msgs); err != nil {
+			t.Fatal(err)
+		}
+		if len(budgets) != 2 || budgets[0] != 2048 || budgets[1] != -1 {
+			t.Fatalf("unexpected gemini thinking budgets: %+v", budgets)
+		}
+	})
+}

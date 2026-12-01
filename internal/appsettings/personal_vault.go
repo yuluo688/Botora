@@ -17,8 +17,8 @@ import (
 var ErrPersonalVaultDetails = errors.New("请填写资料名称和至少一个完整字段，每条资料最多保存 16 个字段")
 
 type PersonalVaultField struct {
-	Label string `json:"label"`
-	Value string `json:"value"`
+	Label string `json:"label" jsonschema:"required" jsonschema_description:"Field label, max 40 chars"`
+	Value string `json:"value" jsonschema:"required" jsonschema_description:"Field value, max 1024 chars"`
 }
 
 type PersonalVaultSummary struct {

@@ -22,11 +22,9 @@ import {
   extractProvidersFromSettings,
   formatContextWindowHint,
   formatProtocolLabel,
-  formatReasoningEffortLabel,
   isProvidersStateEqual,
   makeProviderId,
   normalizeProtocol,
-  REASONING_EFFORT_OPTIONS,
 } from '@/utils/settings'
 import {
   ApiError,
@@ -34,7 +32,6 @@ import {
   type MCPServer,
   type ModelProvider,
   type ProbeProviderResponse,
-  type ReasoningEffort,
   type SessionInfo,
   type SettingsResponse,
   type SystemUpdateStatus,
@@ -90,7 +87,7 @@ const settingsTabs = [
   { id: 'mcp', name: 'MCP 服务', short: 'MCP', icon: 'settings' },
   { id: 'skills', name: 'Skill 技能', short: 'Skill', icon: 'file' },
   { id: 'password', name: '管理员密码', short: '管理员密码', icon: 'lock' },
-  { id: 'vault', name: '密码库', short: '密码库', icon: 'folder' },
+  { id: 'vault', name: '保管库', short: '保管库', icon: 'folder' },
   { id: 'system', name: '系统管理', short: '系统管理', icon: 'sliders' },
   { id: 'update', name: '系统更新', short: '更新', icon: 'download' },
 ] as const
@@ -169,14 +166,12 @@ interface ProviderDraftSnapshot {
   models: string[]
   customModel: string
   contextTokens: number
-  effort: ReasoningEffort
 }
 
 const editingIndex = ref(-1) // -1 means creating new provider
 const draftProvider = ref<ModelProvider>(blankProvider())
 const customModelDraft = ref('')
 const providerContextDraft = ref<number | ''>('')
-const providerEffortDraft = ref<ReasoningEffort>('')
 const draftBaseline = ref<ProviderDraftSnapshot | null>(null)
 const discoveredModels = ref<string[]>([])
 const probeBusy = ref(false)
@@ -215,7 +210,6 @@ function snapshotDraft(): ProviderDraftSnapshot {
     models: draftProvider.value.models.map((m) => m.id),
     customModel: customModelDraft.value.trim(),
     contextTokens: normalizedContextTokens(),
-    effort: providerEffortDraft.value,
   }
 }
 
@@ -229,8 +223,7 @@ function isDraftModified(): boolean {
     cur.endpoint !== base.endpoint ||
     cur.apiKey !== base.apiKey ||
     cur.customModel !== base.customModel ||
-    cur.contextTokens !== base.contextTokens ||
-    cur.effort !== base.effort
+    cur.contextTokens !== base.contextTokens
   ) {
     return true
   }
@@ -543,7 +536,6 @@ function openCreateProvider(): void {
   }
   customModelDraft.value = ''
   providerContextDraft.value = ''
-  providerEffortDraft.value = ''
   showApiKey.value = false
   draftBaseline.value = snapshotDraft()
   modelPage.value = 'edit-provider'
@@ -560,7 +552,6 @@ function openEditProvider(idx: number): void {
   draftProvider.value = cloneProvider(source)
   customModelDraft.value = ''
   providerContextDraft.value = source.models[0]?.context_tokens || ''
-  providerEffortDraft.value = source.models[0]?.reasoning_effort || ''
   showApiKey.value = false
   draftBaseline.value = snapshotDraft()
   modelPage.value = 'edit-provider'
@@ -732,7 +723,7 @@ async function saveDraftProvider(): Promise<void> {
     models: p.models.map((m) => ({
       id: m.id,
       context_tokens: normalizedContextTokens() || m.context_tokens || 0,
-      reasoning_effort: providerEffortDraft.value || '',
+      reasoning_effort: '',
       include_encrypted_reasoning: normalizeProtocol(p.protocol) === 'responses' && m.include_encrypted_reasoning || undefined,
     })),
   }
@@ -1054,9 +1045,6 @@ defineExpose({ requestLeave, hasUnsavedChanges })
                       <span v-if="m.context_tokens" class="provider-ctx-tag">
                         {{ formatContextWindowHint(m.context_tokens).replace(/^约\s*/, '').replace(/\s*tokens$/, '') }}
                       </span>
-                      <span v-if="m.reasoning_effort" class="provider-ctx-tag">
-                        {{ formatReasoningEffortLabel(m.reasoning_effort) }}
-                      </span>
                     </div>
                     <div class="provider-model-ops">
                       <span
@@ -1300,18 +1288,6 @@ defineExpose({ requestLeave, hasUnsavedChanges })
 
                   <div class="settings-model-advanced">
                     <div class="settings-field">
-                      <label for="model-effort">思考程度</label>
-                      <DarkSelect
-                        id="model-effort"
-                        v-model="providerEffortDraft"
-                        :options="REASONING_EFFORT_OPTIONS"
-                        aria-label="思考程度"
-                        :disabled="anyBusy"
-                        @change="clearModelFeedback"
-                      />
-                    </div>
-
-                    <div class="settings-field">
                       <div class="settings-label-row">
                         <label for="model-window">上下文窗口</label>
                         <span class="muted small">{{ formatContextWindowHint(normalizedContextTokens()) }}</span>
@@ -1411,7 +1387,7 @@ defineExpose({ requestLeave, hasUnsavedChanges })
           />
         </section>
 
-        <section v-show="activeTab === 'vault'" class="app-settings-panel" aria-label="密码库">
+        <section v-show="activeTab === 'vault'" class="app-settings-panel" aria-label="保管库">
           <PasswordVaultTab
             v-if="vaultTabVisited"
             ref="vaultTab"

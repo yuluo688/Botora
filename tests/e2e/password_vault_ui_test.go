@@ -101,7 +101,7 @@ func TestPasswordVaultUIAndBotSignIn(t *testing.T) {
 		case 4:
 			tool("raw-script", "evaluate_browser_workspace", `{"expression":"2+2"}`)
 		case 5:
-			if !strings.Contains(input, "密码库授权的网站仅允许正常网页操作") {
+			if !strings.Contains(input, "保管库授权的网站仅允许正常网页操作") {
 				t.Error("arbitrary script tool was not blocked on the credential origin")
 			}
 			tool("list-choices", "use_saved_login", "{}")
@@ -196,9 +196,9 @@ func TestPasswordVaultUIAndBotSignIn(t *testing.T) {
 		chromedp.WaitVisible(`#setup-password`), chromedp.SendKeys(`#setup-password`, "Fixture-Panel1!"),
 		chromedp.SendKeys(`#confirm-password`, "Fixture-Panel1!"), chromedp.Click(`.login form button[type="submit"]`),
 		chromedp.WaitVisible(`.sidebar-head button[aria-label="应用设置"]`), chromedp.Click(`.sidebar-head button[aria-label="应用设置"]`),
-		chromedp.Click(chromedp.Search(`//nav[@aria-label='设置分类']/button[contains(.,'密码库')]`)),
-		chromedp.WaitVisible(`section[aria-label="密码库"] .settings-panel-head`),
-		chromedp.Click(chromedp.Search(`//section[@aria-label='密码库']//button[contains(.,'新增凭据')]`)),
+		chromedp.Click(chromedp.Search(`//nav[@aria-label='设置分类']/button[contains(.,'保管库')]`)),
+		chromedp.WaitVisible(`section[aria-label="保管库"] .settings-panel-head`),
+		chromedp.Click(chromedp.Search(`//section[@aria-label='保管库']//button[contains(.,'新增凭据')]`)),
 		pollJS(`!document.querySelector('#vault-bot') && document.querySelector('.website-login-form .settings-hint')?.textContent.includes('所有 Bot')`),
 		chromedp.SendKeys(`#vault-name`, "站点登录"),
 		chromedp.SendKeys(`#vault-login-url`, site.URL+"/login"),
@@ -232,13 +232,13 @@ func TestPasswordVaultUIAndBotSignIn(t *testing.T) {
 			document.querySelector('.app-settings-main').scrollWidth <= document.querySelector('.app-settings-main').clientWidth &&
 			document.querySelector('.app-settings').getBoundingClientRect().right <= innerWidth`))
 	capture("botora-password-vault-mobile.png")
-	const vaultSelector = `section[aria-label="密码库"]`
+	const vaultSelector = `section[aria-label="保管库"]`
 	const personalList = `table[aria-label="个人资料"]`
 	const firstField = `.personal-vault-form .vault-personal-field:nth-of-type(1)`
 	run(chromedp.Click(`.website-login-form .settings-footer-actions button[type="button"]`),
 		setDeviceMetrics(1280, 800, false),
 		chromedp.Click(vaultSelector+` .vault-categories button:last-child`),
-		chromedp.Click(chromedp.Search(`//section[@aria-label='密码库']//button[contains(.,'新增资料')]`)),
+		chromedp.Click(chromedp.Search(`//section[@aria-label='保管库']//button[contains(.,'新增资料')]`)),
 		chromedp.SendKeys(`#vault-personal-name`, "我的资料"),
 		chromedp.SendKeys(firstField+` input`, "姓名"),
 		chromedp.SendKeys(firstField+` textarea`, personalName),
@@ -261,7 +261,7 @@ func TestPasswordVaultUIAndBotSignIn(t *testing.T) {
 	run(chromedp.SetValue(firstField+` textarea`, editedName),
 		chromedp.Click(`[aria-label="移除第 2 个字段"]`),
 		chromedp.Click(`.personal-vault-form button[type="submit"]`),
-		pollJS(`document.querySelector('section[aria-label="密码库"] [role="status"]')?.textContent === '个人资料已保存'`),
+		pollJS(`document.querySelector('section[aria-label="保管库"] [role="status"]')?.textContent === '个人资料已保存'`),
 		chromedp.Click(personalList+` .settings-table-controls button:last-child`),
 		pollJS(fmt.Sprintf(`document.querySelector(%q)?.value === %q && document.querySelectorAll('.vault-personal-field').length === 1`, firstField+` textarea`, editedName)),
 		chromedp.Click(`.personal-vault-form .settings-footer-actions button[type="button"]`),
@@ -269,7 +269,7 @@ func TestPasswordVaultUIAndBotSignIn(t *testing.T) {
 		chromedp.Navigate(origin),
 		chromedp.Click(chromedp.Search(`//button[contains(@class,'bot-row') and contains(.,'后来创建的 Bot')]`)),
 		pollJS(`document.querySelector('#chat-title')?.textContent.includes('后来创建的 Bot')`),
-		chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, "请使用密码库登录本地测试站点"),
+		chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, "请使用保管库登录本地测试站点"),
 		chromedp.WaitEnabled(`form.chat-compose .send-button`),
 		chromedp.Click(`.send-button`),
 		pollJS(`Array.from(document.querySelectorAll('.chat-bubble.reply')).some(b => b.textContent.includes('已核对登录成功'))`))
@@ -277,9 +277,9 @@ func TestPasswordVaultUIAndBotSignIn(t *testing.T) {
 		t.Fatalf("unexpected login posts: allowed=%d cross-origin=%d", loginPosts.Load(), crossPosts.Load())
 	}
 	run(chromedp.Click(`.sidebar-head button[aria-label="应用设置"]`),
-		chromedp.Click(chromedp.Search(`//nav[@aria-label='设置分类']/button[contains(.,'密码库')]`)),
+		chromedp.Click(chromedp.Search(`//nav[@aria-label='设置分类']/button[contains(.,'保管库')]`)),
 		chromedp.Click(vaultSelector+` .vault-categories button:last-child`),
 		chromedp.Click(personalList+` .settings-table-controls button:first-child`),
 		chromedp.Click(`dialog.confirm-dialog .danger-button`),
-		pollJS(`document.querySelector('section[aria-label="密码库"] [role="status"]')?.textContent === '个人资料已删除' && !document.querySelector('table[aria-label="个人资料"]')`))
+		pollJS(`document.querySelector('section[aria-label="保管库"] [role="status"]')?.textContent === '个人资料已删除' && !document.querySelector('table[aria-label="个人资料"]')`))
 }

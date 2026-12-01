@@ -145,7 +145,7 @@ type botQuery interface {
 func queryBot(q botQuery, id string) (Bot, error) {
 	var b Bot
 	var raw, rawMCP, rawSkills string
-	err := q.QueryRow(`SELECT id,name,role,appearance,model_provider_id,model_id,mcp_servers,skills,host_control,pinned,archived FROM bots WHERE id=?`, id).Scan(&b.ID, &b.Name, &b.Role, &raw, &b.ModelProviderID, &b.ModelID, &rawMCP, &rawSkills, &b.HostControl, &b.Pinned, &b.Archived)
+	err := q.QueryRow(`SELECT id,name,role,appearance,model_provider_id,model_id,reasoning_effort,mcp_servers,skills,host_control,pinned,archived FROM bots WHERE id=?`, id).Scan(&b.ID, &b.Name, &b.Role, &raw, &b.ModelProviderID, &b.ModelID, &b.ReasoningEffort, &rawMCP, &rawSkills, &b.HostControl, &b.Pinned, &b.Archived)
 	b.Appearance = parseAppearance(raw)
 	b.MCPServers = parseStringList(rawMCP)
 	b.Skills = parseStringList(rawSkills)
@@ -176,6 +176,7 @@ type BotConfigUpdate struct {
 	Pinned          *bool
 	ModelProviderID *string
 	ModelID         *string
+	ReasoningEffort *string
 	MCPServers      *[]string
 	Skills          *[]string
 	HostControl     *string
@@ -218,6 +219,9 @@ func validateBotConfig(patch BotConfigUpdate) error {
 	if patch.Appearance != nil && !patch.Appearance.Valid() {
 		return ErrConflict
 	}
+	if patch.ReasoningEffort != nil && !ValidReasoningEffort(*patch.ReasoningEffort) {
+		return ErrConflict
+	}
 	if patch.HostControl != nil && !ValidHostControl(*patch.HostControl) {
 		return ErrConflict
 	}
@@ -247,6 +251,10 @@ func applyBotConfig(tx *sql.Tx, id string, patch BotConfigUpdate) error {
 	if patch.ModelProviderID != nil && patch.ModelID != nil {
 		sets = append(sets, "model_provider_id=?,model_id=?")
 		args = append(args, strings.TrimSpace(*patch.ModelProviderID), strings.TrimSpace(*patch.ModelID))
+	}
+	if patch.ReasoningEffort != nil {
+		sets = append(sets, "reasoning_effort=?")
+		args = append(args, strings.TrimSpace(*patch.ReasoningEffort))
 	}
 	if patch.MCPServers != nil {
 		sets = append(sets, "mcp_servers=?")
@@ -325,7 +333,7 @@ func (s *Store) ArchiveBot(id string, archived bool) (Bot, error) {
 	return s.Bot(id)
 }
 func (s *Store) ArchivedBots() ([]Bot, error) {
-	rows, err := s.db.Query(`SELECT id,name,role,appearance,model_provider_id,model_id,mcp_servers,skills,host_control FROM bots WHERE archived=1 ORDER BY length(id),id`)
+	rows, err := s.db.Query(`SELECT id,name,role,appearance,model_provider_id,model_id,reasoning_effort,mcp_servers,skills,host_control FROM bots WHERE archived=1 ORDER BY length(id),id`)
 	if err != nil {
 		return nil, err
 	}
@@ -334,7 +342,7 @@ func (s *Store) ArchivedBots() ([]Bot, error) {
 	for rows.Next() {
 		var b Bot
 		var raw, rawMCP, rawSkills string
-		if err = rows.Scan(&b.ID, &b.Name, &b.Role, &raw, &b.ModelProviderID, &b.ModelID, &rawMCP, &rawSkills, &b.HostControl); err != nil {
+		if err = rows.Scan(&b.ID, &b.Name, &b.Role, &raw, &b.ModelProviderID, &b.ModelID, &b.ReasoningEffort, &rawMCP, &rawSkills, &b.HostControl); err != nil {
 			return nil, err
 		}
 		b.Appearance = parseAppearance(raw)

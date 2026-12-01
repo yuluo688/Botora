@@ -40,14 +40,14 @@ func (s *Service) skillModel(botID string) (store.Bot, model.ToolCallingChatMode
 }
 
 func (s *Service) DraftSkill(ctx context.Context, taskID string, source store.SkillDraftSource) (string, error) {
-	_, m, err := s.skillModel(source.BotID)
+	bot, m, err := s.skillModel(source.BotID)
 	if err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	goal, result := redactSkillSource(source.Goal, source.Result)
-	draft, err := agent.GenerateSkillDraft(provider.WithContextBudget(ctx), m, goal, result)
+	draft, err := agent.GenerateSkillDraft(provider.WithReasoningEffort(provider.WithContextBudget(ctx), bot.ReasoningEffort), m, goal, result)
 	if err != nil {
 		return "", SkillModelError{modelFailure(err, "模型未返回可用的 Skill 草稿")}
 	}
@@ -93,7 +93,7 @@ func (s *Service) RunSkillExample(ctx context.Context, botID, markdown, input st
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	reply, err := agent.RunSkillExample(provider.WithContextBudget(ctx), m, bot.Role, markdown, input)
+	reply, err := agent.RunSkillExample(provider.WithReasoningEffort(provider.WithContextBudget(ctx), bot.ReasoningEffort), m, bot.Role, markdown, input)
 	if err != nil {
 		return "", SkillModelError{modelFailure(err, "模型未返回可用的样例试跑结果")}
 	}

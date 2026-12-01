@@ -214,3 +214,24 @@ func TestCorruptLegacyFileCannotLookLikeEmptyInstallation(t *testing.T) {
 		t.Fatalf("unexpected new database after failed import: %v", err)
 	}
 }
+
+func TestMigrationFromSchema31PreservesRoutineRunsAndAddsBotReasoningEffort(t *testing.T) {
+	dir := t.TempDir()
+	old := createHistoricalSchema(t, filepath.Join(dir, dbFilename), 30)
+	execMigrationFixture(t, old, routineSchema+`
+INSERT INTO bots(id,name,workspace) VALUES('b1','Bot','work');
+INSERT INTO tasks(id,bot_id,client_request_id,goal,state,version,run_id,message,created_at,updated_at)
+ VALUES('t1','b1','internal:routine:r1:1700000000','g','succeeded',1,'run1','ok','now','now');
+INSERT INTO routine_runs(routine_id,scheduled_at,routine_name,task_id) VALUES('r1',1700000000,'每日简报','t1');
+PRAGMA user_version=31;`)
+
+	db, err := Open(dir)
+	if err != nil {
+		t.Fatalf("upgrade from v31 failed: %v", err)
+	}
+	defer db.Close()
+	checkDatabaseValue(t, db.db, "PRAGMA user_version", schemaVersion)
+	checkDatabaseValue(t, db.db, "SELECT count(*) FROM pragma_table_info('bots') WHERE name='reasoning_effort'", 1)
+	checkDatabaseValue(t, db.db, "SELECT routine_name FROM routine_runs WHERE task_id='t1'", "每日简报")
+	checkDatabaseValue(t, openMigrationBackup(t, dir), "PRAGMA user_version", 31)
+}

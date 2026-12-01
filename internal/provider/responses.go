@@ -171,8 +171,8 @@ func (r *Responses) request(ctx context.Context, msgs []*schema.Message, opts ..
 		return nil, nil, err
 	}
 	body := map[string]any{"model": r.config.Model, "input": input, "store": false, "stream": true}
-	if r.config.ReasoningEffort != "" {
-		body["reasoning"] = map[string]string{"effort": r.config.ReasoningEffort}
+	if effort := effectiveReasoningEffort(ctx, r.config.ReasoningEffort); effort != "" {
+		body["reasoning"] = map[string]string{"effort": effort}
 	}
 	if r.config.IncludeEncryptedReasoning {
 		body["include"] = []string{"reasoning.encrypted_content"}

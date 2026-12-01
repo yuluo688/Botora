@@ -72,14 +72,14 @@ func (s *Store) ResumeTaskAdmission() {
 func (s *Store) Bots() ([]Bot, error) {
 	bots := make([]Bot, 0, 4)
 	indexByID := make(map[string]int, 8)
-	rows, err := s.db.Query(`SELECT id,name,role,appearance,model_provider_id,model_id,mcp_servers,skills,host_control,pinned FROM bots WHERE archived=0 ORDER BY pinned DESC,length(id),id`)
+	rows, err := s.db.Query(`SELECT id,name,role,appearance,model_provider_id,model_id,reasoning_effort,mcp_servers,skills,host_control,pinned FROM bots WHERE archived=0 ORDER BY pinned DESC,length(id),id`)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var b Bot
 		var appearance, rawMCP, rawSkills string
-		if err = rows.Scan(&b.ID, &b.Name, &b.Role, &appearance, &b.ModelProviderID, &b.ModelID, &rawMCP, &rawSkills, &b.HostControl, &b.Pinned); err != nil {
+		if err = rows.Scan(&b.ID, &b.Name, &b.Role, &appearance, &b.ModelProviderID, &b.ModelID, &b.ReasoningEffort, &rawMCP, &rawSkills, &b.HostControl, &b.Pinned); err != nil {
 			rows.Close()
 			return nil, err
 		}

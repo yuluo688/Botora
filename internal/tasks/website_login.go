@@ -17,7 +17,7 @@ func (a *assistantRun) useSavedLogin(ctx context.Context, args map[string]string
 	var submitErr error
 	err := vault.Use(ctx, a.r.t.BotID, a.workspaceView.URL, args["credential_id"], func(loginPage, username, password string) error {
 		if a.savedLoginAttempts[loginPage] {
-			submitErr = errors.New("本任务已尝试使用这条密码库凭据，请观察页面或请求人工协助")
+			submitErr = errors.New("本任务已尝试使用这条保管库凭据，请观察页面或请求人工协助")
 			return submitErr
 		}
 		if a.savedLoginAttempts == nil {
@@ -39,8 +39,8 @@ func (a *assistantRun) useSavedLogin(ctx context.Context, args map[string]string
 		return nil, err
 	}
 	if err != nil {
-		return nil, errors.New("密码库暂不可用，请检查应用设置")
+		return nil, errors.New("保管库暂不可用，请检查应用设置")
 	}
-	a.event("browser_action", "Bot 已使用密码库提交登录表单")
+	a.event("browser_action", "Bot 已使用保管库提交登录表单")
 	return map[string]any{"submitted": true, "note": "已触发登录表单提交，请重新观察页面确认结果。网站要求的验证仍需正常完成。"}, nil
 }

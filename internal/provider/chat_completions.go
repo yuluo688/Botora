@@ -114,8 +114,8 @@ func (c *ChatCompletions) request(ctx context.Context, msgs []*schema.Message, s
 		body["stream"] = true
 		body["stream_options"] = map[string]bool{"include_usage": true}
 	}
-	if c.config.ReasoningEffort != "" {
-		body["reasoning_effort"] = c.config.ReasoningEffort
+	if effort := effectiveReasoningEffort(ctx, c.config.ReasoningEffort); effort != "" {
+		body["reasoning_effort"] = effort
 	}
 	options := model.GetCommonOptions(&model.Options{Tools: c.tools}, opts...)
 	allowed := map[string]bool{}

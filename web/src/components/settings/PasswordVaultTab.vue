@@ -232,11 +232,11 @@ defineExpose({ closeForm })
 
 <template>
   <div v-if="formTitle" class="settings-subpage-head">
-    <button type="button" class="icon-button settings-back-btn" aria-label="返回密码库" :disabled="busy" @click="closeForm"><Icon name="left" :size="18" /></button>
+    <button type="button" class="icon-button settings-back-btn" aria-label="返回保管库" :disabled="busy" @click="closeForm"><Icon name="left" :size="18" /></button>
     <h3>{{ formTitle }}</h3>
   </div>
   <div v-else class="settings-panel-head">
-    <div class="visual-tabs vault-categories" role="group" aria-label="密码库分类">
+    <div class="visual-tabs vault-categories" role="group" aria-label="保管库分类">
       <button type="button" :aria-pressed="category === 'login'" :disabled="busy" @click="selectCategory('login')">登录凭据</button>
       <button type="button" :aria-pressed="category === 'personal'" :disabled="busy" @click="selectCategory('personal')">个人资料</button>
     </div>
@@ -343,7 +343,7 @@ defineExpose({ closeForm })
   </form>
 
   <template v-else>
-    <div v-if="panel.loading" class="settings-state-card" role="status"><p>正在读取密码库…</p></div>
+    <div v-if="panel.loading" class="settings-state-card" role="status"><p>正在读取保管库…</p></div>
     <div v-else-if="!panel.loaded" class="settings-state-card"><button type="button" @click="load">重新读取</button></div>
     <template v-else-if="category === 'login'">
       <p class="settings-hint">新增的登录凭据由所有 Bot 共享，早期版本保存的 Bot 专用凭据保留原有授权范围。</p>
@@ -367,7 +367,7 @@ defineExpose({ closeForm })
       </div>
     </template>
     <div v-else-if="!personalEntries.length" class="settings-state-card">
-      <p class="muted">还没有保存的个人资料。可添加姓名、证件号码或其他自定义字段。</p>
+      <p class="muted">还没有保存的个人资料。可添加姓名、证件号码或其他自定义字段，AI 也可在对话中读取和写入保管库内容。</p>
     </div>
     <div v-else class="settings-table personal-vault-table">
       <table aria-label="个人资料">

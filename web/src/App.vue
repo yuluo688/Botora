@@ -33,12 +33,12 @@ import AuthScreen, { type AuthSubmitPayload } from '@/components/auth/AuthScreen
 import BotAvatar from '@/components/bot/BotAvatar.vue'
 import BotFormDialog from '@/components/bot/BotFormDialog.vue'
 import BotManagePanel from '@/components/bot/BotManagePanel.vue'
+import BotModelControl from '@/components/chat/BotModelControl.vue'
 import ChatModelPicker from '@/components/chat/ChatModelPicker.vue'
 import ChatPanel from '@/components/chat/ChatPanel.vue'
 import GroupChatPanel from '@/components/chat/GroupChatPanel.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import ContextMenu from '@/components/common/ContextMenu.vue'
-import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
 import ToastNotification from '@/components/common/ToastNotification.vue'
 import GroupFormDialog from '@/components/group/GroupFormDialog.vue'
@@ -72,6 +72,7 @@ import {
   formatTaskState,
   releaseButtonLabel,
 } from '@/utils/format'
+import { formatReasoningEffortLabel } from '@/utils/settings'
 import {
   ApiError,
   type Bot,
@@ -81,6 +82,7 @@ import {
   type CreateGroupPayload,
   type HostControlLevel,
   type NormalizedBotAppearance,
+  type ReasoningEffort,
   type SessionInfo,
   type SetupStatus,
   type Task,
@@ -1256,6 +1258,19 @@ async function switchBotModel(val: string): Promise<void> {
   }
 }
 
+async function switchBotReasoningEffort(val: string): Promise<void> {
+  const bot = currentBot.value
+  if (!bot || (bot.reasoning_effort || '') === val) return
+  try {
+    const updatedBot = await updateBotUI(bot.id, { reasoning_effort: val as ReasoningEffort })
+    bots.value = bots.value.map((b) => (b.id === bot.id ? { ...b, ...updatedBot } : b))
+    const label = formatReasoningEffortLabel(val)
+    notify(label ? `已设为${label}` : '已恢复默认思考程度')
+  } catch (err) {
+    notify(formatErrorMessage(err))
+  }
+}
+
 async function action(
   kind: ControlActionKind,
   entry?: ScreenEntry | (Partial<Task> & { saved_revision?: string }),
@@ -1585,15 +1600,16 @@ onBeforeUnmount(() => {
             </span>
             <div
               v-if="currentBot && modelProviders.length && view !== 'control'"
-              class="bot-model-pill"
+              class="bot-model-controls"
             >
-              <Icon class="bot-model-mark" name="sparkle" :size="15" />
-              <DarkSelect
-                :model-value="currentBot.model_provider_id && currentBot.model_id ? `${currentBot.model_provider_id}\0${currentBot.model_id}` : ''"
+              <BotModelControl
+                id="header-model-control"
                 :options="headerModelOptions"
-                variant="pill"
-                aria-label="切换此 Bot 模型"
-                @change="switchBotModel"
+                :model-value="currentBot.model_provider_id && currentBot.model_id ? `${currentBot.model_provider_id}\0${currentBot.model_id}` : ''"
+                :effort="currentBot.reasoning_effort || ''"
+                :effort-disabled="control.locking"
+                @change-model="switchBotModel"
+                @change-effort="switchBotReasoningEffort"
               />
             </div>
             <span
@@ -2095,7 +2111,10 @@ onBeforeUnmount(() => {
       v-if="mobileModelOpen && isNarrow && currentBot"
       :options="headerModelOptions"
       :value="currentBot.model_provider_id && currentBot.model_id ? `${currentBot.model_provider_id}\0${currentBot.model_id}` : ''"
+      :effort="currentBot.reasoning_effort || ''"
+      :disabled="control.locking"
       @change="switchBotModel"
+      @change-effort="switchBotReasoningEffort"
       @close="mobileModelOpen = false"
     />
 

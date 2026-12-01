@@ -31,7 +31,7 @@ func (a *API) saveWebsiteLogin(w http.ResponseWriter, r *http.Request, _ authInf
 	if decode(w, r, &in) != nil ||
 		(r.Method == http.MethodPost && in.Revision != 0) ||
 		(r.Method == http.MethodPut && (len(id) != 48 || in.Revision < 1)) {
-		a.problem(w, r, 400, "invalid_request", "密码库条目格式无效", nil)
+		a.problem(w, r, 400, "invalid_request", "保管库条目格式无效", nil)
 		return
 	}
 	item, err := a.settings.websiteVault.Save(r.Context(), store.WebsiteLogin{
@@ -54,7 +54,7 @@ func (a *API) deleteWebsiteLogin(w http.ResponseWriter, r *http.Request, _ authI
 	}
 	id := r.PathValue("id")
 	if len(id) != 48 || decode(w, r, &in) != nil || in.Revision < 1 {
-		a.problem(w, r, 400, "invalid_request", "密码库条目格式无效", nil)
+		a.problem(w, r, 400, "invalid_request", "保管库条目格式无效", nil)
 		return
 	}
 	if err := a.settings.websiteVault.Delete(r.Context(), id, in.Revision); err != nil {
@@ -72,8 +72,8 @@ func (a *API) websiteLoginError(w http.ResponseWriter, r *http.Request, err erro
 	case errors.Is(err, store.ErrWebsiteLoginExists):
 		a.problem(w, r, 409, "conflict", err.Error(), nil)
 	case errors.Is(err, sql.ErrNoRows), errors.Is(err, store.ErrConflict):
-		a.problem(w, r, 409, "conflict", "密码库条目已变更，请重新读取", nil)
+		a.problem(w, r, 409, "conflict", "保管库条目已变更，请重新读取", nil)
 	default:
-		a.problem(w, r, 500, "storage_error", "无法读取或保存密码库，请检查本地存储", nil)
+		a.problem(w, r, 500, "storage_error", "无法读取或保存保管库，请检查本地存储", nil)
 	}
 }

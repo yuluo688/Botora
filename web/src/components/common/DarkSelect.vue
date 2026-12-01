@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import Icon from '@/components/common/Icon.vue'
 import type { IconName } from '@/types'
+import { groupSelectOptions } from '@/utils/settings'
 
 export interface DarkSelectOption {
   value: string
@@ -61,25 +62,7 @@ function optionDomId(flatIndex: number): string {
   return `${uid}-opt-${flatIndex}`
 }
 
-const groupedSections = computed(() => {
-  const sections: Array<{
-    group: string
-    items: Array<DarkSelectOption & { flatIndex: number }>
-  }> = []
-  const byName = new Map<string, Array<DarkSelectOption & { flatIndex: number }>>()
-
-  props.options.forEach((opt, flatIndex) => {
-    const groupName = opt.group || ''
-    let list = byName.get(groupName)
-    if (!list) {
-      list = []
-      byName.set(groupName, list)
-      sections.push({ group: groupName, items: list })
-    }
-    list.push({ ...opt, flatIndex })
-  })
-  return sections
-})
+const groupedSections = computed(() => groupSelectOptions(props.options))
 
 function updateDirection(): void {
   if (!trigger.value || typeof window === 'undefined') {

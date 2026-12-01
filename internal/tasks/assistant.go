@@ -215,6 +215,7 @@ func (a *assistantRun) tools(gen uint64) []tool.BaseTool {
 	if a.loginView.URL == "" {
 		out = append(out, a.userInputTool(gen))
 		out = append(out, a.scheduleTool(gen))
+		out = a.appendVaultTools(gen, out)
 		out = a.appendInstallTools(gen, out)
 		out = a.appendHostTools(gen, out)
 		add("attach_text_file", "Prepare one UTF-8 text or Markdown file for this reply when the user asks for a downloadable file. Provide a simple .txt or .md filename and the complete text, at most 32 KiB. The file is delivered only if the reply commits successfully. Do not include secrets unless explicitly requested. Does not read or write server paths.", map[string]string{"name": "Simple filename ending in .txt or .md, without a path", "content": "Complete file text, up to 32 KiB"}, a.attachTextFile)

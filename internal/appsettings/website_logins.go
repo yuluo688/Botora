@@ -52,6 +52,14 @@ func (v Vault) WebsiteVault() *WebsiteVault {
 	return &WebsiteVault{vault: v}
 }
 
+func (v *WebsiteVault) Vault() *Vault {
+	if v == nil {
+		return nil
+	}
+	copyVault := v.vault
+	return &copyVault
+}
+
 // WebsiteLoginAddress drops query strings and fragments, which may carry login
 // tokens. Match the resulting scheme, host, port and escaped path exactly.
 func WebsiteLoginAddress(raw string) (page, origin string, err error) {

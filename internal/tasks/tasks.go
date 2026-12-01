@@ -62,6 +62,7 @@ type Options struct {
 	Profiles                *browser.Profiles
 	LoginProfiles           *browser.Profiles
 	WorkspaceProfiles       *browser.Profiles
+	Vault                   *appsettings.Vault
 	WebsiteVault            *appsettings.WebsiteVault
 	LoginURL                string
 	LoginReadURL            string

@@ -12,7 +12,7 @@ import (
 	"botora/internal/appsecret"
 )
 
-const schemaVersion = 31
+const schemaVersion = 32
 
 // MinSchemaVersion is the oldest schema that can be upgraded directly.
 const MinSchemaVersion = 1
@@ -86,7 +86,7 @@ func initDB(db *sql.DB, file, dir string) error {
 }
 
 func upgradeSchema(tx *sql.Tx, dir string, version int) error {
-	for next := version + 1; next <= 30; next++ {
+	for next := version + 1; next <= schemaVersion; next++ {
 		if next == 8 {
 			if err := restoreLegacyWorkspaceBots(tx, dir); err != nil {
 				return fmt.Errorf("恢复旧版 Bot 工作区：%w", err)
@@ -96,8 +96,14 @@ func upgradeSchema(tx *sql.Tx, dir string, version int) error {
 			return fmt.Errorf("升级到版本 %d：%w", next, err)
 		}
 	}
-	if _, err := tx.Exec(routineSchema); err != nil {
-		return fmt.Errorf("迁移定时任务历史：%w", err)
+	var hasRoutineRuns bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='routine_runs')").Scan(&hasRoutineRuns); err != nil {
+		return fmt.Errorf("检查定时任务历史表：%w", err)
+	}
+	if !hasRoutineRuns {
+		if _, err := tx.Exec(routineSchema); err != nil {
+			return fmt.Errorf("迁移定时任务历史：%w", err)
+		}
 	}
 	if err := migrateVault(tx, filepath.Join(dir, appsecret.KeyFilename)); err != nil {
 		return fmt.Errorf("迁移加密设置：%w", err)

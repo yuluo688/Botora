@@ -1,7 +1,9 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { setCsrfProvider } from '@/api/client'
+import BotModelControl from '@/components/chat/BotModelControl.vue'
 import BotTurnBody from '@/components/chat/BotTurnBody.vue'
+import ChatModelPicker from '@/components/chat/ChatModelPicker.vue'
 import ChatPanel from '@/components/chat/ChatPanel.vue'
 import GroupChatPanel from '@/components/chat/GroupChatPanel.vue'
 import ImageLightbox from '@/components/common/ImageLightbox.vue'
@@ -171,6 +173,83 @@ describe('ChatPanel and BotTurnBody', () => {
     expect(wrapper.find('.assistant-message > strong').exists()).toBe(false)
     expect(wrapper.find('.assistant-message > .bot-avatar').exists()).toBe(false)
     expect(wrapper.findAll('.message-hover-actions').length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('keeps composer toolbar uncluttered and lets ChatModelPicker switch reasoning effort alongside model', async () => {
+    const panel = mount(ChatPanel, {
+      props: {
+        bot: sampleBots[0]!,
+        bots: sampleBots,
+        draft: '',
+        session: activeSession,
+        taskState: () => '空闲',
+        conversation: { id: 'b1', turns: [] },
+      },
+      global: { stubs: { Teleport: true } },
+    })
+    expect(panel.find('.composer-toolbar [aria-label="思考程度"]').exists()).toBe(false)
+
+    const picker = mount(ChatModelPicker, {
+      props: {
+        options: [
+          { value: '', label: '使用全局默认模型' },
+          { value: 'p1\0gpt-5.4', label: 'gpt-5.4' },
+        ],
+        value: '',
+        effort: '',
+      },
+      global: { stubs: { Teleport: true } },
+    })
+
+    const chips = picker.findAll('.chat-effort-chip')
+    expect(chips.length).toBeGreaterThanOrEqual(7)
+    expect(chips[0]?.attributes('aria-pressed')).toBe('true')
+
+    const highChip = chips.find((el) => el.text().includes('高 (high)'))
+    expect(highChip).toBeDefined()
+    await highChip!.trigger('click')
+    expect(picker.emitted('change-effort')?.[0]).toEqual(['high'])
+
+    await picker.setProps({ effort: 'high' })
+    expect(picker.findAll('.chat-effort-chip').find((el) => el.text().includes('高 (high)'))?.attributes('aria-pressed')).toBe('true')
+  })
+
+  it('merges model and reasoning effort into a single BotModelControl pill and popover', async () => {
+    const control = mount(BotModelControl, {
+      props: {
+        id: 'header-model-control',
+        options: [
+          { value: '', label: '使用全局默认模型', triggerLabel: 'gpt-5.4' },
+          { value: 'p1\0claude-opus-4', label: 'claude-opus-4', group: 'Anthropic' },
+        ],
+        modelValue: '',
+        effort: '',
+      },
+    })
+
+    const trigger = control.find('#header-model-control')
+    expect(trigger.text()).toContain('gpt-5.4')
+    expect(trigger.text()).toContain('思考: 默认')
+    expect(control.find('.bot-model-menu').exists()).toBe(false)
+
+    await trigger.trigger('click')
+    expect(control.find('.bot-model-menu').exists()).toBe(true)
+
+    const highChip = control.findAll('.bot-effort-chip').find((el) => el.text().includes('高 (high)'))
+    expect(highChip).toBeDefined()
+    await highChip!.trigger('click')
+    expect(control.emitted('change-effort')?.[0]).toEqual(['high'])
+    expect(control.find('.bot-model-menu').exists()).toBe(true)
+
+    await control.setProps({ effort: 'high' })
+    expect(trigger.text()).toContain('思考: 高')
+    expect(trigger.attributes('data-effort')).toBe('high')
+
+    const modelOption = control.findAll('.bot-model-menu-list [role="option"]').find((el) => el.text().includes('claude-opus-4'))
+    expect(modelOption).toBeDefined()
+    await modelOption!.trigger('click')
+    expect(control.emitted('change-model')?.[0]).toEqual(['p1\0claude-opus-4'])
+    expect(control.find('.bot-model-menu').exists()).toBe(false)
   })
 
   afterEach(() => {

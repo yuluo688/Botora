@@ -302,7 +302,7 @@ func (a *assistantRun) runConsultBot(ctx context.Context, fromName string, targe
 		return "", errors.New("协作成员未配置可用模型")
 	}
 	usageCtx := a.s.withTokenUsage(subCtx, a.r.t.ID, target.ID)
-	reply, err := agent.RunAssistant(provider.WithContextBudget(usageCtx), consultModel, conv, msg, subTools)
+	reply, err := agent.RunAssistant(provider.WithReasoningEffort(provider.WithContextBudget(usageCtx), target.ReasoningEffort), consultModel, conv, msg, subTools)
 	if err != nil {
 		return "", errors.New(modelFailure(err, "协作成员未返回有效回复"))
 	}

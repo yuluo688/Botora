@@ -3,10 +3,13 @@ package httpapi
 import (
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"botora/internal/appsettings"
 	"botora/internal/store"
@@ -277,5 +280,114 @@ func TestUnreadableSettingsCanBeReplacedByAdmin(t *testing.T) {
 	saved, ok, err := vault.Load()
 	if err != nil || !ok || saved.Revision != 1 || saved.FindModel(saved.DefaultProvider, saved.DefaultModel) == nil {
 		t.Fatal("new settings could not be loaded", err)
+	}
+}
+
+func TestBotUIUpdatesReasoningEffortAndRunsModelWithSelectedEffort(t *testing.T) {
+	var mu sync.Mutex
+	var seenEfforts []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Reasoning *struct {
+				Effort string `json:"effort"`
+			} `json:"reasoning"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			w.WriteHeader(400)
+			return
+		}
+		effort := ""
+		if in.Reasoning != nil {
+			effort = in.Reasoning.Effort
+		}
+		mu.Lock()
+		seenEfforts = append(seenEfforts, effort)
+		mu.Unlock()
+		_, _ = io.WriteString(w, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"好的"}]}]}`)
+	}))
+	defer upstream.Close()
+
+	dir := t.TempDir()
+	db, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.CreateBot("req-init", "助手", "对话"); err != nil {
+		t.Fatal(err)
+	}
+
+	const origin = "http://127.0.0.1:8787"
+	initial := appsettings.Settings{
+		Revision:        1,
+		DefaultProvider: "p1",
+		DefaultModel:    "m1",
+		Providers: []appsettings.ModelProvider{{
+			ID:       "p1",
+			Name:     "测试",
+			Protocol: "responses",
+			Endpoint: upstream.URL + "/v1/responses",
+			Key:      "test-key",
+			Models:   []appsettings.ProviderModel{{ID: "m1", Effort: "low"}}, // Legacy effort in settings should not override page default.
+		}},
+	}
+	settings, opt, err := NewApplicationSettings(db, dir, origin, initial, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := tasks.New(t.Context(), db, nil, opt)
+	defer svc.Close()
+	h := NewApplication(db, svc, origin, "", settings)
+
+	w := webCall(h, "POST", origin, "/api/setup", `{"password":"Fixture1!","confirm_password":"Fixture1!"}`, nil, "")
+	var session struct{ CSRF string }
+	if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &session) != nil {
+		t.Fatalf("setup failed: %d %s", w.Code, w.Body.String())
+	}
+	cookie := w.Result().Cookies()[0]
+
+	// Invalid reasoning_effort returns 400.
+	if bad := webCall(h, "PATCH", origin, "/api/bots/b1/ui", `{"reasoning_effort":"bogus"}`, cookie, session.CSRF); bad.Code != 400 {
+		t.Fatalf("expected 400 for bogus reasoning_effort, got %d %s", bad.Code, bad.Body.String())
+	}
+
+	// Default empty effort should not leak legacy pm.Effort ("low").
+	waitDone := func(reqKey, prompt string) {
+		t.Helper()
+		sub := webCall(h, "POST", origin, "/api/bots/b1/messages", `{"text":"`+prompt+`","client_request_id":"`+reqKey+`"}`, cookie, session.CSRF)
+		if sub.Code != 202 {
+			t.Fatalf("submit %s failed: %d %s", reqKey, sub.Code, sub.Body.String())
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			conv, err := db.Conversation("b1", 0)
+			if err == nil && len(conv.Turns) > 0 && conv.Turns[len(conv.Turns)-1].State == "succeeded" {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("turn %s did not finish", reqKey)
+	}
+
+	waitDone("k-default", "第一轮")
+
+	// Set Bot reasoning effort via page UI endpoint.
+	upd := webCall(h, "PATCH", origin, "/api/bots/b1/ui", `{"reasoning_effort":"high"}`, cookie, session.CSRF)
+	if upd.Code != 200 || !strings.Contains(upd.Body.String(), `"reasoning_effort":"high"`) {
+		t.Fatalf("update bot reasoning_effort failed: %d %s", upd.Code, upd.Body.String())
+	}
+	waitDone("k-high", "第二轮")
+
+	// Clear back to model default.
+	clr := webCall(h, "PATCH", origin, "/api/bots/b1/ui", `{"reasoning_effort":""}`, cookie, session.CSRF)
+	if clr.Code != 200 || strings.Contains(clr.Body.String(), `"reasoning_effort":"high"`) {
+		t.Fatalf("clear bot reasoning_effort failed: %d %s", clr.Code, clr.Body.String())
+	}
+	waitDone("k-clear", "第三轮")
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seenEfforts) != 3 || seenEfforts[0] != "" || seenEfforts[1] != "high" || seenEfforts[2] != "" {
+		t.Fatalf("unexpected model reasoning efforts: %+v", seenEfforts)
 	}
 }

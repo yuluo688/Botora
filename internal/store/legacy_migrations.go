@@ -2,9 +2,9 @@ package store
 
 import "database/sql"
 
-// These steps preserve the database layout used by released schemas 1–30.
+// These steps preserve the database layout used by released schemas.
 // Keep new installation DDL in schema.sql and add upgrades separately.
-var legacyMigrations = [31]string{
+var legacyMigrations = [schemaVersion + 1]string{
 	1: `CREATE TABLE bots(id TEXT PRIMARY KEY, name TEXT NOT NULL, workspace TEXT NOT NULL);
 CREATE TABLE tasks(id TEXT PRIMARY KEY, bot_id TEXT NOT NULL REFERENCES bots(id), client_request_id TEXT NOT NULL UNIQUE,
  goal TEXT NOT NULL, state TEXT NOT NULL, version INTEGER NOT NULL, run_id TEXT NOT NULL, message TEXT NOT NULL,
@@ -314,6 +314,9 @@ var legacyMigrationColumns = map[int][]migrationColumn{
 	},
 	28: {
 		{"bot_exchanges", "delegated_task_id", "TEXT REFERENCES tasks(id)"},
+	},
+	32: {
+		{"bots", "reasoning_effort", "TEXT NOT NULL DEFAULT ''"},
 	},
 }
 

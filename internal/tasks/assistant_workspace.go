@@ -327,7 +327,7 @@ func (a *assistantRun) evaluateWorkspace(ctx context.Context, args map[string]st
 	if vault := a.r.opt.WebsiteVault; vault != nil {
 		protected, err := vault.ProtectsOrigin(ctx, a.r.t.BotID, a.workspaceSession.ManualState().URL)
 		if err != nil || protected {
-			return nil, errors.New("密码库授权的网站仅允许正常网页操作，请使用浏览器观察和输入工具")
+			return nil, errors.New("保管库授权的网站仅允许正常网页操作，请使用浏览器观察和输入工具")
 		}
 	}
 	a.workspaceObservation = ""

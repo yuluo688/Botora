@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 
+	claudemodel "github.com/cloudwego/eino-ext/components/model/claude"
+	geminimodel "github.com/cloudwego/eino-ext/components/model/gemini"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
@@ -45,10 +47,37 @@ func setURLPath(u *url.URL, escapedPath string) error {
 type budgetModel struct {
 	config      Config
 	protocol    string
+	maxTokens   int
 	base        model.ToolCallingChatModel
 	bound       model.ToolCallingChatModel
 	tools       []*schema.ToolInfo
 	mapAPIError func(error) (HTTPError, bool)
+}
+
+func (w *budgetModel) withEffortOptions(ctx context.Context, opts []model.Option) []model.Option {
+	effort := effectiveReasoningEffort(ctx, w.config.ReasoningEffort)
+	if effort == "" {
+		return opts
+	}
+	var extra model.Option
+	var hasExtra bool
+	switch w.protocol {
+	case "Anthropic":
+		if tc := buildAnthropicThinkingConfig(effort, w.maxTokens); tc != nil {
+			extra, hasExtra = claudemodel.WithThinkingConfig(tc), true
+		}
+	case "Gemini":
+		if tc := buildGeminiThinkingConfig(w.config.Model, effort); tc != nil {
+			extra, hasExtra = geminimodel.WithThinkingConfig(tc), true
+		}
+	}
+	if !hasExtra {
+		return opts
+	}
+	out := make([]model.Option, len(opts)+1)
+	copy(out, opts)
+	out[len(opts)] = extra
+	return out
 }
 
 type responseStatusKey struct{}
@@ -91,7 +120,7 @@ func (w *budgetModel) Stream(ctx context.Context, msgs []*schema.Message, opts .
 		return nil, err
 	}
 	reqCtx, cancel, timing := w.requestContext(ctx)
-	source, err := w.target().Stream(reqCtx, msgs, opts...)
+	source, err := w.target().Stream(reqCtx, msgs, w.withEffortOptions(ctx, opts)...)
 	if err != nil {
 		err = w.classifyError(ctx, reqCtx, timing, err)
 		cancel()
@@ -237,7 +266,7 @@ func (w *budgetModel) Generate(ctx context.Context, msgs []*schema.Message, opts
 	}
 	reqCtx, cancel, timing := w.requestContext(ctx)
 	defer cancel()
-	out, err := w.target().Generate(reqCtx, msgs, opts...)
+	out, err := w.target().Generate(reqCtx, msgs, w.withEffortOptions(ctx, opts)...)
 	if err != nil {
 		return nil, w.classifyError(ctx, reqCtx, timing, err)
 	}

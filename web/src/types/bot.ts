@@ -1,4 +1,5 @@
 import type { BotAppearance } from './appearance'
+import type { ReasoningEffort } from './settings'
 import type { Task } from './task'
 
 export type HostControlLevel = 'standard' | 'full' | 'off'
@@ -15,6 +16,7 @@ export interface Bot {
   host_control?: HostControlLevel
   model_provider_id?: string
   model_id?: string
+  reasoning_effort?: ReasoningEffort
   mcp_servers?: string[]
   skills?: string[]
   pinned: boolean
@@ -49,6 +51,7 @@ export interface UpdateBotUIPayload {
   pinned?: boolean
   model_provider_id?: string
   model_id?: string
+  reasoning_effort?: ReasoningEffort
 }
 
 export type RoutineKind = 'bot' | 'reminder'

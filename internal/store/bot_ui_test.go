@@ -180,6 +180,7 @@ func TestUpdateBotConfigAndBotBusy(t *testing.T) {
 	app := BotAppearance{Color: "mint", Shape: "cat", Style: "flat", Eyes: "happy", FollowState: &off}
 	prov := "p1"
 	modelID := "m1"
+	effort := "high"
 	mcps := []string{"mcp-a"}
 	skills := []string{"skill-a"}
 	hc := HostControlOff
@@ -192,6 +193,7 @@ func TestUpdateBotConfigAndBotBusy(t *testing.T) {
 		Pinned:          &pinned,
 		ModelProviderID: &prov,
 		ModelID:         &modelID,
+		ReasoningEffort: &effort,
 		MCPServers:      &mcps,
 		Skills:          &skills,
 		HostControl:     &hc,
@@ -201,7 +203,7 @@ func TestUpdateBotConfigAndBotBusy(t *testing.T) {
 		t.Fatalf("UpdateBotConfig failed: %v", err)
 	}
 	if updated.Name != newName || updated.Role != newRole || !updated.Pinned ||
-		updated.ModelProviderID != prov || updated.ModelID != modelID ||
+		updated.ModelProviderID != prov || updated.ModelID != modelID || updated.ReasoningEffort != effort ||
 		updated.HostControl != HostControlOff || len(updated.MCPServers) != 1 || updated.MCPServers[0] != "mcp-a" ||
 		len(updated.Skills) != 1 || updated.Skills[0] != "skill-a" ||
 		updated.Appearance.Shape != "cat" || updated.Appearance.FollowState == nil || *updated.Appearance.FollowState {
@@ -212,15 +214,29 @@ func TestUpdateBotConfigAndBotBusy(t *testing.T) {
 		t.Fatalf("unexpected memory %q err=%v", gotMem, err)
 	}
 
-	// Partial update preserves existing extensions and pinned state.
+	// Invalid reasoning effort should be rejected.
+	badEffort := "ultra"
+	if _, err := db.UpdateBotConfig(b.ID, BotConfigUpdate{ReasoningEffort: &badEffort}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict for invalid reasoning effort, got %v", err)
+	}
+
+	// Partial update preserves existing extensions, pinned state, and reasoning effort.
 	onlyName := "再改名"
 	partial, err := db.UpdateBotConfig(b.ID, BotConfigUpdate{Name: &onlyName})
 	if err != nil {
 		t.Fatalf("partial UpdateBotConfig failed: %v", err)
 	}
 	if partial.Name != onlyName || partial.Role != newRole || !partial.Pinned ||
+		partial.ReasoningEffort != effort ||
 		len(partial.MCPServers) != 1 || len(partial.Skills) != 1 {
 		t.Fatalf("partial update lost existing fields: %+v", partial)
+	}
+
+	// Resetting reasoning effort back to default empty string works.
+	emptyEffort := ""
+	cleared, err := db.UpdateBotConfig(b.ID, BotConfigUpdate{ReasoningEffort: &emptyEffort})
+	if err != nil || cleared.ReasoningEffort != "" {
+		t.Fatalf("failed to clear reasoning effort: %+v err=%v", cleared, err)
 	}
 
 	// UpdateBot should also preserve MCPServers and Skills on returned Bot.

@@ -107,6 +107,16 @@ func NormalizeHostControl(mode string) string {
 	return HostControlStandard
 }
 
+// ValidReasoningEffort reports whether s is a supported per-Bot reasoning effort value.
+func ValidReasoningEffort(s string) bool {
+	switch strings.TrimSpace(s) {
+	case "", "none", "minimal", "low", "medium", "high", "xhigh", "max":
+		return true
+	default:
+		return false
+	}
+}
+
 type Bot struct {
 	ID              string        `json:"id"`
 	Name            string        `json:"name"`
@@ -118,6 +128,7 @@ type Bot struct {
 	Appearance      BotAppearance `json:"appearance"`
 	ModelProviderID string        `json:"model_provider_id,omitempty"`
 	ModelID         string        `json:"model_id,omitempty"`
+	ReasoningEffort string        `json:"reasoning_effort,omitempty"`
 	MCPServers      []string      `json:"mcp_servers,omitempty"`
 	Skills          []string      `json:"skills,omitempty"`
 	HostControl     string        `json:"host_control,omitempty"`

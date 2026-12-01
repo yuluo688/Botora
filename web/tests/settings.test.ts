@@ -297,8 +297,10 @@ describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
     expect(checkboxes).toHaveLength(2)
     await checkboxes[1].setValue(true)
 
-    // Pick reasoning effort & apply 128K context window preset
-    await wrapper.find('#model-effort').setValue('high')
+    // Reasoning effort is no longer configured in Settings (moved to chat page)
+    expect(wrapper.find('#model-effort').exists()).toBe(false)
+
+    // Apply 128K context window preset
     const preset128k = wrapper.findAll('.preset-chip').find((b) => b.text() === '128K')
     await preset128k?.trigger('click')
     expect((wrapper.find('#model-window').element as HTMLInputElement).value).toBe('131072')
@@ -314,10 +316,9 @@ describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
     expect(added.api_key).toBe('sk-deepseek-test')
     expect(added.models.map((m) => m.id)).toEqual(['deepseek-chat', 'deepseek-reasoner'])
     expect(added.models[0].context_tokens).toBe(131072)
-    expect(added.models[0].reasoning_effort).toBe('high')
+    expect(added.models[0].reasoning_effort || '').toBe('')
 
     expect(wrapper.find('.settings-notice').text()).toContain('已保存')
-    expect(wrapper.text()).toContain('思考: 高')
     expect(wrapper.find('#add-provider-btn').exists()).toBe(true)
     wrapper.unmount()
   })
@@ -439,6 +440,13 @@ describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
     await skillTabBtn!.trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('weekly-report')
+
+    const vaultTabBtn = wrapper.findAll('.app-settings-nav button').find((b) => b.text().includes('保管库'))
+    expect(vaultTabBtn).toBeDefined()
+    expect(wrapper.findAll('.app-settings-nav button').some((b) => b.text().includes('密码库'))).toBe(false)
+    await vaultTabBtn!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('section[aria-label="保管库"]').exists()).toBe(true)
     wrapper.unmount()
   })
 

@@ -348,7 +348,7 @@ func (s *Store) loadGroupTx(q interface {
 	if err != nil {
 		return ChatGroup{}, err
 	}
-	mRows, err := q.Query(`SELECT b.id,b.name,b.role,b.appearance,b.model_provider_id,b.model_id,b.pinned,b.archived
+	mRows, err := q.Query(`SELECT b.id,b.name,b.role,b.appearance,b.model_provider_id,b.model_id,b.reasoning_effort,b.pinned,b.archived
 		FROM group_members m JOIN bots b ON b.id=m.bot_id
 		WHERE m.group_id=? AND b.archived=0
 		ORDER BY m.position ASC, length(b.id), b.id`, id)
@@ -360,7 +360,7 @@ func (s *Store) loadGroupTx(q interface {
 	for mRows.Next() {
 		var b Bot
 		var app string
-		if err := mRows.Scan(&b.ID, &b.Name, &b.Role, &app, &b.ModelProviderID, &b.ModelID, &b.Pinned, &b.Archived); err != nil {
+		if err := mRows.Scan(&b.ID, &b.Name, &b.Role, &app, &b.ModelProviderID, &b.ModelID, &b.ReasoningEffort, &b.Pinned, &b.Archived); err != nil {
 			mRows.Close()
 			return ChatGroup{}, err
 		}

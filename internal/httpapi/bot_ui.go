@@ -16,19 +16,19 @@ func (a *API) botUI(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		Pinned          *bool                `json:"pinned"`
 		ModelProviderID *string              `json:"model_provider_id"`
 		ModelID         *string              `json:"model_id"`
+		ReasoningEffort *string              `json:"reasoning_effort"`
 	}
-	if decode(w, r, &in) != nil || (in.Appearance == nil && in.Pinned == nil && in.ModelProviderID == nil && in.ModelID == nil) || (in.Appearance != nil && !in.Appearance.Valid()) {
-		a.problem(w, r, 400, "invalid_request", "外观、模型或置顶选项无效", nil)
+	if decode(w, r, &in) != nil || (in.Appearance == nil && in.Pinned == nil && in.ModelProviderID == nil && in.ModelID == nil && in.ReasoningEffort == nil) || (in.Appearance != nil && !in.Appearance.Valid()) {
+		a.problem(w, r, 400, "invalid_request", "外观、模型、思考程度或置顶选项无效", nil)
 		return
 	}
-	var b store.Bot
-	var err error
-	if in.Appearance != nil || in.Pinned != nil {
-		b, err = a.db.UpdateBotUI(r.PathValue("bot"), in.Appearance, in.Pinned)
-		if err != nil {
-			a.chatError(w, r, err)
+	if in.ReasoningEffort != nil {
+		effort := strings.TrimSpace(*in.ReasoningEffort)
+		if !store.ValidReasoningEffort(effort) {
+			a.problem(w, r, 400, "invalid_request", "思考程度选项无效", nil)
 			return
 		}
+		*in.ReasoningEffort = effort
 	}
 	if in.ModelProviderID != nil || in.ModelID != nil {
 		if in.ModelProviderID == nil || in.ModelID == nil {
@@ -40,11 +40,18 @@ func (a *API) botUI(w http.ResponseWriter, r *http.Request, _ authInfo) {
 			a.problem(w, r, 400, "invalid_request", "模型标识格式无效", nil)
 			return
 		}
-		b, err = a.db.UpdateBotModel(r.PathValue("bot"), p, m)
-		if err != nil {
-			a.chatError(w, r, err)
-			return
-		}
+		*in.ModelProviderID, *in.ModelID = p, m
+	}
+	b, err := a.db.UpdateBotConfig(r.PathValue("bot"), store.BotConfigUpdate{
+		Appearance:      in.Appearance,
+		Pinned:          in.Pinned,
+		ModelProviderID: in.ModelProviderID,
+		ModelID:         in.ModelID,
+		ReasoningEffort: in.ReasoningEffort,
+	})
+	if err != nil {
+		a.chatError(w, r, err)
+		return
 	}
 	jsonOut(w, 200, b)
 }

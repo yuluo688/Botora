@@ -65,6 +65,12 @@ var toolPolicies = map[string]toolPolicy{
 	installSkillTool: {trackScope: trackAdmin},
 	"skill":          {taint: toolTaintLocal},
 
+	// Vault
+	"list_vault_entries": {allowWhileWaiting: true},
+	"read_vault_entry":   {allowWhileWaiting: true, taint: toolTaintLocal},
+	"write_vault_entry":  {trackScope: trackAdmin},
+	"save_vault_login":   {trackScope: trackAdmin},
+
 	// Host control
 	"get_host_status":       {allowWhileWaiting: true, taint: toolTaintLocal},
 	"host_list":             {allowWhileWaiting: true, taint: toolTaintLocal},

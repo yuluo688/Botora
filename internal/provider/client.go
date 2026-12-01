@@ -23,6 +23,32 @@ import (
 const maxResponseBytes = 4 << 20
 const modelGatewayTimeoutStatus = 524
 
+type reasoningEffortKey struct{}
+
+type reasoningEffortOverride struct {
+	effort string
+}
+
+// WithReasoningEffort attaches a per-request reasoning effort setting (including
+// empty string to restore model default) onto ctx so page-level controls apply
+// dynamically across all model protocols.
+func WithReasoningEffort(ctx context.Context, effort string) context.Context {
+	effort = strings.TrimSpace(effort)
+	if !ValidEffort(effort) {
+		return ctx
+	}
+	return context.WithValue(ctx, reasoningEffortKey{}, reasoningEffortOverride{effort: effort})
+}
+
+func effectiveReasoningEffort(ctx context.Context, fallback string) string {
+	if ctx != nil {
+		if ov, ok := ctx.Value(reasoningEffortKey{}).(reasoningEffortOverride); ok {
+			return ov.effort
+		}
+	}
+	return fallback
+}
+
 var (
 	ErrInvalidRequest     = errors.New("无法构建模型接口请求")
 	ErrReadResponse       = errors.New("模型响应读取中断")

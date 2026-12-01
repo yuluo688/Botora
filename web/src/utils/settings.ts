@@ -47,6 +47,15 @@ export const REASONING_EFFORT_OPTIONS: ReadonlyArray<{
   { value: 'max', label: '最大 (max)' },
 ] as const
 
+export const CHAT_REASONING_EFFORT_OPTIONS: ReadonlyArray<{
+  value: ReasoningEffort
+  label: string
+  triggerLabel: string
+}> = REASONING_EFFORT_OPTIONS.map((opt) => ({
+  ...opt,
+  triggerLabel: opt.value ? formatReasoningEffortLabel(opt.value) : '思考: 默认',
+}))
+
 export const HOST_CONTROL_OPTIONS: ReadonlyArray<{
   value: HostControlLevel
   label: string
@@ -299,6 +308,30 @@ export interface SelectMenuOption {
   triggerLabel?: string
   group?: string
   disabled?: boolean
+}
+
+export interface GroupedSelectSection<T extends SelectMenuOption> {
+  group: string
+  items: Array<T & { flatIndex: number }>
+}
+
+export function groupSelectOptions<T extends SelectMenuOption>(
+  options: ReadonlyArray<T>,
+): Array<GroupedSelectSection<T>> {
+  const sections: Array<GroupedSelectSection<T>> = []
+  const byName = new Map<string, Array<T & { flatIndex: number }>>()
+
+  options.forEach((opt, flatIndex) => {
+    const groupName = opt.group || ''
+    let list = byName.get(groupName)
+    if (!list) {
+      list = []
+      byName.set(groupName, list)
+      sections.push({ group: groupName, items: list })
+    }
+    list.push({ ...opt, flatIndex })
+  })
+  return sections
 }
 
 export function buildModelSelectOptions(

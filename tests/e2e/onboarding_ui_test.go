@@ -154,10 +154,8 @@ func TestFirstRunConfiguresModelBeforeCreatingBot(t *testing.T) {
 				chromedp.Click(`#save-provider-btn`),
 				pollJS(`document.querySelector('.settings-model [role=alert]')?.textContent.includes('模型 ID')`))
 			expectEmpty()
-			run(chromedp.Click(`[role="combobox"][aria-label="思考程度"]`),
-				chromedp.Click(chromedp.Search(`//button[@role='option' and normalize-space(.)='高 (high)']`)),
-				chromedp.Click(chromedp.Search(`//button[contains(@class,'preset-chip') and normalize-space(.)='128K']`)),
-				pollJS(`document.querySelector('#model-effort')?.value === 'high' &&
+			run(chromedp.Click(chromedp.Search(`//button[contains(@class,'preset-chip') and normalize-space(.)='128K']`)),
+				pollJS(`!document.querySelector('#model-effort') &&
 					document.querySelector('#model-window')?.value === '131072'`))
 
 			run(chromedp.Click(`.provider-probe-btn`),
@@ -186,8 +184,8 @@ func TestFirstRunConfiguresModelBeforeCreatingBot(t *testing.T) {
 			if model == nil || model.Name != "onboarding-model" {
 				t.Fatalf("expected onboarding-model as default, got %q", saved.DefaultModel)
 			}
-			if model.Effort != "high" || model.ContextTokens != wantContext {
-				t.Fatalf("saved effort = %q, context = %d; want high, %d", model.Effort, model.ContextTokens, wantContext)
+			if model.Effort != "" || model.ContextTokens != wantContext {
+				t.Fatalf("saved effort = %q, context = %d; want empty, %d", model.Effort, model.ContextTokens, wantContext)
 			}
 			expectEmpty()
 			capture("next")
@@ -201,9 +199,26 @@ func TestFirstRunConfiguresModelBeforeCreatingBot(t *testing.T) {
 				chromedp.Click(`.bot-form-dialog[open] .create-actions .accent`),
 				pollJS(`document.querySelector('#chat-title')?.textContent.trim() === '我的第一个 Bot' &&
 					document.querySelector('#chat-message')?.disabled === false && !document.querySelector('.no-bots')`))
+			if viewport.mobile {
+				run(chromedp.Click(`.chat-head [aria-label="Bot 更多操作"]`),
+					chromedp.Click(chromedp.Search(`//button[@role='menuitem' and contains(., '切换对话模型')]`)),
+					chromedp.Click(chromedp.Search(`//dialog[contains(@class,'chat-model-picker')]//button[contains(@class,'chat-effort-chip') and normalize-space(.)='高 (high)']`)),
+					pollJS(`document.querySelector('.chat-model-picker button.chat-effort-chip[aria-pressed="true"]')?.textContent?.includes('高 (high)')`),
+					chromedp.Click(`.chat-model-picker-close`),
+					pollJS(`!document.querySelector('.chat-model-picker[open]')`))
+			} else {
+				run(chromedp.Click(`#header-model-control`),
+					chromedp.Click(chromedp.Search(`//div[contains(@class,'bot-model-menu')]//button[contains(@class,'bot-effort-chip') and normalize-space(.)='高 (high)']`)),
+					pollJS(`document.querySelector('#header-model-control')?.dataset.effort === 'high' &&
+						document.querySelector('.bot-model-menu .bot-effort-chip[aria-pressed="true"]')?.textContent?.includes('高 (high)')`),
+					checkLayout(".bot-model-menu"),
+					chromedp.Click(`#header-model-control`),
+					pollJS(`!document.querySelector('.bot-model-menu')`),
+					checkLayout(".chat-head"))
+			}
 			bots, err := db.Bots()
-			if err != nil || len(bots) != 1 || bots[0].ID != "b1" || bots[0].Name != name || !svc.ChatEnabledForBot(bots[0].ID) {
-				t.Fatalf("expected the first Bot to use the configured model: %v, %v", bots, err)
+			if err != nil || len(bots) != 1 || bots[0].ID != "b1" || bots[0].Name != name || bots[0].ReasoningEffort != "high" || !svc.ChatEnabledForBot(bots[0].ID) {
+				t.Fatalf("expected the first Bot to use the configured model and page reasoning effort: %v, %v", bots, err)
 			}
 		})
 	}

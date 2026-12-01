@@ -184,6 +184,8 @@ func configuredModel(m *appsettings.Model, providerID, providerName string) (mod
 
 func (a *ApplicationSettings) options(s appsettings.Settings) (tasks.Options, *GitHubHook, error) {
 	var opt tasks.Options
+	vaultCopy := a.vault
+	opt.Vault = &vaultCopy
 	opt.WebsiteVault = a.websiteVault
 	var err error
 	opt.DefaultFallbackDisabled = !s.UseDefaultEnabled()
@@ -204,7 +206,6 @@ func (a *ApplicationSettings) options(s appsettings.Settings) (tasks.Options, *G
 					Endpoint:      p.Endpoint,
 					Name:          pm.ID,
 					Protocol:      proto,
-					Effort:        pm.Effort,
 					Reason:        pm.Reason,
 					Key:           p.Key,
 					ContextTokens: pm.ContextTokens,
