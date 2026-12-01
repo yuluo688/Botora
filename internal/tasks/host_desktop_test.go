@@ -455,4 +455,33 @@ func TestStageCurrentTaskInputsSavesImagesAndFilesForHostControl(t *testing.T) {
 	}
 }
 
+func TestHostToolsWarnAgainstReplacingBuiltInBrowser(t *testing.T) {
+	_, _, _, stdRun := newHostTestRun(t, store.HostControlStandard)
+	infos := map[string]string{}
+	targetDescs := map[string]string{}
+	for _, bt := range stdRun.appendHostTools(1, nil) {
+		info, err := bt.Info(t.Context())
+		if err != nil {
+			t.Fatalf("tool.Info error: %v", err)
+		}
+		infos[info.Name] = info.Desc
+		if info.ParamsOneOf != nil {
+			if sc, err := info.ParamsOneOf.ToJSONSchema(); err == nil && sc != nil && sc.Properties != nil {
+				if prop, ok := sc.Properties.Get("target"); ok && prop != nil {
+					targetDescs[info.Name] = prop.Description
+				}
+			}
+		}
+	}
+	if !strings.Contains(infos["host_launch"], "not a browser/URL") {
+		t.Fatalf("host_launch description should exclude browsers/URLs by default: %q", infos["host_launch"])
+	}
+	if strings.Contains(targetDescs["host_launch"], "URL") {
+		t.Fatalf("host_launch target schema should not invite URLs: %q", targetDescs["host_launch"])
+	}
+	if !strings.Contains(infos["request_host_takeover"], "request_browser_takeover") {
+		t.Fatalf("request_host_takeover description should defer web takeover to request_browser_takeover: %q", infos["request_host_takeover"])
+	}
+}
+
 var _ tool.InvokableTool

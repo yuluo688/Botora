@@ -171,17 +171,16 @@ func testWaitingLoginThroughChat(t *testing.T, challenge string) {
 			return
 		}
 		if len(payload.Tools) == 0 {
-			if !bytes.Contains(raw, []byte("浏览器控制权属于 Bot")) && !bytes.Contains(raw, []byte("原任务当前已停止执行")) && !bytes.Contains(raw, []byte("用户尚未接管浏览器，无须交还")) {
-				t.Error("interjection reply was not given current Bot ownership")
-			}
-			answer("已收到，原任务会使用提供的信息核对登录结果。")
+			t.Error("unexpected tool-less interjection call during active chat steer")
+			w.WriteHeader(400)
 			return
 		}
 		var step, output string
 		for _, item := range payload.Input {
 			// Earlier complete tool exchanges are carried ahead of this
 			// generation's interjection. Resume by inspecting the live page.
-			if item.Role == "user" && bytes.Contains(item.Content, []byte("<runtime>")) && bytes.Contains(item.Content, []byte("执行期间用户补充了以下消息")) {
+			var text string
+			if item.Role == "user" && json.Unmarshal(item.Content, &text) == nil && strings.Contains(text, "<runtime>") && strings.Contains(text, "执行期间用户补充了以下消息") {
 				step, output = "", ""
 			}
 			if item.Type == "function_call_output" {
@@ -473,10 +472,6 @@ func testWaitingLoginThroughChat(t *testing.T, challenge string) {
 		}
 		wantState = "succeeded"
 	}
-	current, err := db.Task(taskID)
-	if err != nil || current.State != wantState || !inspected.Load() || !submitted.Load() || svc.Usage().Manual {
-		t.Fatal("normal login did not complete without takeover", current.State, err)
-	}
 	thread, err = db.Conversation("b1", 0)
 	wantTurns := 2
 	if challenge == "missing-code" {
@@ -484,6 +479,15 @@ func testWaitingLoginThroughChat(t *testing.T, challenge string) {
 	}
 	if err != nil || len(thread.Turns) != wantTurns {
 		t.Fatal("supplementary chat turn missing", err)
+	}
+	latestTurn := thread.Turns[len(thread.Turns)-1]
+	current, err := db.Task(latestTurn.TaskID)
+	if err != nil || current.State != wantState || !inspected.Load() || !submitted.Load() || svc.Usage().Manual {
+		t.Fatal("normal login did not complete on promoted turn without takeover", current.State, err)
+	}
+	priorTurn, err := db.Task(taskID)
+	if err != nil || priorTurn.State != "succeeded" {
+		t.Fatalf("prior turn was not settled cleanly: %+v %v", priorTurn, err)
 	}
 	for _, turn := range thread.Turns {
 		if strings.Contains(turn.Reply, password) || strings.Contains(turn.Reply, "654321") || strings.Contains(turn.Reply, "你仍在手动操作") {

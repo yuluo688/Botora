@@ -154,6 +154,9 @@ type hostApproval struct {
 
 type run struct {
 	t                       store.Task
+	rootTaskID              string
+	internalTask            bool
+	tokenTaskID             atomic.Value
 	interjection            bool
 	opt                     *Options // immutable settings as of queue claim
 	ctx                     context.Context
@@ -618,17 +621,68 @@ func (s *Service) claimNextAvailable() bool {
 
 // Called under s.mu for both queued work and read-only interjections.
 func (s *Service) registerRun(t store.Task, opt *Options, interjection bool) *run {
+	internalTask := false
+	if !interjection && t.Kind == store.KindChat {
+		internalTask, _ = s.db.IsInternalTask(t.ID)
+	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	r := &run{t: t, opt: opt, interjection: interjection, ctx: s.withTokenUsage(ctx, t.ID, t.BotID),
-		cancel: cancel, gen: 1, wake: make(chan struct{}, 1), closed: make(chan struct{})}
+	r := &run{
+		t:            t,
+		rootTaskID:   t.ID,
+		internalTask: internalTask,
+		opt:          opt,
+		interjection: interjection,
+		cancel:       cancel,
+		gen:          1,
+		wake:         make(chan struct{}, 1),
+		closed:       make(chan struct{}),
+	}
+	r.tokenTaskID.Store(t.ID)
+	r.ctx = s.withDynamicTokenUsage(ctx, t.BotID, func() string {
+		id, _ := r.tokenTaskID.Load().(string)
+		if id != "" {
+			return id
+		}
+		return t.ID
+	})
 	s.active[t.ID] = r
 	s.wg.Add(1)
 	return r
 }
 
-func (s *Service) releaseRun(r *run, id string) {
+func (r *run) steerRootID() string {
+	if r.rootTaskID != "" {
+		return r.rootTaskID
+	}
+	return r.t.ID
+}
+
+// Caller holds s.mu.
+func (s *Service) adoptSteerTaskLocked(r *run, t store.Task) {
+	if r.rootTaskID == "" {
+		r.rootTaskID = r.t.ID
+	}
+	delete(s.active, r.t.ID)
+	s.active[t.ID] = r
+	r.t = t
+	r.tokenTaskID.Store(t.ID)
+	if r.live != nil {
+		r.live = nil
+		s.notifyLiveLocked()
+	}
+}
+
+// Caller holds s.mu.
+func (s *Service) cancelPendingSteersLocked(r *run, state, message string) {
+	if r.interjection || r.internalTask {
+		return
+	}
+	_ = s.db.CancelPendingSteers(r.t.BotID, r.steerRootID(), state, message)
+}
+
+func (s *Service) releaseRun(r *run) {
 	s.mu.Lock()
-	delete(s.active, id)
+	delete(s.active, r.t.ID)
 	close(r.closed)
 	s.mu.Unlock()
 	s.triggerDispatch()
@@ -640,6 +694,12 @@ func (s *Service) change(r *run, state, message string) error {
 		return err
 	}
 	r.t = t
+	switch state {
+	case "cancelled":
+		s.cancelPendingSteersLocked(r, "cancelled", "所属任务已取消，未继续执行")
+	case "failed", "interrupted":
+		s.cancelPendingSteersLocked(r, "interrupted", "关联任务已中断，未继续执行")
+	}
 	select {
 	case r.wake <- struct{}{}:
 	default:
@@ -667,7 +727,7 @@ func (s *Service) play(r *run, task store.Task) {
 			r.page.Close()
 		}
 		r.gate.Unlock()
-		s.releaseRun(r, task.ID)
+		s.releaseRun(r)
 	}()
 	workspaceHandlesBrowser := r.opt.WorkspaceProfiles != nil && (task.Kind == store.KindChatBrowse || task.Kind == store.KindLesson)
 	if task.Kind != store.KindChat && task.Kind != store.KindPatch && task.Kind != store.KindDesktop && !workspaceHandlesBrowser {

@@ -474,6 +474,13 @@ func (s *Service) chat(r *run, task store.Task) {
 			}
 			continue
 		}
+		if !r.internalTask {
+			if promoted, ok, err := s.db.PromotePendingSteers(r.t, r.steerRootID()); err != nil {
+				slog.Warn("promote pending steers failed", "task", r.t.ID, "error", err)
+			} else if ok {
+				s.adoptSteerTaskLocked(r, promoted)
+			}
+		}
 		gen := r.gen
 		if !initialGenerationSeen {
 			if gen == 1 {
@@ -514,6 +521,9 @@ func (s *Service) chat(r *run, task store.Task) {
 				conversation.RuntimeAfterGoal = true
 				a.workspaceResumeHandback = r.workspaceHandbacks > lastWorkspaceHandbacks
 				conversation.Runtime = workspaceResumeRuntime(r.workspaceHandbacks, a.workspaceResumeHandback)
+			} else if r.hostScreenActive {
+				conversation.RuntimeAfterGoal = true
+				conversation.Runtime = "任务执行已继续，这不表示发生了远端桌面接管或交还。当前控制权属于 Bot，无须等待交还；如果用户表示已在本地操作完成或提出新要求，请先按需观察桌面或窗口状态，再根据实际状态继续。"
 			} else if r.page != nil {
 				a.screenshot = nil
 				conversation.Runtime = "人工已交还浏览器；之前的网页观察已失效。inspect_public_page 可重新读取人工最后选中的页面。"
@@ -540,17 +550,23 @@ func (s *Service) chat(r *run, task store.Task) {
 				conversation.Runtime += "\n浏览器先前的观察已经失效。继续操作前请先调用 inspect_browser_workspace。"
 			}
 		}
-		if prompts, err := s.db.InterjectionPrompts(task.ID); err == nil && len(prompts) > 0 {
+		if prompts, err := s.db.InterjectionPrompts(r.steerRootID()); err == nil && len(prompts) > 0 {
 			var text strings.Builder
 			text.WriteString(conversation.Runtime)
 			text.WriteString("\n执行期间用户补充了以下消息。结合原任务判断哪些是新要求、哪些只是提问；之前的步骤可能已部分执行，先核对实际状态，不要重复造成副作用，也不要假装已经完成未执行的操作：\n")
 			for _, prompt := range prompts {
 				a.rememberNoticeSecrets(prompt)
+				for _, site := range sites.ExplicitLinks(prompt) {
+					a.allowed[site.URL] = site
+				}
 				text.WriteString("- ")
 				text.WriteString(prompt)
 				text.WriteByte('\n')
 			}
 			conversation.Runtime = text.String()
+			if !isGroup {
+				conversation.RuntimeAfterGoal = true
+			}
 		}
 		conversation.OlderHistory = a.canReadHistory()
 		parent := r.ctx

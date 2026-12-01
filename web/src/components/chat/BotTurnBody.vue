@@ -65,6 +65,7 @@ const hasVisibleReply = computed(() => Boolean(props.reply?.trim()) && !props.re
 const liveOutput = computed(() =>
   props.state === 'running' && !props.replyDeleted && !hasVisibleReply.value ? props.live : undefined,
 )
+const hasLiveReply = computed(() => Boolean(liveOutput.value?.text?.trim()))
 
 const showTakeoverCard = computed(
   () =>
@@ -98,6 +99,7 @@ const displayNotices = computed(() => {
 const showLiveStatus = computed(
   () =>
     !hasVisibleReply.value &&
+    !hasLiveReply.value &&
     !props.replyDeleted &&
     !showTakeoverCard.value &&
     isActiveTaskState(props.state) &&
@@ -194,8 +196,8 @@ function exchangeStateLabel(state: string): string {
         :attachments="attachments"
       />
     </div>
-    <div v-else-if="liveOutput?.text" class="chat-bubble reply" aria-busy="true">
-      <MarkdownText :text="liveOutput.text" :bot-id="botId" :task-id="taskId" />
+    <div v-else-if="hasLiveReply" class="chat-bubble reply" aria-busy="true">
+      <MarkdownText :text="liveOutput!.text!" :bot-id="botId" :task-id="taskId" />
     </div>
 
     <div v-if="showTakeoverCard" class="takeover-card" role="status">

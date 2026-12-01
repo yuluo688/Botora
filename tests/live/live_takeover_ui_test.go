@@ -524,12 +524,7 @@ func runLiveTakeoverFixture(t *testing.T, twice, retainButton, visibleMarker, in
 			t.Fatal(e)
 		}
 		if len(thread.Turns) > 0 {
-			for _, candidate := range thread.Turns {
-				if candidate.TaskID == turn.TaskID {
-					turn = candidate
-					break
-				}
-			}
+			turn = thread.Turns[len(thread.Turns)-1]
 			if turn.State == "succeeded" || turn.State == "failed" || turn.State == "interrupted" || turn.State == "cancelled" || turn.State == "waiting_user" {
 				break
 			}
@@ -577,11 +572,8 @@ func runLiveTakeoverFixture(t *testing.T, twice, retainButton, visibleMarker, in
 			if e != nil {
 				t.Fatal(e)
 			}
-			for _, candidate := range thread.Turns {
-				if candidate.TaskID == turn.TaskID {
-					turn = candidate
-					break
-				}
+			if len(thread.Turns) > 0 {
+				turn = thread.Turns[len(thread.Turns)-1]
 			}
 			if turn.State == "succeeded" || turn.State == "failed" || turn.State == "interrupted" || turn.State == "cancelled" || turn.State == "waiting_user" {
 				break

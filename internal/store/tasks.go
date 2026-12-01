@@ -424,6 +424,11 @@ func (s *Store) Recover() error {
 		if _, err = transition(tx, t, "interrupted", message); err != nil {
 			return err
 		}
+		if t.Kind == KindChat {
+			if err = cancelPendingSteersTx(tx, t.BotID, t.ID, "interrupted", "服务重启；关联的浏览器会话已断开，未自动继续"); err != nil {
+				return err
+			}
+		}
 	}
 	if _, err := tx.Exec(`UPDATE group_runs SET state='stopped',pending_bots='[]',updated_at=? WHERE state='running'
 		AND NOT EXISTS(SELECT 1 FROM group_task_links l JOIN tasks t ON t.id=l.task_id

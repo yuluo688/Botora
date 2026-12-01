@@ -186,3 +186,48 @@ func TestPlainGenModelInputIgnoresLiteralBracesWithSessionValues(t *testing.T) {
 		t.Fatalf("literal braces instruction altered or missing: reply=%q recorded=%+v", reply, recorded)
 	}
 }
+
+func TestBuiltInBrowserDefaultPolicyWithHostControl(t *testing.T) {
+	noop := func(context.Context, string) (string, error) { return `{}`, nil }
+	hostTools := []tool.BaseTool{
+		Tool{Name: "get_host_status", Description: "status", Run: noop},
+		Tool{Name: "host_launch", Description: "launch", Run: noop},
+		Tool{Name: "request_host_takeover", Description: "host takeover", Run: noop},
+	}
+
+	var withBrowser [][]*schema.Message
+	bothTools := append(append([]tool.BaseTool(nil), hostTools...),
+		Tool{Name: "open_browser_workspace", Description: "open", Run: noop},
+		Tool{Name: "request_browser_takeover", Description: "browser takeover", Run: noop},
+	)
+	if _, err := RunAssistant(t.Context(), recordMessagesModel{seen: &withBrowser}, Conversation{}, "打开网页登录", bothTools); err != nil {
+		t.Fatalf("RunAssistant with both browser and host tools failed: %v", err)
+	}
+	if len(withBrowser) != 1 {
+		t.Fatalf("expected 1 call, got %d", len(withBrowser))
+	}
+	bothSys := withBrowser[0][0].Content
+	for _, want := range []string{
+		"默认用 Bot 内置浏览器",
+		"open_browser_workspace",
+		"request_browser_takeover",
+		"勿用宿主机工具启动或操控电脑桌面浏览器",
+		"网页任务和网页接管勿改用电脑桌面浏览器或 request_host_takeover",
+	} {
+		if !strings.Contains(bothSys, want) {
+			t.Fatalf("system prompt missing %q:\n%s", want, bothSys)
+		}
+	}
+
+	var hostOnly [][]*schema.Message
+	if _, err := RunAssistant(t.Context(), recordMessagesModel{seen: &hostOnly}, Conversation{}, "启动桌面软件", hostTools); err != nil {
+		t.Fatalf("RunAssistant host-only failed: %v", err)
+	}
+	if len(hostOnly) != 1 {
+		t.Fatalf("expected 1 host-only call, got %d", len(hostOnly))
+	}
+	hostSys := hostOnly[0][0].Content
+	if strings.Contains(hostSys, "默认用 Bot 内置浏览器") || strings.Contains(hostSys, "request_browser_takeover") {
+		t.Fatalf("host-only prompt unexpectedly referenced built-in browser tools:\n%s", hostSys)
+	}
+}

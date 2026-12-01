@@ -523,7 +523,7 @@ func (s *Store) chatContext(t Task, before int64, budget int, query string) (rol
 	return
 }
 
-const chatContextEligible = ` AND u.deleted=0 AND COALESCE(a.deleted,0)=0 AND ((t.state='succeeded' AND a.id IS NOT NULL) OR t.state IN ('failed','cancelled','interrupted'))
+const chatContextEligible = ` AND u.deleted=0 AND COALESCE(a.deleted,0)=0 AND ((t.state='succeeded' AND (a.id IS NOT NULL OR EXISTS(SELECT 1 FROM task_events WHERE task_id=t.id AND type='assistant_notice') OR EXISTS(SELECT 1 FROM chat_interjections i WHERE i.parent_task_id=t.id OR i.task_id=t.id))) OR t.state IN ('failed','cancelled','interrupted'))
  AND NOT EXISTS(SELECT 1 FROM task_events WHERE task_id=t.id AND type=?)`
 
 // A non-negative compactionAfter selects the oldest eligible segment above

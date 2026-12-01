@@ -179,7 +179,7 @@ func (a *assistantRun) appendHostTools(gen uint64, out []tool.BaseTool) []tool.B
 			a.runHostWindows,
 		),
 		newGatedTool(a, gen, "host_launch",
-			"Launch a desktop app or open a file/folder/URL detached.",
+			"Launch a desktop app or local file/folder detached (not a browser/URL unless explicitly requested).",
 			a.runHostLaunch,
 		),
 		newGatedTool(a, gen, "host_clipboard",
@@ -203,7 +203,7 @@ func (a *assistantRun) appendHostTools(gen uint64, out []tool.BaseTool) []tool.B
 			a.runHostBackground,
 		),
 		newGatedTool(a, gen, "request_host_takeover",
-			"Pause and let user view/control the host desktop screen in remote viewer.",
+			"Pause and let user view/control the host desktop screen (for web tasks use request_browser_takeover).",
 			a.runRequestHostTakeover,
 		),
 	)

@@ -20,12 +20,17 @@ func (s *Service) TokenUsageEnabled() bool {
 }
 
 func (s *Service) withTokenUsage(ctx context.Context, taskID, botID string) context.Context {
+	return s.withDynamicTokenUsage(ctx, botID, func() string { return taskID })
+}
+
+func (s *Service) withDynamicTokenUsage(ctx context.Context, botID string, currentTaskID func() string) context.Context {
 	return provider.WithUsageRecorder(ctx, func(source provider.UsageSource, usage *schema.TokenUsage) {
 		s.tokenUsageMu.RLock()
 		defer s.tokenUsageMu.RUnlock()
 		if !s.TokenUsageEnabled() {
 			return
 		}
+		taskID := currentTaskID()
 		rec := store.TokenUsageRecord{
 			TaskID: taskID, BotID: botID, ProviderID: source.ProviderID, ProviderName: source.ProviderName,
 			Protocol: source.Protocol, ModelID: source.ModelID,

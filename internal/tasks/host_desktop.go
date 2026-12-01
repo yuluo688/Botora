@@ -61,7 +61,7 @@ type hostWindowsInput struct {
 }
 
 type hostLaunchInput struct {
-	Target string   `json:"target" jsonschema:"required" jsonschema_description:"App, file, folder, or URL"`
+	Target string   `json:"target" jsonschema:"required" jsonschema_description:"Desktop app, file, or folder"`
 	Args   []string `json:"args,omitempty" jsonschema_description:"Arguments"`
 	Cwd    string   `json:"cwd,omitempty" jsonschema_description:"Working dir"`
 }
@@ -102,7 +102,7 @@ type hostBackgroundInput struct {
 }
 
 type hostTakeoverInput struct {
-	Message string `json:"message" jsonschema:"required" jsonschema_description:"Guidance for user desktop takeover"`
+	Message string `json:"message" jsonschema:"required" jsonschema_description:"Guidance for desktop screen takeover"`
 }
 
 func (a *assistantRun) markHostScreenActive(focus bool) {

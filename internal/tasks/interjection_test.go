@@ -4,41 +4,40 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"botora/internal/store"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
 
 type interjectionModel struct{ seen chan string }
 
-type overlappingInterjectionModel struct {
-	started chan struct{}
-	release chan struct{}
-	second  chan []*schema.Message
+type toolOnlyStrictModel struct {
+	seen        chan string
+	toolLessHit atomic.Int32
 }
 
-func (m *overlappingInterjectionModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+func (m *toolOnlyStrictModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	if len(tools) == 0 {
+		m.toolLessHit.Add(1)
+	}
 	return m, nil
 }
-func (m *overlappingInterjectionModel) Generate(ctx context.Context, msgs []*schema.Message, _ ...model.Option) (*schema.Message, error) {
-	if lastInterjectionUserMessage(msgs) == "那换成蓝色" {
-		m.second <- msgs
-		return schema.AssistantMessage("好，改成蓝色", nil), nil
+func (m *toolOnlyStrictModel) Generate(_ context.Context, msgs []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+	var all strings.Builder
+	for _, msg := range msgs {
+		all.WriteString(msg.Content)
+		all.WriteByte('\n')
 	}
-	select {
-	case m.started <- struct{}{}:
-	default:
+	if m.seen != nil {
+		m.seen <- all.String()
 	}
-	select {
-	case <-m.release:
-		return schema.AssistantMessage("收到第一个要求", nil), nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+	return schema.AssistantMessage("已按补充消息完成", nil), nil
 }
-func (m *overlappingInterjectionModel) Stream(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+func (m *toolOnlyStrictModel) Stream(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
 	out, err := m.Generate(ctx, msgs, opts...)
 	if err != nil {
 		return nil, err
@@ -46,92 +45,121 @@ func (m *overlappingInterjectionModel) Stream(ctx context.Context, msgs []*schem
 	return schema.StreamReaderFromArray([]*schema.Message{out}), nil
 }
 
-func TestOverlappingInterjectionsIncludeEarlierUserMessage(t *testing.T) {
+func TestOverlappingManualSteersPromoteNewestWithOrderedContext(t *testing.T) {
 	a := newTestAssistant(t)
-	m := &overlappingInterjectionModel{started: make(chan struct{}, 1), release: make(chan struct{}), second: make(chan []*schema.Message, 1)}
+	m := &toolOnlyStrictModel{seen: make(chan string, 1)}
 	a.s.ctx = t.Context()
 	a.s.active = map[string]*run{a.r.t.ID: a.r}
 	a.r.opt.ProductionModel = m
 	a.r.workspaceWeb = true
+	a.r.wake = make(chan struct{}, 1)
+	a.r.ctx, a.r.cancel = context.WithCancel(t.Context())
+	defer a.r.cancel()
+
 	parent, err := a.s.db.Transition(a.r.t.ID, a.r.t.Version, "manual", "人工控制")
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.r.t = parent
-	defer func() { close(m.release); a.s.wg.Wait() }()
+	done := make(chan struct{})
+	go func() { defer close(done); a.s.chat(a.r, parent) }()
+
 	first, err := a.s.SubmitMessage("b1", "overlap-first", "请把标题改成红色", true, "")
-	if err != nil {
+	if err != nil || first.State != "queued" {
+		t.Fatalf("first manual steer unexpected: %+v %v", first, err)
+	}
+	second, err := a.s.SubmitMessage("b1", "overlap-second", "那换成蓝色", true, "")
+	if err != nil || second.State != "queued" {
+		t.Fatalf("second manual steer unexpected: %+v %v", second, err)
+	}
+	if m.toolLessHit.Load() != 0 {
+		t.Fatal("tool-less interjection model was unexpectedly invoked")
+	}
+
+	// Simulate handback returning control to the Bot.
+	a.s.mu.Lock()
+	if err := a.s.change(a.r, "running", "人工已交还"); err != nil {
+		a.s.mu.Unlock()
 		t.Fatal(err)
 	}
+	a.r.workspaceHandbacks++
+	a.r.gen++
+	a.s.mu.Unlock()
+
 	select {
-	case <-m.started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("first reply did not start")
-	}
-	if _, err = a.s.SubmitMessage("b1", "overlap-second", "那换成蓝色", true, ""); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case msgs := <-m.second:
-		found := false
-		for _, msg := range msgs {
-			if msg.Role == schema.User && msg.Content == "请把标题改成红色" {
-				found = true
-			}
-			if msg.Content == "收到第一个要求" {
-				t.Fatal("unfinished reply included")
-			}
-		}
-		if !found || lastInterjectionUserMessage(msgs) != "那换成蓝色" {
-			t.Fatalf("missing ordered user context: %+v", msgs)
+	case seen := <-m.seen:
+		idx1 := strings.Index(seen, "- 请把标题改成红色")
+		idx2 := strings.Index(seen, "- 那换成蓝色")
+		if idx1 < 0 || idx2 < 0 || idx1 > idx2 {
+			t.Fatalf("ordered steer prompts missing from resumed model input: %s", seen)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("second reply did not start")
+		t.Fatal("resumed task did not invoke main model")
 	}
-	current, err := a.s.db.Task(first.ID)
-	if err != nil || current.State != "running" {
-		t.Fatalf("first reply not pending: %+v %v", current, err)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("resumed task did not finish")
 	}
-	t.Log("second interjection received earlier pending user message as a user turn, without an invented assistant reply")
+	a.s.wg.Wait()
+	if m.toolLessHit.Load() != 0 {
+		t.Fatal("tool-less interjection model was unexpectedly invoked after handback")
+	}
+	settledParent, _ := a.s.db.Task(parent.ID)
+	settledFirst, _ := a.s.db.Task(first.ID)
+	finishedSecond, _ := a.s.db.Task(second.ID)
+	if settledParent.State != "succeeded" || settledFirst.State != "succeeded" || finishedSecond.State != "succeeded" {
+		t.Fatalf("unexpected states: parent=%s first=%s second=%s", settledParent.State, settledFirst.State, finishedSecond.State)
+	}
 }
 
-func TestCancelInterjectionKeepsParentRunning(t *testing.T) {
+func TestCancelQueuedSteerKeepsParentAndCancelParentCleansSteers(t *testing.T) {
 	a := newTestAssistant(t)
-	m := &overlappingInterjectionModel{started: make(chan struct{}, 1), release: make(chan struct{})}
+	m := &toolOnlyStrictModel{}
 	a.s.ctx = t.Context()
 	a.s.active = map[string]*run{a.r.t.ID: a.r}
 	a.r.opt.ProductionModel = m
-	defer func() { close(m.release); a.s.wg.Wait() }()
-	interjection, err := a.s.SubmitMessage("b1", "cancel-interjection", "暂时补充", true, "")
+	a.r.workspaceWeb = true
+	a.r.ctx, a.r.cancel = context.WithCancel(t.Context())
+	defer a.r.cancel()
+
+	parent, err := a.s.db.Transition(a.r.t.ID, a.r.t.Version, "manual", "人工控制")
 	if err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-m.started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("interjection model did not start")
+	a.r.t = parent
+
+	queued1, err := a.s.SubmitMessage("b1", "cancel-steer-1", "暂时补充1", true, "")
+	if err != nil || queued1.State != "queued" {
+		t.Fatal(queued1, err)
 	}
-	if a.s.Usage().ActiveTasks != 2 {
-		t.Fatal("interjection was not counted as active")
+	queued2, err := a.s.SubmitMessage("b1", "cancel-steer-2", "暂时补充2", true, "")
+	if err != nil || queued2.State != "queued" {
+		t.Fatal(queued2, err)
 	}
-	cancelled, err := a.s.Cancel(interjection.ID, interjection.Version)
+	if a.s.Usage().ActiveTasks != 1 {
+		t.Fatalf("expected only 1 active task (no parallel tool-less run), got %d", a.s.Usage().ActiveTasks)
+	}
+	cancelled, err := a.s.Cancel(queued1.ID, queued1.Version)
 	if err != nil || cancelled.State != "cancelled" {
 		t.Fatal(cancelled, err)
 	}
-	a.s.wg.Wait()
-	parent, err := a.s.db.Task(a.r.t.ID)
-	if err != nil || parent.State != "running" || a.s.Usage().ActiveTasks != 1 {
-		t.Fatal(parent, err)
+	prompts, err := a.s.db.InterjectionPrompts(parent.ID)
+	if err != nil || len(prompts) != 1 || prompts[0] != "暂时补充2" {
+		t.Fatalf("cancelled steer not excluded: %v %v", prompts, err)
 	}
-}
+	curParent, err := a.s.db.Task(parent.ID)
+	if err != nil || curParent.State != "manual" {
+		t.Fatal(curParent, err)
+	}
 
-func lastInterjectionUserMessage(msgs []*schema.Message) string {
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == schema.User {
-			return msgs[i].Content
-		}
+	if _, err := a.s.Cancel(curParent.ID, curParent.Version); err != nil {
+		t.Fatal(err)
 	}
-	return ""
+	curQueued2, err := a.s.db.Task(queued2.ID)
+	if err != nil || curQueued2.State != "cancelled" {
+		t.Fatalf("cancelling parent did not cancel remaining queued steer: %+v %v", curQueued2, err)
+	}
 }
 
 func TestWorkspaceHelpMessageResumesOnlyWithoutHumanControl(t *testing.T) {
@@ -147,7 +175,7 @@ func TestWorkspaceHelpMessageResumesOnlyWithoutHumanControl(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newTestAssistant(t)
-			m := &interjectionModel{seen: make(chan string, 1)}
+			m := &toolOnlyStrictModel{seen: make(chan string, 1)}
 			a.s.ctx = t.Context()
 			a.s.active = map[string]*run{a.r.t.ID: a.r}
 			a.r.opt.ProductionModel = m
@@ -169,25 +197,21 @@ func TestWorkspaceHelpMessageResumesOnlyWithoutHumanControl(t *testing.T) {
 				t.Fatal(err)
 			}
 			a.s.wg.Wait()
-			current, err := a.s.db.Task(parent.ID)
+			if m.toolLessHit.Load() != 0 {
+				t.Fatal("tool-less interjection model was unexpectedly invoked")
+			}
+			currentParent, err := a.s.db.Task(parent.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			seen := <-m.seen
 			wantGen := uint64(1)
 			if tc.resume {
 				wantGen = 2
-				if current.State != "running" || current.Version != parent.Version+1 || a.r.gen != 2 || step.Err() == nil || len(a.r.wake) != 1 {
-					t.Fatalf("waiting task did not resume: %+v generation=%d", current, a.r.gen)
+				if currentParent.State != "succeeded" || turn.State != "running" || a.r.t.ID != turn.ID || a.s.active[turn.ID] != a.r || a.r.gen != 2 || step.Err() == nil || len(a.r.wake) != 1 {
+					t.Fatalf("waiting task did not adopt steer cleanly: parent=%+v turn=%+v active=%+v gen=%d", currentParent, turn, a.r.t, a.r.gen)
 				}
-				if !strings.Contains(seen, "浏览器控制权属于 Bot") || strings.Contains(seen, "须等待交还") {
-					t.Fatal("incorrect ownership context:", seen)
-				}
-			} else if current.State != parent.State || current.Version != parent.Version || a.r.gen != 1 || step.Err() != nil || len(a.r.wake) != 0 {
-				t.Fatalf("human control was resumed: %+v generation=%d", current, a.r.gen)
-			}
-			if !tc.resume && !strings.Contains(seen, "Bot 的网页操作须等待交还") {
-				t.Fatal("manual ownership missing:", seen)
+			} else if currentParent.State != parent.State || currentParent.Version != parent.Version || turn.State != "queued" || a.r.t.ID != parent.ID || a.r.gen != 1 || step.Err() != nil || len(a.r.wake) != 0 {
+				t.Fatalf("human control was resumed: parent=%+v turn=%+v gen=%d", currentParent, turn, a.r.gen)
 			}
 			again, err := a.s.SubmitMessage("b1", "help-message", turn.Goal, true, "")
 			if err != nil || again.ID != turn.ID || a.r.gen != wantGen {
@@ -202,11 +226,11 @@ func TestInterjectionRuntimeUsesCurrentOwnership(t *testing.T) {
 	a.s.active = map[string]*run{a.r.t.ID: a.r}
 	a.r.t.State = "waiting_user"
 	before := a.s.interjectionRuntime("b1", a.r.t.ID, a.r.t.Goal)
-	if !strings.Contains(before, "用户尚未接管浏览器，无须交还") || strings.Contains(before, "须等待交还") {
+	if !strings.Contains(before, "无须交还") || strings.Contains(before, "须等待交还") {
 		t.Fatal(before)
 	}
 	a.r.t.State = "manual"
-	if got := a.s.interjectionRuntime("b1", a.r.t.ID, a.r.t.Goal); !strings.Contains(got, "Bot 的网页操作须等待交还") {
+	if got := a.s.interjectionRuntime("b1", a.r.t.ID, a.r.t.Goal); !strings.Contains(got, "网页操作须等待交还") {
 		t.Fatal(got)
 	}
 	a.r.t.State = "running"
@@ -214,7 +238,7 @@ func TestInterjectionRuntimeUsesCurrentOwnership(t *testing.T) {
 		t.Fatal(got)
 	}
 	a.r.t.State = "succeeded"
-	if got := a.s.interjectionRuntime("b1", a.r.t.ID, a.r.t.Goal); !strings.Contains(got, "原任务当前已停止执行") {
+	if got := a.s.interjectionRuntime("b1", a.r.t.ID, a.r.t.Goal); !strings.Contains(got, "当前任务已停止执行") {
 		t.Fatal(got)
 	}
 	a.s.idleControl = a.r
@@ -240,8 +264,9 @@ func TestWaitingWorkspaceChatContinuesWithSupplement(t *testing.T) {
 	a.r.t = parent
 	done := make(chan struct{})
 	go func() { defer close(done); a.s.chat(a.r, parent) }()
-	if _, err := a.s.SubmitMessage("b1", "waiting-supplement", "我没有接管，请使用已提供的信息继续", true, ""); err != nil {
-		t.Fatal(err)
+	turn, err := a.s.SubmitMessage("b1", "waiting-supplement", "我没有接管，请使用已提供的信息继续", true, "")
+	if err != nil || turn.State != "running" {
+		t.Fatal(turn, err)
 	}
 	select {
 	case text := <-m.continued:
@@ -257,9 +282,16 @@ func TestWaitingWorkspaceChatContinuesWithSupplement(t *testing.T) {
 		t.Fatal("resumed task did not finish")
 	}
 	a.s.wg.Wait()
-	current, err := a.s.db.Task(parent.ID)
-	if err != nil || current.State != "succeeded" {
-		t.Fatal(current, err)
+	if m.toolLessHit.Load() != 0 {
+		t.Fatal("tool-less interjection model was unexpectedly invoked")
+	}
+	settledParent, err := a.s.db.Task(parent.ID)
+	if err != nil || settledParent.State != "succeeded" {
+		t.Fatal(settledParent, err)
+	}
+	currentTurn, err := a.s.db.Task(turn.ID)
+	if err != nil || currentTurn.State != "succeeded" {
+		t.Fatal(currentTurn, err)
 	}
 	if a.r.workspaceHandbacks != 0 {
 		t.Fatal("supplement invented a human handback")
@@ -271,11 +303,15 @@ func (m *interjectionModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingCh
 }
 
 type interruptedChatModel struct {
-	started   chan struct{}
-	continued chan string
+	started     chan struct{}
+	continued   chan string
+	toolLessHit atomic.Int32
 }
 
-func (m *interruptedChatModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+func (m *interruptedChatModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	if len(tools) == 0 {
+		m.toolLessHit.Add(1)
+	}
 	return m, nil
 }
 func (m *interruptedChatModel) Generate(ctx context.Context, msgs []*schema.Message, _ ...model.Option) (*schema.Message, error) {
@@ -285,9 +321,6 @@ func (m *interruptedChatModel) Generate(ctx context.Context, msgs []*schema.Mess
 		all.WriteByte('\n')
 	}
 	text := all.String()
-	if strings.Contains(text, "当前插话回复没有工具") {
-		return schema.AssistantMessage("收到插话", nil), nil
-	}
 	if strings.Contains(text, "执行期间用户补充了以下消息") {
 		m.continued <- text
 		return schema.AssistantMessage("已根据新要求继续", nil), nil
@@ -325,7 +358,7 @@ func (m *interjectionModel) Stream(ctx context.Context, msgs []*schema.Message, 
 
 func TestInterjectionWhileBrowserManuallyControlled(t *testing.T) {
 	a := newTestAssistant(t)
-	m := &interjectionModel{seen: make(chan string, 1)}
+	m := &toolOnlyStrictModel{}
 	a.s.ctx = t.Context()
 	a.s.active = map[string]*run{a.r.t.ID: a.r}
 	a.r.opt.ProductionModel = m
@@ -336,21 +369,12 @@ func TestInterjectionWhileBrowserManuallyControlled(t *testing.T) {
 	}
 	a.r.t = parent
 	turn, err := a.s.SubmitMessage("b1", "interjection-1", "之后打开第二页", true, "")
-	if err != nil || turn.State != "running" {
+	if err != nil || turn.State != "queued" {
 		t.Fatal(turn, err)
 	}
-	select {
-	case seen := <-m.seen:
-		if !strings.Contains(seen, "原始目标") || !strings.Contains(seen, "之后打开第二页") {
-			t.Fatal(seen)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("no reply")
-	}
 	a.s.wg.Wait()
-	finished, err := a.s.db.Task(turn.ID)
-	if err != nil || finished.State != "succeeded" {
-		t.Fatal(finished, err)
+	if m.toolLessHit.Load() != 0 {
+		t.Fatal("tool-less interjection model was unexpectedly invoked")
 	}
 	prompts, err := a.s.db.InterjectionPrompts(parent.ID)
 	if err != nil || len(prompts) != 1 || prompts[0] != "之后打开第二页" {
@@ -368,32 +392,36 @@ func TestInterjectionWhileBrowserManuallyControlled(t *testing.T) {
 
 func TestInterjectionInterruptsRunningGeneration(t *testing.T) {
 	a := newTestAssistant(t)
-	m := &interjectionModel{seen: make(chan string, 1)}
+	m := &toolOnlyStrictModel{}
 	a.s.ctx = t.Context()
 	a.s.active = map[string]*run{a.r.t.ID: a.r}
 	a.r.opt.ProductionModel = m
 	a.r.wake = make(chan struct{}, 1)
 	step, cancel := context.WithCancel(t.Context())
 	a.r.stepCancel = cancel
+	parentID := a.r.t.ID
 	turn, err := a.s.SubmitMessage("b1", "running-interjection", "改用第二个结果", true, "")
 	if err != nil || turn.State != "running" {
 		t.Fatal(turn, err)
 	}
-	if step.Err() == nil || a.r.gen != 2 {
-		t.Fatal("old generation not cancelled and fenced")
+	if step.Err() == nil || a.r.gen != 2 || a.r.t.ID != turn.ID || a.s.active[turn.ID] != a.r {
+		t.Fatal("old generation not cancelled, fenced, or promoted")
 	}
 	a.s.wg.Wait()
-	finished, err := a.s.db.Task(turn.ID)
-	if err != nil || finished.State != "succeeded" {
-		t.Fatal(finished, err)
+	if m.toolLessHit.Load() != 0 {
+		t.Fatal("tool-less interjection model was unexpectedly invoked")
 	}
-	prompts, err := a.s.db.InterjectionPrompts(a.r.t.ID)
+	prompts, err := a.s.db.InterjectionPrompts(parentID)
 	if err != nil || len(prompts) != 1 || prompts[0] != "改用第二个结果" {
 		t.Fatal(prompts, err)
 	}
-	parent, err := a.s.db.Task(a.r.t.ID)
-	if err != nil || parent.State != "running" {
+	parent, err := a.s.db.Task(parentID)
+	if err != nil || parent.State != "succeeded" {
 		t.Fatal(parent, err)
+	}
+	activeTurn, err := a.s.db.Task(turn.ID)
+	if err != nil || activeTurn.State != "running" {
+		t.Fatal(activeTurn, err)
 	}
 }
 
@@ -431,6 +459,7 @@ func TestRunningChatContinuesWithInterjection(t *testing.T) {
 	a.r.ctx, a.r.cancel = context.WithCancel(t.Context())
 	defer a.r.cancel()
 	a.r.wake = make(chan struct{}, 1)
+	parentID := a.r.t.ID
 	done := make(chan struct{})
 	go func() { defer close(done); a.s.chat(a.r, a.r.t) }()
 	select {
@@ -456,9 +485,17 @@ func TestRunningChatContinuesWithInterjection(t *testing.T) {
 		t.Fatal("parent did not finish")
 	}
 	a.s.wg.Wait()
-	parent, err := a.s.db.Task(a.r.t.ID)
+	if m.toolLessHit.Load() != 0 {
+		t.Fatal("tool-less interjection model was unexpectedly invoked")
+	}
+	parent, err := a.s.db.Task(parentID)
 	if err != nil || parent.State != "succeeded" {
 		t.Fatal(parent, err)
+	}
+	finalTurn, err := a.s.db.Task(turn.ID)
+	reply, replyErr := a.s.db.ChatReply(turn.ID)
+	if err != nil || replyErr != nil || finalTurn.State != "succeeded" || reply == "" {
+		t.Fatalf("promoted turn did not finish with reply: %+v reply=%q err=%v/%v", finalTurn, reply, err, replyErr)
 	}
 }
 
@@ -499,6 +536,137 @@ func TestWorkspaceInterjectionDoesNotInventHandback(t *testing.T) {
 				t.Fatal("task did not finish")
 			}
 			a.s.wg.Wait()
+			if m.toolLessHit.Load() != 0 {
+				t.Fatal("tool-less interjection model was unexpectedly invoked")
+			}
 		})
+	}
+}
+
+func TestInternalTaskInterjectionPreservesParentTaskID(t *testing.T) {
+	a := newTestAssistant(t)
+	m := &interruptedChatModel{started: make(chan struct{}, 1), continued: make(chan string, 1)}
+	if _, err := a.s.db.CompleteChat(a.r.t.ID, a.r.t.Version, "done"); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
+	if _, err := a.s.db.AddRoutine(store.Routine{BotID: "b1", Name: "巡检", Goal: "定时巡检", Schedule: store.ScheduleOnce, RunAt: at.Add(time.Minute).Unix()}, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.s.db.FireRoutines(at.Add(time.Minute), false); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := a.s.db.Claim(t.Context(), "b1")
+	if err != nil || claimed.Goal != "定时巡检" {
+		t.Fatal(claimed, err)
+	}
+	svc := New(t.Context(), a.s.db, nil, Options{ProductionModel: m})
+	defer svc.Close()
+	svc.mu.Lock()
+	r := svc.registerRun(claimed, &Options{ProductionModel: m}, false)
+	svc.mu.Unlock()
+	if !r.internalTask {
+		t.Fatal("expected routine task to be flagged internalTask")
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer svc.releaseRun(r)
+		defer svc.wg.Done()
+		svc.chat(r, claimed)
+	}()
+	select {
+	case <-m.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("routine task did not start")
+	}
+	recorded, err := svc.SubmitMessage("b1", "routine-steer", "顺便检查错误日志", true, "")
+	if err != nil || recorded.State != "succeeded" {
+		t.Fatalf("recorded steer unexpected: %+v %v", recorded, err)
+	}
+	select {
+	case text := <-m.continued:
+		if !strings.Contains(text, "顺便检查错误日志") {
+			t.Fatal(text)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("routine task did not continue with steer")
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("routine task did not finish")
+	}
+	if m.toolLessHit.Load() != 0 {
+		t.Fatal("tool-less model was unexpectedly called for internal task steer")
+	}
+	finished, err := a.s.db.Task(claimed.ID)
+	if err != nil || finished.State != "succeeded" {
+		t.Fatal(finished, err)
+	}
+}
+
+func TestHostTakeoverWaitingResumesOnSteerMessage(t *testing.T) {
+	a := newTestAssistant(t)
+	m := &interruptedChatModel{started: make(chan struct{}, 1), continued: make(chan string, 1)}
+	a.s.ctx = t.Context()
+	a.s.active = map[string]*run{a.r.t.ID: a.r}
+	a.r.opt.ProductionModel = m
+	a.r.hostScreenActive = true
+	a.r.wake = make(chan struct{}, 1)
+	a.r.ctx, a.r.cancel = context.WithCancel(t.Context())
+	defer a.r.cancel()
+
+	parent, err := a.s.db.Transition(a.r.t.ID, a.r.t.Version, "waiting_user", "等待桌面接管")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.r.t = parent
+	done := make(chan struct{})
+	go func() { defer close(done); a.s.chat(a.r, parent) }()
+
+	turn, err := a.s.SubmitMessage("b1", "host-waiting-steer", "我已经自己处理好了，继续", true, "")
+	if err != nil || turn.State != "running" {
+		t.Fatalf("host waiting_user steer stayed queued or failed: %+v %v", turn, err)
+	}
+	select {
+	case text := <-m.continued:
+		if !strings.Contains(text, "当前控制权属于 Bot，无须等待交还") || !strings.Contains(text, "我已经自己处理好了，继续") {
+			t.Fatalf("host resume runtime missing ownership or steer text: %s", text)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("host waiting_user task did not resume on steer")
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("resumed host task did not finish")
+	}
+	a.s.wg.Wait()
+	if m.toolLessHit.Load() != 0 {
+		t.Fatal("tool-less interjection model was unexpectedly invoked")
+	}
+	settledParent, err := a.s.db.Task(parent.ID)
+	if err != nil || settledParent.State != "succeeded" {
+		t.Fatal(settledParent, err)
+	}
+	finishedTurn, err := a.s.db.Task(turn.ID)
+	if err != nil || finishedTurn.State != "succeeded" {
+		t.Fatal(finishedTurn, err)
+	}
+
+	// While human is actively in manual desktop control, steer stays queued until handback.
+	a2 := newTestAssistant(t)
+	a2.s.ctx = t.Context()
+	a2.s.active = map[string]*run{a2.r.t.ID: a2.r}
+	a2.r.hostScreenActive = true
+	manualParent, err := a2.s.db.Transition(a2.r.t.ID, a2.r.t.Version, "manual", "桌面接管中")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a2.r.t = manualParent
+	queued, err := a2.s.SubmitMessage("b1", "host-manual-steer", "点完再继续", true, "")
+	if err != nil || queued.State != "queued" {
+		t.Fatalf("expected queued steer during manual host control, got %+v %v", queued, err)
 	}
 }

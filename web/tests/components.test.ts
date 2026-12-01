@@ -640,6 +640,34 @@ describe('Vue components', () => {
     expect(link.attributes('target')).toBeUndefined()
   })
 
+  it('hides the thinking live status once streaming reply text appears', async () => {
+    const wrapper = mount(BotTurnBody, {
+      props: {
+        state: 'running',
+        message: '正在思考',
+        taskId: 't-stream',
+        live: { task_id: 't-stream', text: '   \n' },
+      },
+    })
+
+    expect(wrapper.find('.chat-bubble.reply').exists()).toBe(false)
+    expect(wrapper.get('.bot-live-status').text()).toContain('正在思考')
+
+    await wrapper.setProps({
+      live: { task_id: 't-stream', text: '已经开始输出回复正文' },
+    })
+
+    expect(wrapper.get('.chat-bubble.reply').text()).toContain('已经开始输出回复正文')
+    expect(wrapper.find('.bot-live-status').exists()).toBe(false)
+
+    await wrapper.setProps({
+      live: { task_id: 't-stream', tool: 'open_browser_workspace' },
+    })
+
+    expect(wrapper.find('.chat-bubble.reply').exists()).toBe(false)
+    expect(wrapper.get('.bot-live-status').text()).toContain('正在调用工具 open_browser_workspace')
+  })
+
   it('BotPreferences loads, saves, and deletes Bot long-term memory with confirmation', async () => {
     setCsrfProvider(() => 'csrf-mem')
     let serverMemory = '默认使用中文总结'
