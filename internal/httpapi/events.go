@@ -12,7 +12,21 @@ import (
 )
 
 func (a *API) events(w http.ResponseWriter, r *http.Request, info authInfo) {
-	last, _ := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64)
+	ctx, release, err := a.db.WatchSession(r.Context(), info.owner)
+	if err != nil {
+		a.problem(w, r, 401, "unauthorized", "会话已失效，请重新登录", nil)
+		return
+	}
+	defer release()
+	latest, err := a.db.LatestEventID(ctx)
+	if err != nil {
+		return
+	}
+	last, parseErr := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64)
+	fresh := parseErr != nil || last < 0 || last > latest
+	if fresh {
+		last = latest
+	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(200)
@@ -29,6 +43,9 @@ func (a *API) events(w http.ResponseWriter, r *http.Request, info authInfo) {
 		updateCh = ch
 	}
 	write := func(data string) bool {
+		if ctx.Err() != nil {
+			return false
+		}
 		_ = rc.SetWriteDeadline(time.Now().Add(3 * time.Second))
 		_, err := io.WriteString(w, data)
 		return err == nil && rc.Flush() == nil
@@ -50,7 +67,7 @@ func (a *API) events(w http.ResponseWriter, r *http.Request, info authInfo) {
 durableEvents:
 	for {
 		waitCh := a.db.EventSignal()
-		events, err := a.db.Events("", last)
+		events, err := a.db.StreamEvents(ctx, last)
 		if err != nil {
 			return
 		}
@@ -62,10 +79,9 @@ durableEvents:
 				}
 				last = e.ID
 			}
-			continue
 		}
 		if !ready {
-			if !write("event: ready\ndata: {}\n\n") {
+			if !write(fmt.Sprintf("id: %d\nevent: ready\ndata: {\"fresh\":%t}\n\n", last, fresh)) {
 				return
 			}
 			ready = true
@@ -75,10 +91,22 @@ durableEvents:
 					return
 				}
 			}
+			if a.updater != nil {
+				b, _ := json.Marshal(a.updater.Status())
+				if !write(fmt.Sprintf("event: system_update\ndata: %s\n\n", b)) {
+					return
+				}
+			}
+		}
+		if len(events) == 100 {
+			if a.tasks != nil && !writeLive() {
+				return
+			}
+			continue
 		}
 		for {
 			select {
-			case <-r.Context().Done():
+			case <-ctx.Done():
 				return
 			case <-waitCh:
 				continue durableEvents
@@ -97,7 +125,7 @@ durableEvents:
 					return
 				}
 			case <-heartbeat.C:
-				if _, err = a.db.Session(info.owner); err != nil || !write(": ok\n\n") {
+				if !write(": ok\n\n") {
 					return
 				}
 			}

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"botora/internal/botid"
@@ -545,16 +546,38 @@ func (s *Store) queryGroupMessages(groupID string, before int64, limit int, asce
 
 func parseMentionsFromText(body string, members []Bot) []string {
 	var out []string
-	// Prefer longer names first so "@研究助手Pro" matches before "@研究助手".
-	sorted := slices.Clone(members)
-	slices.SortFunc(sorted, func(a, b Bot) int {
-		return len(b.Name) - len(a.Name)
-	})
-	lower := strings.ToLower(body)
-	for _, m := range sorted {
-		needle := "@" + strings.ToLower(m.Name)
-		if strings.Contains(lower, needle) && !slices.Contains(out, m.ID) {
-			out = append(out, m.ID)
+	mentionWord := func(r rune) bool {
+		return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) || r == '_'
+	}
+	body = strings.ToLower(body)
+	for start := 0; start < len(body); {
+		at := strings.IndexByte(body[start:], '@')
+		if at < 0 {
+			break
+		}
+		at += start
+		start = at + 1
+		prev, _ := utf8.DecodeLastRuneInString(body[:at])
+		if at > 0 && mentionWord(prev) {
+			continue
+		}
+		var best Bot
+		bestLen := 0
+		for _, member := range members {
+			name := strings.ToLower(member.Name)
+			if len(name) <= bestLen || !strings.HasPrefix(body[start:], name) {
+				continue
+			}
+			next, _ := utf8.DecodeRuneInString(body[start+len(name):])
+			if !mentionWord(next) {
+				best, bestLen = member, len(name)
+			}
+		}
+		if bestLen != 0 {
+			start += bestLen
+			if !slices.Contains(out, best.ID) {
+				out = append(out, best.ID)
+			}
 		}
 	}
 	return out
@@ -571,10 +594,8 @@ func mergeTargets(explicit []string, text string, members []Bot) []string {
 			targets = append(targets, id)
 		}
 	}
-	for _, id := range parseMentionsFromText(text, members) {
-		if memberSet[id] && !slices.Contains(targets, id) {
-			targets = append(targets, id)
-		}
+	if len(targets) == 0 {
+		return parseMentionsFromText(text, members)
 	}
 	return targets
 }
@@ -677,7 +698,7 @@ func (s *Store) SubmitGroupMessageWithMedia(groupID, owner, key, body string, me
 	if strings.TrimSpace(promptGoal) == "" {
 		promptGoal = "请结合群聊中的图片与讨论内容回复。"
 	}
-	if _, err := dispatchGroupBotTx(tx, groupID, run.ID, 1, 1, nextBot, promptGoal); err != nil {
+	if _, err := s.dispatchGroupBotTx(tx, groupID, run.ID, 1, 1, nextBot, promptGoal); err != nil {
 		return GroupRun{}, GroupMessage{}, nil, err
 	}
 
@@ -687,9 +708,9 @@ func (s *Store) SubmitGroupMessageWithMedia(groupID, owner, key, body string, me
 	return run, GroupMessage{ID: userMsgID, GroupID: groupID, SenderType: "user", Body: body, State: "succeeded", CreatedAt: ts}, supersededActive, nil
 }
 
-func dispatchGroupBotTx(tx *sql.Tx, groupID, runID string, round, seq int, botID, goal string) (Task, error) {
+func (s *Store) dispatchGroupBotTx(tx *sql.Tx, groupID, runID string, round, seq int, botID, goal string) (Task, error) {
 	key := fmt.Sprintf("internal:group:%s:%d:%d:%s", runID, round, seq, botID)
-	t, err := submitTaskCoreTx(tx, key, newChatTask(botID, goal, ""), false)
+	t, err := s.submitTaskCoreTx(tx, key, newChatTask(botID, goal, ""), false)
 	if err != nil {
 		return Task{}, err
 	}
@@ -830,7 +851,7 @@ func (s *Store) ContinueGroupRun(groupID string, modelEnabled bool) (GroupRun, e
 		run.ID, groupID, lastMsgID, run.State, run.CurrentRound, run.MaxRounds, string(pendingJSON), nextBot, ts, ts); err != nil {
 		return GroupRun{}, err
 	}
-	if _, err := dispatchGroupBotTx(tx, groupID, run.ID, 1, 1, nextBot, "请基于以上群聊讨论继续深入或补充你的观点。"); err != nil {
+	if _, err := s.dispatchGroupBotTx(tx, groupID, run.ID, 1, 1, nextBot, "请基于以上群聊讨论继续深入或补充你的观点。"); err != nil {
 		return GroupRun{}, err
 	}
 	if err := s.commitTaskAndEvents(tx); err != nil {
@@ -876,17 +897,25 @@ func (s *Store) AdvanceGroupRun(taskID string, endRequested bool) error {
 	}
 
 	ts := now()
-	if taskState == "cancelled" || taskState == "interrupted" {
-		if _, err := tx.Exec(`UPDATE group_runs SET state='stopped',pending_bots='[]',updated_at=? WHERE id=?`, ts, runID); err != nil {
+	closeRun := func(state string) error {
+		if _, err := tx.Exec(`UPDATE group_runs SET state=?,pending_bots='[]',updated_at=? WHERE id=?`, state, ts, runID); err != nil {
+			return err
+		}
+		if err := event(tx, taskID, "group_run_changed", ""); err != nil {
 			return err
 		}
 		return s.commitEvents(tx)
 	}
+	if taskState == "cancelled" || taskState == "interrupted" {
+		return closeRun("stopped")
+	}
 
 	g, err := s.loadGroupTx(tx, groupID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	if err != nil || g.Archived || len(g.Members) == 0 {
-		_, _ = tx.Exec(`UPDATE group_runs SET state='completed',pending_bots='[]',updated_at=? WHERE id=?`, ts, runID)
-		return s.commitEvents(tx)
+		return closeRun("completed")
 	}
 
 	var pending []string
@@ -909,10 +938,7 @@ func (s *Store) AdvanceGroupRun(taskID string, endRequested bool) error {
 	_ = tx.QueryRow(`SELECT COUNT(*) FROM group_messages WHERE group_run_id=? AND sender_type='bot'`, runID).Scan(&totalTurns)
 
 	if endRequested {
-		if _, err := tx.Exec(`UPDATE group_runs SET state='completed',pending_bots='[]',updated_at=? WHERE id=?`, ts, runID); err != nil {
-			return err
-		}
-		return s.commitEvents(tx)
+		return closeRun("completed")
 	}
 
 	// Detect explicit @Bot mentions in this bot's reply (excluding self).
@@ -956,10 +982,7 @@ func (s *Store) AdvanceGroupRun(taskID string, endRequested bool) error {
 	}
 
 	if nextBot == "" {
-		if _, err := tx.Exec(`UPDATE group_runs SET state='completed',pending_bots='[]',updated_at=? WHERE id=?`, ts, runID); err != nil {
-			return err
-		}
-		return s.commitEvents(tx)
+		return closeRun("completed")
 	}
 
 	nextPendingJSON, _ := json.Marshal(pending)
@@ -968,7 +991,7 @@ func (s *Store) AdvanceGroupRun(taskID string, endRequested bool) error {
 		return err
 	}
 	goal := "请查看群聊中成员的最新消息并继续你的回复或协作。"
-	if _, err := dispatchGroupBotTx(tx, groupID, runID, currentRound, totalTurns+1, nextBot, goal); err != nil {
+	if _, err := s.dispatchGroupBotTx(tx, groupID, runID, currentRound, totalTurns+1, nextBot, goal); err != nil {
 		return err
 	}
 	return s.commitTaskAndEvents(tx)

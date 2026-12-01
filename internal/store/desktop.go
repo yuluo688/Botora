@@ -24,7 +24,7 @@ func (s *Store) submitDesktop(bot, key, goal string, automate bool) (Task, error
 		return Task{}, err
 	}
 	defer tx.Rollback()
-	t, err := submitTx(tx, key, Task{BotID: bot, Goal: goal, Kind: KindDesktop, Automate: automate})
+	t, err := s.submitTx(tx, key, Task{BotID: bot, Goal: goal, Kind: KindDesktop, Automate: automate})
 	if err != nil {
 		return t, err
 	}

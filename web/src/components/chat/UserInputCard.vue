@@ -107,6 +107,8 @@ async function submit(skipped: boolean): Promise<void> {
       values,
     })
     clearSensitiveValues()
+    selectedIds.value = []
+    customActive.value = false
     emit('submitted')
   } catch (err) {
     errorMessage.value = formatErrorMessage(err, '提交失败，请重试')
@@ -177,7 +179,7 @@ async function submit(skipped: boolean): Promise<void> {
             {{ field.label }}
             <span v-if="field.required" class="required-mark">*</span>
           </label>
-          <span v-if="field.type === 'password'" class="muted small">加密直传，历史中脱敏</span>
+          <span v-if="field.type === 'password'" class="muted small">仅在当前任务中使用，历史中隐藏</span>
         </div>
         <div class="input-with-action">
           <input

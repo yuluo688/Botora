@@ -25,6 +25,10 @@ func (s *Service) checkpointWorkspace(ctx context.Context, bot string, session *
 // on service startup. A reservation prevents tasks or other controls racing it.
 func (s *Service) RestoreWorkspace(ctx context.Context, bot, revision string) error {
 	s.mu.Lock()
+	if s.db.TaskAdmissionPaused() {
+		s.mu.Unlock()
+		return store.ErrUpdateInProgress
+	}
 	if s.closing || s.activeBot(bot) != nil || s.idleBrowsers[bot] != nil || s.idleControl != nil || s.lease != nil {
 		s.mu.Unlock()
 		return store.ErrConflict

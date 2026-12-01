@@ -67,8 +67,12 @@ func (a *assistantRun) installMCP(ctx context.Context, in installMCPInput) (any,
 	if err != nil || bot.Archived {
 		return nil, errors.New("无法读取当前 Bot 的配置")
 	}
-	if cfg.Transport == mcp.TransportStdio && (a.hostControl == store.HostControlOff || bot.HostControl == store.HostControlOff) {
-		return nil, errors.New("此 Bot 的宿主机控制已关闭，无法安装需要启动本机进程的 Stdio MCP")
+	hostControl := bot.HostControl
+	if a.hostControl == store.HostControlOff {
+		hostControl = a.hostControl
+	}
+	if err := allowMCPTransport(cfg.Transport, hostControl); err != nil {
+		return nil, err
 	}
 	servers := catalog.MCPServers()
 	for _, old := range servers {

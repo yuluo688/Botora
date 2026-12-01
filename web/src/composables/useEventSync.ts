@@ -2,6 +2,7 @@ import { onBeforeUnmount, ref, type Ref } from 'vue'
 import {
   getConversation,
   getGroupConversation,
+  getSession,
   getTaskDetail,
   getWorkspace,
   listBots,
@@ -23,6 +24,10 @@ import {
 } from '@/types'
 
 export type SyncStatus = '连接中' | '已连接' | '正在重连'
+
+type RefreshTarget = 'bots' | 'groups' | 'thread' | 'workspace' | 'task'
+const allTargets: readonly RefreshTarget[] = ['bots', 'groups', 'thread', 'workspace', 'task']
+const stateEvents = new Set(['queued', 'running', 'waiting_user', 'manual', 'pausing', 'succeeded', 'failed', 'cancelled', 'interrupted'])
 
 export interface UseEventSyncOptions {
   auth: Ref<SessionInfo | null>
@@ -59,18 +64,21 @@ export function useEventSync(options: UseEventSyncOptions) {
   let source: EventSource | null = null
   let syncTimer: ReturnType<typeof setTimeout> | undefined
   let syncing = false
-  let syncAgain = false
+  const pending = new Set<RefreshTarget>()
 
   function bumpSelection(): number {
     selection.value += 1
     return selection.value
   }
 
-  function scheduleSync(): void {
-    if (!syncTimer) {
+  function scheduleSync(targets: readonly RefreshTarget[] = allTargets): void {
+    targets.forEach((target) => pending.add(target))
+    if (pending.size && !syncTimer && !syncing) {
       syncTimer = setTimeout(() => {
         syncTimer = undefined
-        void sync()
+        const targets = [...pending]
+        pending.clear()
+        void refresh(targets)
       }, 150)
     }
   }
@@ -80,6 +88,7 @@ export function useEventSync(options: UseEventSyncOptions) {
     source = null
     clearTimeout(syncTimer)
     syncTimer = undefined
+    pending.clear()
   }
 
   function resetSyncState(): void {
@@ -94,209 +103,148 @@ export function useEventSync(options: UseEventSyncOptions) {
     syncError.value = ''
     status.value = '连接中'
     updated.value = ''
-    syncing = false
-    syncAgain = false
     bumpSelection()
   }
 
-  async function sync(): Promise<void> {
+  function sync(): Promise<void> {
+    return refresh(allTargets)
+  }
+
+  async function refresh(targets: readonly RefreshTarget[]): Promise<void> {
     const session = options.auth.value
     if (!session) return
     if (syncing) {
-      syncAgain = true
+      scheduleSync(targets)
       return
     }
     syncing = true
     const marker = selection.value
     const id = options.selectedTaskId.value
-    const bot = options.activeBot.value
-    const mode = options.activeMode?.value ?? 'bot'
-    const groupId = options.activeGroup?.value ?? ''
+    let botId = options.activeBot.value
+    let groupId = options.activeGroup?.value ?? ''
+    let mode = options.activeMode?.value ?? 'bot'
+    const selected = () => options.auth.value === session && marker === selection.value
 
     try {
-      const [initialList, initialGroups] = await Promise.all([listBots(), listGroups()])
-
-      if (mode === 'group') {
-        if (!groupId || !initialGroups.some((g) => g.id === groupId)) {
-          if (options.auth.value !== session || marker !== selection.value) return
-          bots.value = initialList
-          groups.value = initialGroups
-          if (initialGroups.length && options.activeGroup) {
-            options.activeGroup.value = initialGroups[0]!.id
-            groupConversation.value = null
-            bumpSelection()
-            syncAgain = true
-          } else {
-            if (options.activeMode) options.activeMode.value = 'bot'
-            if (options.activeGroup) options.activeGroup.value = ''
-            groupConversation.value = null
-            if (!initialList.some((b) => b.id === options.activeBot.value)) {
-              options.activeBot.value = initialList[0]?.id || ''
-            }
-            bumpSelection()
-            if (options.activeBot.value) syncAgain = true
-          }
-          return
-        }
-
-        const activeGroupObj = initialGroups.find((g) => g.id === groupId)
-        let targetBot = bot
-        if (!initialList.some((b) => b.id === targetBot)) {
-          targetBot =
-            activeGroupObj?.member_ids.find((mid) => initialList.some((b) => b.id === mid)) ||
-            initialList[0]?.id ||
-            ''
-          if (targetBot) options.activeBot.value = targetBot
-        }
-
-        const taskPromise: Promise<
-          { value: TaskDetail; error?: never } | { error: unknown; value?: never }
-        > | null = id
-          ? getTaskDetail(id).then(
-              (value) => ({ value }),
-              (error: unknown) => ({ error }),
-            )
-          : null
-
-        const [detail, groupThread, computer] = await Promise.all([
-          taskPromise,
-          getGroupConversation(groupId),
-          targetBot ? getWorkspace(targetBot) : Promise.resolve(null),
-        ])
-
-        if (options.auth.value !== session || marker !== selection.value) return
-
-        bots.value = initialList
-        groups.value = initialGroups
-        syncError.value = ''
-        updated.value = new Date().toLocaleTimeString('zh-CN')
-        if (groupThread) groupConversation.value = groupThread
-        workspace.value = computer
-
-        const currentReview = options.getSavedReview()
-        if (
-          computer &&
-          currentReview &&
-          (computer.saved_revision !== currentReview || !computer.can_release)
-        ) {
-          options.onCloseViewer()
-        }
-
-        const details = detail?.value
-        if (details) {
-          task.value = details
-          if (details.bot_id !== options.activeBot.value && options.view.value !== 'control') {
-            options.activeBot.value = details.bot_id
-            workspace.value = null
-            options.manageMounted.value = false
-            options.inspectorTab.value = 'screen'
-            syncAgain = true
-          }
-          if (
-            options.view.value === 'control' &&
-            !['manual', 'pausing'].includes(details.state)
-          ) {
-            options.onCloseViewer()
-          }
-        }
-        return
-      }
-
-      if (!initialList.some((b) => b.id === bot)) {
-        if (options.auth.value !== session || marker !== selection.value) return
-        bots.value = initialList
-        groups.value = initialGroups
-        syncError.value = ''
-        updated.value = new Date().toLocaleTimeString('zh-CN')
-        options.activeBot.value = initialList[0]?.id || ''
-        conversation.value = null
-        workspace.value = null
-        bumpSelection()
-        if (options.activeBot.value) syncAgain = true
-        return
-      }
-
-      const taskPromise: Promise<
-        { value: TaskDetail; error?: never } | { error: unknown; value?: never }
-      > | null = id
-        ? getTaskDetail(id).then(
-            (value) => ({ value }),
-            (error: unknown) => ({ error }),
-          )
-        : null
-
-      const [list, detail, thread, computer] = await Promise.all([
-        Promise.resolve(initialList),
-        taskPromise,
-        getConversation(bot),
-        getWorkspace(bot),
+      const [botList, groupList] = await Promise.all([
+        targets.includes('bots') ? listBots() : bots.value,
+        targets.includes('groups') ? listGroups() : groups.value,
       ])
+      if (!selected()) return
+      bots.value = botList
+      groups.value = groupList
 
-      if (options.auth.value !== session || marker !== selection.value) return
+      const firstBot = botList[0]?.id ?? ''
+      if (mode === 'group' && !groupList.some((group) => group.id === groupId)) {
+        groupId = groupList[0]?.id ?? ''
+        if (options.activeGroup) options.activeGroup.value = groupId
+        groupConversation.value = null
+        if (!groupId && options.activeMode) {
+          options.activeMode.value = 'bot'
+          mode = 'bot'
+        }
+        scheduleSync(['thread', 'workspace', 'task'])
+      }
+      if (!botList.some((bot) => bot.id === botId)) {
+        const group = mode === 'group' ? groupList.find((group) => group.id === groupId) : undefined
+        const nextBot = group?.member_ids.find((id) => botList.some((bot) => bot.id === id)) ?? firstBot
+        if (nextBot !== botId) {
+          botId = nextBot
+          options.activeBot.value = botId
+          conversation.value = null
+          workspace.value = null
+          scheduleSync(['thread', 'workspace', 'task'])
+        }
+      }
 
-      bots.value = list
-      groups.value = initialGroups
+      const [thread, groupThread, computer, detail] = await Promise.all([
+        targets.includes('thread') && mode === 'bot' && botId ? getConversation(botId) : undefined,
+        targets.includes('thread') && mode === 'group' && groupId ? getGroupConversation(groupId) : undefined,
+        targets.includes('workspace') && botId ? getWorkspace(botId) : undefined,
+        targets.includes('task') && id ? getTaskDetail(id).then(
+          (value) => ({ value, error: undefined }),
+          (error: unknown) => ({ value: undefined, error }),
+        ) : undefined,
+      ])
+      if (!selected()) return
+
       syncError.value = ''
       updated.value = new Date().toLocaleTimeString('zh-CN')
       if (thread) conversation.value = thread
-      workspace.value = computer
+      if (groupThread) groupConversation.value = groupThread
 
+      if (computer) {
+        workspace.value = computer
+        const review = options.getSavedReview()
+        if (review && (computer.saved_revision !== review || !computer.can_release)) {
+          options.onCloseViewer()
+        }
+      }
       if (detail?.error && !task.value) {
-        options.onTaskError(formatErrorMessage(detail.error))
+        if (detail.error instanceof ApiError && detail.error.status === 401) {
+          options.onUnauthorized()
+        } else {
+          options.onTaskError(formatErrorMessage(detail.error))
+        }
       }
-
-      const currentReview = options.getSavedReview()
-      if (
-        currentReview &&
-        (computer.saved_revision !== currentReview || !computer.can_release)
-      ) {
-        options.onCloseViewer()
-      }
-
-      const details = detail?.value
-      if (details) {
-        task.value = details
-        if (details.bot_id !== options.activeBot.value && options.view.value !== 'control') {
+      if (detail?.value) {
+        task.value = detail.value
+        if (detail.value.bot_id !== options.activeBot.value && options.view.value !== 'control') {
           bumpSelection()
-          options.activeBot.value = details.bot_id
+          options.activeBot.value = detail.value.bot_id
           conversation.value = null
           workspace.value = null
           options.manageMounted.value = false
           options.inspectorTab.value = 'screen'
-          syncAgain = true
+          scheduleSync(['thread', 'workspace'])
         }
-        if (
-          options.view.value === 'control' &&
-          !['manual', 'pausing'].includes(details.state)
-        ) {
+        if (options.view.value === 'control' && !['manual', 'pausing'].includes(detail.value.state)) {
           options.onCloseViewer()
         }
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401 && options.auth.value === session) {
         options.onUnauthorized()
-      } else if (options.auth.value === session && marker === selection.value) {
+      } else if (selected()) {
         syncError.value = '暂时无法同步 Bot 数据。'
-        if (id && !task.value) {
-          options.onTaskError(formatErrorMessage(err))
-        }
+        if (id && !task.value) options.onTaskError(formatErrorMessage(err))
       }
     } finally {
       syncing = false
-      if (syncAgain) {
-        syncAgain = false
-        scheduleSync()
-      }
+      scheduleSync([])
     }
   }
 
+  function handleTaskEvent(event: TaskEvent): void {
+    if (event.type === 'routine_reminder' && event.message) options.onReminder(event.message)
+    if (event.type === 'routine_failed' && event.message) options.onRoutineFailure?.(event.message)
+    if (event.type.startsWith('routine_')) options.onRoutineChange()
+
+    const targets: RefreshTarget[] = []
+    const stateChanged = stateEvents.has(event.type)
+    if (stateChanged) {
+      targets.push('bots')
+    }
+    if (event.group_id && (stateChanged || event.type === 'group_run_changed')) targets.push('groups')
+    if (event.task_id === options.selectedTaskId.value) targets.push('task')
+    const isActiveBot = event.bot_id === options.activeBot.value
+    const currentThread = options.activeMode?.value === 'group'
+      ? event.group_id && event.group_id === options.activeGroup?.value
+      : !event.group_id && isActiveBot
+    if (currentThread) targets.push('thread')
+    if (isActiveBot) targets.push('workspace')
+    scheduleSync(targets)
+  }
+
   function startEvents(): void {
-    void sync()
     source?.close()
     const stream = new EventSource('/api/events')
     source = stream
-    let ready = false
-    stream.addEventListener('ready', () => { ready = true })
+    stream.addEventListener('ready', (event: MessageEvent<string>) => {
+      if (source === stream && (JSON.parse(event.data) as { fresh: boolean }).fresh) {
+        scheduleSync()
+      }
+    })
     stream.addEventListener('chat_stream', (event: MessageEvent<string>) => {
       if (source !== stream) return
       try {
@@ -316,26 +264,27 @@ export function useEventSync(options: UseEventSyncOptions) {
       }
     })
     stream.onopen = () => {
+      if (source !== stream) return
       status.value = '已连接'
       liveChat.value = {}
-      scheduleSync()
     }
     stream.onmessage = (message: MessageEvent<string>) => {
       if (source !== stream) return
-      scheduleSync()
-      if (!ready) return
-      try {
-        const event = JSON.parse(message.data) as TaskEvent
-        if (event.type === 'routine_reminder' && event.message) options.onReminder(event.message)
-        if (event.type === 'routine_failed' && event.message) options.onRoutineFailure?.(event.message)
-        if (event.type.startsWith('routine_')) options.onRoutineChange()
-      } catch {
-        // Synchronization also covers event streams without task payloads.
-      }
+      handleTaskEvent(JSON.parse(message.data) as TaskEvent)
     }
     stream.onerror = () => {
+      if (source !== stream) return
       status.value = '正在重连'
-      scheduleSync()
+      if (stream.readyState === EventSource.CLOSED) {
+        void getSession().then(
+          () => { if (source === stream) startEvents() },
+          (err: unknown) => {
+            if (source === stream && err instanceof ApiError && err.status === 401) {
+              options.onUnauthorized()
+            }
+          },
+        )
+      }
     }
   }
 

@@ -22,10 +22,21 @@ func toAgentFiles(files []store.ChatInputFile, remainingBudget *int) []agent.Fil
 	out := make([]agent.FileInput, 0, len(files))
 	for _, f := range files {
 		preview := ""
-		if remainingBudget != nil && *remainingBudget > 0 && isReadableTextAttachment(f) {
+		if remainingBudget != nil && *remainingBudget > 0 {
 			limit := min(*remainingBudget, singleAgentFileTextPreviewBudget)
-			preview = clipUTF8Text(f.Data, limit)
-			*remainingBudget -= len(preview)
+			if len(f.Data) > limit {
+				for limit > 0 && !utf8.RuneStart(f.Data[limit]) {
+					limit--
+				}
+				f.Data = f.Data[:limit]
+			}
+			if isReadableTextAttachment(f) {
+				preview = string(f.Data)
+				if len(f.Data) < f.Size {
+					preview += "\n...（文件内容过长，已截断）"
+				}
+				*remainingBudget -= len(preview)
+			}
 		}
 		out = append(out, agent.FileInput{
 			Name:        f.Name,
@@ -73,7 +84,7 @@ func isReadableTextAttachment(f store.ChatInputFile) bool {
 	}
 	// Generic application/octet-stream (or empty) small UTF-8 text without control characters.
 	if mt == "" || mt == "application/octet-stream" {
-		if len(f.Data) <= 64<<10 {
+		if f.Size <= 64<<10 {
 			for _, b := range f.Data {
 				if b < 0x20 && b != '\t' && b != '\n' && b != '\r' {
 					return false
@@ -83,21 +94,4 @@ func isReadableTextAttachment(f store.ChatInputFile) bool {
 		}
 	}
 	return false
-}
-
-func clipUTF8Text(data []byte, limit int) string {
-	if limit <= 0 || len(data) == 0 {
-		return ""
-	}
-	if len(data) <= limit {
-		return string(data)
-	}
-	cut := limit
-	for cut > 0 && !utf8.RuneStart(data[cut]) {
-		cut--
-	}
-	if cut == 0 {
-		return ""
-	}
-	return string(data[:cut]) + "\n...（文件内容过长，已截断）"
 }

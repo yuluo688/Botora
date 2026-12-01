@@ -29,11 +29,11 @@ func TestFileManageOpsAndSensitivity(t *testing.T) {
 	if err := os.WriteFile(srcFile, []byte("hello-host"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	cp, err := CopyPath(t.Context(), ws, "docs/sub", "docs/copy_sub", false)
+	cp, err := CopyPath(t.Context(), ws, "docs/sub", "docs/copy_sub", false, nil)
 	if err != nil || cp.Items < 2 {
 		t.Fatalf("CopyPath dir failed: %+v %v", cp, err)
 	}
-	mv, err := MovePath(t.Context(), ws, "docs/copy_sub/note.txt", "docs/moved.txt", false)
+	mv, err := MovePath(t.Context(), ws, "docs/copy_sub/note.txt", "docs/moved.txt", false, nil)
 	if err != nil || !mv.Exists {
 		t.Fatalf("MovePath failed: %+v %v", mv, err)
 	}
@@ -97,10 +97,10 @@ func TestFileOperationsRejectCaseAliases(t *testing.T) {
 	if !IsBotoraDataPath(data, "", dst) {
 		t.Fatal("data directory alias was not recognized")
 	}
-	if _, err := CopyPath(t.Context(), dir, src, dst, true); err == nil {
+	if _, err := CopyPath(t.Context(), dir, src, dst, true, nil); err == nil {
 		t.Fatal("copy accepted an alias of its source")
 	}
-	if _, err := MovePath(t.Context(), dir, src, dst, true); err == nil {
+	if _, err := MovePath(t.Context(), dir, src, dst, true, nil); err == nil {
 		t.Fatal("move accepted an alias of its source")
 	}
 	if text, err := os.ReadFile(src); err != nil || string(text) != "content" {
@@ -119,7 +119,7 @@ func TestBackgroundManagerStartPollAndStop(t *testing.T) {
 	} else {
 		cmd = `echo "bg-ready"; sleep 30`
 	}
-	job, err := mgr.Start(t.Context(), ws, cmd, "")
+	job, err := mgr.Start(t.Context(), "b1", cmd, ws)
 	if err != nil || job.JobID == "" || !job.Running || job.PID <= 0 {
 		t.Fatalf("BgManager.Start failed: %+v %v", job, err)
 	}
@@ -127,7 +127,7 @@ func TestBackgroundManagerStartPollAndStop(t *testing.T) {
 	var out BgJobStatus
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		out, err = mgr.Output(t.Context(), job.JobID, 1)
+		out, err = mgr.Output(t.Context(), "b1", job.JobID, 1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -140,14 +140,41 @@ func TestBackgroundManagerStartPollAndStop(t *testing.T) {
 		t.Fatalf("did not observe background stdout: %+v", out)
 	}
 
-	listed := mgr.List()
+	listed := mgr.List("b1")
 	if len(listed) != 1 || listed[0].JobID != job.JobID {
 		t.Fatalf("unexpected BgManager.List: %+v", listed)
 	}
 
-	stopped, err := mgr.Stop(job.JobID)
+	if len(mgr.List("b2")) != 0 {
+		t.Fatal("another Bot can list this job")
+	}
+	if _, err := mgr.Output(t.Context(), "b2", job.JobID, 0); err == nil {
+		t.Fatal("another Bot can read this job")
+	}
+	if _, err := mgr.Stop("b2", job.JobID); err == nil {
+		t.Fatal("another Bot can stop this job")
+	}
+	stopped, err := mgr.Stop("b1", job.JobID)
 	if err != nil || stopped.Running {
 		t.Fatalf("BgManager.Stop failed: %+v %v", stopped, err)
+	}
+}
+
+func TestMoveRejectsOverwritingSourceAncestor(t *testing.T) {
+	dir := t.TempDir()
+	parent := filepath.Join(dir, "keep")
+	if err := os.Mkdir(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(parent, "source.txt")
+	if err := os.WriteFile(source, []byte("retained"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := MovePath(t.Context(), dir, source, parent, true, nil); err == nil {
+		t.Fatal("move accepted the source's ancestor as target")
+	}
+	if data, err := os.ReadFile(source); err != nil || string(data) != "retained" {
+		t.Fatalf("original file was not kept: %q %v", data, err)
 	}
 }
 

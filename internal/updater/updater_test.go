@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -183,7 +186,6 @@ func TestCheckDownloadVerifyAndSchemaMismatch(t *testing.T) {
 		ExecPath:            filepath.Join(execDir, exeName),
 		ManifestURLOverride: srvURL + "/manifest.json",
 		PublicKey:           pub,
-		RequireSignature:    true,
 		EnvironmentOverride: &Environment{
 			ExecPath:       filepath.Join(execDir, exeName),
 			ExecDir:        execDir,
@@ -191,6 +193,14 @@ func TestCheckDownloadVerifyAndSchemaMismatch(t *testing.T) {
 			CanSelfUpdate:  true,
 			CanSelfRestart: true,
 		},
+	}
+
+	noKey := opts
+	noKey.PublicKey = nil
+	noKey.MirrorURL = "https://mirror.example.test"
+	t.Setenv("BOTORA_UPDATE_PUBLIC_KEY", "")
+	if _, err := Check(t.Context(), noKey); err == nil || !strings.Contains(err.Error(), "公钥") {
+		t.Fatalf("update without a trust key was accepted: %v", err)
 	}
 
 	res, err := Check(context.Background(), opts)
@@ -213,16 +223,33 @@ func TestCheckDownloadVerifyAndSchemaMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Download failed: %v", err)
 	}
-	if staged.BinaryPath == "" {
-		t.Fatal("expected BinaryPath from zip extraction")
-	}
-	if err := VerifyStagedIntegrity(staged); err != nil {
+	if err := VerifyStagedIntegrity(staged, opts); err != nil {
 		t.Fatalf("VerifyStagedIntegrity failed: %v", err)
 	}
 	if runtime.GOOS == "windows" {
-		if _, err := os.Stat(filepath.Join(execDir, "botora.next.exe")); err != nil {
-			t.Fatalf("expected botora.next.exe for portable drop-in: %v", err)
+		if _, err := os.Stat(filepath.Join(execDir, "botora.next.exe")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("download created a launcher drop-in: %v", err)
 		}
+	}
+	asset, err := verifiedStagedAsset(staged, envKind, opts.CurrentVersion, opts.SchemaVersion, opts.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The application's binaries must be freshly extracted from the verified package.
+	oldExtract := filepath.Join(filepath.Dir(staged.AssetPath), "extracted")
+	if err := os.MkdirAll(oldExtract, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(oldExtract, exeName), []byte("unverified placeholder"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	files, err := prepareUpdateFiles(staged, asset, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual, err := os.ReadFile(files.BinaryPath)
+	if err != nil || string(actual) != "mock-botora-v1.1.0-binary" {
+		t.Fatalf("application used the wrong file: %q %v", actual, err)
 	}
 
 	// Cross-schema update must report SchemaCompatible=false and block apply.
@@ -234,8 +261,24 @@ func TestCheckDownloadVerifyAndSchemaMismatch(t *testing.T) {
 	if resMismatch.SchemaCompatible {
 		t.Fatal("expected SchemaCompatible=false when manifest.SchemaVersion=31")
 	}
-	if _, err := Download(context.Background(), opts, resMismatch, nil); err != nil {
-		t.Fatalf("Download for mismatch failed: %v", err)
+	if _, err := Download(context.Background(), opts, resMismatch, nil); !errors.Is(err, ErrSchemaMismatch) {
+		t.Fatalf("expected schema mismatch, got %v", err)
+	}
+}
+
+func TestWindowsArchiveRemainsPortableWithTray(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows layout")
+	}
+	dir := t.TempDir()
+	for _, exe := range []string{"botora.exe", "botora-tray.exe"} {
+		if err := os.WriteFile(filepath.Join(dir, exe), []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := DetectEnvironment(filepath.Join(dir, "botora.exe"), "1.0.0", true)
+	if env.Kind != KindWindowsPortable || !env.ManagedByTray {
+		t.Fatalf("archive was misidentified: %+v", env)
 	}
 }
 
@@ -279,10 +322,14 @@ func TestApplyWithBackupAndAutoRollback(t *testing.T) {
 
 	archiveBytes := buildTestZipArchive(t, exeName, selfBytes)
 	archiveSHA := sha256.Sum256(archiveBytes)
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/manifest.json":
-			_ = json.NewEncoder(w).Encode(Manifest{
+		case "/manifest.json", "/manifest.json.sig":
+			doc, _ := json.Marshal(Manifest{
 				Version:       "1.1.0",
 				Channel:       ChannelStable,
 				PublishedAt:   "2026-11-28T10:00:00Z",
@@ -297,6 +344,11 @@ func TestApplyWithBackupAndAutoRollback(t *testing.T) {
 					},
 				},
 			})
+			if r.URL.Path == "/manifest.json.sig" {
+				sig, _ := SignManifest(doc, priv)
+				doc = []byte(sig)
+			}
+			_, _ = w.Write(doc)
 		case "/botora.zip":
 			_, _ = w.Write(archiveBytes)
 		default:
@@ -315,6 +367,7 @@ func TestApplyWithBackupAndAutoRollback(t *testing.T) {
 		DataDir:             dataDir,
 		ExecPath:            targetExe,
 		ManifestURLOverride: srv.URL + "/manifest.json",
+		PublicKey:           pub,
 		EnvironmentOverride: &Environment{
 			ExecPath:       targetExe,
 			ExecDir:        binDir,
@@ -335,14 +388,16 @@ func TestApplyWithBackupAndAutoRollback(t *testing.T) {
 	// Launching `selfBytes` with BOTORA_TEST_UPDATER_CRASH=1 fails immediately -> triggers automatic rollback!
 	t.Setenv("BOTORA_TEST_UPDATER_CRASH", "1")
 	err = ApplyStaged(context.Background(), HelperConfig{
-		Kind:         kind,
-		TargetExe:    targetExe,
-		DataDir:      dataDir,
-		OldVersion:   "1.0.0",
-		Relaunch:     true,
-		HealthURL:    "http://127.0.0.1:1/never-healthy",
-		Staged:       staged,
-		BackupParent: filepath.Join(rootDir, "backups"),
+		Kind:          kind,
+		TargetExe:     targetExe,
+		DataDir:       dataDir,
+		OldVersion:    "1.0.0",
+		Relaunch:      true,
+		HealthURL:     "http://127.0.0.1:1/never-healthy",
+		Staged:        staged,
+		PublicKey:     pub,
+		SchemaVersion: store.SchemaVersion(),
+		BackupParent:  filepath.Join(rootDir, "backups"),
 	})
 	if err == nil {
 		t.Fatal("expected rollback error when newly launched binary exits prematurely")
@@ -372,10 +427,14 @@ func TestManagerWaitIdleAndForceApply(t *testing.T) {
 	archiveSHA := sha256.Sum256(archiveBytes)
 
 	var srvURL string
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/manifest.json":
-			_ = json.NewEncoder(w).Encode(Manifest{
+		case "/manifest.json", "/manifest.json.sig":
+			doc, _ := json.Marshal(Manifest{
 				Version:       "1.0.1",
 				Channel:       ChannelStable,
 				PublishedAt:   "2026-11-28T10:00:00Z",
@@ -390,6 +449,11 @@ func TestManagerWaitIdleAndForceApply(t *testing.T) {
 					},
 				},
 			})
+			if r.URL.Path == "/manifest.json.sig" {
+				sig, _ := SignManifest(doc, priv)
+				doc = []byte(sig)
+			}
+			_, _ = w.Write(doc)
 		case "/botora.zip":
 			_, _ = w.Write(archiveBytes)
 		}
@@ -412,6 +476,7 @@ func TestManagerWaitIdleAndForceApply(t *testing.T) {
 		DataDir:             t.TempDir(),
 		ExecPath:            filepath.Join(execDir, exeName),
 		ManifestURLOverride: srvURL + "/manifest.json",
+		PublicKey:           pub,
 		EnvironmentOverride: &Environment{
 			ExecPath:       filepath.Join(execDir, exeName),
 			ExecDir:        execDir,
@@ -439,6 +504,20 @@ func TestManagerWaitIdleAndForceApply(t *testing.T) {
 	st, err := mgr.Apply(ApplyRequest{WaitIdle: true})
 	if err != nil || !st.WaitIdlePending || st.State != StateWaitIdle {
 		t.Fatalf("expected StateWaitIdle, got err=%v status=%+v", err, st)
+	}
+	mgr.UpdatePreferences(Preferences{Channel: ChannelBeta})
+	if st := mgr.Status(); st.ReadyToInstall || st.WaitIdlePending || st.UpdateAvailable {
+		t.Fatalf("changing channel retained a stale candidate: %+v", st)
+	}
+	mgr.UpdatePreferences(Preferences{Channel: ChannelStable})
+	if _, err := mgr.CheckNow(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.DownloadNow(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Apply(ApplyRequest{WaitIdle: true}); err != nil {
+		t.Fatal(err)
 	}
 
 	activeCount.Store(0)
@@ -546,15 +625,14 @@ func TestPrivateGitHubAPICheckAndDownload(t *testing.T) {
 		kind = KindWindowsPortable
 	}
 	opts := Options{
-		CurrentVersion:   "1.0.0",
-		SchemaVersion:    30,
-		DataDir:          t.TempDir(),
-		ExecPath:         filepath.Join(execDir, exeName),
-		Channel:          ChannelBeta,
-		PublicKey:        pub,
-		RequireSignature: true,
-		GitHubToken:      tok,
-		GitHubAPIBase:    apiSrvURL,
+		CurrentVersion: "1.0.0",
+		SchemaVersion:  30,
+		DataDir:        t.TempDir(),
+		ExecPath:       filepath.Join(execDir, exeName),
+		Channel:        ChannelBeta,
+		PublicKey:      pub,
+		GitHubToken:    tok,
+		GitHubAPIBase:  apiSrvURL,
 		EnvironmentOverride: &Environment{
 			ExecPath:       filepath.Join(execDir, exeName),
 			ExecDir:        execDir,
@@ -574,7 +652,7 @@ func TestPrivateGitHubAPICheckAndDownload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("private Download failed: %v", err)
 	}
-	if staged.BinaryPath == "" {
+	if staged.AssetPath == "" {
 		t.Fatal("expected extracted binary from private download")
 	}
 }

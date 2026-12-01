@@ -425,7 +425,7 @@ func (a *assistantRun) typeWorkspace(ctx context.Context, args map[string]string
 	}
 	a.workspaceObservation = ""
 	a.prepareVerificationInput()
-	if err := a.workspaceSession.TypeWorkspace(ctx, args["text"]); err != nil {
+	if err := a.workspaceSession.TypeWorkspace(ctx, a.resolveInputCredential(args["text"])); err != nil {
 		return nil, err
 	}
 	a.verification.recordInput()

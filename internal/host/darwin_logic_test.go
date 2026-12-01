@@ -158,43 +158,7 @@ devfs 205 205 0 100% /dev
 	}
 }
 
-func TestDarwinRiskCommandsAndSensitivePaths(t *testing.T) {
-	safeMac := []string{
-		`defaults read com.apple.dock`,
-		`diskutil list`,
-		`security list-keychains`,
-		`pmset -g`,
-		`networksetup -getwebproxy Wi-Fi`,
-		`scutil --dns`,
-		`tmutil status`,
-		`xattr -l ~/Downloads/app.dmg`,
-	}
-	for _, cmd := range safeMac {
-		if r := ClassifyCommand(cmd); r.HighRisk {
-			t.Errorf("safe macOS command flagged high-risk: %q -> %+v", cmd, r)
-		}
-	}
-
-	riskyMac := []string{
-		`osascript -e 'tell application "Finder" to quit'`,
-		`security find-generic-password -ga "Wi-Fi"`,
-		`security dump-keychain`,
-		`diskutil eraseDisk APFS Untitled disk2`,
-		`defaults write com.apple.dock autohide -bool true`,
-		`tccutil reset All`,
-		`spctl --master-disable`,
-		`pfctl -e`,
-		`dscl . -create /Users/evil`,
-		`networksetup -setwebproxy Wi-Fi 127.0.0.1 8080`,
-		`softwareupdate -i -a`,
-		`xattr -d com.apple.quarantine /Applications/Foo.app`,
-	}
-	for _, cmd := range riskyMac {
-		if r := ClassifyCommand(cmd); !r.HighRisk {
-			t.Errorf("risky macOS command NOT flagged: %q", cmd)
-		}
-	}
-
+func TestDarwinSensitivePaths(t *testing.T) {
 	for _, readPath := range []string{
 		"/Users/alice/Library/Keychains/login.keychain-db",
 		"/Users/alice/Library/Cookies/Cookies.binarycookies",

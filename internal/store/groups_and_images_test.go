@@ -94,6 +94,18 @@ func TestUploadedImagesBindAtomicallyAndValidateFormat(t *testing.T) {
 	}
 }
 
+func TestGroupMentionConsumesLongestNameAndUsesExplicitIDs(t *testing.T) {
+	members := []Bot{{ID: "b1", Name: "研究"}, {ID: "b2", Name: "研究助手"}, {ID: "b3", Name: "Reviewer"}}
+	got := parseMentionsFromText("@研究助手，随后 @Reviewer。 name@研究", members)
+	if len(got) != 2 || got[0] != "b2" || got[1] != "b3" {
+		t.Fatalf("wrong mention targets: %v", got)
+	}
+	got = mergeTargets([]string{"b1"}, "@研究助手", members)
+	if len(got) != 1 || got[0] != "b1" {
+		t.Fatalf("explicit targets were not authoritative: %v", got)
+	}
+}
+
 func TestGroupChatRoundRobinMentionsStopAndContinue(t *testing.T) {
 	db, err := openWithTestBot(t.TempDir())
 	if err != nil {

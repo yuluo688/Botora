@@ -20,6 +20,8 @@ import (
 	"botora/internal/platform"
 )
 
+var ErrProtectedReadPath = errors.New("当前读取范围不包含此受保护路径")
+
 const (
 	defaultListEntries = 200
 	maxListEntries     = 500
@@ -46,13 +48,14 @@ type ListResult struct {
 }
 
 type ReadResult struct {
-	Path       string `json:"path"`
-	Size       int64  `json:"size"`
-	TotalLines int    `json:"total_lines"`
-	StartLine  int    `json:"start_line"`
-	EndLine    int    `json:"end_line"`
-	HasMore    bool   `json:"has_more"`
-	Content    string `json:"content"`
+	Path          string `json:"path"`
+	Size          int64  `json:"size"`
+	TotalLines    *int   `json:"total_lines,omitempty"`
+	TruncatedLine bool   `json:"truncated_line,omitempty"`
+	StartLine     int    `json:"start_line"`
+	EndLine       int    `json:"end_line"`
+	HasMore       bool   `json:"has_more"`
+	Content       string `json:"content"`
 }
 
 type WriteResult struct {
@@ -113,6 +116,14 @@ func ResolvePath(baseWorkspace, rawPath string) (string, error) {
 		return "", err
 	}
 	return abs, nil
+}
+
+func ResolveReadPath(workspace, path string) (string, error) {
+	abs, err := ResolvePath(workspace, path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
 }
 
 // ListDir lists one host directory with bounded entry count.
@@ -182,124 +193,143 @@ func ListDir(ctx context.Context, baseWorkspace, rawPath string, maxEntries int)
 	}, nil
 }
 
-// ReadFile reads a slice of lines from a UTF-8 text file on the host.
-func ReadFile(ctx context.Context, baseWorkspace, rawPath string, offsetLine, limitLines int) (ReadResult, error) {
-	if err := ctx.Err(); err != nil {
-		return ReadResult{}, err
-	}
-	abs, err := ResolvePath(baseWorkspace, rawPath)
+// ReadFile scans only the requested line range. The total is known only at EOF.
+func ReadFile(ctx context.Context, baseWorkspace, rawPath string, offsetLine, limitLines int, allowPath func(string) bool) (ReadResult, error) {
+	abs, err := ResolveReadPath(baseWorkspace, rawPath)
 	if err != nil {
 		return ReadResult{}, err
 	}
-	info, err := os.Stat(abs)
+	if allowPath != nil && !allowPath(abs) {
+		return ReadResult{}, ErrProtectedReadPath
+	}
+	f, info, release, err := openRegularFile(ctx, abs)
 	if err != nil {
 		return ReadResult{}, err
 	}
-	if info.IsDir() {
-		return ReadResult{}, errors.New("目标路径是目录，请改用 host_list")
-	}
-	if offsetLine <= 0 {
-		offsetLine = 1
-	}
+	defer release()
+	offsetLine = max(1, offsetLine)
 	if limitLines <= 0 {
 		limitLines = defaultReadLines
-	} else if limitLines > maxReadLines {
-		limitLines = maxReadLines
 	}
-	f, err := os.Open(abs)
-	if err != nil {
+	limitLines = min(limitLines, maxReadLines)
+	r := bufio.NewReaderSize(f, 64<<10)
+	probe, err := r.Peek(4096)
+	if err != nil && !errors.Is(err, io.EOF) {
 		return ReadResult{}, err
 	}
-	defer f.Close()
-
-	var probe [4096]byte
-	n, probeErr := f.Read(probe[:])
-	if probeErr != nil && !errors.Is(probeErr, io.EOF) {
-		return ReadResult{}, probeErr
+	if bytes.IndexByte(probe, 0) >= 0 {
+		return ReadResult{}, errors.New("文件包含空字节，疑似二进制文件")
 	}
-	if n > 0 && bytes.IndexByte(probe[:n], 0) >= 0 {
-		return ReadResult{}, errors.New("文件包含空字节，疑似二进制文件；请改用 host_exec 查看元数据或处理")
-	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return ReadResult{}, err
-	}
-
-	r := bufio.NewReaderSize(f, 32<<10)
-	var out strings.Builder
-	totalLines := 0
-	endLine := 0
-	hasMore := false
-	bytesOut := 0
-	budgetHit := false
-
+	result := ReadResult{Path: abs, Size: info.Size()}
+	var content strings.Builder
+	line := 1
+	lineHasData := false
 	for {
 		if err := ctx.Err(); err != nil {
 			return ReadResult{}, err
 		}
-		line, readErr := r.ReadString('\n')
-		if len(line) > 0 {
-			totalLines++
-			if totalLines >= offsetLine {
-				if endLine-offsetLine+1 >= limitLines || budgetHit {
-					hasMore = true
-				} else {
-					if bytes.IndexByte([]byte(line), 0) >= 0 || !utf8.ValidString(line) {
-						return ReadResult{}, errors.New("文件不是有效的 UTF-8 纯文本")
-					}
-					if bytesOut+len(line) > maxReadBytes {
-						if bytesOut == 0 {
-							clipped := clipUTF8String(line, maxReadBytes)
-							out.WriteString(clipped)
-							endLine = totalLines
-						}
-						budgetHit = true
-						hasMore = true
-					} else {
-						out.WriteString(line)
-						bytesOut += len(line)
-						endLine = totalLines
-					}
-				}
+		if result.EndLine != 0 && (line-offsetLine >= limitLines || content.Len() == maxReadBytes) {
+			_, err := r.Peek(1)
+			if errors.Is(err, io.EOF) {
+				result.TotalLines = new(line - 1)
+			} else if err != nil {
+				return ReadResult{}, err
+			} else {
+				result.HasMore = true
 			}
+			break
 		}
-		if readErr != nil {
-			if errors.Is(readErr, io.EOF) {
-				break
-			}
+		piece, readErr := r.ReadSlice('\n')
+		if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, bufio.ErrBufferFull) {
 			return ReadResult{}, readErr
 		}
+		if len(piece) > 0 && line >= offsetLine {
+			if bytes.IndexByte(piece, 0) >= 0 {
+				return ReadResult{}, errors.New("文件不是有效的 UTF-8 纯文本")
+			}
+			if len(piece) > maxReadBytes-content.Len() {
+				result.HasMore = true
+				if content.Len() == 0 {
+					prefix := clipUTF8String(string(piece), maxReadBytes)
+					if !utf8.ValidString(prefix) {
+						return ReadResult{}, errors.New("文件不是有效的 UTF-8 纯文本")
+					}
+					result.StartLine, result.EndLine = line, line
+					result.TruncatedLine = true
+					content.WriteString(prefix)
+				}
+				break
+			}
+			if !utf8.Valid(piece) {
+				return ReadResult{}, errors.New("文件不是有效的 UTF-8 纯文本")
+			}
+			if result.StartLine == 0 {
+				result.StartLine = line
+			}
+			result.EndLine = line
+			content.Write(piece)
+		}
+		lineHasData = lineHasData || len(piece) > 0
+		if lineHasData && !errors.Is(readErr, bufio.ErrBufferFull) {
+			line++
+			lineHasData = false
+		}
+		if errors.Is(readErr, io.EOF) {
+			result.TotalLines = new(line - 1)
+			break
+		}
 	}
-	if totalLines == 0 {
-		return ReadResult{
-			Path:       abs,
-			Size:       info.Size(),
-			TotalLines: 0,
-			StartLine:  0,
-			EndLine:    0,
-			HasMore:    false,
-			Content:    "",
-		}, nil
+	result.Content = content.String()
+	return result, nil
+}
+
+func openRegularFile(ctx context.Context, path string) (*os.File, os.FileInfo, func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, nil, err
 	}
-	if offsetLine > totalLines {
-		return ReadResult{
-			Path:       abs,
-			Size:       info.Size(),
-			TotalLines: totalLines,
-			StartLine:  offsetLine,
-			EndLine:    totalLines,
-			HasMore:    false,
-			Content:    "",
-		}, nil
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, nil, nil, err
 	}
-	return ReadResult{
-		Path:       abs,
-		Size:       info.Size(),
-		TotalLines: totalLines,
-		StartLine:  offsetLine,
-		EndLine:    endLine,
-		HasMore:    hasMore,
-		Content:    out.String(),
+	if !info.Mode().IsRegular() {
+		return nil, nil, nil, errors.New("目标须为普通文件")
+	}
+	f, err := openHostRead(path)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		_ = f.Close()
+		if err == nil {
+			err = errors.New("文件在打开时已发生变化")
+		}
+		return nil, nil, nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = f.Close() })
+	return f, opened, func() {
+		stop()
+		_ = f.Close()
 	}, nil
+}
+
+func ReadRegularBytes(ctx context.Context, path string, limit int64) ([]byte, error) {
+	f, info, release, err := openRegularFile(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	if info.Size() > limit {
+		return nil, errors.New("文件大小超出允许范围")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, errors.New("文件大小超出允许范围")
+	}
+	return data, nil
 }
 
 func clipUTF8String(s string, maxBytes int) string {

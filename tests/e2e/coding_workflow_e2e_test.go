@@ -114,7 +114,7 @@ func main() {
 			}
 			_ = json.Unmarshal(itemRaw, &item)
 			if item.Type == "function_call_output" {
-				results[item.CallID] = item.Output
+				results[strings.TrimSuffix(item.CallID, "-approved")] = item.Output
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -128,8 +128,31 @@ func main() {
 			})
 		}
 
-		// Generation 2 after user approved editing sensitive .git/config in projDir.
-		if strings.Contains(string(raw), "用户已批准执行这一次高危宿主机操作") {
+		waiting := func(id string) bool {
+			return strings.Contains(results[id], `"waiting_for_user_confirmation":true`) ||
+				strings.Contains(results[id], "任务正在等待用户")
+		}
+		sendCommand := func(id, name string, args map[string]any) {
+			if waiting(id) {
+				preview := []rune(args["command"].(string))
+				if len(preview) > 80 {
+					preview = append(preview[:79], '…')
+				}
+				command, _ := json.Marshal(string(preview))
+				if !strings.Contains(string(raw), "宿主机命令 "+string(command[1:len(command)-1])+"）") {
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"status": "completed",
+						"output": []any{map[string]any{"type": "message", "role": "assistant",
+							"content": []any{map[string]string{"type": "output_text", "text": "等待确认这条命令。"}}}},
+					})
+					return
+				}
+				id += "-approved"
+			}
+			sendCall(id, name, args)
+		}
+
+		if strings.Contains(string(raw), "用户已批准执行这一次高危宿主机操作（修改文件") {
 			if _, ok := results["git_edit_apply"]; !ok {
 				sendCall("git_edit_apply", "host_edit", map[string]any{
 					"path":     gitConfigPath,
@@ -161,7 +184,7 @@ func main() {
 			return
 		}
 
-		// Generation 1: explore codebase, observe failing tests, fix regular source file directly, test+build+run HTTP server, then trigger confirmation on .git/config.
+		// Explore, test and start the fixture server, then request the protected file edit.
 		if _, ok := results["ls"]; !ok {
 			sendCall("ls", "host_list", map[string]any{"path": projDir})
 			return
@@ -190,8 +213,8 @@ func main() {
 		if !strings.Contains(results["read"], "return a - b") {
 			t.Fatalf("host_read missing buggy line: %s", results["read"])
 		}
-		if _, ok := results["test_fail"]; !ok {
-			sendCall("test_fail", "host_exec", map[string]any{"command": "go test ./...", "cwd": projDir, "timeout_seconds": 60})
+		if _, ok := results["test_fail"]; !ok || waiting("test_fail") {
+			sendCommand("test_fail", "host_exec", map[string]any{"command": "go test ./...", "cwd": projDir, "timeout_seconds": 60})
 			return
 		}
 		if !strings.Contains(results["test_fail"], `"exit_code":1`) {
@@ -208,8 +231,8 @@ func main() {
 		if !strings.Contains(results["edit_calc"], `"replacements":1`) {
 			t.Fatalf("expected direct host_edit on normal .go file, got: %s", results["edit_calc"])
 		}
-		if _, ok := results["test_pass"]; !ok {
-			sendCall("test_pass", "host_exec", map[string]any{
+		if _, ok := results["test_pass"]; !ok || waiting("test_pass") {
+			sendCommand("test_pass", "host_exec", map[string]any{
 				"command":         "go test -v ./...",
 				"cwd":             projDir,
 				"timeout_seconds": 60,
@@ -223,8 +246,8 @@ func main() {
 		if runtime.GOOS != "windows" {
 			binName = "./miniapi"
 		}
-		if _, ok := results["build_srv"]; !ok {
-			sendCall("build_srv", "host_exec", map[string]any{
+		if _, ok := results["build_srv"]; !ok || waiting("build_srv") {
+			sendCommand("build_srv", "host_exec", map[string]any{
 				"command":         "go build -buildvcs=false -o " + binName + " ./cmd/server",
 				"cwd":             projDir,
 				"timeout_seconds": 60,
@@ -234,12 +257,12 @@ func main() {
 		if !strings.Contains(results["build_srv"], `"exit_code":0`) {
 			t.Fatalf("go build failed: %s", results["build_srv"])
 		}
-		if _, ok := results["bg_srv_start"]; !ok {
+		if _, ok := results["bg_srv_start"]; !ok || waiting("bg_srv_start") {
 			startCmd := binName
 			if runtime.GOOS == "windows" {
 				startCmd = ".\\miniapi.exe"
 			}
-			sendCall("bg_srv_start", "host_background", map[string]any{
+			sendCommand("bg_srv_start", "host_background", map[string]any{
 				"action":  "start",
 				"command": startCmd,
 				"cwd":     projDir,
@@ -287,13 +310,13 @@ func main() {
 				}
 			}
 		}
-		if _, ok := results["http_probe"]; !ok {
+		if _, ok := results["http_probe"]; !ok || waiting("http_probe") {
 			targetURL := listenURL.Load().(string) + "/sum?a=7&b=8"
 			probeCmd := fmt.Sprintf("curl -fsS '%s'", targetURL)
 			if runtime.GOOS == "windows" {
 				probeCmd = fmt.Sprintf("(Invoke-WebRequest -UseBasicParsing -Uri '%s').Content", targetURL)
 			}
-			sendCall("http_probe", "host_exec", map[string]any{
+			sendCommand("http_probe", "host_exec", map[string]any{
 				"command":         probeCmd,
 				"cwd":             projDir,
 				"timeout_seconds": 15,
@@ -354,7 +377,22 @@ func main() {
 	}
 	svc := tasks.New(ctx, db, backend, opt)
 	defer svc.Close()
-	srv := &http.Server{Handler: httpapi.NewApplication(db, svc, origin, "", settings)}
+	handler := httpapi.NewApplication(db, svc, origin, "", settings)
+	inputResponses := make(chan int, 8)
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/input") {
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, r)
+			for key, values := range response.Header() {
+				w.Header()[key] = values
+			}
+			w.WriteHeader(response.Code)
+			_, _ = w.Write(response.Body.Bytes())
+			inputResponses <- response.Code
+			return
+		}
+		handler.ServeHTTP(w, r)
+	})}
 	defer srv.Close()
 	go srv.Serve(l)
 
@@ -375,6 +413,17 @@ func main() {
 		t.Helper()
 		t.Logf("Coding E2E step start: %s", label)
 		if err := chromedp.Do(panel, actions...); err != nil {
+			if thread, readErr := db.Conversation("b1", 0); readErr == nil && len(thread.Turns) > 0 {
+				turn := thread.Turns[len(thread.Turns)-1]
+				t.Logf("fixture ended during %s: state=%s message=%s prompt=%+v", label, turn.State, turn.Message, turn.PendingInput)
+				for _, event := range turn.Steps {
+					if event.Type == "tool_step" || event.Type == "tool_error" || event.Type == "waiting_user" {
+						t.Logf("fixture %s: %s", event.Type, event.Message)
+					}
+				}
+			}
+			cards, _ := chromedp.Run(panel, chromedp.Evaluate[[]string](`Array.from(document.querySelectorAll('.user-input-card'), el => el.innerText + "|" + Array.from(el.querySelectorAll("button"), b => b.textContent + ":" + b.disabled + ":" + b.className).join(","))`))
+			t.Logf("visible fixture cards: %v", cards)
 			t.Fatalf("%s: %v", label, err)
 		}
 		t.Logf("Coding E2E step done: %s", label)
@@ -391,17 +440,46 @@ func main() {
 		chromedp.WaitVisible(`#chat-message`),
 	)
 
-	step("send coding request and await external edit confirmation card",
+	step("send coding request",
 		chromedp.SendKeys(`#chat-message`, "排查并修复项目中的 Add bug，跑通单测并启动服务验证后附带报告"),
 		pollJS(`document.querySelector('form.chat-compose .send-button')?.disabled === false`),
 		chromedp.Click(`form.chat-compose .send-button`),
-		pollJS(`document.querySelector('.user-input-card') !== null && document.querySelector('.user-input-card').textContent.includes('允许这一次')`, chromedp.WithPollingTimeout(40*time.Second)),
 	)
-
-	step("approve external host_edit and verify test+server+report download",
-		evalVoid(`Array.from(document.querySelectorAll('.user-input-options button')).find(el => el.textContent.includes('允许这一次')).click()`),
-		pollJS(`document.querySelector('.user-input-actions button.accent')?.disabled === false`),
-		chromedp.Click(`.user-input-actions button.accent`),
+	backgroundPreview := "待执行命令：\n./miniapi"
+	if runtime.GOOS == "windows" {
+		backgroundPreview = "待执行命令：\n.\\miniapi.exe"
+	}
+	for _, preview := range []string{
+		"go test ./...", "go test -v ./...", "go build -buildvcs=false",
+		backgroundPreview, "/sum?a=7&b=8", "repositoryformatversion",
+	} {
+		expected, _ := json.Marshal(preview)
+		activeCard := `Array.from(document.querySelectorAll('.user-input-card')).find(el => el.querySelector('.user-input-title-wrap p')?.textContent.includes(` + string(expected) + `))`
+		step("submit approval for "+preview,
+			pollJS(`(() => {
+				const card = `+activeCard+`;
+				const approve = card?.querySelector('.user-input-option');
+				if (!approve || approve.disabled) return false;
+				if (!approve.classList.contains('selected')) approve.click();
+				return true;
+			})()`, chromedp.WithPollingTimeout(40*time.Second)),
+			pollJS(`(() => {
+				const submit = `+activeCard+`?.querySelector('.user-input-actions button.accent');
+				if (!submit || submit.disabled) return false;
+				submit.click();
+				return true;
+			})()`),
+		)
+		select {
+		case code := <-inputResponses:
+			if code != http.StatusOK {
+				t.Fatalf("approval for %s returned HTTP %d", preview, code)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("approval for %s did not reach the server", preview)
+		}
+	}
+	step("verify test+server+report download",
 		pollJS(`document.body.textContent.includes('已排查并修复 Add bug') && document.querySelectorAll('.chat-artifact a[download]').length === 1`, chromedp.WithPollingTimeout(60*time.Second)),
 		chromedp.Click(`.chat-artifact a[download]`),
 	)

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"botora/internal/agent"
+	"botora/internal/store"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
@@ -96,5 +97,51 @@ func TestIntermediateStepTextForwardsPreWorkReplyWithoutDuplicatesOrSecrets(t *t
 	got := conv.Turns[0].Notices
 	if len(got) != 2 || got[0] != "好的，我先把文件打包成 zip 压缩包再发给你。" || got[1] != "已找到目标图片，正在压缩。" {
 		t.Fatalf("unexpected notices: %#v", got)
+	}
+}
+
+func TestPasswordCardKeepsValuesOutOfModelAndPersistedText(t *testing.T) {
+	a := newTestAssistant(t)
+	const password = "synthetic-fixture-password!"
+	prompt := store.UserInputPrompt{Title: "请填写凭据", Fields: []store.UserInputField{
+		{Name: "credential", Label: "密码", Type: "password"},
+	}}
+	runtime, credentials := formatSubmissionRuntime(prompt, store.UserInputSubmission{
+		Values: map[string]string{"credential": password},
+	}, store.UserInputReceipt{})
+	if strings.Contains(runtime, password) || len(credentials) != 1 {
+		t.Fatal("password entered model context")
+	}
+	a.rememberInputCredentials(credentials)
+	var ref string
+	for key := range credentials {
+		ref = key
+	}
+	if !strings.Contains(runtime, ref) || a.resolveInputCredential(ref) != password {
+		t.Fatal("opaque credential reference did not resolve inside the task")
+	}
+	reply := "凭据回显 " + password + " " + ref
+	a.event("tool_step", reply)
+	if _, err := a.attachTextFile(t.Context(), map[string]string{"name": "result.txt", "content": reply}); err != nil {
+		t.Fatal(err)
+	}
+	if !a.s.finishAssistantGeneration(a, a.r.gen, reply, nil) || a.r.t.State != "succeeded" {
+		t.Fatal(a.r.t)
+	}
+	thread, err := a.s.db.Conversation(a.r.t.BotID, 0)
+	if err != nil || len(thread.Turns) != 1 {
+		t.Fatal(thread, err)
+	}
+	turn := thread.Turns[0]
+	attachment, err := a.s.db.ChatAttachment(a.r.t.BotID, a.r.t.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	persisted := turn.Reply + string(attachment.Data)
+	for _, step := range turn.Steps {
+		persisted += step.Message
+	}
+	if strings.Contains(persisted, password) || strings.Contains(persisted, ref) || !strings.Contains(persisted, "[已隐藏]") {
+		t.Fatal("persisted text was not redacted")
 	}
 }

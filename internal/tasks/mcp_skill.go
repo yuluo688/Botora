@@ -14,6 +14,7 @@ import (
 	"botora/internal/agent"
 	"botora/internal/mcp"
 	"botora/internal/skill"
+	"botora/internal/store"
 	"github.com/cloudwego/eino/adk"
 	einoskill "github.com/cloudwego/eino/adk/middlewares/skill"
 	"github.com/cloudwego/eino/components/model"
@@ -41,6 +42,12 @@ func (a *assistantRun) initExtensions(ctx context.Context) {
 		if !srv.Enabled || !slices.Contains(a.botMCPIDs, srv.ID) {
 			continue
 		}
+		if err := allowMCPTransport(srv.Transport, a.hostControl); err != nil {
+			msg := fmt.Sprintf("未启用 MCP 服务「%s」。%s", srv.Name, err)
+			a.mcpWarnings = append(a.mcpWarnings, msg)
+			a.event("tool_step", msg)
+			continue
+		}
 		finishWait := beginTaskWait(ctx, "正在连接 MCP 服务")
 		conn, err := mcp.Connect(ctx, srv)
 		finishWait()
@@ -56,6 +63,13 @@ func (a *assistantRun) initExtensions(ctx context.Context) {
 		a.mcpConns = append(a.mcpConns, mcpSession{config: srv, conn: conn})
 		a.event("tool_step", fmt.Sprintf("已连接 MCP · %s（%d 个工具）", srv.Name, len(conn.Tools)))
 	}
+}
+
+func allowMCPTransport(transport, hostControl string) error {
+	if transport == mcp.TransportStdio && hostControl == store.HostControlOff {
+		return errors.New("此 Bot 的宿主机控制已关闭，无法启动 Stdio MCP")
+	}
+	return nil
 }
 
 func (a *assistantRun) closeExtensions() {
@@ -153,8 +167,8 @@ func (t *guardedMCPTool) Info(_ context.Context) (*schema.ToolInfo, error) {
 }
 
 func (t *guardedMCPTool) InvokableRun(ctx context.Context, argumentsInJSON string, opts ...tool.Option) (string, error) {
-	canonical, ok := canonicalMCPArguments(argumentsInJSON)
-	if !ok {
+	canonical, arguments, err := canonicalMCPArguments(argumentsInJSON)
+	if err != nil {
 		return `{"error":"工具参数格式无效或过大"}`, nil
 	}
 	identity, _ := json.Marshal([3]string{t.server.ID, t.origName, canonical})
@@ -186,7 +200,7 @@ func (t *guardedMCPTool) InvokableRun(ctx context.Context, argumentsInJSON strin
 		approvalCategory := "MCP · " + t.server.ID
 		if !a.consumeHostApproval(approvalKey, approvalCategory) {
 			summary := fmt.Sprintf("%s / %s", t.server.Name, t.origName)
-			desc := fmt.Sprintf("即将调用 MCP 服务「%s」工具 `%s`。\n参数：%s", t.server.Name, t.origName, clipHostNotice(strings.TrimSpace(argumentsInJSON), 300))
+			desc := fmt.Sprintf("即将调用 MCP 服务「%s」工具 `%s`。\n参数：%s", t.server.Name, t.origName, clipHostNotice(a.redactOutput(canonical), 300))
 			res, err := a.requestHostConfirmation(ctx, approvalKey, approvalCategory, "确认调用 MCP 工具："+summary, desc, "MCP 工具 "+summary)
 			if err != nil {
 				a.reportToolFailure(t.info.Name, argumentsInJSON, err)
@@ -197,6 +211,15 @@ func (t *guardedMCPTool) InvokableRun(ctx context.Context, argumentsInJSON strin
 			b, err := json.Marshal(res)
 			return string(b), err
 		}
+	}
+	executionArgs := canonical
+	if len(a.inputCredentials) > 0 {
+		resolved, err := json.Marshal(mapStringValues(arguments, a.resolveInputCredential))
+		if err != nil {
+			a.r.gate.Unlock()
+			return "", err
+		}
+		executionArgs = string(resolved)
 	}
 	a.s.mu.Lock()
 	taskID, runID := a.r.t.ID, a.r.t.RunID
@@ -218,7 +241,7 @@ func (t *guardedMCPTool) InvokableRun(ctx context.Context, argumentsInJSON strin
 	if callCtx.Err() != nil {
 		return "", errFenced
 	}
-	out, err := t.inner.InvokableRun(callCtx, canonical, opts...)
+	out, err := t.inner.InvokableRun(callCtx, executionArgs, opts...)
 	var outcome *struct{ IsError bool }
 	completed := err == nil && callCtx.Err() == nil && json.Unmarshal([]byte(out), &outcome) == nil && outcome != nil && !outcome.IsError
 	if completed {
@@ -248,27 +271,40 @@ func (t *guardedMCPTool) InvokableRun(ctx context.Context, argumentsInJSON strin
 		return string(b), nil
 	}
 	a.recordToolTaint(t.info.Name, canonical, out)
+	if len(a.noticeSecrets) > 0 {
+		var payload any
+		dec := json.NewDecoder(strings.NewReader(out))
+		dec.UseNumber()
+		if err := dec.Decode(&payload); err != nil {
+			return "", err
+		}
+		redacted, err := json.Marshal(mapStringValues(payload, a.redactOutput))
+		if err != nil {
+			return "", err
+		}
+		out = string(redacted)
+	}
 	return wrapUntrustedMCPOutput(t.server.Name, t.origName, out), nil
 }
 
-func canonicalMCPArguments(raw string) (string, bool) {
+func canonicalMCPArguments(raw string) (string, map[string]any, error) {
 	if len(raw) > 512<<10 {
-		return "", false
+		return "", nil, errors.New("工具参数过大")
 	}
 	if strings.TrimSpace(raw) == "" {
-		return "{}", true
+		return "{}", map[string]any{}, nil
 	}
 	if !json.Valid([]byte(raw)) {
-		return "", false
+		return "", nil, errors.New("工具参数格式无效")
 	}
 	var args map[string]any
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.UseNumber()
 	if err := dec.Decode(&args); err != nil || args == nil {
-		return "", false
+		return "", nil, errors.New("工具参数不是 JSON 对象")
 	}
 	canonical, err := json.Marshal(args)
-	return string(canonical), err == nil
+	return string(canonical), args, err
 }
 
 func (a *assistantRun) skillStore() *skill.Store {

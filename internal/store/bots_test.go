@@ -11,6 +11,40 @@ import (
 	"botora/internal/botid"
 )
 
+func TestBotConfigurationFailureRollsBackCreateAndEdit(t *testing.T) {
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	off := HostControlOff
+	_, err = db.db.Exec(`CREATE TRIGGER fixture_reject_host BEFORE UPDATE OF host_control ON bots
+		WHEN NEW.host_control='off' BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := BotCreation{Key: "atomic", Name: "原始名称", Role: "原始角色", Welcome: "问候",
+		Config: BotConfigUpdate{HostControl: &off}}
+	if _, _, err := db.CreateBotWithRequest(req); err == nil {
+		t.Fatal("create reported success after configuration failure")
+	}
+	if _, found, err := db.FindBotRequest(req); err != nil || found {
+		t.Fatal("failed create left an idempotency record", err)
+	}
+	bot, err := db.CreateBot("valid", "原始名称", "原始角色")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newName := "改后的名称"
+	if _, err := db.UpdateBotConfig(bot.ID, BotConfigUpdate{Name: &newName, HostControl: &off}); err == nil {
+		t.Fatal("edit reported success after configuration failure")
+	}
+	saved, err := db.Bot(bot.ID)
+	if err != nil || saved.Name != bot.Name || saved.HostControl != bot.HostControl {
+		t.Fatal(saved, err)
+	}
+}
+
 func TestCreateBotsKeepsIsolatedDirectoriesAndAllowsUnlimitedCount(t *testing.T) {
 	dir := t.TempDir()
 	db, err := Open(dir)
@@ -106,17 +140,15 @@ func TestRandomAppearanceRoleAndWelcomeMessage(t *testing.T) {
 	if role == "" || role == "前端设计助手" {
 		t.Fatalf("unexpected generated role: %q", role)
 	}
-	bot, created, err := db.CreateBotWithRequest("req-welcome-1", "前端设计助手", "", role, RandomBotAppearance())
+	welcome := DefaultBotWelcome("前端设计助手", role)
+	req := BotCreation{Key: "req-welcome-1", Name: "前端设计助手", Role: role, Welcome: welcome}
+	bot, created, err := db.CreateBotWithRequest(req)
 	if err != nil || !created || bot.Role != role {
 		t.Fatalf("CreateBotWithRequest failed: bot=%+v created=%v err=%v", bot, created, err)
 	}
-	welcome := DefaultBotWelcome(bot.Name, bot.Role)
-	if err := db.SaveBotWelcome(bot.ID, welcome); err != nil {
-		t.Fatal(err)
-	}
-	// Duplicate call stays idempotent.
-	if err := db.SaveBotWelcome(bot.ID, "ignored duplicate"); err != nil {
-		t.Fatal(err)
+	req.Welcome = "ignored duplicate"
+	if retried, created, err := db.CreateBotWithRequest(req); err != nil || created || retried.ID != bot.ID {
+		t.Fatalf("retry created another Bot: %+v %v %v", retried, created, err)
 	}
 
 	conv, err := db.Conversation(bot.ID, 0)

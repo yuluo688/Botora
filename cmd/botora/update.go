@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -46,6 +47,7 @@ func runUpdateCLI(args []string) error {
 		manifestPath := fs.String("manifest", "", "manifest.json 路径")
 		keyEnv := fs.String("key-env", "BOTORA_UPDATE_SIGNING_KEY", "包含 Ed25519 私钥的环境变量名")
 		outPath := fs.String("out", "", "签名输出路径（默认 <manifest>.sig）")
+		release := fs.Bool("release", false, "要求签名匹配发行二进制内嵌的公钥")
 		if err := fs.Parse(rest); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
 				return nil
@@ -73,6 +75,15 @@ func runUpdateCLI(args []string) error {
 		sig, err := updater.SignManifest(data, priv)
 		if err != nil {
 			return err
+		}
+		if *release {
+			pub, err := updater.ParsePublicKeyHex(updater.DefaultPublicKeyHex)
+			if err != nil {
+				return err
+			}
+			if err := updater.VerifyManifestSignature(data, sig, pub); err != nil {
+				return fmt.Errorf("发行签名与内嵌公钥不匹配: %w", err)
+			}
 		}
 		target := *outPath
 		if target == "" {
@@ -124,7 +135,7 @@ func runUpdateCLI(args []string) error {
 		defer stop()
 
 		if sub == "apply" {
-			staged, err := updater.LoadStaged(cfg.DataDir)
+			staged, err := updater.LoadStaged(cfg.DataDir, opts)
 			if err != nil {
 				return err
 			}
@@ -157,14 +168,15 @@ func runUpdateCLI(args []string) error {
 			unlock()
 			env := updater.DetectEnvironment(exePath, buildinfo.Version, false)
 			return updater.ApplyStaged(ctx, updater.HelperConfig{
-				Kind:       env.Kind,
-				TargetExe:  env.ExecPath,
-				DataDir:    cfg.DataDir,
-				ConfigPath: *cfgFile,
-				OldVersion: buildinfo.Version,
-				Relaunch:   false,
-				Staged:     *staged,
-				SkipBackup: *skipBackup,
+				Kind:          env.Kind,
+				TargetExe:     env.ExecPath,
+				DataDir:       cfg.DataDir,
+				ConfigPath:    *cfgFile,
+				OldVersion:    buildinfo.Version,
+				Relaunch:      false,
+				Staged:        *staged,
+				SkipBackup:    *skipBackup,
+				SchemaVersion: opts.SchemaVersion,
 			})
 		}
 
@@ -209,6 +221,7 @@ func runUpdateHelperCLI(args []string) error {
 	dataDir := fs.String("data-dir", "", "数据目录")
 	cfgPath := fs.String("config", "", "配置文件路径")
 	oldVersion := fs.String("old-version", "", "更新前版本")
+	digest := fs.String("manifest-digest", "", "调用方已校验的清单摘要")
 	relaunch := fs.Bool("relaunch", true, "更新后重启")
 	openPanel := fs.Bool("open", false, "重启后打开网页")
 	healthURL := fs.String("health-url", "", "启动健康探活地址")
@@ -220,32 +233,36 @@ func runUpdateHelperCLI(args []string) error {
 		}
 		return err
 	}
-	if *dataDir == "" || *targetExe == "" {
+	if *dataDir == "" || *targetExe == "" || *digest == "" {
 		return errors.New("update-helper 缺少必要参数")
 	}
 	absData, err := filepath.Abs(*dataDir)
 	if err != nil {
 		return err
 	}
-	staged, err := updater.LoadStaged(absData)
-	if err != nil || staged == nil {
+	staged, err := updater.LoadStaged(absData, updater.Options{SchemaVersion: store.SchemaVersion()})
+	if err != nil {
 		return fmt.Errorf("读取暂存更新失败: %w", err)
+	}
+	if staged == nil || fmt.Sprintf("%x", sha256.Sum256(staged.Document)) != *digest {
+		return errors.New("已批准的更新候选已改变")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	return updater.RunUpdateHelper(ctx, updater.HelperConfig{
-		ParentPID:    *parentPID,
-		TrayPID:      *trayPID,
-		Kind:         updater.InstallKind(*kind),
-		TargetExe:    *targetExe,
-		DataDir:      absData,
-		ConfigPath:   *cfgPath,
-		OldVersion:   *oldVersion,
-		Relaunch:     *relaunch,
-		OpenPanel:    *openPanel,
-		HealthURL:    *healthURL,
-		BackupParent: *backupParent,
-		SkipBackup:   *skipBackup,
-		Staged:       *staged,
+		ParentPID:     *parentPID,
+		TrayPID:       *trayPID,
+		Kind:          updater.InstallKind(*kind),
+		TargetExe:     *targetExe,
+		DataDir:       absData,
+		ConfigPath:    *cfgPath,
+		OldVersion:    *oldVersion,
+		Relaunch:      *relaunch,
+		OpenPanel:     *openPanel,
+		HealthURL:     *healthURL,
+		BackupParent:  *backupParent,
+		SkipBackup:    *skipBackup,
+		Staged:        *staged,
+		SchemaVersion: store.SchemaVersion(),
 	})
 }

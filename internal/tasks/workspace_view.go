@@ -118,6 +118,7 @@ func (s *Service) Workspace(bot, owner string) (Workspace, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	admissionOpen := !s.closing && !s.db.TaskAdmissionPaused()
 	r := s.activeBot(bot)
 	if r != nil && r.ctx.Err() == nil {
 		switch r.t.State {
@@ -128,7 +129,7 @@ func (s *Service) Workspace(bot, owner string) (Workspace, error) {
 			out.setPages(pages, focusPage(r, pages))
 			leased := s.lease != nil && s.lease.r == r
 			owned := leased && s.lease.owner == owner
-			out.Takeover = len(pages) > 0 && r.t.State != "pausing" && !s.closing && (s.lease == nil || (owned && s.lease.conn == nil))
+			out.Takeover = len(pages) > 0 && r.t.State != "pausing" && admissionOpen && (s.lease == nil || (owned && s.lease.conn == nil))
 			out.Release = r.t.State == "manual" && (!leased || owned)
 			if r.login != nil && len(pages) != 0 {
 				out.LoginRead = r.login.site.URL
@@ -146,7 +147,7 @@ func (s *Service) Workspace(bot, owner string) (Workspace, error) {
 			out.SavedRevision, out.SavedState = liveWorkspaceRevision, "saved"
 			out.Pages = []WorkspacePage{{ID: "live", Title: "Bot 浏览器", InteractiveWeb: true, SharedBrowser: true}}
 			out.Selected = "live"
-			out.Takeover = !s.closing && s.lease == nil && s.idleControl == nil && r == nil
+			out.Takeover = admissionOpen && s.lease == nil && s.idleControl == nil && r == nil
 			return out, nil
 		}
 	}
@@ -154,7 +155,7 @@ func (s *Service) Workspace(bot, owner string) (Workspace, error) {
 		out.SavedRevision, out.SavedState = liveWorkspaceRevision, idle.t.State
 		out.setPages(livePages(idle), idle.focus)
 		if l := s.lease; l != nil && l.r == idle {
-			out.Takeover = l.owner == owner && l.conn == nil && !s.closing
+			out.Takeover = l.owner == owner && l.conn == nil && admissionOpen
 			out.Release = l.owner == owner
 		}
 		return out, nil

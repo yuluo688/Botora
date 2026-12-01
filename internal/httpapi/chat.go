@@ -78,7 +78,14 @@ func (in *botFields) valid() bool {
 			return false
 		}
 	}
-	return validIDList(in.MCPServers, false) && validIDList(in.Skills, true)
+	return (in.Appearance == nil || in.Appearance.Valid()) && validIDList(in.MCPServers, false) && validIDList(in.Skills, true)
+}
+
+func (in botFields) config() store.BotConfigUpdate {
+	return store.BotConfigUpdate{
+		Appearance: in.Appearance, ModelProviderID: in.ModelProviderID, ModelID: in.ModelID,
+		MCPServers: in.MCPServers, Skills: in.Skills, HostControl: in.HostControl,
+	}
 }
 
 func (a *API) createBot(w http.ResponseWriter, r *http.Request, _ authInfo) {
@@ -91,27 +98,15 @@ func (a *API) createBot(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		return
 	}
 	key := strings.TrimSpace(in.Key)
-	if in.Appearance != nil && !in.Appearance.Valid() {
-		a.problem(w, r, 400, "invalid_request", "头像选项无效", nil)
-		return
-	}
-	if existing, savedRole, savedApp, found, err := a.db.FindBotRequest(key); err != nil {
-		a.fail(w, r, err, "")
+	req := store.BotCreation{Key: key, Name: in.Name, RequestedRole: in.Role, Config: in.config()}
+	if existing, found, err := a.db.FindBotRequest(req); err != nil {
+		a.chatError(w, r, err)
 		return
 	} else if found {
-		if existing.Name != in.Name || savedRole != in.Role || existing.Archived ||
-			(in.Appearance != nil && !in.Appearance.Normalized().Equal(savedApp)) {
-			a.problem(w, r, 409, "conflict", "请求编号已用于另一次新建 Bot", nil)
-			return
-		}
 		jsonOut(w, 201, existing)
 		return
 	}
 
-	appearance := store.RandomBotAppearance()
-	if in.Appearance != nil {
-		appearance = in.Appearance.Normalized()
-	}
 	var providerID, modelID string
 	if in.ModelProviderID != nil && in.ModelID != nil {
 		providerID, modelID = *in.ModelProviderID, *in.ModelID
@@ -126,32 +121,11 @@ func (a *API) createBot(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		welcome = store.DefaultBotWelcome(in.Name, effectiveRole)
 	}
 
-	b, created, err := a.db.CreateBotWithRequest(key, in.Name, in.Role, effectiveRole, appearance)
-	if errors.Is(err, store.ErrConflict) {
-		a.problem(w, r, 409, "conflict", "请求编号已用于另一次新建 Bot", nil)
-		return
-	}
+	req.Role, req.Welcome = effectiveRole, welcome
+	b, _, err := a.db.CreateBotWithRequest(req)
 	if err != nil {
 		a.chatError(w, r, err)
 		return
-	}
-	if created {
-		if in.ModelProviderID != nil && *in.ModelProviderID != "" {
-			if updated, uErr := a.db.UpdateBotModel(b.ID, *in.ModelProviderID, *in.ModelID); uErr == nil {
-				b = updated
-			}
-		}
-		if in.MCPServers != nil || in.Skills != nil {
-			if updated, uErr := a.db.UpdateBotExtensions(b.ID, in.MCPServers, in.Skills); uErr == nil {
-				b = updated
-			}
-		}
-		if in.HostControl != nil {
-			if updated, uErr := a.db.UpdateBotHostControl(b.ID, *in.HostControl); uErr == nil {
-				b = updated
-			}
-		}
-		_ = a.db.SaveBotWelcome(b.ID, welcome)
 	}
 	jsonOut(w, 201, b)
 }
@@ -166,39 +140,12 @@ func (a *API) updateBot(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		a.problem(w, r, 400, "invalid_request", "Bot 名称需为 1–40 个字符，分工不超过 500 个字符", nil)
 		return
 	}
-	var appearance []store.BotAppearance
-	if in.Appearance != nil {
-		if !in.Appearance.Valid() {
-			a.problem(w, r, 400, "invalid_request", "头像选项无效", nil)
-			return
-		}
-		appearance = append(appearance, *in.Appearance)
-	}
-	b, err := a.db.UpdateBot(r.PathValue("bot"), in.Name, in.Role, appearance...)
+	patch := in.config()
+	patch.Name, patch.Role = &in.Name, &in.Role
+	b, err := a.db.UpdateBotConfig(r.PathValue("bot"), patch)
 	if err != nil {
 		a.chatError(w, r, err)
 		return
-	}
-	if in.ModelProviderID != nil && in.ModelID != nil {
-		b, err = a.db.UpdateBotModel(b.ID, *in.ModelProviderID, *in.ModelID)
-		if err != nil {
-			a.chatError(w, r, err)
-			return
-		}
-	}
-	if in.MCPServers != nil || in.Skills != nil {
-		b, err = a.db.UpdateBotExtensions(b.ID, in.MCPServers, in.Skills)
-		if err != nil {
-			a.chatError(w, r, err)
-			return
-		}
-	}
-	if in.HostControl != nil {
-		b, err = a.db.UpdateBotHostControl(b.ID, *in.HostControl)
-		if err != nil {
-			a.chatError(w, r, err)
-			return
-		}
 	}
 	jsonOut(w, 200, b)
 }
@@ -298,8 +245,6 @@ func (a *API) chatError(w http.ResponseWriter, r *http.Request, err error) {
 		a.problem(w, r, 404, "not_found", "Bot 不存在", nil)
 	case errors.Is(err, store.ErrConflict):
 		a.problem(w, r, 409, "conflict", "请求编号已用于另一项任务", nil)
-	case errors.Is(err, store.ErrQueueFull), errors.Is(err, store.ErrBotLimit):
-		a.problem(w, r, 409, "capacity", err.Error(), nil)
 	default:
 		a.fail(w, r, err, "")
 	}

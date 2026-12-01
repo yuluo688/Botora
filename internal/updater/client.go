@@ -46,7 +46,6 @@ type Options struct {
 	MirrorURL           string
 	ManifestURLOverride string
 	PublicKey           ed25519.PublicKey
-	RequireSignature    bool
 	HTTPClient          *http.Client
 	EnvironmentOverride *Environment
 	TrayPID             int
@@ -57,6 +56,8 @@ type Options struct {
 }
 
 type CheckResult struct {
+	signedManifest    `json:"-"`
+	source            updateSource
 	Manifest          Manifest `json:"manifest"`
 	AssetKey          string   `json:"asset_key"`
 	Asset             Asset    `json:"asset"`
@@ -68,17 +69,40 @@ type CheckResult struct {
 }
 
 type StagedUpdate struct {
-	Manifest          Manifest    `json:"manifest"`
-	AssetKey          string      `json:"asset_key"`
-	AssetPath         string      `json:"asset_path"`
-	InstallerPath     string      `json:"installer_path,omitempty"`
-	BinaryPath        string      `json:"binary_path,omitempty"`
-	TrayPath          string      `json:"tray_path,omitempty"`
-	ChecksumsPath     string      `json:"checksums_path,omitempty"`
-	InstallKind       InstallKind `json:"install_kind"`
-	SchemaCompatible  bool        `json:"schema_compatible"`
-	SignatureVerified bool        `json:"signature_verified"`
-	StagedAt          string      `json:"staged_at"`
+	signedManifest
+	Source           updateSource `json:"source"`
+	Manifest         Manifest     `json:"-"`
+	AssetKey         string       `json:"asset_key"`
+	AssetPath        string       `json:"asset_path"`
+	InstallKind      InstallKind  `json:"install_kind"`
+	SchemaCompatible bool         `json:"-"`
+	StagedAt         string       `json:"staged_at"`
+}
+
+type signedManifest struct {
+	Document  []byte `json:"manifest_document"`
+	Signature string `json:"manifest_signature"`
+}
+
+type updateSource struct {
+	Channel     string `json:"channel"`
+	Mirror      string `json:"mirror,omitempty"`
+	ManifestURL string `json:"manifest_url,omitempty"`
+}
+
+func sourceFor(opts Options) updateSource {
+	channel := ChannelStable
+	if strings.TrimSpace(opts.Channel) == ChannelBeta {
+		channel = ChannelBeta
+	}
+	return updateSource{Channel: channel, Mirror: opts.MirrorURL, ManifestURL: resolveManifestOverride(opts)}
+}
+
+func (s signedManifest) verify(pub ed25519.PublicKey) (Manifest, error) {
+	if err := VerifyManifestSignature(s.Document, s.Signature, pub); err != nil {
+		return Manifest{}, err
+	}
+	return ParseManifest(s.Document)
 }
 
 // ValidateMirrorURL checks that mirrorPrefix is either empty or a clean https:// URL.
@@ -187,10 +211,13 @@ func resolvePublicKey(opts Options) (ed25519.PublicKey, error) {
 		}
 		return opts.PublicKey, nil
 	}
+	if DefaultPublicKeyHex != "" {
+		return ParsePublicKeyHex(DefaultPublicKeyHex)
+	}
 	if raw := strings.TrimSpace(os.Getenv("BOTORA_UPDATE_PUBLIC_KEY")); raw != "" {
 		return ParsePublicKeyHex(raw)
 	}
-	return ParsePublicKeyHex(DefaultPublicKeyHex)
+	return nil, errors.New("未配置更新签名验证公钥")
 }
 
 func resolveManifestOverride(opts Options) string {
@@ -310,11 +337,12 @@ func isGitHubAPIURL(rawURL, apiBase string) bool {
 // and determines compatibility with the running version and database schema.
 func Check(ctx context.Context, opts Options) (CheckResult, error) {
 	env := detectFromOptions(opts)
-	channel := strings.TrimSpace(opts.Channel)
-	if channel != ChannelBeta {
-		channel = ChannelStable
+	source := sourceFor(opts)
+	pubKey, err := resolvePublicKey(opts)
+	if err != nil {
+		return CheckResult{}, err
 	}
-	override := resolveManifestOverride(opts)
+	channel, override := source.Channel, source.ManifestURL
 	token := resolveGitHubToken(opts)
 	apiBase := resolveGitHubAPIBase(opts)
 	client := effectiveHTTPClient(opts.HTTPClient)
@@ -323,9 +351,7 @@ func Check(ctx context.Context, opts Options) (CheckResult, error) {
 		manifestURL   string
 		manifestBytes []byte
 		sigBytes      []byte
-		sigLoaded     bool
 		privateRel    *githubRelease
-		err           error
 	)
 
 	if override == "" && token != "" {
@@ -343,12 +369,11 @@ func Check(ctx context.Context, opts Options) (CheckResult, error) {
 		if err != nil {
 			return CheckResult{}, fmt.Errorf("检查更新失败: %w", err)
 		}
-		if sAssetURL, ok := findReleaseAssetURL(rel, "manifest.json.sig"); ok {
-			sigBytes, err = fetchSmallAuth(ctx, client, sAssetURL, maxSigBytes, token, apiBase)
-			if err == nil {
-				sigLoaded = true
-			}
+		sAssetURL, ok := findReleaseAssetURL(rel, "manifest.json.sig")
+		if !ok {
+			return CheckResult{}, errors.New("私有仓库 Release 中缺少 manifest.json.sig")
 		}
+		sigBytes, err = fetchSmallAuth(ctx, client, sAssetURL, maxSigBytes, token, apiBase)
 	} else {
 		manifestURL, err = ResolveManifestURL(channel, opts.MirrorURL, override)
 		if err != nil {
@@ -358,33 +383,18 @@ func Check(ctx context.Context, opts Options) (CheckResult, error) {
 		if err != nil {
 			return CheckResult{}, fmt.Errorf("检查更新失败: %w", err)
 		}
+		sigBytes, err = fetchSmall(ctx, client, manifestURL+".sig", maxSigBytes)
 	}
-
-	pubKey, err := resolvePublicKey(opts)
+	if err != nil {
+		return CheckResult{}, fmt.Errorf("无法获取更新清单签名: %w", err)
+	}
+	signed := signedManifest{Document: manifestBytes, Signature: strings.TrimSpace(string(sigBytes))}
+	manifest, err := signed.verify(pubKey)
 	if err != nil {
 		return CheckResult{}, err
 	}
-	sigVerified := false
-	if len(pubKey) > 0 || opts.RequireSignature {
-		if len(pubKey) == 0 {
-			return CheckResult{}, errors.New("未配置更新签名验证公钥")
-		}
-		if !sigLoaded {
-			sigURL := manifestURL + ".sig"
-			var sigErr error
-			sigBytes, sigErr = fetchSmall(ctx, client, sigURL, maxSigBytes)
-			if sigErr != nil {
-				return CheckResult{}, fmt.Errorf("无法获取更新清单签名: %w", sigErr)
-			}
-		}
-		if err := VerifyManifestSignature(manifestBytes, string(sigBytes), pubKey); err != nil {
-			return CheckResult{}, err
-		}
-		sigVerified = true
-	}
-	manifest, err := ParseManifest(manifestBytes)
-	if err != nil {
-		return CheckResult{}, err
+	if manifest.Channel != channel {
+		return CheckResult{}, errors.New("更新清单渠道与当前设置不匹配")
 	}
 	key, asset, ok := SelectAsset(manifest, runtime.GOOS, runtime.GOARCH, env.Kind)
 	if !ok {
@@ -418,12 +428,14 @@ func Check(ctx context.Context, opts Options) (CheckResult, error) {
 	}
 	schemaOK := opts.SchemaVersion == 0 || manifest.SchemaVersion == opts.SchemaVersion
 	return CheckResult{
+		signedManifest:    signed,
+		source:            source,
 		Manifest:          manifest,
 		AssetKey:          key,
 		Asset:             asset,
 		UpdateAvailable:   cmp > 0,
 		SchemaCompatible:  schemaOK,
-		SignatureVerified: sigVerified,
+		SignatureVerified: true,
 		ManifestURL:       manifestURL,
 		CheckedAt:         time.Now().UTC().Format(time.RFC3339),
 	}, nil
@@ -479,7 +491,7 @@ func StagedMetadataPath(dataDir string) string {
 }
 
 // LoadStaged loads any staged update metadata if present and still valid on disk.
-func LoadStaged(dataDir string) (*StagedUpdate, error) {
+func LoadStaged(dataDir string, opts Options) (*StagedUpdate, error) {
 	metaPath := StagedMetadataPath(dataDir)
 	data, err := os.ReadFile(metaPath)
 	if err != nil {
@@ -492,47 +504,86 @@ func LoadStaged(dataDir string) (*StagedUpdate, error) {
 	if err := json.Unmarshal(data, &staged); err != nil {
 		return nil, err
 	}
+	pubKey, err := resolvePublicKey(opts)
+	if err != nil {
+		return nil, err
+	}
+	staged.Manifest, err = staged.signedManifest.verify(pubKey)
+	if err != nil {
+		return nil, err
+	}
+	staged.SchemaCompatible = opts.SchemaVersion == 0 || staged.Manifest.SchemaVersion == opts.SchemaVersion
+	if opts.CurrentVersion != "" && staged.Source != sourceFor(opts) {
+		return nil, nil
+	}
 	return &staged, nil
 }
 
 // Download fetches the release asset, verifies disk space, size, and SHA-256,
-// extracts executables when needed, and writes staged.json.
+// and saves the signed manifest alongside the verified archive.
 func Download(ctx context.Context, opts Options, check CheckResult, onProgress func(percent int, downloaded, total int64)) (StagedUpdate, error) {
+	staged, err := downloadAsset(ctx, opts, check, onProgress)
+	if err != nil {
+		return StagedUpdate{}, err
+	}
+	if err := saveStaged(opts.DataDir, staged); err != nil {
+		return StagedUpdate{}, err
+	}
+	return staged, nil
+}
+
+func downloadAsset(ctx context.Context, opts Options, check CheckResult, onProgress func(percent int, downloaded, total int64)) (StagedUpdate, error) {
 	if opts.DataDir == "" {
 		return StagedUpdate{}, errors.New("缺少 data_dir，无法暂存更新")
 	}
-	if check.Asset.Size <= 0 || check.Asset.Size > maxAssetBytes {
-		return StagedUpdate{}, errors.New("更新包大小超出允许范围")
+	pubKey, err := resolvePublicKey(opts)
+	if err != nil {
+		return StagedUpdate{}, err
+	}
+	manifest, err := check.signedManifest.verify(pubKey)
+	if err != nil {
+		return StagedUpdate{}, err
+	}
+	source := sourceFor(opts)
+	if check.source != source || manifest.Channel != source.Channel {
+		return StagedUpdate{}, errors.New("更新来源已改变，请重新检查更新")
+	}
+	env := detectFromOptions(opts)
+	key, asset, found := SelectAsset(manifest, runtime.GOOS, runtime.GOARCH, env.Kind)
+	if !found || key != check.AssetKey {
+		return StagedUpdate{}, errors.New("更新清单未包含当前安装形态的产物")
+	}
+	if opts.SchemaVersion != 0 && manifest.SchemaVersion != opts.SchemaVersion {
+		return StagedUpdate{}, ErrSchemaMismatch
 	}
 	if _, err := validateDownloadURL(check.Asset.URL, opts.MirrorURL); err != nil {
 		return StagedUpdate{}, err
 	}
-	env := detectFromOptions(opts)
-	updatesDir := StagingRoot(opts.DataDir)
+	updatesDir, err := filepath.Abs(StagingRoot(opts.DataDir))
+	if err != nil {
+		return StagedUpdate{}, err
+	}
 	if err := os.MkdirAll(updatesDir, 0700); err != nil {
 		return StagedUpdate{}, err
 	}
-	requiredFree := uint64(check.Asset.Size)*3 + (32 << 20)
+	requiredFree := uint64(asset.Size)*3 + (32 << 20)
 	if free, err := FreeDiskBytes(updatesDir); err == nil && free < requiredFree {
 		return StagedUpdate{}, fmt.Errorf("磁盘可用空间不足（需要至少 %d MiB，当前剩余 %d MiB）", requiredFree>>20, free>>20)
 	}
 	if env.CanSelfUpdate {
-		if free, err := FreeDiskBytes(env.ExecDir); err == nil && free < uint64(check.Asset.Size)*2 {
-			return StagedUpdate{}, fmt.Errorf("程序所在磁盘可用空间不足（需要至少 %d MiB）", (uint64(check.Asset.Size)*2)>>20)
+		if free, err := FreeDiskBytes(env.ExecDir); err == nil && free < uint64(asset.Size)*2 {
+			return StagedUpdate{}, fmt.Errorf("程序所在磁盘可用空间不足（需要至少 %d MiB）", (uint64(asset.Size)*2)>>20)
 		}
 	}
 
-	versionDir := filepath.Join(updatesDir, "staging", sanitizeVersionDir(check.Manifest.Version))
+	versionDir := filepath.Join(updatesDir, "staging", sanitizeVersionDir(manifest.Version))
 	if err := os.RemoveAll(versionDir); err != nil {
 		return StagedUpdate{}, err
 	}
 	if err := os.MkdirAll(versionDir, 0700); err != nil {
 		return StagedUpdate{}, err
 	}
-	assetName := filepath.Base(check.Asset.Name)
-	if assetName == "." || assetName == ".." || assetName == "" {
-		return StagedUpdate{}, errors.New("更新包文件名无效")
-	}
+	assetName := asset.Name
 	partPath := filepath.Join(versionDir, assetName+".part")
 	finalAssetPath := filepath.Join(versionDir, assetName)
 
@@ -569,7 +620,7 @@ func Download(ctx context.Context, opts Options, check CheckResult, onProgress f
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
 			written += int64(n)
-			if written > maxAssetBytes || written > check.Asset.Size {
+			if written > asset.Size {
 				_ = out.Close()
 				_ = os.Remove(partPath)
 				return StagedUpdate{}, errors.New("下载内容大小超过清单声明")
@@ -580,14 +631,14 @@ func Download(ctx context.Context, opts Options, check CheckResult, onProgress f
 				return StagedUpdate{}, err
 			}
 			_, _ = hasher.Write(buf[:n])
-			if onProgress != nil && check.Asset.Size > 0 {
-				pct := int((written * 100) / check.Asset.Size)
+			if onProgress != nil {
+				pct := int((written * 100) / asset.Size)
 				if pct > 100 {
 					pct = 100
 				}
 				if pct != lastPct {
 					lastPct = pct
-					onProgress(pct, written, check.Asset.Size)
+					onProgress(pct, written, asset.Size)
 				}
 			}
 		}
@@ -607,12 +658,12 @@ func Download(ctx context.Context, opts Options, check CheckResult, onProgress f
 	if err := out.Close(); err != nil {
 		return StagedUpdate{}, err
 	}
-	if written != check.Asset.Size {
+	if written != asset.Size {
 		_ = os.Remove(partPath)
-		return StagedUpdate{}, fmt.Errorf("更新包大小不匹配（期望 %d 字节，实际 %d 字节）", check.Asset.Size, written)
+		return StagedUpdate{}, fmt.Errorf("更新包大小不匹配（期望 %d 字节，实际 %d 字节）", asset.Size, written)
 	}
 	actualSHA := hex.EncodeToString(hasher.Sum(nil))
-	if !strings.EqualFold(actualSHA, check.Asset.SHA256) {
+	if !strings.EqualFold(actualSHA, asset.SHA256) {
 		_ = os.Remove(partPath)
 		return StagedUpdate{}, errors.New("更新包 SHA-256 校验失败，已丢弃文件")
 	}
@@ -621,60 +672,35 @@ func Download(ctx context.Context, opts Options, check CheckResult, onProgress f
 	}
 
 	staged := StagedUpdate{
-		Manifest:          check.Manifest,
-		AssetKey:          check.AssetKey,
-		AssetPath:         finalAssetPath,
-		InstallKind:       env.Kind,
-		SchemaCompatible:  check.SchemaCompatible,
-		SignatureVerified: check.SignatureVerified,
-		StagedAt:          time.Now().UTC().Format(time.RFC3339),
+		signedManifest:   check.signedManifest,
+		Source:           source,
+		Manifest:         manifest,
+		AssetKey:         key,
+		AssetPath:        finalAssetPath,
+		InstallKind:      env.Kind,
+		SchemaCompatible: true,
+		StagedAt:         time.Now().UTC().Format(time.RFC3339),
 	}
 
-	extractDir := filepath.Join(versionDir, "extracted")
-	switch {
-	case check.Asset.Kind == AssetKindInstaller || strings.HasSuffix(strings.ToLower(finalAssetPath), ".exe") && strings.Contains(strings.ToLower(finalAssetPath), "setup"):
-		staged.InstallerPath = finalAssetPath
-	case strings.HasSuffix(strings.ToLower(finalAssetPath), ".zip"):
-		if err := extractZipTargets(finalAssetPath, extractDir, &staged); err != nil {
-			return StagedUpdate{}, err
-		}
-	case strings.HasSuffix(strings.ToLower(finalAssetPath), ".tar.gz") || strings.HasSuffix(strings.ToLower(finalAssetPath), ".tgz"):
-		if err := extractTarGzTargets(finalAssetPath, extractDir, &staged); err != nil {
-			return StagedUpdate{}, err
-		}
-	default:
-		staged.BinaryPath = finalAssetPath
-	}
-
-	if staged.InstallerPath == "" && staged.BinaryPath == "" {
-		return StagedUpdate{}, errors.New("更新包中未找到可执行的 Botora 主程序")
-	}
-	if env.Kind == KindWindowsPortable && env.CanSelfUpdate && staged.BinaryPath != "" {
-		_ = stagePortableDropIn(env.ExecDir, staged.BinaryPath, staged.ChecksumsPath)
-	}
-
-	metaBytes, err := json.MarshalIndent(staged, "", "  ")
-	if err != nil {
-		return StagedUpdate{}, err
-	}
-	if err := writeFileAtomic(StagedMetadataPath(opts.DataDir), metaBytes, 0600); err != nil {
-		return StagedUpdate{}, err
-	}
 	return staged, nil
 }
 
-func stagePortableDropIn(execDir, binaryPath, checksumsPath string) error {
-	nextExe := filepath.Join(execDir, "botora.next.exe")
-	if err := copyVerifiedFile(binaryPath, nextExe, 0755); err != nil {
+func saveStaged(dataDir string, staged StagedUpdate) error {
+	metaBytes, err := json.MarshalIndent(staged, "", "  ")
+	if err != nil {
 		return err
 	}
-	if checksumsPath != "" {
-		_ = copyVerifiedFile(checksumsPath, filepath.Join(execDir, "SHA256SUMS.next"), 0644)
-	}
-	return nil
+	return writeFileAtomic(StagedMetadataPath(dataDir), metaBytes, 0600)
 }
 
-func extractZipTargets(zipPath, destDir string, staged *StagedUpdate) error {
+type updateFiles struct {
+	InstallerPath string
+	BinaryPath    string
+	TrayPath      string
+	ChecksumsPath string
+}
+
+func extractZipTargets(zipPath, destDir string, staged *updateFiles) error {
 	if err := os.MkdirAll(destDir, 0700); err != nil {
 		return err
 	}
@@ -730,7 +756,7 @@ func extractZipTargets(zipPath, destDir string, staged *StagedUpdate) error {
 	return nil
 }
 
-func extractTarGzTargets(archivePath, destDir string, staged *StagedUpdate) error {
+func extractTarGzTargets(archivePath, destDir string, staged *updateFiles) error {
 	if err := os.MkdirAll(destDir, 0700); err != nil {
 		return err
 	}

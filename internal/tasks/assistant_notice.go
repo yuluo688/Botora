@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -32,13 +33,44 @@ func (a *assistantRun) validateNotice(message string) error {
 	if !store.ValidAssistantNotice(message) {
 		return errors.New("请用你自己的话提供非空提示，最多 600 字")
 	}
-	a.rememberNoticeSecrets(a.goal, a.r.t.Goal)
-	for secret := range a.noticeSecrets {
-		if strings.Contains(message, secret) {
-			return errors.New("提示包含已提供的登录信息或验证码，请重新组织文字，不要复述这些内容")
-		}
+	a.rememberGoalSecrets()
+	if a.redactOutput(message) != message {
+		return errors.New("提示包含已提供的登录信息或验证码，请重新组织文字，不要复述这些内容")
 	}
 	return nil
+}
+
+func (a *assistantRun) rememberGoalSecrets() {
+	a.s.mu.Lock()
+	goal := a.r.t.Goal
+	a.s.mu.Unlock()
+	a.rememberNoticeSecrets(a.goal, goal)
+}
+
+func (a *assistantRun) outputSecrets() []string {
+	secrets := make([]string, 0, len(a.noticeSecrets))
+	for secret := range a.noticeSecrets {
+		if secret != "" {
+			secrets = append(secrets, secret)
+		}
+	}
+	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
+	return secrets
+}
+
+func (a *assistantRun) redactOutput(text string) string {
+	return redactSecrets(text, a.outputSecrets())
+}
+
+func redactSecrets(text string, secrets []string) string {
+	if text == "" || len(secrets) == 0 {
+		return text
+	}
+	pairs := make([]string, 0, len(secrets)*2)
+	for _, secret := range secrets {
+		pairs = append(pairs, secret, "[已隐藏]")
+	}
+	return strings.NewReplacer(pairs...).Replace(text)
 }
 
 func (a *assistantRun) publishNotice(ctx context.Context, message string, waiting bool) error {
@@ -92,6 +124,12 @@ func normalizeStepNotice(raw string) string {
 }
 
 func (a *assistantRun) publishStepText(ctx context.Context, raw string) {
+	a.r.gate.Lock()
+	defer a.r.gate.Unlock()
+	a.rememberGoalSecrets()
+	if a.redactOutput(raw) != raw {
+		return
+	}
 	msg := normalizeStepNotice(raw)
 	if msg == "" || msg == a.lastStepNotice {
 		return

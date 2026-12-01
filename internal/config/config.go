@@ -17,21 +17,22 @@ import (
 )
 
 type Config struct {
-	Listen            string           `json:"listen"`
-	PublicOrigin      string           `json:"public_origin"`
-	DataDir           string           `json:"data_dir"`
-	BrowserExecutable string           `json:"browser_executable"`
-	FixtureModel      *provider.Config `json:"fixture_model"`
-	XAccount          string           `json:"x_account_id"`
-	GitHubLogin       bool             `json:"github_login"`
-	BrowserLoginURL   string           `json:"browser_login_url"`      // opt-in first-party manual login
-	BrowserLoginRead  string           `json:"browser_login_read_url"` // optional single document after handoff
-	BrowserLoginText  string           `json:"browser_login_read_selector"`
-	BrowserLoginPath  string           `json:"browser_login_read_path_prefix"`
-	BrowserLoginJSON  string           `json:"browser_login_read_json_prefix"`
-	WorkspacePatches  bool             `json:"workspace_patches"`
-	DesktopImage      string           `json:"desktop_image"`
-	DesktopVideoIP    string           `json:"desktop_video_ip,omitempty"`
+	Listen              string           `json:"listen"`
+	PublicOrigin        string           `json:"public_origin"`
+	DataDir             string           `json:"data_dir"`
+	BrowserExecutable   string           `json:"browser_executable"`
+	FixtureModel        *provider.Config `json:"fixture_model"`
+	XAccount            string           `json:"x_account_id"`
+	GitHubLogin         bool             `json:"github_login"`
+	BrowserLoginURL     string           `json:"browser_login_url"`      // opt-in first-party manual login
+	BrowserLoginRead    string           `json:"browser_login_read_url"` // optional single document after handoff
+	BrowserLoginText    string           `json:"browser_login_read_selector"`
+	BrowserLoginPath    string           `json:"browser_login_read_path_prefix"`
+	BrowserLoginJSON    string           `json:"browser_login_read_json_prefix"`
+	WorkspacePatches    bool             `json:"workspace_patches"`
+	DesktopImage        string           `json:"desktop_image"`
+	DesktopVideoIP      string           `json:"desktop_video_ip,omitempty"`
+	LoginClientIPHeader string           `json:"login_client_ip_header,omitempty"`
 }
 
 // NewFixtureModel returns nil for the default local demo. The key is only
@@ -88,6 +89,10 @@ func Load(path string) (Config, error) {
 	}
 	if u.Scheme != "https" && (u.Scheme != "http" || !net.ParseIP(u.Hostname()).IsLoopback() || u.Host != c.Listen) {
 		return c, errors.New("非本地访问必须配置 HTTPS 源")
+	}
+	if c.LoginClientIPHeader != "" && (u.Scheme != "https" ||
+		c.LoginClientIPHeader != "X-Forwarded-For" && c.LoginClientIPHeader != "CF-Connecting-IP") {
+		return c, errors.New("login_client_ip_header 仅适用于 HTTPS 反代，支持 X-Forwarded-For 或 CF-Connecting-IP")
 	}
 	if c.DesktopVideoIP != "" {
 		ip, err := netip.ParseAddr(c.DesktopVideoIP)

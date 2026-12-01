@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -69,10 +70,13 @@ func ParseManifest(data []byte) (Manifest, error) {
 		return Manifest{}, errors.New("更新清单不包含可用下载产物")
 	}
 	for key, asset := range m.Assets {
-		if strings.TrimSpace(asset.Name) == "" || strings.TrimSpace(asset.URL) == "" {
-			return Manifest{}, fmt.Errorf("产物 %q 缺少文件名或下载地址", key)
+		if !filepath.IsLocal(asset.Name) || strings.ContainsAny(asset.Name, `/\:`) || strings.TrimSpace(asset.URL) == "" {
+			return Manifest{}, fmt.Errorf("产物 %q 的文件名或下载地址无效", key)
 		}
-		if asset.Size <= 0 {
+		if asset.Kind != AssetKindInstaller && asset.Kind != AssetKindArchive && asset.Kind != AssetKindBinary {
+			return Manifest{}, fmt.Errorf("产物 %q 的类型无效", key)
+		}
+		if asset.Size <= 0 || asset.Size > maxAssetBytes {
 			return Manifest{}, fmt.Errorf("产物 %q 文件大小无效", key)
 		}
 		if !isValidSHA256Hex(asset.SHA256) {
@@ -159,7 +163,7 @@ func SelectAsset(m Manifest, goos, goarch string, kind InstallKind) (string, Ass
 	var candidates []string
 	switch kind {
 	case KindWindowsInstaller:
-		candidates = []string{platform + "-installer", platform + "-archive"}
+		candidates = []string{platform + "-installer"}
 	case KindWindowsPortable:
 		candidates = []string{platform + "-archive", platform + "-binary"}
 	case KindLinuxWritable, KindLinuxReadOnly:

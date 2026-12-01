@@ -64,6 +64,7 @@ type BgJobStatus struct {
 
 type bgJob struct {
 	id        string
+	botID     string
 	command   string
 	cwd       string
 	shell     string
@@ -98,7 +99,7 @@ func randomJobID() string {
 }
 
 // Start launches a shell command asynchronously and tracks its live output.
-func (m *BgManager) Start(ctx context.Context, baseWorkspace, command, rawCwd string) (BgJobStatus, error) {
+func (m *BgManager) Start(ctx context.Context, botID, command, cwd string) (BgJobStatus, error) {
 	if m == nil {
 		return BgJobStatus{}, errors.New("后台进程管理器未初始化")
 	}
@@ -109,10 +110,6 @@ func (m *BgManager) Start(ctx context.Context, baseWorkspace, command, rawCwd st
 	if cmdText == "" || hasNulRune(cmdText) {
 		return BgJobStatus{}, errors.New("command 不能为空或包含空字节")
 	}
-	cwd, err := ResolvePath(baseWorkspace, rawCwd)
-	if err != nil {
-		return BgJobStatus{}, err
-	}
 	info, err := os.Stat(cwd)
 	if err != nil {
 		return BgJobStatus{}, err
@@ -122,48 +119,60 @@ func (m *BgManager) Start(ctx context.Context, baseWorkspace, command, rawCwd st
 	}
 
 	m.mu.Lock()
-	runningCount := 0
-	for _, j := range m.jobs {
-		j.mu.Lock()
-		if j.running {
-			runningCount++
-		}
-		j.mu.Unlock()
-	}
-	if runningCount >= maxBackgroundJobs {
-		m.mu.Unlock()
+	defer m.mu.Unlock()
+	if m.runningCountLocked() >= maxBackgroundJobs {
 		return BgJobStatus{}, errors.New("运行中的后台任务数量已达上限（16 个），请先停止不再需要的任务")
 	}
-	m.mu.Unlock()
 
 	job, err := startPlatformBgJob(cmdText, cwd)
 	if err != nil {
 		return BgJobStatus{}, err
 	}
 
-	m.mu.Lock()
+	job.botID = botID
 	// Evict oldest completed jobs if map grows large.
 	if len(m.jobs) >= maxBackgroundJobs*2 {
-		for id, old := range m.jobs {
+		var oldest *bgJob
+		for _, old := range m.jobs {
 			old.mu.Lock()
 			done := !old.running
 			old.mu.Unlock()
-			if done {
-				delete(m.jobs, id)
-				if len(m.jobs) < maxBackgroundJobs*2 {
-					break
-				}
+			if done && (oldest == nil || old.startedAt.Before(oldest.startedAt)) {
+				oldest = old
 			}
+		}
+		if oldest != nil {
+			delete(m.jobs, oldest.id)
 		}
 	}
 	m.jobs[job.id] = job
-	m.mu.Unlock()
 
 	return job.snapshot(true), nil
 }
 
+func (m *BgManager) RunningCount() int {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.runningCountLocked()
+}
+
+func (m *BgManager) runningCountLocked() int {
+	count := 0
+	for _, job := range m.jobs {
+		job.mu.Lock()
+		if job.running {
+			count++
+		}
+		job.mu.Unlock()
+	}
+	return count
+}
+
 // Output returns live output and state for one job, optionally waiting up to 10s.
-func (m *BgManager) Output(ctx context.Context, jobID string, waitSeconds int) (BgJobStatus, error) {
+func (m *BgManager) Output(ctx context.Context, botID, jobID string, waitSeconds int) (BgJobStatus, error) {
 	if m == nil {
 		return BgJobStatus{}, errors.New("后台进程管理器未初始化")
 	}
@@ -171,7 +180,7 @@ func (m *BgManager) Output(ctx context.Context, jobID string, waitSeconds int) (
 	m.mu.Lock()
 	job := m.jobs[jobID]
 	m.mu.Unlock()
-	if job == nil {
+	if job == nil || job.botID != botID {
 		return BgJobStatus{}, errors.New("找不到指定的后台任务：" + jobID)
 	}
 	if waitSeconds > 0 {
@@ -191,15 +200,17 @@ func (m *BgManager) Output(ctx context.Context, jobID string, waitSeconds int) (
 	return job.snapshot(true), nil
 }
 
-// List returns summaries of all tracked background jobs, newest first.
-func (m *BgManager) List() []BgJobStatus {
+// List returns summaries of the Bot's tracked background jobs, newest first.
+func (m *BgManager) List(botID string) []BgJobStatus {
 	if m == nil {
 		return nil
 	}
 	m.mu.Lock()
 	jobs := make([]*bgJob, 0, len(m.jobs))
 	for _, j := range m.jobs {
-		jobs = append(jobs, j)
+		if j.botID == botID {
+			jobs = append(jobs, j)
+		}
 	}
 	m.mu.Unlock()
 
@@ -214,7 +225,7 @@ func (m *BgManager) List() []BgJobStatus {
 }
 
 // Stop terminates one running background job.
-func (m *BgManager) Stop(jobID string) (BgJobStatus, error) {
+func (m *BgManager) Stop(botID, jobID string) (BgJobStatus, error) {
 	if m == nil {
 		return BgJobStatus{}, errors.New("后台进程管理器未初始化")
 	}
@@ -222,7 +233,7 @@ func (m *BgManager) Stop(jobID string) (BgJobStatus, error) {
 	m.mu.Lock()
 	job := m.jobs[jobID]
 	m.mu.Unlock()
-	if job == nil {
+	if job == nil || job.botID != botID {
 		return BgJobStatus{}, errors.New("找不到指定的后台任务：" + jobID)
 	}
 	job.terminate()

@@ -214,7 +214,17 @@ func (s *Store) TaskInputFileInfos(taskID string) ([]ChatInputFileInfo, error) {
 }
 
 func (s *Store) TaskInputFiles(taskID string) ([]ChatInputFile, error) {
-	rows, err := s.db.Query(`SELECT id,name,mime_type,length(data),data FROM chat_input_files WHERE task_id=? ORDER BY position`, taskID)
+	return s.taskInputFiles(taskID, 0)
+}
+
+func (s *Store) TaskInputFilePreviews(taskID string, maxBytes int) ([]ChatInputFile, error) {
+	return s.taskInputFiles(taskID, maxBytes)
+}
+
+func (s *Store) taskInputFiles(taskID string, maxBytes int) ([]ChatInputFile, error) {
+	rows, err := s.db.Query(`SELECT id,name,mime_type,length(data),
+		CASE WHEN ?=0 THEN data ELSE substr(data,1,?) END
+		FROM chat_input_files WHERE task_id=? ORDER BY position`, maxBytes, maxBytes, taskID)
 	if err != nil {
 		return nil, err
 	}

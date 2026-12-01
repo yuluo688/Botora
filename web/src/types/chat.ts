@@ -42,6 +42,7 @@ export interface BotExchange {
 export interface ChatTurn {
   id: number
   task_id: string
+  task_version?: number
   kind: TaskKind
   site?: string
   prompt: string

@@ -79,7 +79,9 @@ func (a *API) fail(w http.ResponseWriter, r *http.Request, err error, id string)
 		a.problem(w, r, 404, "not_found", "任务不存在", nil)
 	case errors.As(err, &busy):
 		a.problem(w, r, 409, "busy", err.Error(), map[string]any{"bot_id": busy.BotID})
-	case errors.Is(err, store.ErrQueueFull), errors.Is(err, store.ErrRoutineLimit), errors.Is(err, tasks.ErrBrowserCapacity):
+	case errors.Is(err, store.ErrUpdateInProgress):
+		a.problem(w, r, http.StatusServiceUnavailable, "update_in_progress", err.Error(), nil)
+	case errors.Is(err, tasks.ErrBrowserCapacity):
 		a.problem(w, r, 409, "capacity", err.Error(), nil)
 	case errors.Is(err, store.ErrConflict), errors.Is(err, tasks.ErrControl):
 		var extra map[string]any

@@ -63,6 +63,7 @@ type assistantRun struct {
 	workspaceResumeHandback       bool
 	verification                  workspaceVerification
 	noticeSecrets                 map[string]struct{}
+	inputCredentials              map[string]string
 	savedLoginAttempts            map[string]bool
 	isGroup                       bool
 	isDelegated                   bool
@@ -431,7 +432,7 @@ func (a *assistantRun) event(kind, message string) {
 	a.s.mu.Lock()
 	defer a.s.mu.Unlock()
 	if (a.r.t.State == "running" || (a.r.t.State == "waiting_user" && a.r.t.PendingInput != nil)) && a.r.ctx.Err() == nil {
-		_ = a.s.record(a.r, kind, message)
+		_ = a.s.record(a.r, kind, a.redactOutput(message))
 		a.lastProgressUnixNano.Store(time.Now().UnixNano())
 	}
 }

@@ -15,7 +15,7 @@ func (s *Store) SubmitPatch(bot, key, goal, path string) (Task, error) {
 		return Task{}, err
 	}
 	defer tx.Rollback()
-	t, err := submitTx(tx, "internal:patch:"+key, Task{BotID: bot, Goal: goal, Kind: KindPatch})
+	t, err := s.submitTx(tx, "internal:patch:"+key, Task{BotID: bot, Goal: goal, Kind: KindPatch})
 	if err != nil {
 		return t, err
 	}

@@ -8,6 +8,34 @@ import (
 	"time"
 )
 
+func TestUpdateAdmissionChecksQueueAndRejectsNewWork(t *testing.T) {
+	db, err := openWithTestBot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	queued, err := db.SubmitChat("b1", "before-update", "测试任务", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paused, err := db.PauseTaskAdmission(false); err != nil || paused {
+		t.Fatalf("paused with queued work: %t %v", paused, err)
+	}
+	if _, err := db.Transition(queued.ID, queued.Version, "cancelled", "取消测试任务"); err != nil {
+		t.Fatal(err)
+	}
+	if paused, err := db.PauseTaskAdmission(false); err != nil || !paused {
+		t.Fatalf("could not pause idle store: %t %v", paused, err)
+	}
+	if _, err := db.SubmitChat("b1", "during-update", "测试任务", ""); !errors.Is(err, ErrUpdateInProgress) {
+		t.Fatalf("new work crossed the update boundary: %v", err)
+	}
+	db.ResumeTaskAdmission()
+	if _, err := db.SubmitChat("b1", "during-update", "测试任务", ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestUnlimitedQueueAndRoutinesPerBot(t *testing.T) {
 	db, err := openWithTestBot(t.TempDir())
 	if err != nil {

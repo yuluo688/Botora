@@ -54,23 +54,18 @@ func (s *Store) FireAvailableRoutines(at time.Time, chat, browse bool) error {
 		var taskID string
 		switch {
 		case scheduleErr != nil:
-			taskID, err = failRoutineDispatch(tx, r, key, scheduleErr.Error())
+			taskID, err = s.failRoutineDispatch(tx, r, key, scheduleErr.Error())
 			once = true // Disable a schedule whose timing no longer validates.
 		case reminder:
-			taskID, err = deliverRoutineReminder(tx, r, key)
+			taskID, err = s.deliverRoutineReminder(tx, r, key)
 		default:
-			taskID, err = enqueueRoutine(tx, r, key)
+			taskID, err = s.enqueueRoutine(tx, r, key)
 			if errors.Is(err, errRoutineSource) {
-				taskID, err = failRoutineDispatch(tx, r, key, err.Error())
+				taskID, err = s.failRoutineDispatch(tx, r, key, err.Error())
 			}
 		}
 		if err != nil {
 			return err
-		}
-		if taskID == "" {
-			// Keep the occurrence due while the last run is active or the
-			// Bot queue is full. Coalesce it once the Bot can catch up.
-			continue
 		}
 		if err := registerRoutineRun(tx, r, taskID); err != nil {
 			return err
@@ -106,7 +101,7 @@ func dueRoutines(tx *sql.Tx, at time.Time) ([]Routine, error) {
 	return due, rows.Err()
 }
 
-func enqueueRoutine(tx *sql.Tx, r Routine, key string) (string, error) {
+func (s *Store) enqueueRoutine(tx *sql.Tx, r Routine, key string) (string, error) {
 	site := r.Site
 	if r.Lesson != "" {
 		var err error
@@ -121,10 +116,7 @@ func enqueueRoutine(tx *sql.Tx, r Routine, key string) (string, error) {
 	if _, valid := sites.PublicWeb(site); !valid && (r.Source != "" || r.Lesson != "") {
 		return "", errRoutineSource
 	}
-	task, err := submitTx(tx, key, newChatTask(r.BotID, r.Goal, site))
-	if errors.Is(err, ErrQueueFull) {
-		return "", nil
-	}
+	task, err := s.submitTx(tx, key, newChatTask(r.BotID, r.Goal, site))
 	if err != nil {
 		return "", err
 	}
@@ -145,8 +137,8 @@ func enqueueRoutine(tx *sql.Tx, r Routine, key string) (string, error) {
 	return task.ID, err
 }
 
-func failRoutineDispatch(tx *sql.Tx, r Routine, key, reason string) (string, error) {
-	task, err := submitTx(tx, key, newChatTask(r.BotID, r.Goal, ""))
+func (s *Store) failRoutineDispatch(tx *sql.Tx, r Routine, key, reason string) (string, error) {
+	task, err := s.submitTx(tx, key, newChatTask(r.BotID, r.Goal, ""))
 	if err != nil {
 		return "", err
 	}
@@ -157,8 +149,8 @@ func failRoutineDispatch(tx *sql.Tx, r Routine, key, reason string) (string, err
 	return task.ID, err
 }
 
-func deliverRoutineReminder(tx *sql.Tx, r Routine, key string) (string, error) {
-	task, err := submitTaskCoreTx(tx, key, newChatTask(r.BotID, r.Name, ""), false)
+func (s *Store) deliverRoutineReminder(tx *sql.Tx, r Routine, key string) (string, error) {
+	task, err := s.submitTaskCoreTx(tx, key, newChatTask(r.BotID, r.Name, ""), false)
 	if err != nil {
 		return "", err
 	}

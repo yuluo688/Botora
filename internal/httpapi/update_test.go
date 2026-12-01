@@ -3,6 +3,8 @@ package httpapi
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -49,12 +51,16 @@ func TestSystemUpdateEndpointsAndPreferencesValidation(t *testing.T) {
 	zipSHA := sha256.Sum256(zipBytes)
 
 	var srvURL string
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/manifest.json":
-			_ = json.NewEncoder(w).Encode(updater.Manifest{
+		case "/manifest.json", "/manifest.json.sig":
+			doc, _ := json.Marshal(updater.Manifest{
 				Version:       "1.0.2",
-				Channel:       updater.ChannelStable,
+				Channel:       updater.ChannelBeta,
 				PublishedAt:   "2026-11-28T10:00:00Z",
 				SchemaVersion: store.SchemaVersion(),
 				ReleaseNotes:  "HTTP API 测试版",
@@ -68,6 +74,11 @@ func TestSystemUpdateEndpointsAndPreferencesValidation(t *testing.T) {
 					},
 				},
 			})
+			if r.URL.Path == "/manifest.json.sig" {
+				sig, _ := updater.SignManifest(doc, priv)
+				doc = []byte(sig)
+			}
+			_, _ = w.Write(doc)
 		case "/botora.zip":
 			_, _ = w.Write(zipBytes)
 		}
@@ -90,6 +101,7 @@ func TestSystemUpdateEndpointsAndPreferencesValidation(t *testing.T) {
 		DataDir:             dir,
 		ExecPath:            filepath.Join(execDir, exeName),
 		ManifestURLOverride: srvURL + "/manifest.json",
+		PublicKey:           pub,
 		EnvironmentOverride: &updater.Environment{
 			ExecPath:       filepath.Join(execDir, exeName),
 			ExecDir:        execDir,

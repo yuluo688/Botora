@@ -98,6 +98,8 @@ export interface Task {
 export interface TaskEvent {
   id: number
   task_id: string
+  bot_id?: string
+  group_id?: string
   type: string
   message: string
   time: string

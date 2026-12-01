@@ -154,19 +154,31 @@ func TestImageUploadMultimodalChatAndBotCollaboration(t *testing.T) {
 		t.Fatalf("send image message failed: %d %s", rec2.Code, rec2.Body.String())
 	}
 
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		c, err := db.Conversation("b1", 0)
-		if err == nil && len(c.Turns) == 1 && c.Turns[0].State == "succeeded" {
-			if !sawMultimodal.Load() || len(c.Turns[0].InputImages) != 1 {
-				t.Fatalf("multimodal image missing: saw=%v turn=%+v", sawMultimodal.Load(), c.Turns[0])
+	waitForTurn := func(count int) store.ChatTurn {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			c, err := db.Conversation("b1", 0)
+			if err != nil {
+				t.Fatal(err)
 			}
-			break
+			if len(c.Turns) == count {
+				turn := c.Turns[count-1]
+				switch turn.State {
+				case "succeeded":
+					return turn
+				case "failed", "cancelled", "interrupted":
+					t.Fatalf("turn %d ended as %s: %s", count, turn.State, turn.Message)
+				}
+			}
+			time.Sleep(25 * time.Millisecond)
 		}
-		time.Sleep(25 * time.Millisecond)
+		t.Fatalf("turn %d did not reach a final state", count)
+		return store.ChatTurn{}
 	}
-	if !sawMultimodal.Load() {
-		t.Fatal("model did not receive multimodal PNG image")
+	first := waitForTurn(1)
+	if !sawMultimodal.Load() || len(first.InputImages) != 1 {
+		t.Fatalf("multimodal image missing: saw=%v turn=%+v", sawMultimodal.Load(), first)
 	}
 
 	// 3. Test ask_other_bot consultation from b1 to b2
@@ -181,20 +193,9 @@ func TestImageUploadMultimodalChatAndBotCollaboration(t *testing.T) {
 		t.Fatalf("consult message failed: %d %s", rec3.Code, rec3.Body.String())
 	}
 
-	var completed bool
-	for time.Now().Before(time.Now().Add(5 * time.Second)) {
-		c, err := db.Conversation("b1", 0)
-		if err == nil && len(c.Turns) == 2 && c.Turns[1].State == "succeeded" {
-			if !consultCalled.Load() || len(c.Turns[1].Exchanges) != 1 || c.Turns[1].Exchanges[0].ToBotID != "b2" {
-				t.Fatalf("expected bot exchange record, got %+v", c.Turns[1])
-			}
-			completed = true
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	if !completed {
-		t.Fatal("bot consultation did not complete in time")
+	second := waitForTurn(2)
+	if !consultCalled.Load() || len(second.Exchanges) != 1 || second.Exchanges[0].ToBotID != "b2" {
+		t.Fatalf("expected bot exchange record, got %+v", second)
 	}
 }
 
@@ -554,12 +555,15 @@ func TestChatFileUploadSingleAndGroupChats(t *testing.T) {
 	const csrf = "csrf-token"
 
 	var sawFileText atomic.Bool
+	var sawHistoryFileText atomic.Bool
 	var sawGroupFileText atomic.Bool
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rawBody, _ := io.ReadAll(r.Body)
 		bodyText := string(rawBody)
 		if strings.Contains(bodyText, "Alpha-Plan-2026") && strings.Contains(bodyText, "spec.pdf") {
-			if strings.Contains(bodyText, "讨论组") {
+			if strings.Contains(bodyText, "继续分析上一轮附件") {
+				sawHistoryFileText.Store(true)
+			} else if strings.Contains(bodyText, "讨论组") {
 				sawGroupFileText.Store(true)
 			} else {
 				sawFileText.Store(true)
@@ -649,6 +653,19 @@ func TestChatFileUploadSingleAndGroupChats(t *testing.T) {
 	}
 	if !sawFileText.Load() {
 		t.Fatal("model did not receive readable text attachment preview and binary attachment metadata")
+	}
+	followup := webCall(h, "POST", origin, "/api/bots/b1/messages",
+		`{"text":"继续分析上一轮附件","client_request_id":"files-followup","new_task":true}`,
+		&http.Cookie{Name: cookie, Value: session}, csrf)
+	if followup.Code != 202 {
+		t.Fatalf("submit follow-up failed: %d %s", followup.Code, followup.Body)
+	}
+	fd := time.Now().Add(5 * time.Second)
+	for !sawHistoryFileText.Load() && time.Now().Before(fd) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !sawHistoryFileText.Load() {
+		t.Fatal("model did not receive previous turn's attachment")
 	}
 
 	// Upload another attachment pair and send in group chat

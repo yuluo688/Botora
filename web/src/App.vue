@@ -1631,7 +1631,7 @@ onMounted(async () => {
       !document.hidden &&
       inspectorVisible.value
     ) {
-      scheduleSync()
+      scheduleSync(['workspace'])
     }
   }, 2500)
 

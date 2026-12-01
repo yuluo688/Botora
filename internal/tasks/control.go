@@ -143,6 +143,10 @@ func (s *Service) Takeover(id string, version int, owner string) (store.Task, st
 
 func (s *Service) TakeoverBot(bot, id string, version int, owner string) (store.Task, string, error) {
 	s.mu.Lock()
+	if s.db.TaskAdmissionPaused() {
+		s.mu.Unlock()
+		return store.Task{}, "", store.ErrUpdateInProgress
+	}
 	r := s.active[id]
 	if r == nil || (bot != "" && r.t.BotID != bot) || len(livePages(r)) == 0 || r.t.Version != version || s.closing {
 		s.mu.Unlock()

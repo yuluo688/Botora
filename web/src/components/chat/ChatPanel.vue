@@ -710,8 +710,9 @@ async function loadOlder(): Promise<void> {
               !isDeleted(turn, 'assistant') &&
               ((turn.pending_input && turn.state === 'waiting_user') || turn.input_receipt)
             "
+            :key="`${turn.task_id}:${turn.pending_input?.prompt_id || turn.input_receipt?.prompt_id || ''}`"
             :task-id="turn.task_id"
-            :task-version="bot.task?.id === turn.task_id ? bot.task.version : 0"
+            :task-version="turn.task_version"
             :prompt="turn.state === 'waiting_user' ? turn.pending_input : null"
             :receipt="turn.input_receipt"
             :disabled="!controlsActive"

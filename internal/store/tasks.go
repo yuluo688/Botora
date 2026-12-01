@@ -44,6 +44,31 @@ func (s *Store) TaskCounts() (map[string]int, error) {
 	return out, rows.Err()
 }
 
+// PauseTaskAdmission serializes the idle check with every task insertion.
+// Store uses one SQLite connection, so no insertion transaction can cross it.
+func (s *Store) PauseTaskAdmission(force bool) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if !force {
+		var pending bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE state IN ('queued','running','pausing','manual'))`).Scan(&pending); err != nil || pending {
+			return false, err
+		}
+	}
+	s.taskAdmissionPaused.Store(true)
+	return true, nil
+}
+
+func (s *Store) TaskAdmissionPaused() bool { return s.taskAdmissionPaused.Load() }
+
+func (s *Store) ResumeTaskAdmission() {
+	s.taskAdmissionPaused.Store(false)
+	s.tasks.notify()
+}
+
 func (s *Store) Bots() ([]Bot, error) {
 	bots := make([]Bot, 0, 4)
 	indexByID := make(map[string]int, 8)
@@ -162,18 +187,18 @@ func (s *Store) submit(key string, wanted Task) (Task, error) {
 		return Task{}, err
 	}
 	defer tx.Rollback()
-	t, err := submitTx(tx, key, wanted)
+	t, err := s.submitTx(tx, key, wanted)
 	if err != nil {
 		return t, err
 	}
 	return t, s.commitTaskAndEvents(tx)
 }
 
-func submitTx(tx *sql.Tx, key string, wanted Task) (Task, error) {
-	return submitTaskCoreTx(tx, key, wanted, true)
+func (s *Store) submitTx(tx *sql.Tx, key string, wanted Task) (Task, error) {
+	return s.submitTaskCoreTx(tx, key, wanted, true)
 }
 
-func submitTaskCoreTx(tx *sql.Tx, key string, wanted Task, insertPrivateChat bool) (Task, error) {
+func (s *Store) submitTaskCoreTx(tx *sql.Tx, key string, wanted Task, insertPrivateChat bool) (Task, error) {
 	t, err := scan(tx.QueryRow(`SELECT `+columns+` FROM tasks WHERE client_request_id=?`, key))
 	if err == nil {
 		if t.BotID != wanted.BotID || t.Goal != wanted.Goal || t.Site != wanted.Site || t.Tabs != wanted.Tabs || t.Kind != wanted.Kind || t.Automate != wanted.Automate {
@@ -183,6 +208,9 @@ func submitTaskCoreTx(tx *sql.Tx, key string, wanted Task, insertPrivateChat boo
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return Task{}, err
+	}
+	if s.TaskAdmissionPaused() {
+		return Task{}, ErrUpdateInProgress
 	}
 	var exists int
 	if err = tx.QueryRow(`SELECT 1 FROM bots WHERE id=? AND archived=0`, wanted.BotID).Scan(&exists); err != nil {
@@ -483,4 +511,29 @@ func (s *Store) Events(taskID string, after int64) ([]Event, error) {
 		result = append(result, e)
 	}
 	return result, rows.Err()
+}
+
+func (s *Store) LatestEventID(ctx context.Context) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM task_events`).Scan(&id)
+	return id, err
+}
+
+func (s *Store) StreamEvents(ctx context.Context, after int64) ([]Event, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.task_id,e.type,e.message,e.time,t.bot_id,COALESCE(g.group_id,'')
+		FROM task_events e JOIN tasks t ON t.id=e.task_id LEFT JOIN group_task_links g ON g.task_id=t.id
+		WHERE e.id>? ORDER BY e.id LIMIT 100`, after)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var events []Event
+	for rows.Next() {
+		var e Event
+		if err := rows.Scan(&e.ID, &e.TaskID, &e.Type, &e.Message, &e.Time, &e.BotID, &e.GroupID); err != nil {
+			return nil, err
+		}
+		events = append(events, e)
+	}
+	return events, rows.Err()
 }

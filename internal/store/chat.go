@@ -15,6 +15,7 @@ import (
 type ChatTurn struct {
 	ID               int64               `json:"id"`
 	TaskID           string              `json:"task_id"`
+	TaskVersion      int                 `json:"task_version"`
 	Kind             string              `json:"kind"`
 	Site             string              `json:"site,omitempty"`
 	Prompt           string              `json:"prompt"`
@@ -49,21 +50,11 @@ type Conversation struct {
 }
 
 func (s *Store) UpdateBot(botID, name, role string, appearances ...BotAppearance) (Bot, error) {
-	query := `UPDATE bots SET name=?,role=?`
-	args := []any{name, role}
+	patch := BotConfigUpdate{Name: &name, Role: &role}
 	if len(appearances) > 0 {
-		query += `,appearance=?`
-		args = append(args, appearanceJSON(appearances[0]))
+		patch.Appearance = &appearances[0]
 	}
-	args = append(args, botID)
-	res, err := s.db.Exec(query+` WHERE id=? AND archived=0`, args...)
-	if err != nil {
-		return Bot{}, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return Bot{}, sql.ErrNoRows
-	}
-	return s.Bot(botID)
+	return s.UpdateBotConfig(botID, patch)
 }
 
 func (s *Store) SubmitChat(botID, key, prompt, site string) (Task, error) {
@@ -120,7 +111,7 @@ func (s *Store) SubmitMessageWithMedia(bot, owner, key, prompt string, imageIDs,
 		}
 		wanted.Kind, wanted.Site, wanted.Tabs = KindChatBrowse, directURL, 1
 	}
-	t, err = submitTx(tx, key, wanted)
+	t, err = s.submitTx(tx, key, wanted)
 	if err != nil {
 		return t, err
 	}
@@ -147,47 +138,27 @@ func (s *Store) CompleteChat(id string, version int, reply string) (Task, error)
 	return s.completeChat(id, version, reply, "", "", "")
 }
 
-// SaveBotWelcome records an initial proactive assistant message for a newly created Bot.
-func (s *Store) SaveBotWelcome(botID, body string) error {
+func saveBotWelcome(tx *sql.Tx, botID, convID, body string) error {
 	body = strings.TrimSpace(body)
-	if body == "" || !utf8.ValidString(body) || strings.ContainsRune(body, 0) {
+	if body == "" {
 		return nil
+	}
+	if !utf8.ValidString(body) || strings.ContainsRune(body, 0) {
+		return ErrConflict
 	}
 	key := "internal:welcome:" + botID
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	var convID string
-	if err = tx.QueryRow(`SELECT c.id FROM conversations c JOIN bots b ON b.id=c.bot_id WHERE b.id=? AND b.archived=0`, botID).Scan(&convID); err != nil {
-		return err
-	}
-	var existing int
-	err = tx.QueryRow(`SELECT 1 FROM tasks WHERE client_request_id=?`, key).Scan(&existing)
-	if err == nil {
-		return nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-
 	ts := now()
 	taskID := ID()
-	if _, err = tx.Exec(`INSERT INTO tasks(id,bot_id,client_request_id,goal,kind,state,version,run_id,message,created_at,updated_at,site,tabs,automate,manual_profile)
+	if _, err := tx.Exec(`INSERT INTO tasks(id,bot_id,client_request_id,goal,kind,state,version,run_id,message,created_at,updated_at,site,tabs,automate,manual_profile)
 		VALUES(?,?,?,?,?, 'succeeded', 1, '', '已发送首条问候消息', ?, ?, '', 0, 0, 0)`,
 		taskID, botID, key, "", KindChat, ts, ts); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(`INSERT INTO chat_messages(conversation_id,task_id,role,body,created_at) VALUES(?,?, 'user', '', ?),(?,?, 'assistant', ?, ?)`,
+	if _, err := tx.Exec(`INSERT INTO chat_messages(conversation_id,task_id,role,body,created_at) VALUES(?,?, 'user', '', ?),(?,?, 'assistant', ?, ?)`,
 		convID, taskID, ts, convID, taskID, body, ts); err != nil {
 		return err
 	}
-	if err = event(tx, taskID, "succeeded", "Bot 已主动向你打招呼"); err != nil {
-		return err
-	}
-	return s.commitEvents(tx)
+	return event(tx, taskID, "succeeded", "Bot 已主动向你打招呼")
 }
 
 func (s *Store) CompleteBrowse(id string, version int, reply, url string) (Task, error) {
@@ -557,19 +528,28 @@ const chatContextEligible = ` AND u.deleted=0 AND COALESCE(a.deleted,0)=0 AND ((
 // A non-negative compactionAfter selects the oldest eligible segment above
 // that cursor, rather than the newest (normal replay and history tools).
 func (s *Store) chatTurns(thread string, before int64, limit, contextBudget int, matching string, compactionAfter int64, strict bool, interjectionParent ...string) ([]ChatTurn, int64, error) {
+	ui := contextBudget == 0 && compactionAfter < 0
 	query := `SELECT u.id,t.id,CASE WHEN EXISTS(SELECT 1 FROM work_patches WHERE task_id=t.id) THEN 'patch' WHEN EXISTS(SELECT 1 FROM desktop_notes WHERE task_id=t.id) THEN 'desktop' WHEN b.observed_url<>'' THEN 'chat_browse' ELSE t.kind END,t.site,CASE WHEN u.deleted=0 THEN u.body ELSE '' END,CASE WHEN a.deleted=0 THEN a.body ELSE '' END,COALESCE(b.observed_url,''),COALESCE(b.evidence,''),t.state,t.message,u.created_at,COALESCE(p.source_url,''),COALESCE(p.reopened,0),COALESCE(p.width,0),COALESCE(p.height,0),
 	 CASE WHEN t.state='running' THEN COALESCE((SELECT message FROM task_events WHERE task_id=t.id ORDER BY id DESC LIMIT 1),'') ELSE '' END,
 	 EXISTS(SELECT 1 FROM task_events WHERE task_id=t.id AND type=?),
 	 EXISTS(SELECT 1 FROM task_events WHERE task_id=t.id AND type='browser_workspace'),
 	 EXISTS(SELECT 1 FROM task_events WHERE task_id=t.id AND type='workspace_screenshot'),
 	 EXISTS(SELECT 1 FROM task_events WHERE task_id=t.id AND type='host_screenshot'),COALESCE(f.name,''),COALESCE(length(f.data),0),
-	 COALESCE((SELECT json_group_array(json_object('name',name,'size',size)) FROM (SELECT name,length(data) AS size FROM chat_attachment_extras WHERE task_id=t.id ORDER BY position)),'[]'),u.deleted,COALESCE(a.deleted,0),COALESCE((SELECT message FROM task_events WHERE task_id=t.id AND type='assistant_notice' ORDER BY id DESC LIMIT 1),'')
+	 COALESCE((SELECT json_group_array(json_object('name',name,'size',size)) FROM (SELECT name,length(data) AS size FROM chat_attachment_extras WHERE task_id=t.id ORDER BY position)),'[]'),
+	 CASE WHEN u.deleted=0 THEN (SELECT json_group_array(json_object('id',id,'name',name,'mime_type',mime_type,'size',size))
+	  FROM (SELECT id,name,mime_type,length(data) AS size FROM chat_input_files WHERE task_id=t.id ORDER BY position)) ELSE '[]' END,
+	 CASE WHEN u.deleted=0 THEN (SELECT json_group_array(json_object('id',id,'name',name,'mime_type',mime_type,'size',size,'width',width,'height',height))
+	  FROM (SELECT id,name,mime_type,width,height,length(data) AS size FROM chat_input_images WHERE task_id=t.id ORDER BY position)) ELSE '[]' END,
+	 u.deleted,COALESCE(a.deleted,0),COALESCE((SELECT message FROM task_events WHERE task_id=t.id AND type='assistant_notice' ORDER BY id DESC LIMIT 1),''),
+	 t.version,
+	 CASE WHEN ? AND t.state='waiting_user' THEN COALESCE((SELECT message FROM task_events WHERE task_id=t.id AND type='user_input_prompt' ORDER BY id DESC LIMIT 1),'') ELSE '' END,
+	 CASE WHEN ? THEN COALESCE((SELECT message FROM task_events WHERE task_id=t.id AND type='user_input_reply' ORDER BY id DESC LIMIT 1),'') ELSE '' END
  FROM chat_messages u JOIN tasks t ON u.task_id=t.id LEFT JOIN chat_messages a ON a.task_id=t.id AND a.role='assistant'
  LEFT JOIN browse_artifacts b ON b.task_id=t.id
  LEFT JOIN public_screenshots p ON p.task_id=t.id
  LEFT JOIN chat_attachments f ON f.task_id=t.id
 WHERE u.conversation_id=? AND u.role='user' AND (u.deleted=0 OR (a.id IS NOT NULL AND a.deleted=0))`
-	args := []any{authorizedReadEvent, thread}
+	args := []any{authorizedReadEvent, ui, ui, thread}
 	if before > 0 {
 		query += ` AND u.id<?`
 		args = append(args, before)
@@ -606,9 +586,15 @@ WHERE u.conversation_id=? AND u.role='user' AND (u.deleted=0 OR (a.id IS NOT NUL
 		var t ChatTurn
 		var shot ScreenshotInfo
 		var attachment AttachmentInfo
-		var extraJSON string
+		var extraJSON, filesJSON, imagesJSON, promptJSON, receiptJSON string
 		var authorized bool
-		if err := rows.Scan(&t.ID, &t.TaskID, &t.Kind, &t.Site, &t.Prompt, &t.Reply, &t.Browse, &t.Evidence, &t.State, &t.Message, &t.Created, &shot.URL, &shot.Reopened, &shot.Width, &shot.Height, &t.Progress, &authorized, &t.WorkspaceOpened, &shot.Workspace, &shot.Host, &attachment.Name, &attachment.Size, &extraJSON, &t.PromptDeleted, &t.ReplyDeleted, &t.Notice); err != nil {
+		if err := rows.Scan(&t.ID, &t.TaskID, &t.Kind, &t.Site, &t.Prompt, &t.Reply, &t.Browse, &t.Evidence, &t.State, &t.Message, &t.Created, &shot.URL, &shot.Reopened, &shot.Width, &shot.Height, &t.Progress, &authorized, &t.WorkspaceOpened, &shot.Workspace, &shot.Host, &attachment.Name, &attachment.Size, &extraJSON, &filesJSON, &imagesJSON, &t.PromptDeleted, &t.ReplyDeleted, &t.Notice, &t.TaskVersion, &promptJSON, &receiptJSON); err != nil {
+			return nil, 0, err
+		}
+		if err := json.Unmarshal([]byte(filesJSON), &t.InputFiles); err != nil {
+			return nil, 0, err
+		}
+		if err := json.Unmarshal([]byte(imagesJSON), &t.InputImages); err != nil {
 			return nil, 0, err
 		}
 		if authorized && t.State == "succeeded" {
@@ -636,6 +622,9 @@ WHERE u.conversation_id=? AND u.role='user' AND (u.deleted=0 OR (a.id IS NOT NUL
 			t.Attachment = nil
 			t.Attachments = nil
 			t.WorkspaceOpened = false
+		} else {
+			t.PendingInput = parseUserInputPrompt(promptJSON)
+			t.InputReceipt = parseUserInputReceipt(receiptJSON)
 		}
 		if contextBudget > 0 {
 			// Count the text sent to the model plus overhead for the turn and
@@ -664,20 +653,8 @@ WHERE u.conversation_id=? AND u.role='user' AND (u.deleted=0 OR (a.id IS NOT NUL
 			turns[left], turns[right] = turns[right], turns[left]
 		}
 	}
-	if contextBudget == 0 && !compact {
+	if ui {
 		for i := range turns {
-			if !turns[i].PromptDeleted {
-				imgs, imgErr := s.TaskInputImageInfos(turns[i].TaskID)
-				if imgErr != nil {
-					return nil, 0, imgErr
-				}
-				turns[i].InputImages = imgs
-				files, fileErr := s.TaskInputFileInfos(turns[i].TaskID)
-				if fileErr != nil {
-					return nil, 0, fileErr
-				}
-				turns[i].InputFiles = files
-			}
 			if !turns[i].ReplyDeleted {
 				exchanges, exErr := s.BotExchanges(turns[i].TaskID)
 				if exErr != nil {
@@ -694,10 +671,6 @@ WHERE u.conversation_id=? AND u.role='user' AND (u.deleted=0 OR (a.id IS NOT NUL
 					return nil, 0, stepErr
 				}
 				turns[i].Steps = steps
-				if turns[i].State == "waiting_user" {
-					turns[i].PendingInput = s.activeTaskPrompt(turns[i].TaskID)
-				}
-				turns[i].InputReceipt = s.latestTaskReceipt(turns[i].TaskID)
 			}
 		}
 	}

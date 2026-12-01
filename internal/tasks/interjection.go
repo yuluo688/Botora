@@ -1,7 +1,6 @@
 package tasks
 
 import (
-	"context"
 	"strings"
 
 	"botora/internal/agent"
@@ -25,10 +24,14 @@ func (s *Service) SubmitMessageWithImages(bot, owner, key, text string, imageIDs
 // attachments, routing plain text follow-ups through active run interjection.
 func (s *Service) SubmitMessageWithMedia(bot, owner, key, text string, imageIDs, fileIDs []string, modelEnabled bool, directURL string) (store.Task, error) {
 	s.mu.Lock()
+	if s.db.TaskAdmissionPaused() {
+		s.mu.Unlock()
+		return store.Task{}, store.ErrUpdateInProgress
+	}
 	// A standalone scheduling request needs the normal tool-enabled chat path.
 	if !s.closing && modelEnabled && len(imageIDs) == 0 && len(fileIDs) == 0 && strings.TrimSpace(text) != "" && !nativeScheduleRequest(text) {
 		for _, r := range s.active {
-			if r.t.BotID != bot || r.t.Kind != store.KindChat || (r.t.State != "running" && r.t.State != "manual" && r.t.State != "waiting_user") {
+			if r.interjection || r.t.BotID != bot || r.t.Kind != store.KindChat || (r.t.State != "running" && r.t.State != "manual" && r.t.State != "waiting_user") {
 				continue
 			}
 			canInterject, err := s.db.CanInterjectChat(r.t.ID)
@@ -69,10 +72,7 @@ func (s *Service) SubmitMessageWithMedia(bot, owner, key, text string, imageIDs,
 					default:
 					}
 				}
-				parentID, parentGoal := r.t.ID, r.t.Goal
-				m := s.modelForBotLocked(r.opt, bot)
-				s.wg.Add(1)
-				go func() { defer s.wg.Done(); s.replyInterjection(t, parentID, parentGoal, m) }()
+				s.startInterjection(t, r.opt, r.t.ID, r.t.Goal)
 			}
 			s.mu.Unlock()
 			return t, nil
@@ -84,9 +84,7 @@ func (s *Service) SubmitMessageWithMedia(bot, owner, key, text string, imageIDs,
 				return t, err
 			}
 			if created {
-				m := s.modelForBotLocked(r.opt, bot)
-				s.wg.Add(1)
-				go func() { defer s.wg.Done(); s.replyInterjection(t, "", "", m) }()
+				s.startInterjection(t, r.opt, "", "")
 			}
 			s.mu.Unlock()
 			return t, nil
@@ -96,22 +94,34 @@ func (s *Service) SubmitMessageWithMedia(bot, owner, key, text string, imageIDs,
 	return s.db.SubmitMessageWithMedia(bot, owner, key, text, imageIDs, fileIDs, modelEnabled, directURL)
 }
 
-func (s *Service) replyInterjection(t store.Task, parentID, parentGoal string, m model.ToolCallingChatModel) {
-	ctx, cancel := context.WithCancel(s.ctx)
-	defer cancel()
+func (s *Service) startInterjection(t store.Task, opt *Options, parentID, parentGoal string) {
+	m := s.modelForBotLocked(opt, t.BotID)
+	r := s.registerRun(t, opt, true)
+	go s.replyInterjection(r, t, parentID, parentGoal, m)
+}
+
+func (s *Service) replyInterjection(r *run, t store.Task, parentID, parentGoal string, m model.ToolCallingChatModel) {
+	defer s.wg.Done()
+	defer s.releaseRun(r, t.ID)
+	defer r.cancel()
 	conversation, _, err := s.chatContextForParent(t, parentID, min(32<<10, modelWindow(m)/2))
+	var reply string
 	if err == nil {
 		conversation.Runtime = s.interjectionRuntime(t.BotID, parentID, parentGoal)
 		conversation.RuntimeAfterGoal = true
-		var reply string
-		reply, err = agent.RunChat(provider.WithContextBudget(s.withTokenUsage(ctx, t.ID, t.BotID)), m, conversation, t.Goal)
-		if err == nil && strings.TrimSpace(reply) != "" {
-			if _, finishErr := s.db.CompleteChat(t.ID, t.Version, reply); finishErr == nil {
-				return
-			}
-		}
+		reply, err = agent.RunChat(provider.WithContextBudget(r.ctx), m, conversation, t.Goal)
 	}
-	_, _ = s.db.Transition(t.ID, t.Version, "failed", modelFailure(err, "插话未能获得回复；原任务和人工接管不受影响"))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r.ctx.Err() != nil {
+		s.interruptOnExit(r)
+		return
+	}
+	if err == nil && strings.TrimSpace(reply) != "" {
+		s.completeChat(r, reply)
+		return
+	}
+	_ = s.change(r, "failed", modelFailure(err, "插话未能获得回复；原任务和人工接管不受影响"))
 }
 
 // Read current ownership immediately before generating the reply, rather than

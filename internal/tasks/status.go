@@ -36,3 +36,31 @@ func (s *Service) Usage() Usage {
 		Manual:          s.lease != nil,
 	}
 }
+
+// BeginUpdate closes task admission and takeover under the same lock as
+// dispatch. The caller releases the pause if it cannot hand off the update.
+func (s *Service) BeginUpdate(force bool) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	active, manual := s.updateActivityLocked()
+	if s.closing || s.db.TaskAdmissionPaused() || !force && (active != 0 || manual) {
+		return false, nil
+	}
+	return s.db.PauseTaskAdmission(force)
+}
+
+func (s *Service) UpdateActivity() (active int, manual bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.updateActivityLocked()
+}
+
+func (s *Service) updateActivityLocked() (active int, manual bool) {
+	return len(s.active) + s.bg.RunningCount(), s.lease != nil || s.idleControl != nil
+}
+
+func (s *Service) AbortUpdate() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.db.ResumeTaskAdmission()
+}

@@ -62,7 +62,7 @@ Botora 是一款开箱即用的自托管 AI 工作台。后端采用 **Go + 纯 
 
 - **三级权限策略**：每个 Bot 可独立配置 **标准控制**（`standard`，默认）、**完整自由控制**（`full`）或 **关闭**（`off`）。
 - **系统与桌面操控**：涵盖宿主机状态查看、文件检索与读写编辑、PowerShell / `sh` 命令执行（最长 300 秒）与后台进程管理，以及桌面截图、键鼠、窗口管理、剪贴板、应用启动与远程桌面接管。
-- **风险分级交互确认**：标准模式下，高危命令、系统/凭据/`Botora` 数据目录写入、桌面 GUI、进程终止以及受网页/外部 MCP 内容污染后的命令，均弹出含详细预览的交互确认卡片（支持「允许这一次」与非极危类别「本任务内同类放行」）。
+- **操作确认**。标准模式下，前台和后台的自由形式命令逐次确认。受保护路径的读取、写入和发送，以及桌面 GUI、进程终止等结构化操作按各自权限确认。
 
 #### 电脑桌面接管
 
@@ -102,7 +102,7 @@ Linux 可用的 VA-API 或 NVENC 优先参与编码选择。没有图形会话�
 
 ### 方式一：从源码构建并运行
 
-需要 **Go 1.27.4** 与 **Node.js 24.6.0+**。克隆仓库后构建内嵌前端的单一二进制并启动：
+需要 **Go 1.27.4** 与 **Node.js 24.15.0+**。克隆仓库后构建内嵌前端的单一二进制并启动：
 
 ```sh
 git clone https://github.com/yuluo688/Botora.git
@@ -146,6 +146,8 @@ Botora 默认仅允许监听回环地址（如 `127.0.0.1`），适合本机使�
 
 1. **HTTPS 反向代理**：使用 Caddy（参考 [deploy/Caddyfile.example](deploy/Caddyfile.example)）或 Nginx 等将外部 HTTPS 与 WebSocket 流量转发至本机监听端口。
 2. **配置一致的外部源**：在配置文件中将 `public_origin` 设为实际的 HTTPS 访问地址（如 `https://botora.example.com`，参考 [deploy/botora.mobile-trial.example.json](deploy/botora.mobile-trial.example.json)），以确保 `Origin` 与浏览器安全校验正常通过。
+
+   受信任的本机 HTTPS 反代可以通过 `login_client_ip_header` 提供登录节流使用的客户端 IP。Caddy 可选择 `X-Forwarded-For`，Botora 读取最后一项。Cloudflare Tunnel 可选择 `CF-Connecting-IP`。只在代理会生成或覆盖所选头，且公网请求只能从该入口进入时配置。
 3. **Linux 系统服务托管**：参考 [deploy/botora.service.example](deploy/botora.service.example) 创建专用非 `root` 系统用户（`User=botora`）并以 `UMask=0077` 保护数据目录权限。
 
 <details>
@@ -225,6 +227,8 @@ Botora 默认仅允许监听回环地址（如 `127.0.0.1`），适合本机使�
 
 旧版应用内更新器只接受相同的 schema 版本。升级到 schema 31 时，请停止服务并手动更新程序，然后启动以执行迁移。
 
+应用内更新通过 Ed25519 验证清单签名，并在安装时从已校验的发行包提取程序。发行工作流使用仓库变量 `BOTORA_UPDATE_PUBLIC_KEY` 内嵌公钥，并验证仓库密钥 `BOTORA_UPDATE_SIGNING_KEY` 生成的签名。自行构建时可以通过进程环境变量 `BOTORA_UPDATE_PUBLIC_KEY` 配置可信公钥。
+
 数据目录中只存在旧版 `bothub.sqlite` 时，Botora 会将它导入为 `botora.sqlite` 并保留原文件。当前默认目录没有数据库时，Botora 会查找 BotHub 的默认目录。使用过自定义数据目录时，可继续在配置文件中指定原来的 `data_dir`。旧版 Bot 专用登录凭据会保留原有授权范围。
 
 对话模型通过「应用设置」中的提供商配置。若页面提示已保存的应用设置无法读取，请重新填写模型 API 和其他所需配置。
@@ -255,7 +259,7 @@ go run ./cmd/rainprobe -config rainprobe.json -key-file /path/to/restricted-key
 ### 环境要求
 
 - **Go**：`1.27.4`
-- **Node.js**：`24.6.0+`
+- **Node.js**：`24.15.0+`
 - **浏览器**：本地 Chrome、Edge 或 Chromium（保持沙箱开启）
 
 ### 源码热更新开发

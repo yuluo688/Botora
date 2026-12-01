@@ -13,10 +13,10 @@ var ErrBrowserCapacity = errors.New("浏览器名额已满，请等待其他会�
 
 const liveWorkspaceRevision = "000000000000000000000000000000000000000000000000"
 
-// Called with s.mu held. This includes a terminal task still tearing down.
+// Called with s.mu held. Read-only interjections do not own the workspace.
 func (s *Service) activeBot(bot string) *run {
 	for _, r := range s.active {
-		if r.t.BotID == bot {
+		if r.t.BotID == bot && !r.interjection {
 			return r
 		}
 	}
@@ -26,6 +26,10 @@ func (s *Service) activeBot(bot string) *run {
 func (s *Service) TakeoverSavedWorkspace(ctx context.Context, bot, revision, owner string) (string, error) {
 	for {
 		s.mu.Lock()
+		if s.db.TaskAdmissionPaused() {
+			s.mu.Unlock()
+			return "", store.ErrUpdateInProgress
+		}
 		if s.closing || s.browser == nil || ctx.Err() != nil || revision != liveWorkspaceRevision {
 			s.mu.Unlock()
 			return "", ErrControl

@@ -98,7 +98,6 @@ func scanRoutine(row interface{ Scan(...any) error }) (r Routine, err error) {
 
 var ErrSchedule = errors.New("请按触发方式填写有效的时间、间隔、星期或时区")
 var ErrRoutineSpec = errors.New("请填写有效的任务类型、名称和内容")
-var ErrRoutineLimit = errors.New("已达到定时任务数量上限")
 
 // Search real instants so nonexistent local times are skipped. On a repeated
 // clock hour only the first occurrence for the local date is used.
@@ -436,7 +435,7 @@ func (s *Store) Handoff(parent, bot, goal string) (Task, error) {
 		}
 		return Task{}, ErrConflict
 	}
-	t, err := submitTx(tx, "internal:handoff:"+parent, newChatTask(bot, goal, ""))
+	t, err := s.submitTx(tx, "internal:handoff:"+parent, newChatTask(bot, goal, ""))
 	if err != nil {
 		return t, err
 	}
@@ -477,7 +476,7 @@ func (s *Store) SubmitEvent(delivery, fingerprint, bot, goal string) (Task, erro
 	if !errors.Is(err, sql.ErrNoRows) {
 		return Task{}, err
 	}
-	t, err := submitTx(tx, "internal:github:"+fingerprint, newChatTask(bot, goal, ""))
+	t, err := s.submitTx(tx, "internal:github:"+fingerprint, newChatTask(bot, goal, ""))
 	if err != nil {
 		return t, err
 	}

@@ -18,7 +18,7 @@ func (s *Store) StartLesson(bot, key, site string) (Task, error) {
 		return Task{}, err
 	}
 	defer tx.Rollback()
-	t, err := submitTx(tx, "internal:teach:"+bot+":"+key, Task{BotID: bot, Goal: "人工示教公开浏览", Kind: KindLesson, Site: address.URL, Tabs: 1})
+	t, err := s.submitTx(tx, "internal:teach:"+bot+":"+key, Task{BotID: bot, Goal: "人工示教公开浏览", Kind: KindLesson, Site: address.URL, Tabs: 1})
 	if err != nil {
 		return t, err
 	}
@@ -161,7 +161,7 @@ func (s *Store) TestLesson(source, key string) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
-	t, err := submitTx(tx, "internal:lesson:"+source+":"+key, newChatTask(bot, "试跑公开浏览示教", site))
+	t, err := s.submitTx(tx, "internal:lesson:"+source+":"+key, newChatTask(bot, "试跑公开浏览示教", site))
 	if err != nil {
 		return t, err
 	}

@@ -153,45 +153,46 @@ type hostApproval struct {
 }
 
 type run struct {
-	t                      store.Task
-	opt                    *Options // immutable settings as of queue claim
-	ctx                    context.Context
-	cancel                 context.CancelFunc
-	page                   *browser.Page
-	gate                   sync.Mutex
-	gen                    uint64
-	wake                   chan struct{}
-	stepCancel             context.CancelFunc
-	live                   *liveChatTurn
-	last                   browser.State
-	public                 lessonPage
-	webURL                 string // last verified anonymous URL for legacy chat browsing
-	webPage                *browser.PublicPage
-	assistantWeb           bool                    // read-only tool browser owned by the live assistant loop
-	workspaceWeb           bool                    // shared live page, fenced during human control
-	workspaceHandbacks     int                     // successful handbacks, protected by Service.mu
-	workspaceSession       *browser.ProfileSession // shared tabs, only changed under the action gate
-	pages                  []controlPage           // verified assistant pages, protected by Service.mu
-	focus                  string                  // selected workspace page, protected by Service.mu
-	lesson                 *lessonRecording
-	editor                 *desktop.Session
-	profile                *browser.ProfileSession
-	login                  *taskLogin // temporary login for just this claimed run
-	savedRevision          string     // nonempty only for an idle workspace; no task row
-	pendingInputResult     string     // in-memory user-input submission delivered only to active run
-	pendingInputSecrets    []string   // password fields redacted from notices
-	pendingHostApproval    *hostApproval
-	checkpointSaved        bool
-	browserCheckpoint      bool
-	resumedInput           resumedInput
-	resumedApproval        *store.AssistantCheckpoint
-	approvedHostKeys       map[string]bool
-	approvedHostCategories map[string]bool
-	deniedActionKeys       map[string]bool
-	hostScreenActive       bool
-	hostResumeHandback     bool
-	waitingDelegation      int // protected by Service.mu
-	closed                 chan struct{}
+	t                       store.Task
+	interjection            bool
+	opt                     *Options // immutable settings as of queue claim
+	ctx                     context.Context
+	cancel                  context.CancelFunc
+	page                    *browser.Page
+	gate                    sync.Mutex
+	gen                     uint64
+	wake                    chan struct{}
+	stepCancel              context.CancelFunc
+	live                    *liveChatTurn
+	last                    browser.State
+	public                  lessonPage
+	webURL                  string // last verified anonymous URL for legacy chat browsing
+	webPage                 *browser.PublicPage
+	assistantWeb            bool                    // read-only tool browser owned by the live assistant loop
+	workspaceWeb            bool                    // shared live page, fenced during human control
+	workspaceHandbacks      int                     // successful handbacks, protected by Service.mu
+	workspaceSession        *browser.ProfileSession // shared tabs, only changed under the action gate
+	pages                   []controlPage           // verified assistant pages, protected by Service.mu
+	focus                   string                  // selected workspace page, protected by Service.mu
+	lesson                  *lessonRecording
+	editor                  *desktop.Session
+	profile                 *browser.ProfileSession
+	login                   *taskLogin        // temporary login for just this claimed run
+	savedRevision           string            // nonempty only for an idle workspace; no task row
+	pendingInputResult      string            // in-memory user-input submission delivered only to active run
+	pendingInputCredentials map[string]string // scoped to the task; never persisted
+	pendingHostApproval     *hostApproval
+	checkpointSaved         bool
+	browserCheckpoint       bool
+	resumedInput            resumedInput
+	resumedApproval         *store.AssistantCheckpoint
+	approvedHostKeys        map[string]bool
+	approvedHostCategories  map[string]bool
+	deniedActionKeys        map[string]bool
+	hostScreenActive        bool
+	hostResumeHandback      bool
+	waitingDelegation       int // protected by Service.mu
+	closed                  chan struct{}
 }
 
 func New(ctx context.Context, db *store.Store, b *browser.Manager, opt Options) *Service {
@@ -570,7 +571,7 @@ func (s *Service) dispatch() {
 
 func (s *Service) claimNextAvailable() bool {
 	s.mu.Lock()
-	if s.closing {
+	if s.closing || s.db.TaskAdmissionPaused() {
 		s.mu.Unlock()
 		return false
 	}
@@ -604,18 +605,33 @@ func (s *Service) claimNextAvailable() bool {
 		}
 		return false
 	}
-	ctx, cancel := context.WithCancel(s.ctx)
-	r := &run{t: t, opt: s.opt.Load(), ctx: s.withTokenUsage(ctx, t.ID, t.BotID), cancel: cancel, gen: 1, wake: make(chan struct{}, 1), closed: make(chan struct{})}
+	r := s.registerRun(t, s.opt.Load(), false)
 	r.resumedInput = s.resumedInputs[t.ID]
 	delete(s.resumedInputs, t.ID)
-	s.active[t.ID] = r
-	s.wg.Add(1)
 	s.mu.Unlock()
 	go func() {
 		defer s.wg.Done()
 		s.play(r, t)
 	}()
 	return true
+}
+
+// Called under s.mu for both queued work and read-only interjections.
+func (s *Service) registerRun(t store.Task, opt *Options, interjection bool) *run {
+	ctx, cancel := context.WithCancel(s.ctx)
+	r := &run{t: t, opt: opt, interjection: interjection, ctx: s.withTokenUsage(ctx, t.ID, t.BotID),
+		cancel: cancel, gen: 1, wake: make(chan struct{}, 1), closed: make(chan struct{})}
+	s.active[t.ID] = r
+	s.wg.Add(1)
+	return r
+}
+
+func (s *Service) releaseRun(r *run, id string) {
+	s.mu.Lock()
+	delete(s.active, id)
+	close(r.closed)
+	s.mu.Unlock()
+	s.triggerDispatch()
 }
 
 func (s *Service) change(r *run, state, message string) error {
@@ -651,11 +667,7 @@ func (s *Service) play(r *run, task store.Task) {
 			r.page.Close()
 		}
 		r.gate.Unlock()
-		s.mu.Lock()
-		delete(s.active, task.ID)
-		close(r.closed)
-		s.mu.Unlock()
-		s.triggerDispatch()
+		s.releaseRun(r, task.ID)
 	}()
 	workspaceHandlesBrowser := r.opt.WorkspaceProfiles != nil && (task.Kind == store.KindChatBrowse || task.Kind == store.KindLesson)
 	if task.Kind != store.KindChat && task.Kind != store.KindPatch && task.Kind != store.KindDesktop && !workspaceHandlesBrowser {

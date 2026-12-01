@@ -17,7 +17,7 @@ func (a *assistantRun) attachTextFile(_ context.Context, args map[string]string)
 	if a.attachment != nil {
 		return nil, errors.New("每轮只能附一个文件")
 	}
-	name, content := args["name"], args["content"]
+	name, content := a.redactOutput(args["name"]), a.redactOutput(args["content"])
 	lower := strings.ToLower(name)
 	if name == "" || len(name) > 240 || !utf8.ValidString(name) || filepath.Base(name) != name || strings.ContainsAny(name, `/\`) || strings.ContainsFunc(name, unicode.IsControl) || (!strings.HasSuffix(lower, ".txt") && !strings.HasSuffix(lower, ".md")) || len(name) <= len(filepath.Ext(name)) {
 		return nil, errors.New("文件名必须是不含路径的 .txt 或 .md 文件名")

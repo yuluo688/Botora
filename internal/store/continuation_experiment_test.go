@@ -85,7 +85,7 @@ func experimentPrepareContinuation(db *Store, bot, parentID string, version int,
 		return Task{}, errors.New("injected failure after stop")
 	}
 	// Prefix isolates this internal request key from ordinary user messages.
-	child, err := submitTx(tx, "internal:experiment-continuation:"+key, newChatTask(bot, followup, ""))
+	child, err := db.submitTx(tx, "internal:experiment-continuation:"+key, newChatTask(bot, followup, ""))
 	if err != nil {
 		return Task{}, err
 	}

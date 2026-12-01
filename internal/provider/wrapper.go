@@ -213,8 +213,8 @@ func (w *budgetModel) fitInput(ctx context.Context, msgs []*schema.Message, opts
 			used = max(0, used-discount)
 		}
 		window := w.ContextWindow()
-		if used > window-OutputReserve(window) {
-			if compacted, ok := compactToolHistory(msgs); ok {
+		if excess := used - (window - OutputReserve(window)); excess > 0 {
+			if compacted, ok := compactModelInput(msgs, excess); ok {
 				return w.fitInput(ctx, compacted, opts...)
 			}
 			return nil, ErrContextBudget

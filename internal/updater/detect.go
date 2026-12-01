@@ -52,7 +52,7 @@ func DetectEnvironment(execPath, version string, isTrayChild bool) Environment {
 		return env
 	}
 	if runtime.GOOS == "windows" {
-		if isWindowsInstalledDir(execDir) || isTrayChild || fileExists(filepath.Join(execDir, "botora-tray.exe")) {
+		if isWindowsInstalledDir(execDir) {
 			env.Kind = KindWindowsInstaller
 			env.CanSelfUpdate = isDirWritable(execDir)
 			env.CanSelfRestart = env.CanSelfUpdate
@@ -108,4 +108,9 @@ func isDirWritable(dir string) bool {
 func fileExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
+}
+
+func sameInstallLayout(a, b InstallKind) bool {
+	return a == b || (a == KindLinuxWritable || a == KindLinuxReadOnly) &&
+		(b == KindLinuxWritable || b == KindLinuxReadOnly)
 }

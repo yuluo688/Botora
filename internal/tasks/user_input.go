@@ -177,6 +177,22 @@ func (a *assistantRun) userInputTool(gen uint64) tool.BaseTool {
 				Options:     opts,
 				Fields:      fields,
 			}
+			prompt.Description = a.redactOutput(prompt.Description)
+			prompt.CustomLabel = a.redactOutput(prompt.CustomLabel)
+			for i, option := range prompt.Options {
+				if a.redactOutput(option.ID) != option.ID {
+					return `{"error":"选项 ID 含有已提交的敏感值"}`, nil
+				}
+				prompt.Options[i].Label = a.redactOutput(option.Label)
+				prompt.Options[i].Description = a.redactOutput(option.Description)
+			}
+			for i, field := range prompt.Fields {
+				if a.redactOutput(field.Name) != field.Name {
+					return `{"error":"字段名称含有已提交的敏感值"}`, nil
+				}
+				prompt.Fields[i].Label = a.redactOutput(field.Label)
+				prompt.Fields[i].Placeholder = a.redactOutput(field.Placeholder)
+			}
 			if !store.NormalizeAndValidateUserInputPrompt(&prompt) {
 				return `{"error":"交互卡片标题、选项或字段格式无效"}`, nil
 			}
@@ -212,7 +228,7 @@ func (a *assistantRun) userInputTool(gen uint64) tool.BaseTool {
 	}
 }
 
-func formatSubmissionRuntime(prompt store.UserInputPrompt, sub store.UserInputSubmission, receipt store.UserInputReceipt) (string, []string) {
+func formatSubmissionRuntime(prompt store.UserInputPrompt, sub store.UserInputSubmission, receipt store.UserInputReceipt) (string, map[string]string) {
 	if sub.Skipped {
 		return fmt.Sprintf("用户已跳过交互请求「%s」。请说明跳过的影响，并询问是否需要其他方式继续。", prompt.Title), nil
 	}
@@ -224,7 +240,7 @@ func formatSubmissionRuntime(prompt store.UserInputPrompt, sub store.UserInputSu
 	if receipt.CustomText != "" {
 		fmt.Fprintf(&b, "- 补充说明：%s\n", receipt.CustomText)
 	}
-	var secrets []string
+	var credentials map[string]string
 	for _, f := range prompt.Fields {
 		val := sub.Values[f.Name]
 		if f.Type != "password" {
@@ -234,11 +250,58 @@ func formatSubmissionRuntime(prompt store.UserInputPrompt, sub store.UserInputSu
 			continue
 		}
 		if f.Type == "password" {
-			secrets = append(secrets, val)
+			if credentials == nil {
+				credentials = make(map[string]string)
+			}
+			ref := "botora-credential-" + store.ID()
+			credentials[ref], val = val, ref
 		}
 		fmt.Fprintf(&b, "- %s（%s）：%s\n", f.Label, f.Name, val)
 	}
-	return b.String(), secrets
+	if len(credentials) > 0 {
+		b.WriteString("密码字段使用本任务内的凭据引用。只在当前任务已授权的目标中，将完整引用原样作为 type_browser_workspace 的 text、host_keyboard 的 type 文本或 MCP 工具的独立字符串参数。不要把引用拼入命令、文件、网址或回复。")
+	}
+	return b.String(), credentials
+}
+
+func (a *assistantRun) rememberInputCredentials(credentials map[string]string) {
+	if len(credentials) == 0 {
+		return
+	}
+	if a.inputCredentials == nil {
+		a.inputCredentials = make(map[string]string)
+	}
+	if a.noticeSecrets == nil {
+		a.noticeSecrets = make(map[string]struct{})
+	}
+	for ref, secret := range credentials {
+		a.inputCredentials[ref] = secret
+		a.noticeSecrets[secret] = struct{}{}
+		a.noticeSecrets[ref] = struct{}{}
+	}
+}
+
+func (a *assistantRun) resolveInputCredential(value string) string {
+	if secret, ok := a.inputCredentials[value]; ok {
+		return secret
+	}
+	return value
+}
+
+func mapStringValues(value any, transform func(string) string) any {
+	switch v := value.(type) {
+	case string:
+		return transform(v)
+	case map[string]any:
+		for key, value := range v {
+			v[key] = mapStringValues(value, transform)
+		}
+	case []any:
+		for i, value := range v {
+			v[i] = mapStringValues(value, transform)
+		}
+	}
+	return value
 }
 
 func (s *Service) SubmitTaskInput(taskID string, version int, sub store.UserInputSubmission) (store.Task, error) {
@@ -248,11 +311,11 @@ func (s *Service) SubmitTaskInput(taskID string, version int, sub store.UserInpu
 	if r == nil {
 		updated, prompt, receipt, err := s.db.ResumeAssistantInput(taskID, version, sub)
 		if err == nil {
-			runtimeText, secrets := formatSubmissionRuntime(prompt, sub, receipt)
+			runtimeText, credentials := formatSubmissionRuntime(prompt, sub, receipt)
 			if s.resumedInputs == nil {
 				s.resumedInputs = make(map[string]resumedInput)
 			}
-			s.resumedInputs[taskID] = resumedInput{text: runtimeText, secrets: secrets}
+			s.resumedInputs[taskID] = resumedInput{text: runtimeText, credentials: credentials}
 		}
 		return updated, err
 	}
@@ -260,7 +323,7 @@ func (s *Service) SubmitTaskInput(taskID string, version int, sub store.UserInpu
 	if err != nil {
 		return updated, err
 	}
-	runtimeText, secrets := formatSubmissionRuntime(prompt, sub, receipt)
+	runtimeText, credentials := formatSubmissionRuntime(prompt, sub, receipt)
 	if r.pendingHostApproval != nil && r.pendingHostApproval.PromptID == strings.TrimSpace(sub.PromptID) {
 		pending := r.pendingHostApproval
 		r.pendingHostApproval = nil
@@ -294,7 +357,7 @@ func (s *Service) SubmitTaskInput(taskID string, version int, sub store.UserInpu
 	}
 	r.t = updated
 	r.pendingInputResult = runtimeText
-	r.pendingInputSecrets = slices.Clone(secrets)
+	r.pendingInputCredentials = credentials
 	r.gen++
 	if r.stepCancel != nil {
 		r.stepCancel()

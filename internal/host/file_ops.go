@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -142,16 +143,19 @@ func Mkdir(ctx context.Context, baseWorkspace, rawPath string) (FileManageResult
 }
 
 // CopyPath copies a host file or directory recursively to dest.
-func CopyPath(ctx context.Context, baseWorkspace, rawSrc, rawDst string, overwrite bool) (FileManageResult, error) {
+func CopyPath(ctx context.Context, baseWorkspace, rawSrc, rawDst string, overwrite bool, allowPath func(string) bool) (FileManageResult, error) {
 	if err := ctx.Err(); err != nil {
 		return FileManageResult{}, err
 	}
 	if strings.TrimSpace(rawSrc) == "" || strings.TrimSpace(rawDst) == "" {
 		return FileManageResult{}, errors.New("copy 需要提供 path 和 dest")
 	}
-	src, err := ResolvePath(baseWorkspace, rawSrc)
+	src, err := ResolveReadPath(baseWorkspace, rawSrc)
 	if err != nil {
 		return FileManageResult{}, err
+	}
+	if allowPath != nil && !allowPath(src) {
+		return FileManageResult{}, ErrProtectedReadPath
 	}
 	dst, err := ResolvePath(baseWorkspace, rawDst)
 	if err != nil {
@@ -164,10 +168,8 @@ func CopyPath(ctx context.Context, baseWorkspace, rawSrc, rawDst string, overwri
 	if err != nil {
 		return FileManageResult{}, err
 	}
-	if runtime.GOOS == "darwin" {
-		if dstInfo, err := os.Stat(dst); err == nil && os.SameFile(srcInfo, dstInfo) {
-			return FileManageResult{}, errors.New("源路径与目标路径相同")
-		}
+	if dstInfo, err := os.Stat(dst); err == nil && os.SameFile(srcInfo, dstInfo) {
+		return FileManageResult{}, errors.New("源路径与目标路径相同")
 	}
 	if srcInfo.IsDir() && platform.PathWithinDir(dst, src) {
 		return FileManageResult{}, errors.New("不能把目录复制到它自身的子目录中")
@@ -176,12 +178,12 @@ func CopyPath(ctx context.Context, baseWorkspace, rawSrc, rawDst string, overwri
 		return FileManageResult{}, errors.New("目标已存在；如需覆盖请设置 overwrite=true")
 	}
 	if !srcInfo.IsDir() {
-		if err := copySingleFile(src, dst, srcInfo.Mode().Perm()); err != nil {
+		if err := copySingleFile(ctx, src, dst, srcInfo, false); err != nil {
 			return FileManageResult{}, err
 		}
 		return FileManageResult{Action: "copy", Path: src, Dest: dst, Exists: true, IsDir: false, Size: srcInfo.Size(), Items: 1}, nil
 	}
-	items, err := copyDirRecursive(ctx, src, dst)
+	items, err := copyDirRecursive(ctx, src, dst, allowPath, false)
 	if err != nil {
 		return FileManageResult{}, err
 	}
@@ -189,7 +191,7 @@ func CopyPath(ctx context.Context, baseWorkspace, rawSrc, rawDst string, overwri
 }
 
 // MovePath moves or renames a host file or directory (including cross-volume fallback).
-func MovePath(ctx context.Context, baseWorkspace, rawSrc, rawDst string, overwrite bool) (FileManageResult, error) {
+func MovePath(ctx context.Context, baseWorkspace, rawSrc, rawDst string, overwrite bool, allowRead func(string) bool) (FileManageResult, error) {
 	if err := ctx.Err(); err != nil {
 		return FileManageResult{}, err
 	}
@@ -204,6 +206,8 @@ func MovePath(ctx context.Context, baseWorkspace, rawSrc, rawDst string, overwri
 	if err != nil {
 		return FileManageResult{}, err
 	}
+	src = filepath.Join(evalLongestPrefix(filepath.Dir(src)), filepath.Base(src))
+	dst = filepath.Join(evalLongestPrefix(filepath.Dir(dst)), filepath.Base(dst))
 	if sameHostPath(src, dst) {
 		return FileManageResult{}, errors.New("源路径与目标路径相同")
 	}
@@ -211,34 +215,130 @@ func MovePath(ctx context.Context, baseWorkspace, rawSrc, rawDst string, overwri
 	if err != nil {
 		return FileManageResult{}, err
 	}
-	if isProtectedRoot(src) || (baseWorkspace != "" && sameHostPath(src, baseWorkspace)) {
+	if isProtectedRoot(src) || isProtectedRoot(dst) || (baseWorkspace != "" &&
+		(sameHostPath(src, baseWorkspace) || sameHostPath(dst, baseWorkspace))) {
 		return FileManageResult{}, errors.New("不允许移动根目录或工作区根目录")
 	}
-	if srcInfo.IsDir() && platform.PathWithinDir(dst, src) {
-		return FileManageResult{}, errors.New("不能把目录移动到它自身的子目录中")
+	if platform.PathWithinDir(src, dst) || platform.PathWithinDir(dst, src) {
+		return FileManageResult{}, errors.New("源路径和目标路径不能互为父子")
 	}
-	if _, err := os.Lstat(dst); err == nil {
-		if !overwrite {
-			return FileManageResult{}, errors.New("目标已存在；如需覆盖请设置 overwrite=true")
-		}
-		if err := os.RemoveAll(dst); err != nil {
-			return FileManageResult{}, err
-		}
+	dstInfo, err := os.Lstat(dst)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return FileManageResult{}, err
+	}
+	if dstInfo != nil && !overwrite {
+		return FileManageResult{}, errors.New("目标已存在；如需覆盖请设置 overwrite=true")
+	}
+	if dstInfo != nil && os.SameFile(srcInfo, dstInfo) {
+		return FileManageResult{}, errors.New("源路径与目标路径相同")
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 		return FileManageResult{}, err
 	}
-	if err := os.Rename(src, dst); err == nil {
-		return FileManageResult{Action: "move", Path: src, Dest: dst, Exists: true, IsDir: srcInfo.IsDir(), Size: srcInfo.Size(), Items: 1}, nil
+	result := FileManageResult{Action: "move", Path: src, Dest: dst, Exists: true, IsDir: srcInfo.IsDir(), Size: srcInfo.Size(), Items: 1}
+	if dstInfo == nil || !srcInfo.IsDir() && !dstInfo.IsDir() {
+		rename := renameHostExclusive
+		if dstInfo != nil {
+			rename = os.Rename
+		}
+		if err := rename(src, dst); err == nil {
+			return result, nil
+		} else if !isCrossDevice(err) {
+			return FileManageResult{}, err
+		}
+	} else {
+		if err := replaceHostMove(src, dst, nil); err == nil {
+			return result, nil
+		} else if !isCrossDevice(err) {
+			return FileManageResult{}, err
+		}
 	}
-	// Cross-volume fallback: copy then remove source.
-	if _, err := CopyPath(ctx, baseWorkspace, src, dst, true); err != nil {
+	if err := moveAcrossVolumes(ctx, src, dst, srcInfo, dstInfo != nil, allowRead); err != nil {
 		return FileManageResult{}, err
 	}
-	if err := os.RemoveAll(src); err != nil {
-		return FileManageResult{}, err
+	return result, nil
+}
+
+// replaceHostMove keeps the original destination until the move is committed.
+func replaceHostMove(src, dst string, commit func() error) error {
+	dir, err := os.MkdirTemp(filepath.Dir(dst), ".botora-move-")
+	if err != nil {
+		return err
 	}
-	return FileManageResult{Action: "move", Path: src, Dest: dst, Exists: true, IsDir: srcInfo.IsDir(), Size: srcInfo.Size(), Items: 1}, nil
+	backup := filepath.Join(dir, "previous")
+	if err := renameHostExclusive(dst, backup); err != nil {
+		return errors.Join(err, os.Remove(dir))
+	}
+	if err := renameHostExclusive(src, dst); err != nil {
+		if restoreErr := renameHostExclusive(backup, dst); restoreErr != nil {
+			return fmt.Errorf("移动失败，原目标保存在 %s，恢复失败: %v (移动错误: %v)", backup, restoreErr, err)
+		}
+		return errors.Join(err, os.Remove(dir))
+	}
+	if commit != nil {
+		if err := commit(); err != nil {
+			if rollbackErr := renameHostExclusive(dst, src); rollbackErr != nil {
+				return fmt.Errorf("提交移动失败，原目标保存在 %s，撤回失败: %w", backup, errors.Join(err, rollbackErr))
+			}
+			if restoreErr := renameHostExclusive(backup, dst); restoreErr != nil {
+				return fmt.Errorf("提交移动失败，原目标保存在 %s，恢复失败: %w", backup, errors.Join(err, restoreErr))
+			}
+			return errors.Join(err, os.Remove(dir))
+		}
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("移动已完成，无法清理原目标备份 %s: %w", backup, err)
+	}
+	return nil
+}
+
+func moveAcrossVolumes(ctx context.Context, src, dst string, info fs.FileInfo, replacing bool, allowRead func(string) bool) error {
+	dir, err := os.MkdirTemp(filepath.Dir(dst), ".botora-move-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	staged := filepath.Join(dir, "next")
+	if allowRead != nil && !allowRead(src) {
+		return ErrProtectedReadPath
+	}
+	if info.IsDir() {
+		if _, err := copyDirRecursive(ctx, src, staged, allowRead, true); err != nil {
+			return err
+		}
+	} else if info.Mode().IsRegular() {
+		if err := copySingleFile(ctx, src, staged, info, true); err != nil {
+			return err
+		}
+	} else {
+		return fmt.Errorf("无法跨卷移动非普通文件 %s", src)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	sourceDir, err := os.MkdirTemp(filepath.Dir(src), ".botora-move-")
+	if err != nil {
+		return err
+	}
+	movedSource := filepath.Join(sourceDir, "previous")
+	commit := func() error { return renameHostExclusive(src, movedSource) }
+	if replacing {
+		err = replaceHostMove(staged, dst, commit)
+	} else if err = renameHostExclusive(staged, dst); err == nil {
+		if err = commit(); err != nil {
+			err = errors.Join(err, renameHostExclusive(dst, staged))
+		}
+	}
+	if err != nil {
+		if _, statErr := os.Lstat(movedSource); statErr == nil {
+			return errors.Join(err, os.RemoveAll(sourceDir))
+		}
+		return errors.Join(err, os.Remove(sourceDir))
+	}
+	if err := os.RemoveAll(sourceDir); err != nil {
+		return fmt.Errorf("移动已完成，无法清理原路径暂存目录 %s: %w", sourceDir, err)
+	}
+	return nil
 }
 
 // DeletePath deletes a host file or directory safely.
@@ -312,15 +412,19 @@ func isProtectedRoot(abs string) bool {
 	return false
 }
 
-func copySingleFile(src, dst string, perm fs.FileMode) error {
+func copySingleFile(ctx context.Context, src, dst string, info fs.FileInfo, moving bool) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 		return err
 	}
-	in, err := os.Open(src)
+	in, opened, release, err := openRegularFile(ctx, src)
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer release()
+	if !os.SameFile(info, opened) {
+		return errors.New("源文件在复制前已发生变化")
+	}
+	perm := info.Mode().Perm()
 	if perm == 0 {
 		perm = 0644
 	}
@@ -328,15 +432,22 @@ func copySingleFile(src, dst string, perm fs.FileMode) error {
 	if err != nil {
 		return err
 	}
-	_, copyErr := io.Copy(out, in)
-	closeErr := out.Close()
-	if copyErr != nil {
-		return copyErr
+	n, err := io.Copy(out, in)
+	if err == nil && moving {
+		after, statErr := in.Stat()
+		switch {
+		case statErr != nil:
+			err = statErr
+		case n != info.Size() || after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()):
+			err = errors.New("源文件在跨卷复制期间已发生变化")
+		default:
+			err = out.Sync()
+		}
 	}
-	return closeErr
+	return errors.Join(err, out.Close())
 }
 
-func copyDirRecursive(ctx context.Context, src, dst string) (int, error) {
+func copyDirRecursive(ctx context.Context, src, dst string, allowPath func(string) bool, moving bool) (int, error) {
 	items := 0
 	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, walkErr error) error {
 		if ctx.Err() != nil {
@@ -346,7 +457,13 @@ func copyDirRecursive(ctx context.Context, src, dst string) (int, error) {
 			return walkErr
 		}
 		if d.Type()&os.ModeSymlink != 0 {
+			if moving {
+				return fmt.Errorf("无法跨卷移动含符号链接的目录: %s", path)
+			}
 			return nil
+		}
+		if allowPath != nil && path != src && !allowPath(path) {
+			return ErrProtectedReadPath
 		}
 		rel, err := filepath.Rel(src, path)
 		if err != nil {
@@ -354,7 +471,15 @@ func copyDirRecursive(ctx context.Context, src, dst string) (int, error) {
 		}
 		target := filepath.Join(dst, rel)
 		if d.IsDir() {
-			if err := os.MkdirAll(target, 0755); err != nil {
+			mode := fs.FileMode(0755)
+			if moving {
+				info, err := d.Info()
+				if err != nil {
+					return err
+				}
+				mode = info.Mode().Perm()
+			}
+			if err := os.MkdirAll(target, mode); err != nil {
 				return err
 			}
 			items++
@@ -365,9 +490,12 @@ func copyDirRecursive(ctx context.Context, src, dst string) (int, error) {
 			return err
 		}
 		if !fi.Mode().IsRegular() {
+			if moving {
+				return fmt.Errorf("无法跨卷移动非普通文件 %s", path)
+			}
 			return nil
 		}
-		if err := copySingleFile(path, target, fi.Mode().Perm()); err != nil {
+		if err := copySingleFile(ctx, path, target, fi, moving); err != nil {
 			return err
 		}
 		items++

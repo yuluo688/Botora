@@ -26,11 +26,7 @@ func (a *assistantRun) publishLive(ctx context.Context, gen uint64, output agent
 	if output.Reset {
 		a.r.gate.Lock()
 		defer a.r.gate.Unlock()
-		for secret := range a.noticeSecrets {
-			if secret != "" {
-				secrets = append(secrets, secret)
-			}
-		}
+		secrets = a.outputSecrets()
 	}
 	a.s.mu.Lock()
 	defer a.s.mu.Unlock()
@@ -41,7 +37,7 @@ func (a *assistantRun) publishLive(ctx context.Context, gen uint64, output agent
 		a.r.live = &liveChatTurn{secrets: secrets}
 	}
 	if output.Tool != "" {
-		a.r.live.tool = clipHostNotice(output.Tool, 120)
+		a.r.live.tool = clipHostNotice(redactSecrets(output.Tool, a.r.live.secrets), 120)
 		a.r.live.text.Reset()
 	}
 	if output.Text != "" {
@@ -117,8 +113,5 @@ func safeLiveText(text string, secrets []string) string {
 		}
 	}
 	text = text[:len(text)-tail]
-	for _, secret := range secrets {
-		text = strings.ReplaceAll(text, secret, "[已隐藏]")
-	}
-	return strings.ToValidUTF8(text, "")
+	return strings.ToValidUTF8(redactSecrets(text, secrets), "")
 }

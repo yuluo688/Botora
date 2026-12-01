@@ -243,7 +243,7 @@ func TestResponsesBudgetsSerializedRequestsAndReadsUsage(t *testing.T) {
 	previous := schema.AssistantMessage("", []schema.ToolCall{{ID: "a"}})
 	previous.Extra = map[string]any{outputKey: `[{"type":"function_call","call_id":"a"}]`}
 	_, err = bound.Generate(ctx, []*schema.Message{schema.UserMessage("请核对这一页"), previous, schema.ToolMessage(strings.Repeat(`\"`, 3000), "a")})
-	if !errors.Is(err, ErrContextBudget) || calls.Load() != 1 {
-		t.Fatal("oversized encoded tool observation crossed the provider boundary", calls.Load(), err)
+	if err != nil || calls.Load() != 2 {
+		t.Fatal("bounded observation should fit the provider request", calls.Load(), err)
 	}
 }

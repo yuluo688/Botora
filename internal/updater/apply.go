@@ -2,6 +2,7 @@ package updater
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -32,45 +33,125 @@ const (
 var ErrSchemaMismatch = errors.New("目标版本修改了数据库结构（Schema），为保证数据安全请先备份并手动升级")
 
 type HelperConfig struct {
-	ParentPID    int
-	TrayPID      int
-	Kind         InstallKind
-	TargetExe    string
-	DataDir      string
-	ConfigPath   string
-	OldVersion   string
-	Relaunch     bool
-	OpenPanel    bool
-	HealthURL    string
-	Staged       StagedUpdate
-	SkipBackup   bool
-	BackupParent string
+	Force         bool
+	ParentPID     int
+	TrayPID       int
+	Kind          InstallKind
+	TargetExe     string
+	DataDir       string
+	ConfigPath    string
+	OldVersion    string
+	Relaunch      bool
+	OpenPanel     bool
+	HealthURL     string
+	Staged        StagedUpdate
+	SkipBackup    bool
+	BackupParent  string
+	SchemaVersion int
+	PublicKey     ed25519.PublicKey
 }
 
-// VerifyStagedIntegrity re-verifies the staged asset file's SHA-256 on disk before applying.
-func VerifyStagedIntegrity(staged StagedUpdate) error {
-	if staged.AssetPath == "" {
+func verifiedStagedAsset(staged StagedUpdate, kind InstallKind, version string, schema int, pub ed25519.PublicKey) (Asset, error) {
+	key, err := resolvePublicKey(Options{PublicKey: pub})
+	if err != nil {
+		return Asset{}, err
+	}
+	manifest, err := staged.signedManifest.verify(key)
+	if err != nil {
+		return Asset{}, err
+	}
+	if version != "" {
+		order, err := CompareVersions(manifest.Version, version)
+		if err != nil || order <= 0 {
+			return Asset{}, errors.New("暂存更新版本不高于当前版本")
+		}
+	}
+	if schema != 0 && manifest.SchemaVersion != schema {
+		return Asset{}, ErrSchemaMismatch
+	}
+	id, asset, found := SelectAsset(manifest, runtime.GOOS, runtime.GOARCH, kind)
+	if !found || id != staged.AssetKey || !sameInstallLayout(staged.InstallKind, kind) ||
+		manifest.Channel != staged.Source.Channel || (kind == KindWindowsInstaller) != (asset.Kind == AssetKindInstaller) {
+		return Asset{}, errors.New("暂存更新与当前渠道或安装形态不匹配")
+	}
+	return asset, nil
+}
+
+func VerifyStagedIntegrity(staged StagedUpdate, opts Options) error {
+	asset, err := verifiedStagedAsset(staged, detectFromOptions(opts).Kind, opts.CurrentVersion, opts.SchemaVersion, opts.PublicKey)
+	if err != nil {
+		return err
+	}
+	return verifyAsset(staged.AssetPath, asset, io.Discard)
+}
+
+// verifyAsset hashes the same bytes written to the private application directory.
+func verifyAsset(assetPath string, asset Asset, dst io.Writer) error {
+	if assetPath == "" {
 		return errors.New("暂存更新缺少主包路径")
 	}
-	f, err := os.Open(staged.AssetPath)
+	info, err := os.Lstat(assetPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("暂存更新包不是可读取的普通文件: %s", assetPath)
+	}
+	f, err := os.Open(assetPath)
 	if err != nil {
 		return fmt.Errorf("无法读取暂存更新包: %w", err)
 	}
 	defer f.Close()
 	h := sha256.New()
-	n, err := io.Copy(h, f)
+	n, err := io.Copy(io.MultiWriter(dst, h), io.LimitReader(f, asset.Size+1))
 	if err != nil {
 		return fmt.Errorf("校验暂存更新包失败: %w", err)
 	}
-	if n != staged.Manifest.Assets[staged.AssetKey].Size {
+	if n != asset.Size {
 		return errors.New("暂存更新包大小已被修改，已拒绝安装")
 	}
 	sum := hex.EncodeToString(h.Sum(nil))
-	want := staged.Manifest.Assets[staged.AssetKey].SHA256
+	want := asset.SHA256
 	if !strings.EqualFold(sum, want) {
 		return errors.New("暂存更新包 SHA-256 校验未通过，已拒绝安装")
 	}
 	return nil
+}
+
+func prepareUpdateFiles(staged StagedUpdate, asset Asset, dir string) (updateFiles, error) {
+	var files updateFiles
+	name := asset.Name
+	pkg := filepath.Join(dir, name)
+	out, err := os.OpenFile(pkg, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0700)
+	if err != nil {
+		return files, err
+	}
+	if err := errors.Join(verifyAsset(staged.AssetPath, asset, out), out.Close()); err != nil {
+		return files, err
+	}
+	switch asset.Kind {
+	case AssetKindInstaller:
+		files.InstallerPath = pkg
+	case AssetKindBinary:
+		files.BinaryPath = pkg
+	case AssetKindArchive:
+		lower := strings.ToLower(name)
+		dest := filepath.Join(dir, "extracted")
+		switch {
+		case strings.HasSuffix(lower, ".zip"):
+			err = extractZipTargets(pkg, dest, &files)
+		case strings.HasSuffix(lower, ".tar.gz"), strings.HasSuffix(lower, ".tgz"):
+			err = extractTarGzTargets(pkg, dest, &files)
+		default:
+			err = errors.New("更新包格式不受支持")
+		}
+		if err != nil {
+			return files, err
+		}
+		if files.BinaryPath == "" {
+			return files, errors.New("更新包中未找到可执行的 Botora 主程序")
+		}
+	default:
+		return files, errors.New("更新清单中的产物类型无效")
+	}
+	return files, nil
 }
 
 // BackupBeforeUpdate creates a timestamped full backup via platform.Backup outside DataDir
@@ -146,7 +227,7 @@ func pruneOldBackups(parent string, keep int) {
 // `botora update-helper ...` detached so it can wait for this process (and tray)
 // to exit and release locks before swapping files and restarting.
 func LaunchSelfUpdateHelper(cfg HelperConfig) error {
-	if err := VerifyStagedIntegrity(cfg.Staged); err != nil {
+	if _, err := verifiedStagedAsset(cfg.Staged, cfg.Kind, cfg.OldVersion, cfg.SchemaVersion, cfg.PublicKey); err != nil {
 		return err
 	}
 	srcExe := cfg.TargetExe
@@ -173,6 +254,7 @@ func LaunchSelfUpdateHelper(cfg HelperConfig) error {
 		"-target", cfg.TargetExe,
 		"-data-dir", cfg.DataDir,
 		"-old-version", cfg.OldVersion,
+		"-manifest-digest", fmt.Sprintf("%x", sha256.Sum256(cfg.Staged.Document)),
 		"-relaunch=" + strconv.FormatBool(cfg.Relaunch),
 		"-open=" + strconv.FormatBool(cfg.OpenPanel),
 	}
@@ -226,11 +308,18 @@ func RunUpdateHelper(ctx context.Context, cfg HelperConfig) error {
 // ApplyStaged verifies the staged update, performs pre-update backup, replaces binaries
 // or runs the installer, and relaunches with automatic rollback on startup failure.
 func ApplyStaged(ctx context.Context, cfg HelperConfig) error {
-	if err := VerifyStagedIntegrity(cfg.Staged); err != nil {
+	asset, err := verifiedStagedAsset(cfg.Staged, cfg.Kind, cfg.OldVersion, cfg.SchemaVersion, cfg.PublicKey)
+	if err != nil {
 		return err
 	}
-	if !cfg.Staged.SchemaCompatible {
-		return ErrSchemaMismatch
+	dir, err := os.MkdirTemp(filepath.Dir(cfg.Staged.AssetPath), ".apply-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	files, err := prepareUpdateFiles(cfg.Staged, asset, dir)
+	if err != nil {
+		return err
 	}
 	if !cfg.SkipBackup && cfg.DataDir != "" {
 		if _, err := BackupBeforeUpdate(cfg.DataDir, cfg.OldVersion, cfg.BackupParent); err != nil {
@@ -239,12 +328,9 @@ func ApplyStaged(ctx context.Context, cfg HelperConfig) error {
 	}
 	switch cfg.Kind {
 	case KindWindowsInstaller:
-		if cfg.Staged.InstallerPath == "" {
-			return errors.New("暂存更新缺少安装程序")
-		}
 		installDir := filepath.Dir(cfg.TargetExe)
 		args := []string{"/SILENT", "/BOTORAUPDATE", "/BOTORANOLAUNCH", "/NORESTART", "/DIR=" + installDir}
-		cmd := exec.CommandContext(ctx, cfg.Staged.InstallerPath, args...)
+		cmd := exec.CommandContext(ctx, files.InstallerPath, args...)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("安装程序执行失败: %w (%s)", err, strings.TrimSpace(string(out)))
 		}
@@ -274,9 +360,6 @@ func ApplyStaged(ctx context.Context, cfg HelperConfig) error {
 		return nil
 
 	case KindWindowsPortable, KindLinuxWritable, KindLinuxReadOnly:
-		if cfg.Staged.BinaryPath == "" {
-			return errors.New("暂存更新缺少主程序二进制")
-		}
 		if cfg.TargetExe == "" {
 			return errors.New("缺少目标程序路径")
 		}
@@ -286,23 +369,23 @@ func ApplyStaged(ctx context.Context, cfg HelperConfig) error {
 		if err := os.Rename(cfg.TargetExe, bakExe); err != nil {
 			return fmt.Errorf("备份原程序失败: %w", err)
 		}
-		if err := replaceFileSafe(cfg.Staged.BinaryPath, cfg.TargetExe, 0755); err != nil {
+		if err := replaceFileSafe(files.BinaryPath, cfg.TargetExe, 0755); err != nil {
 			_ = os.Rename(bakExe, cfg.TargetExe)
 			return fmt.Errorf("替换主程序失败: %w", err)
 		}
 		var trayBak string
 		trayTarget := filepath.Join(targetDir, "botora-tray.exe")
-		if runtime.GOOS == "windows" && cfg.Staged.TrayPath != "" && fileExists(trayTarget) {
+		if runtime.GOOS == "windows" && files.TrayPath != "" && fileExists(trayTarget) {
 			trayBak = trayTarget + ".bak"
 			_ = os.Remove(trayBak)
 			if err := os.Rename(trayTarget, trayBak); err == nil {
-				if err := replaceFileSafe(cfg.Staged.TrayPath, trayTarget, 0755); err != nil {
+				if err := replaceFileSafe(files.TrayPath, trayTarget, 0755); err != nil {
 					_ = os.Rename(trayBak, trayTarget)
 				}
 			}
 		}
-		if cfg.Staged.ChecksumsPath != "" {
-			_ = replaceFileSafe(cfg.Staged.ChecksumsPath, filepath.Join(targetDir, "SHA256SUMS"), 0644)
+		if files.ChecksumsPath != "" {
+			_ = replaceFileSafe(files.ChecksumsPath, filepath.Join(targetDir, "SHA256SUMS"), 0644)
 		}
 		_ = os.Remove(filepath.Join(targetDir, "botora.next.exe"))
 		_ = os.Remove(filepath.Join(targetDir, "SHA256SUMS.next"))

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -36,10 +38,13 @@ func (n *signal) notify() {
 }
 
 type Store struct {
-	db     *sql.DB
-	dir    string
-	events signal
-	tasks  signal
+	taskAdmissionPaused atomic.Bool
+	sessionMu           sync.Mutex
+	sessionWatches      map[string]map[context.Context]context.CancelFunc
+	db                  *sql.DB
+	dir                 string
+	events              signal
+	tasks               signal
 }
 
 const (
@@ -121,6 +126,8 @@ type Bot struct {
 }
 
 type Event struct {
+	BotID   string `json:"bot_id,omitempty"`
+	GroupID string `json:"group_id,omitempty"`
 	ID      int64  `json:"id"`
 	TaskID  string `json:"task_id"`
 	Type    string `json:"type"`
@@ -129,7 +136,7 @@ type Event struct {
 }
 
 var ErrConflict = errors.New("任务已变更或状态不允许此操作")
-var ErrQueueFull = errors.New("该 Bot 的待办队列已满，请取消或等待现有任务")
+var ErrUpdateInProgress = errors.New("服务正在准备更新，请在重启后重试")
 
 func ID() string {
 	var b [24]byte

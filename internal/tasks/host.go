@@ -77,6 +77,33 @@ func (a *assistantRun) requiresHostConfirmation(isBotoraData bool) bool {
 	return a.hostControl != store.HostControlFull
 }
 
+func hostReadPolicy(dataDir, workspace, level, approvedPath string) func(string) bool {
+	approvedInternal := approvedPath != "" && host.IsBotoraDataPath(dataDir, workspace, approvedPath)
+	return func(path string) bool {
+		protected, _ := host.IsSensitiveReadPath(dataDir, workspace, path)
+		if !protected {
+			return true
+		}
+		internal := host.IsBotoraDataPath(dataDir, workspace, path)
+		return level == store.HostControlFull && !internal ||
+			approvedPath != "" && (!internal || approvedInternal) && host.IsWithinDir(path, approvedPath)
+	}
+}
+
+func (a *assistantRun) approveHostRead(ctx context.Context, workspace, path, action string) (string, any, error) {
+	dataDir := a.s.db.DataDir()
+	protected, reason := host.IsSensitiveReadPath(dataDir, workspace, path)
+	if !protected || !a.requiresHostConfirmation(host.IsBotoraDataPath(dataDir, workspace, path)) {
+		return "", nil, nil
+	}
+	if a.consumeHostApproval(action+"\x00"+path, "") {
+		return path, nil, nil
+	}
+	description := fmt.Sprintf("风险原因：%s\n目标路径：%s", reason, path)
+	result, err := a.requestHostConfirmation(ctx, action+"\x00"+path, "", "确认"+action+"受保护路径", description, action+" "+clipHostNotice(path, 80))
+	return "", result, err
+}
+
 func (a *assistantRun) appendHostTools(gen uint64, out []tool.BaseTool) []tool.BaseTool {
 	if a.loginView.URL != "" || a.loginDelivery != "" || a.hostControl == store.HostControlOff {
 		return out
@@ -117,32 +144,11 @@ func (a *assistantRun) appendHostTools(gen uint64, out []tool.BaseTool) []tool.B
 		),
 		newGatedTool(a, gen, "host_grep",
 			"Search UTF-8 text files recursively for regex or literal query.",
-			func(ctx context.Context, in hostGrepInput) (any, error) {
-				res, err := host.GrepText(ctx, a.botWorkspaceDir(), in.Path, in.Query, in.Glob, in.CaseInsensitive, in.FixedStrings, in.MaxMatches)
-				if err != nil {
-					return nil, err
-				}
-				a.event("tool_step", "已检索文件内容 · "+clipHostNotice(res.Query, 50))
-				return res, nil
-			},
+			a.runHostGrep,
 		),
 		newGatedTool(a, gen, "host_read",
-			"Read UTF-8 text lines from a host file.",
-			func(ctx context.Context, in hostReadInput) (any, error) {
-				offset, limit := in.Offset, in.Limit
-				if offset == 0 {
-					offset = 1
-				}
-				if limit == 0 {
-					limit = 200
-				}
-				res, err := host.ReadFile(ctx, a.botWorkspaceDir(), in.Path, offset, limit)
-				if err != nil {
-					return nil, err
-				}
-				a.event("tool_step", "已读取文件 · "+clipHostNotice(res.Path, 80))
-				return res, nil
-			},
+			"Read a page of UTF-8 lines from a regular file. total_lines is only known at EOF.",
+			a.runHostRead,
 		),
 		newGatedTool(a, gen, "host_write",
 			"Write UTF-8 text to a host file (<=512 KiB).",
@@ -203,6 +209,43 @@ func (a *assistantRun) appendHostTools(gen uint64, out []tool.BaseTool) []tool.B
 	)
 }
 
+func (a *assistantRun) runHostRead(ctx context.Context, in hostReadInput) (any, error) {
+	ws := a.botWorkspaceDir()
+	path, err := host.ResolveReadPath(ws, in.Path)
+	if err != nil {
+		return nil, err
+	}
+	approved, pending, err := a.approveHostRead(ctx, ws, path, "读取")
+	if pending != nil || err != nil {
+		return pending, err
+	}
+	res, err := host.ReadFile(ctx, ws, path, in.Offset, in.Limit, hostReadPolicy(a.s.db.DataDir(), ws, a.hostControl, approved))
+	if err != nil {
+		return nil, err
+	}
+	a.event("tool_step", "已读取文件 · "+clipHostNotice(res.Path, 80))
+	return res, nil
+}
+
+func (a *assistantRun) runHostGrep(ctx context.Context, in hostGrepInput) (any, error) {
+	ws := a.botWorkspaceDir()
+	path, err := host.ResolveReadPath(ws, in.Path)
+	if err != nil {
+		return nil, err
+	}
+	approved, pending, err := a.approveHostRead(ctx, ws, path, "检索")
+	if pending != nil || err != nil {
+		return pending, err
+	}
+	allowPath := hostReadPolicy(a.s.db.DataDir(), ws, a.hostControl, approved)
+	res, err := host.GrepText(ctx, ws, path, in.Query, in.Glob, in.CaseInsensitive, in.FixedStrings, in.MaxMatches, allowPath)
+	if err != nil {
+		return nil, err
+	}
+	a.event("tool_step", "已检索文件内容")
+	return res, nil
+}
+
 func (a *assistantRun) runHostWrite(ctx context.Context, in hostWriteInput) (any, error) {
 	ws := a.botWorkspaceDir()
 	mode := strings.TrimSpace(in.Mode)
@@ -223,7 +266,7 @@ func (a *assistantRun) runHostWrite(ctx context.Context, in hostWriteInput) (any
 			key := fmt.Sprintf("write\x00%s\x00%s\x00%x", mode, absPath, sum)
 			if !a.consumeHostApproval(key, "") {
 				summary := "写入文件 " + clipHostNotice(absPath, 80)
-				preview := clipHostDescription(in.Content, 200)
+				preview := clipHostDescription(a.redactOutput(in.Content), 200)
 				desc := fmt.Sprintf("风险原因：%s\n目标路径：%s\n写入模式：%s（%d 字节）\n内容预览：\n%s", reason, absPath, mode, len(in.Content), preview)
 				return a.requestHostConfirmation(ctx, key, "", "确认写入受保护宿主机文件", desc, summary)
 			}
@@ -259,7 +302,7 @@ func (a *assistantRun) runHostEdit(ctx context.Context, in hostEditInput) (any, 
 			key := fmt.Sprintf("edit\x00%t\x00%s\x00%x", in.ReplaceAll, absPath, h.Sum(nil))
 			if !a.consumeHostApproval(key, "") {
 				summary := "修改文件 " + clipHostNotice(absPath, 80)
-				desc := fmt.Sprintf("风险原因：%s\n目标路径：%s\n变更预览：\n- %s\n+ %s", reason, absPath, clipHostNotice(in.OldText, 140), clipHostNotice(in.NewText, 140))
+				desc := fmt.Sprintf("风险原因：%s\n目标路径：%s\n变更预览：\n- %s\n+ %s", reason, absPath, clipHostNotice(a.redactOutput(in.OldText), 140), clipHostNotice(a.redactOutput(in.NewText), 140))
 				return a.requestHostConfirmation(ctx, key, "", "确认修改受保护宿主机文件", desc, summary)
 			}
 		}
@@ -273,45 +316,15 @@ func (a *assistantRun) runHostEdit(ctx context.Context, in hostEditInput) (any, 
 }
 
 func (a *assistantRun) runHostExec(ctx context.Context, in hostExecInput) (any, error) {
-	ws := a.botWorkspaceDir()
-	timeoutSec := in.TimeoutSeconds
-	if timeoutSec == 0 {
-		timeoutSec = 30
+	cwd, pending, err := a.approveHostCommand(ctx, "exec", "执行", in.Command, in.Cwd)
+	if pending != nil || err != nil {
+		return pending, err
 	}
-	if strings.TrimSpace(in.Command) == "" {
-		return nil, errors.New("command 不能为空")
-	}
-	absCwd, err := host.ResolvePath(ws, in.Cwd)
-	if err != nil {
-		return nil, err
-	}
-	risk := host.ClassifyCommand(in.Command)
-	needConfirm := risk.HighRisk
-	reason := risk.Reason
-	allowCat := ""
-	if risk.HighRisk && host.AllowsTaskCategoryApproval(risk.Category) {
-		allowCat = risk.Category
-	}
-	if a.isExternalTainted() && !risk.HighRisk {
-		needConfirm = true
-		allowCat = ""
-		reason = "当前任务已读取网页、外部 MCP、剪贴板或外部文件等非对话框内容，执行宿主机命令需人工确认"
-	}
-	if needConfirm && a.requiresHostConfirmation(false) {
-		key := "exec\x00" + absCwd + "\x00" + strings.TrimSpace(in.Command)
-		if !a.consumeHostApproval(key, allowCat) {
-			summary := "执行命令 " + clipHostNotice(strings.TrimSpace(in.Command), 80)
-			desc := fmt.Sprintf("风险原因：%s\n工作目录：%s\n待执行命令：%s", reason, absCwd, clipHostNotice(strings.TrimSpace(in.Command), 360))
-			return a.requestHostConfirmation(ctx, key, allowCat, "确认执行高危宿主机命令", desc, summary)
-		}
-		a.event("tool_step", "正在执行已获批准的宿主机命令")
-	} else {
-		a.event("tool_step", "正在执行宿主机命令")
-	}
-	result, err := host.Exec(ctx, ws, host.ExecRequest{
+	a.event("tool_step", "正在执行宿主机命令")
+	result, err := host.Exec(ctx, "", host.ExecRequest{
 		Command:        in.Command,
-		Cwd:            absCwd,
-		TimeoutSeconds: timeoutSec,
+		Cwd:            cwd,
+		TimeoutSeconds: in.TimeoutSeconds,
 	})
 	if err != nil || ctx.Err() != nil {
 		return result, err
@@ -326,6 +339,33 @@ func (a *assistantRun) runHostExec(ctx context.Context, in hostExecInput) (any, 
 		a.event("tool_step", fmt.Sprintf("宿主机命令执行完成（耗时 %g 秒）", elapsed))
 	}
 	return result, nil
+}
+
+func (a *assistantRun) approveHostCommand(ctx context.Context, kind, action, command, rawCwd string) (string, any, error) {
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return "", nil, errors.New("命令不能为空")
+	}
+	cwd, err := host.ResolvePath(a.botWorkspaceDir(), rawCwd)
+	if err != nil {
+		return "", nil, err
+	}
+	if a.hostControl == store.HostControlFull {
+		return cwd, nil, nil
+	}
+	// A free-form shell command cannot be proven read-only by its text.
+	key := kind + "\x00" + cwd + "\x00" + command
+	if a.consumeHostApproval(key, "") {
+		return cwd, nil, nil
+	}
+	description := fmt.Sprintf("工作目录：%s\n待执行命令：\n%s", cwd, command)
+	preview := a.redactOutput(description)
+	if clipHostDescription(preview, 580) != preview {
+		return "", nil, errors.New("命令无法在确认卡片中完整显示，请拆分后执行")
+	}
+	summary := action + "宿主机命令 " + clipHostNotice(a.redactOutput(command), 80)
+	pending, err := a.requestHostConfirmation(ctx, key, "", "确认"+action+"宿主机命令", description, summary)
+	return "", pending, err
 }
 
 func (a *assistantRun) consumeHostApproval(key, allowCategory string) bool {
@@ -390,8 +430,8 @@ func (a *assistantRun) requestConfirmation(ctx context.Context, key, allowCatego
 	})
 	prompt := store.UserInputPrompt{
 		PromptID:    store.ID(),
-		Title:       clipHostNotice(title, 180),
-		Description: clipHostDescription(description, 580),
+		Title:       clipHostNotice(a.redactOutput(title), 180),
+		Description: clipHostDescription(a.redactOutput(description), 580),
 		Options:     options,
 	}
 	if !store.NormalizeAndValidateUserInputPrompt(&prompt) {
@@ -411,6 +451,7 @@ func (a *assistantRun) requestConfirmation(ctx context.Context, key, allowCatego
 	}
 	a.r.t = updated
 	a.r.checkpointSaved = true
+	summary = a.redactOutput(summary)
 	a.r.pendingHostApproval = &hostApproval{
 		PromptID: prompt.PromptID,
 		Key:      key,

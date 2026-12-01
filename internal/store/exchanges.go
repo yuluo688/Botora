@@ -99,7 +99,7 @@ func (s *Store) DelegateTask(parent Task, bot, goal string) (string, error) {
 		return "", err
 	}
 	childGoal := fmt.Sprintf("来自 Bot「%s」的委派任务\n%s", source, goal)
-	child, err := submitTx(tx, key, newChatTask(bot, childGoal, ""))
+	child, err := s.submitTx(tx, key, newChatTask(bot, childGoal, ""))
 	if err != nil {
 		return "", err
 	}

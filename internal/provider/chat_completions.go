@@ -139,8 +139,9 @@ func (c *ChatCompletions) request(ctx context.Context, msgs []*schema.Message, s
 	if err != nil {
 		return nil, nil, err
 	}
-	if budgeted && max(0, multimodalTextBudget(len(payload), msgs)-toolBudgetDiscount(tools)) > c.ContextWindow()-OutputReserve(c.ContextWindow()) {
-		if compacted, ok := compactToolHistory(msgs); ok {
+	excess := multimodalTextBudget(len(payload), msgs) - toolBudgetDiscount(tools) - (c.ContextWindow() - OutputReserve(c.ContextWindow()))
+	if budgeted && excess > 0 {
+		if compacted, ok := compactModelInput(msgs, excess); ok {
 			return c.request(ctx, compacted, stream, opts...)
 		}
 		return nil, nil, ErrContextBudget

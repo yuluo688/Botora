@@ -62,11 +62,13 @@ type GrepMatch struct {
 }
 
 type GrepResult struct {
-	BasePath  string      `json:"base_path"`
-	Query     string      `json:"query"`
-	Count     int         `json:"count"`
-	Truncated bool        `json:"truncated,omitempty"`
-	Matches   []GrepMatch `json:"matches"`
+	ProtectedPathsSkipped int         `json:"protected_paths_skipped,omitempty"`
+	FilesSkipped          int         `json:"files_skipped,omitempty"`
+	BasePath              string      `json:"base_path"`
+	Query                 string      `json:"query"`
+	Count                 int         `json:"count"`
+	Truncated             bool        `json:"truncated,omitempty"`
+	Matches               []GrepMatch `json:"matches"`
 }
 
 func shouldSkipDir(name, pattern string) bool {
@@ -219,16 +221,19 @@ func GlobFiles(ctx context.Context, baseWorkspace, rawDir, pattern string, maxRe
 
 // GrepText recursively searches UTF-8 text files under a directory (or one file)
 // for a regex or literal query, skipping binary and vendor directories.
-func GrepText(ctx context.Context, baseWorkspace, rawPath, query, fileGlob string, caseInsensitive, fixedStrings bool, maxMatches int) (GrepResult, error) {
+func GrepText(ctx context.Context, baseWorkspace, rawPath, query, fileGlob string, caseInsensitive, fixedStrings bool, maxMatches int, allowPath func(string) bool) (GrepResult, error) {
 	if err := ctx.Err(); err != nil {
 		return GrepResult{}, err
 	}
 	if query == "" {
 		return GrepResult{}, errors.New("搜索关键词 query 不能为空")
 	}
-	base, err := ResolvePath(baseWorkspace, rawPath)
+	base, err := ResolveReadPath(baseWorkspace, rawPath)
 	if err != nil {
 		return GrepResult{}, err
+	}
+	if allowPath != nil && !allowPath(base) {
+		return GrepResult{}, ErrProtectedReadPath
 	}
 	info, err := os.Stat(base)
 	if err != nil {
@@ -249,45 +254,31 @@ func GrepText(ctx context.Context, baseWorkspace, rawPath, query, fileGlob strin
 	}
 	re, err := regexp.Compile(expr)
 	if err != nil {
-		if fixedStrings {
-			return GrepResult{}, err
-		}
-		// Fallback to literal search if user/model passed unescaped special chars.
-		lit := regexp.QuoteMeta(query)
-		if caseInsensitive {
-			lit = "(?i)" + lit
-		}
-		re, err = regexp.Compile(lit)
-		if err != nil {
-			return GrepResult{}, err
-		}
+		return GrepResult{}, err
 	}
 
 	var matches []GrepMatch
 	truncated := false
+	protectedSkipped := 0
+	filesSkipped := 0
 
 	scanFile := func(filePath, displayName string) error {
-		fi, err := os.Stat(filePath)
-		if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxGrepFileBytes {
-			return nil
-		}
-		f, err := os.Open(filePath)
+		f, fi, release, err := openRegularFile(ctx, filePath)
 		if err != nil {
-			return nil
+			return err
 		}
-		defer f.Close()
-		var probe [2048]byte
-		n, probeErr := f.Read(probe[:])
-		if probeErr != nil && !errors.Is(probeErr, io.EOF) {
-			return nil
+		defer release()
+		if fi.Size() > maxGrepFileBytes {
+			return errors.New("检索文件超过大小上限")
 		}
-		if n > 0 && bytes.IndexByte(probe[:n], 0) >= 0 {
-			return nil
+		r := bufio.NewReaderSize(io.LimitReader(f, fi.Size()), 32<<10)
+		probe, err := r.Peek(2048)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
 		}
-		if _, err := f.Seek(0, io.SeekStart); err != nil {
-			return nil
+		if bytes.IndexByte(probe, 0) >= 0 {
+			return errors.New("检索文件包含空字节，疑似二进制文件")
 		}
-		r := bufio.NewReaderSize(f, 32<<10)
 		lineNo := 0
 		for {
 			if ctx.Err() != nil {
@@ -297,7 +288,10 @@ func GrepText(ctx context.Context, baseWorkspace, rawPath, query, fileGlob strin
 			if len(line) > 0 {
 				lineNo++
 				clean := strings.TrimRight(line, "\r\n")
-				if utf8.ValidString(clean) && re.MatchString(clean) {
+				if !utf8.ValidString(clean) || strings.ContainsRune(clean, 0) {
+					return errors.New("检索文件不是有效的 UTF-8 纯文本")
+				}
+				if re.MatchString(clean) {
 					matches = append(matches, GrepMatch{
 						File: displayName,
 						Line: lineNo,
@@ -309,11 +303,13 @@ func GrepText(ctx context.Context, baseWorkspace, rawPath, query, fileGlob strin
 					}
 				}
 			}
+			if errors.Is(readErr, io.EOF) {
+				return nil
+			}
 			if readErr != nil {
-				break
+				return readErr
 			}
 		}
-		return nil
 	}
 
 	if !info.IsDir() {
@@ -327,12 +323,20 @@ func GrepText(ctx context.Context, baseWorkspace, rawPath, query, fileGlob strin
 				return ctx.Err()
 			}
 			if walkErr != nil {
+				filesSkipped++
 				return nil
 			}
 			visited++
 			if visited > maxWalkEntries {
 				truncated = true
 				return fs.SkipAll
+			}
+			if allowPath != nil && path != base && !allowPath(path) {
+				protectedSkipped++
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
 			}
 			if d.IsDir() {
 				if path != base && shouldSkipDir(d.Name(), fileGlob) {
@@ -345,13 +349,19 @@ func GrepText(ctx context.Context, baseWorkspace, rawPath, query, fileGlob strin
 			}
 			rel, err := filepath.Rel(base, path)
 			if err != nil {
-				return nil
+				return err
 			}
 			relSlash := filepath.ToSlash(rel)
 			if fileGlob != "" && !matchGlobPattern(fileGlob, relSlash) {
 				return nil
 			}
-			return scanFile(path, relSlash)
+			if err := scanFile(path, relSlash); err != nil {
+				if errors.Is(err, fs.SkipAll) || ctx.Err() != nil {
+					return err
+				}
+				filesSkipped++
+			}
+			return nil
 		})
 		if err != nil && !errors.Is(err, fs.SkipAll) {
 			return GrepResult{}, err
@@ -359,11 +369,13 @@ func GrepText(ctx context.Context, baseWorkspace, rawPath, query, fileGlob strin
 	}
 
 	return GrepResult{
-		BasePath:  base,
-		Query:     query,
-		Count:     len(matches),
-		Truncated: truncated,
-		Matches:   matches,
+		BasePath:              base,
+		Query:                 query,
+		Count:                 len(matches),
+		Truncated:             truncated,
+		Matches:               matches,
+		ProtectedPathsSkipped: protectedSkipped,
+		FilesSkipped:          filesSkipped,
 	}, nil
 }
 

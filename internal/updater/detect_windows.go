@@ -16,7 +16,7 @@ func isWindowsInstalledDir(execDir string) bool {
 	if execDir == "" {
 		return false
 	}
-	k, err := registry.OpenKey(registry.CURRENT_USER, windowsUninstallSubkey, registry.QUERY_VALUE)
+	k, err := registry.OpenKey(registry.CURRENT_USER, windowsUninstallSubkey, registry.QUERY_VALUE|registry.WOW64_64KEY)
 	if err != nil {
 		return false
 	}

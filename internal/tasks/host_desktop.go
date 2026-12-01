@@ -300,12 +300,15 @@ func (a *assistantRun) runHostKeyboard(ctx context.Context, in hostKeyboardInput
 	key := fmt.Sprintf("keyboard\x00%x", sum)
 	detail := in.Key
 	if action == "type" {
-		detail = clipHostNotice(in.Text, 80)
+		detail = clipHostNotice(a.redactOutput(in.Text), 80)
 	}
 	summary := fmt.Sprintf("桌面键盘操作 %s %s", action, detail)
 	desc := fmt.Sprintf("操作类型：键盘 %s\n内容/按键：%s\n提示：点击“本任务内同类放行”后，本任务内后续桌面操作将直接执行。", action, detail)
 	if res, paused, err := a.confirmDesktopGUI(ctx, key, summary, desc); paused {
 		return res, err
+	}
+	if action == "type" {
+		in.Text = a.resolveInputCredential(in.Text)
 	}
 	res, err := host.KeyboardControl(ctx, host.KeyboardRequest{
 		Action: action,
@@ -466,14 +469,19 @@ func (a *assistantRun) runHostFileManage(ctx context.Context, in hostFileManageI
 		if absDest == "" {
 			return nil, errors.New("copy 需要提供 dest")
 		}
+		absPath, err = host.ResolveReadPath(ws, absPath)
+		if err != nil {
+			return nil, err
+		}
 		sensSrc, reasonSrc := host.IsSensitiveReadPath(dataDir, ws, absPath)
 		sensDst, reasonDst := host.IsSensitiveWritePath(dataDir, ws, absDest)
+		var approvedSource string
 		if sensSrc || sensDst {
 			isInternal := host.IsBotoraDataPath(dataDir, ws, absPath) || host.IsBotoraDataPath(dataDir, ws, absDest)
 			if a.requiresHostConfirmation(isInternal) {
 				key := fmt.Sprintf("copy\x00%t\x00%s\x00%s", in.Overwrite, absPath, absDest)
 				allowCat := ""
-				if !isInternal {
+				if !isInternal && !sensSrc {
 					allowCat = "file_modify"
 				}
 				if !a.consumeHostApproval(key, allowCat) {
@@ -485,9 +493,12 @@ func (a *assistantRun) runHostFileManage(ctx context.Context, in hostFileManageI
 						fmt.Sprintf("风险原因：%s\n源路径：%s\n目标路径：%s", reason, absPath, absDest),
 						"复制 "+clipHostNotice(absPath, 50)+" -> "+clipHostNotice(absDest, 50))
 				}
+				if sensSrc {
+					approvedSource = absPath
+				}
 			}
 		}
-		res, err := host.CopyPath(ctx, ws, in.Path, in.Dest, in.Overwrite)
+		res, err := host.CopyPath(ctx, ws, absPath, absDest, in.Overwrite, hostReadPolicy(dataDir, ws, a.hostControl, approvedSource))
 		if err != nil {
 			return nil, err
 		}
@@ -499,14 +510,20 @@ func (a *assistantRun) runHostFileManage(ctx context.Context, in hostFileManageI
 			return nil, errors.New("move 需要提供 dest")
 		}
 		sensSrc, reasonSrc := host.IsSensitiveWritePath(dataDir, ws, absPath)
+		readProtected, readReason := host.IsSensitiveReadPath(dataDir, ws, absPath)
+		if readProtected && !sensSrc {
+			sensSrc, reasonSrc = true, readReason
+		}
 		sensDst, reasonDst := host.IsSensitiveWritePath(dataDir, ws, absDest)
 		outsideWorkspace := !host.IsWithinDir(absPath, ws) || !host.IsWithinDir(absDest, ws)
-		isInternal := host.IsBotoraDataPath(dataDir, ws, absPath) || host.IsBotoraDataPath(dataDir, ws, absDest)
-		if sensSrc || sensDst || outsideWorkspace {
+		isInternal := host.IsBotoraDataPath(dataDir, ws, absPath) || host.IsBotoraDataPath(dataDir, ws, absDest) ||
+			host.IsWithinDir(dataDir, absPath) || host.IsWithinDir(dataDir, absDest)
+		var approvedSource string
+		if sensSrc || sensDst || outsideWorkspace || isInternal {
 			if a.requiresHostConfirmation(isInternal) {
 				key := fmt.Sprintf("move\x00%t\x00%s\x00%s", in.Overwrite, absPath, absDest)
 				allowCat := ""
-				if !sensSrc && !sensDst {
+				if !isInternal && !sensSrc && !sensDst {
 					allowCat = "file_modify"
 				}
 				if !a.consumeHostApproval(key, allowCat) {
@@ -520,9 +537,12 @@ func (a *assistantRun) runHostFileManage(ctx context.Context, in hostFileManageI
 						fmt.Sprintf("风险原因：%s\n源路径：%s\n目标路径：%s", reason, absPath, absDest),
 						"移动 "+clipHostNotice(absPath, 50)+" -> "+clipHostNotice(absDest, 50))
 				}
+				if readProtected {
+					approvedSource = absPath
+				}
 			}
 		}
-		res, err := host.MovePath(ctx, ws, in.Path, in.Dest, in.Overwrite)
+		res, err := host.MovePath(ctx, ws, in.Path, in.Dest, in.Overwrite, hostReadPolicy(dataDir, ws, a.hostControl, approvedSource))
 		if err != nil {
 			return nil, err
 		}
@@ -618,7 +638,7 @@ func (a *assistantRun) runHostAttachFile(ctx context.Context, in hostAttachFileI
 			return nil, errors.New("本轮已有同名附件，不能重复添加")
 		}
 	}
-	data, err := os.ReadFile(absPath)
+	data, err := host.ReadRegularBytes(ctx, absPath, int64(store.MaxChatAttachmentBytes-total))
 	if err != nil {
 		return nil, err
 	}
@@ -681,50 +701,26 @@ func (a *assistantRun) runHostBackground(ctx context.Context, in hostBackgroundI
 	if a.s == nil || a.s.bg == nil {
 		return nil, errors.New("后台进程管理器未初始化")
 	}
-	ws := a.botWorkspaceDir()
 	action := strings.ToLower(strings.TrimSpace(in.Action))
 	switch action {
 	case "list":
-		jobs := a.s.bg.List()
+		jobs := a.s.bg.List(a.r.t.BotID)
 		return map[string]any{"count": len(jobs), "jobs": jobs}, nil
 	case "output":
-		return a.s.bg.Output(ctx, in.JobID, in.WaitSeconds)
+		return a.s.bg.Output(ctx, a.r.t.BotID, in.JobID, in.WaitSeconds)
 	case "stop":
-		res, err := a.s.bg.Stop(in.JobID)
+		res, err := a.s.bg.Stop(a.r.t.BotID, in.JobID)
 		if err != nil {
 			return nil, err
 		}
 		a.event("tool_step", "已停止后台命令 · "+res.JobID)
 		return res, nil
 	case "start":
-		if strings.TrimSpace(in.Command) == "" {
-			return nil, errors.New("start 需要提供 command")
+		cwd, pending, err := a.approveHostCommand(ctx, "bg_exec", "后台运行", in.Command, in.Cwd)
+		if pending != nil || err != nil {
+			return pending, err
 		}
-		absCwd, err := host.ResolvePath(ws, in.Cwd)
-		if err != nil {
-			return nil, err
-		}
-		risk := host.ClassifyCommand(in.Command)
-		needConfirm := risk.HighRisk
-		reason := risk.Reason
-		allowCat := ""
-		if risk.HighRisk && host.AllowsTaskCategoryApproval(risk.Category) {
-			allowCat = risk.Category
-		}
-		if a.isExternalTainted() && !risk.HighRisk {
-			needConfirm = true
-			allowCat = ""
-			reason = "当前任务已读取网页、外部 MCP、剪贴板或外部文件等非对话框内容，后台执行宿主机命令需人工确认"
-		}
-		if needConfirm && a.requiresHostConfirmation(false) {
-			key := "bg_exec\x00" + absCwd + "\x00" + strings.TrimSpace(in.Command)
-			if !a.consumeHostApproval(key, allowCat) {
-				summary := "后台运行命令 " + clipHostNotice(strings.TrimSpace(in.Command), 80)
-				desc := fmt.Sprintf("风险原因：%s\n工作目录：%s\n后台命令：%s", reason, absCwd, clipHostNotice(strings.TrimSpace(in.Command), 360))
-				return a.requestHostConfirmation(ctx, key, allowCat, "确认后台运行高危宿主机命令", desc, summary)
-			}
-		}
-		res, err := a.s.bg.Start(ctx, ws, in.Command, absCwd)
+		res, err := a.s.bg.Start(ctx, a.r.t.BotID, in.Command, cwd)
 		if err != nil {
 			return nil, err
 		}

@@ -156,7 +156,7 @@ def main():
     parser.add_argument("--tag", default="")
     parser.add_argument("--schema-version", type=int, default=0)
     parser.add_argument("--release-notes", default="")
-    parser.add_argument("--signer", type=Path, help="Optional botora binary used for `update sign`")
+    parser.add_argument("--signer", type=Path, help="Release botora binary with the embedded signing public key")
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parent.parent
@@ -249,9 +249,9 @@ def main():
     manifest_path = args.output / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    if args.signer is not None and os.environ.get("BOTORA_UPDATE_SIGNING_KEY", "").strip():
+    if args.signer is not None:
         subprocess.run(
-            [str(args.signer), "update", "sign", "-manifest", str(manifest_path)],
+            [str(args.signer), "update", "sign", "-release", "-manifest", str(manifest_path)],
             check=True,
         )
 

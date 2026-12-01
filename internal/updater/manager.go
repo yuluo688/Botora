@@ -1,6 +1,7 @@
 package updater
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -68,32 +69,35 @@ type Status struct {
 }
 
 type Manager struct {
-	mu           sync.Mutex
-	ctx          context.Context
-	opts         Options
-	env          Environment
-	prefs        Preferences
-	state        State
-	progress     int
-	downloaded   int64
-	total        int64
-	checkedAt    string
-	errMsg       string
-	lastCheck    *CheckResult
-	staged       *StagedUpdate
-	waitIdle     bool
-	checking     bool
-	downloading  bool
-	applying     bool
-	listeners    map[chan Status]struct{}
-	blockerProbe func() Blockers
-	onApply      func(HelperConfig) error
+	mu              sync.Mutex
+	ctx             context.Context
+	opts            Options
+	env             Environment
+	prefs           Preferences
+	state           State
+	progress        int
+	downloaded      int64
+	total           int64
+	checkedAt       string
+	errMsg          string
+	lastCheck       *CheckResult
+	staged          *StagedUpdate
+	waitIdle        bool
+	checking        bool
+	downloading     bool
+	applying        bool
+	sourceVersion   uint64
+	cancelOperation context.CancelFunc
+	listeners       map[chan Status]struct{}
+	blockerProbe    func() Blockers
+	onApply         func(HelperConfig) error
 }
 
 func NewManager(ctx context.Context, opts Options, prefs Preferences, blockerProbe func() Blockers, onApply func(HelperConfig) error) *Manager {
 	if prefs.Channel != ChannelBeta {
 		prefs.Channel = ChannelStable
 	}
+	opts.Channel, opts.MirrorURL = prefs.Channel, prefs.MirrorURL
 	env := detectFromOptions(opts)
 	m := &Manager{
 		ctx:          ctx,
@@ -109,19 +113,21 @@ func NewManager(ctx context.Context, opts Options, prefs Preferences, blockerPro
 		if prevErr := readHelperError(opts.DataDir); prevErr != "" {
 			m.errMsg = "上次自动更新未成功: " + prevErr
 		}
-		if staged, err := LoadStaged(opts.DataDir); err == nil && staged != nil {
+		if staged, err := LoadStaged(opts.DataDir, opts); err == nil && staged != nil {
 			if cmp, err := CompareVersions(staged.Manifest.Version, opts.CurrentVersion); err == nil && cmp > 0 {
-				if VerifyStagedIntegrity(*staged) == nil {
+				if VerifyStagedIntegrity(*staged, opts) == nil {
 					m.staged = staged
 					manifestCopy := staged.Manifest
 					asset := staged.Manifest.Assets[staged.AssetKey]
 					m.lastCheck = &CheckResult{
+						signedManifest:    staged.signedManifest,
+						source:            staged.Source,
 						Manifest:          manifestCopy,
 						AssetKey:          staged.AssetKey,
 						Asset:             asset,
 						UpdateAvailable:   true,
 						SchemaCompatible:  staged.SchemaCompatible,
-						SignatureVerified: staged.SignatureVerified,
+						SignatureVerified: true,
 						CheckedAt:         staged.StagedAt,
 					}
 					m.state = StateReady
@@ -190,10 +196,21 @@ func (m *Manager) UpdatePreferences(prefs Preferences) {
 	m.prefs = prefs
 	m.opts.Channel = prefs.Channel
 	m.opts.MirrorURL = prefs.MirrorURL
-	if changedSource && !m.downloading && !m.applying {
+	if changedSource {
+		m.sourceVersion++
+		if m.cancelOperation != nil {
+			m.cancelOperation()
+		}
 		m.lastCheck = nil
-		if m.staged == nil {
+		m.waitIdle = false
+		if !m.applying {
+			m.staged = nil
 			m.state = StateIdle
+			m.errMsg, m.checkedAt = "", ""
+			m.progress, m.downloaded, m.total = 0, 0, 0
+			if !m.downloading {
+				clearStagedFiles(m.opts.DataDir)
+			}
 		}
 	}
 	m.mu.Unlock()
@@ -277,22 +294,28 @@ func (m *Manager) CheckNow(ctx context.Context) (Status, error) {
 	m.mu.Lock()
 	if m.checking || m.downloading || m.applying {
 		m.mu.Unlock()
-		return m.Status(), nil
+		return m.Status(), errUpdateBusy
 	}
 	m.checking = true
 	m.state = StateChecking
 	m.errMsg = ""
 	opts := m.opts
-	opts.Channel = m.prefs.Channel
-	opts.MirrorURL = m.prefs.MirrorURL
-	autoDownload := m.prefs.AutoDownload
+	revision := m.sourceVersion
+	ctx, cancel := context.WithCancel(ctx)
+	m.cancelOperation = cancel
 	m.mu.Unlock()
 	m.broadcast()
 
 	res, err := Check(ctx, opts)
+	cancel()
 
 	m.mu.Lock()
 	m.checking = false
+	m.cancelOperation = nil
+	if revision != m.sourceVersion {
+		m.mu.Unlock()
+		return m.Status(), errUpdateSourceChanged
+	}
 	if err != nil {
 		m.state = StateFailed
 		m.errMsg = err.Error()
@@ -302,22 +325,30 @@ func (m *Manager) CheckNow(ctx context.Context) (Status, error) {
 	}
 	m.checkedAt = res.CheckedAt
 	m.lastCheck = &res
-	alreadyStaged := m.staged != nil && m.staged.Manifest.Version == res.Manifest.Version && VerifyStagedIntegrity(*m.staged) == nil
+	alreadyStaged := m.staged != nil && bytes.Equal(m.staged.Document, res.Document)
 	switch {
 	case !res.UpdateAvailable:
 		m.state = StateIdle
 		m.progress = 0
 		m.staged = nil
+		m.waitIdle = false
 		clearStagedFiles(opts.DataDir)
 	case alreadyStaged:
 		m.state = StateReady
+		if m.waitIdle {
+			m.state = StateWaitIdle
+		}
 		m.progress = 100
 	default:
+		if m.staged != nil {
+			clearStagedFiles(opts.DataDir)
+		}
 		m.staged = nil
+		m.waitIdle = false
 		m.state = StateAvailable
 		m.progress = 0
 	}
-	shouldDownload := res.UpdateAvailable && !alreadyStaged && autoDownload && res.SchemaCompatible
+	shouldDownload := res.UpdateAvailable && !alreadyStaged && m.prefs.AutoDownload && res.SchemaCompatible
 	m.mu.Unlock()
 	m.broadcast()
 
@@ -331,9 +362,9 @@ func (m *Manager) CheckNow(ctx context.Context) (Status, error) {
 
 func (m *Manager) DownloadNow(ctx context.Context) (Status, error) {
 	m.mu.Lock()
-	if m.downloading || m.applying {
+	if m.checking || m.downloading || m.applying {
 		m.mu.Unlock()
-		return m.Status(), nil
+		return m.Status(), errUpdateBusy
 	}
 	if m.lastCheck == nil || !m.lastCheck.UpdateAvailable {
 		m.mu.Unlock()
@@ -342,14 +373,16 @@ func (m *Manager) DownloadNow(ctx context.Context) (Status, error) {
 			return status, err
 		}
 		m.mu.Lock()
+		if m.checking || m.downloading || m.applying {
+			m.mu.Unlock()
+			return m.Status(), errUpdateBusy
+		}
 		if m.lastCheck == nil || !m.lastCheck.UpdateAvailable {
 			m.mu.Unlock()
 			return m.Status(), errors.New("当前已是最新版本")
 		}
 	}
-	if m.staged != nil && m.staged.Manifest.Version == m.lastCheck.Manifest.Version && VerifyStagedIntegrity(*m.staged) == nil {
-		m.state = StateReady
-		m.progress = 100
+	if m.staged != nil && bytes.Equal(m.staged.Document, m.lastCheck.Document) {
 		m.mu.Unlock()
 		m.broadcast()
 		return m.Status(), nil
@@ -369,22 +402,37 @@ func (m *Manager) DownloadNow(ctx context.Context) (Status, error) {
 	m.total = check.Asset.Size
 	m.errMsg = ""
 	opts := m.opts
-	opts.Channel = m.prefs.Channel
-	opts.MirrorURL = m.prefs.MirrorURL
+	revision := m.sourceVersion
+	ctx, cancel := context.WithCancel(ctx)
+	m.cancelOperation = cancel
 	m.mu.Unlock()
 	m.broadcast()
 
-	staged, err := Download(ctx, opts, check, func(pct int, downloaded, total int64) {
+	staged, err := downloadAsset(ctx, opts, check, func(pct int, downloaded, total int64) {
 		m.mu.Lock()
+		if m.sourceVersion != revision {
+			m.mu.Unlock()
+			return
+		}
 		m.progress = pct
 		m.downloaded = downloaded
 		m.total = total
 		m.mu.Unlock()
 		m.broadcast()
 	})
+	cancel()
 
 	m.mu.Lock()
 	m.downloading = false
+	m.cancelOperation = nil
+	if revision != m.sourceVersion {
+		clearStagedFiles(opts.DataDir)
+		m.mu.Unlock()
+		return m.Status(), errUpdateSourceChanged
+	}
+	if err == nil {
+		err = saveStaged(opts.DataDir, staged)
+	}
 	if err != nil {
 		m.state = StateFailed
 		m.errMsg = err.Error()
@@ -409,12 +457,14 @@ type ApplyRequest struct {
 }
 
 var ErrApplyBlocked = errors.New("当前有正在执行的任务或人工接管，暂不能立即重启更新")
+var errUpdateSourceChanged = errors.New("更新来源已改变，请重新检查更新")
+var errUpdateBusy = errors.New("已有更新操作正在进行")
 
 func (m *Manager) Apply(req ApplyRequest) (Status, error) {
 	m.mu.Lock()
-	if m.applying {
+	if m.applying || m.checking || m.downloading {
 		m.mu.Unlock()
-		return m.Status(), nil
+		return m.Status(), errUpdateBusy
 	}
 	if m.staged == nil {
 		m.mu.Unlock()
@@ -447,7 +497,7 @@ func (m *Manager) Apply(req ApplyRequest) (Status, error) {
 			return m.Status(), ErrApplyBlocked
 		}
 	}
-	return m.startApplyLocked()
+	return m.startApplyLocked(req)
 }
 
 func (m *Manager) CancelWaitIdle() Status {
@@ -467,7 +517,7 @@ func (m *Manager) CancelWaitIdle() Status {
 
 func (m *Manager) maybeApplyWhenIdle() {
 	m.mu.Lock()
-	if !m.waitIdle || m.applying || m.staged == nil || m.blockerProbe == nil {
+	if !m.waitIdle || m.applying || m.checking || m.downloading || m.staged == nil || m.blockerProbe == nil {
 		m.mu.Unlock()
 		return
 	}
@@ -475,11 +525,13 @@ func (m *Manager) maybeApplyWhenIdle() {
 		m.mu.Unlock()
 		return
 	}
-	_, _ = m.startApplyLocked()
+	_, _ = m.startApplyLocked(ApplyRequest{WaitIdle: true})
 }
 
-func (m *Manager) startApplyLocked() (Status, error) {
-	if err := VerifyStagedIntegrity(*m.staged); err != nil {
+func (m *Manager) startApplyLocked(req ApplyRequest) (Status, error) {
+	if err := VerifyStagedIntegrity(*m.staged, m.opts); err != nil {
+		clearStagedFiles(m.opts.DataDir)
+		m.staged = nil
 		m.state = StateFailed
 		m.errMsg = err.Error()
 		m.waitIdle = false
@@ -492,17 +544,20 @@ func (m *Manager) startApplyLocked() (Status, error) {
 	m.state = StateApplying
 	m.errMsg = ""
 	cfg := HelperConfig{
-		ParentPID:  0,
-		TrayPID:    m.opts.TrayPID,
-		Kind:       m.env.Kind,
-		TargetExe:  m.env.ExecPath,
-		DataDir:    m.opts.DataDir,
-		ConfigPath: m.opts.ConfigPath,
-		OldVersion: m.opts.CurrentVersion,
-		Relaunch:   true,
-		OpenPanel:  m.opts.OpenPanel,
-		HealthURL:  m.opts.HealthURL,
-		Staged:     *m.staged,
+		Force:         req.Force,
+		ParentPID:     0,
+		TrayPID:       m.opts.TrayPID,
+		Kind:          m.env.Kind,
+		TargetExe:     m.env.ExecPath,
+		DataDir:       m.opts.DataDir,
+		ConfigPath:    m.opts.ConfigPath,
+		OldVersion:    m.opts.CurrentVersion,
+		Relaunch:      true,
+		OpenPanel:     m.opts.OpenPanel,
+		HealthURL:     m.opts.HealthURL,
+		Staged:        *m.staged,
+		PublicKey:     m.opts.PublicKey,
+		SchemaVersion: m.opts.SchemaVersion,
 	}
 	onApply := m.onApply
 	m.mu.Unlock()
@@ -520,8 +575,22 @@ func (m *Manager) startApplyLocked() (Status, error) {
 	if err := onApply(cfg); err != nil {
 		m.mu.Lock()
 		m.applying = false
-		m.state = StateFailed
-		m.errMsg = err.Error()
+		switch {
+		case m.staged.Source != sourceFor(m.opts):
+			m.staged = nil
+			m.state = StateIdle
+			clearStagedFiles(m.opts.DataDir)
+		case errors.Is(err, ErrApplyBlocked):
+			m.state = StateReady
+			if req.WaitIdle {
+				m.waitIdle = true
+				m.state = StateWaitIdle
+				err = nil
+			}
+		default:
+			m.state = StateFailed
+			m.errMsg = err.Error()
+		}
 		m.mu.Unlock()
 		m.broadcast()
 		return m.Status(), err

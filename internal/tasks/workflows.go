@@ -28,7 +28,7 @@ func (s *Service) schedule() {
 	defer tick.Stop()
 	for s.ctx.Err() == nil {
 		s.mu.Lock()
-		if !s.closing {
+		if !s.closing && !s.db.TaskAdmissionPaused() {
 			if err := s.db.FireAvailableRoutines(time.Now(), s.ChatEnabled(), s.ChatOpenEnabled()); err != nil {
 				slog.Warn("routine scheduler could not commit tick", "error", err)
 			}
@@ -67,7 +67,7 @@ func (s *Service) publish() {
 		x := s.opt.Load().X
 		var p store.Publication
 		err := sql.ErrNoRows
-		if x != nil && !s.closing {
+		if x != nil && !s.closing && !s.db.TaskAdmissionPaused() {
 			if err = s.db.ExpirePublications(at); err == nil {
 				p, err = s.db.ClaimPublication(x.Account(), at)
 			}

@@ -135,9 +135,17 @@ func (a BotAppearance) Equal(other BotAppearance) bool {
 func sameAppearance(a, b BotAppearance) bool { return appearanceJSON(a) == appearanceJSON(b) }
 
 func (s *Store) Bot(id string) (Bot, error) {
+	return queryBot(s.db, id)
+}
+
+type botQuery interface {
+	QueryRow(string, ...any) *sql.Row
+}
+
+func queryBot(q botQuery, id string) (Bot, error) {
 	var b Bot
 	var raw, rawMCP, rawSkills string
-	err := s.db.QueryRow(`SELECT id,name,role,appearance,model_provider_id,model_id,mcp_servers,skills,host_control,pinned,archived FROM bots WHERE id=?`, id).Scan(&b.ID, &b.Name, &b.Role, &raw, &b.ModelProviderID, &b.ModelID, &rawMCP, &rawSkills, &b.HostControl, &b.Pinned, &b.Archived)
+	err := q.QueryRow(`SELECT id,name,role,appearance,model_provider_id,model_id,mcp_servers,skills,host_control,pinned,archived FROM bots WHERE id=?`, id).Scan(&b.ID, &b.Name, &b.Role, &raw, &b.ModelProviderID, &b.ModelID, &rawMCP, &rawSkills, &b.HostControl, &b.Pinned, &b.Archived)
 	b.Appearance = parseAppearance(raw)
 	b.MCPServers = parseStringList(rawMCP)
 	b.Skills = parseStringList(rawSkills)
@@ -145,64 +153,19 @@ func (s *Store) Bot(id string) (Bot, error) {
 	return b, err
 }
 func (s *Store) UpdateBotHostControl(id, mode string) (Bot, error) {
-	if !ValidHostControl(mode) {
-		return Bot{}, ErrConflict
-	}
-	res, err := s.db.Exec(`UPDATE bots SET host_control=? WHERE id=? AND archived=0`, mode, id)
-	if err != nil {
-		return Bot{}, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return Bot{}, sql.ErrNoRows
-	}
-	return s.Bot(id)
+	return s.UpdateBotConfig(id, BotConfigUpdate{HostControl: &mode})
 }
+
 func (s *Store) UpdateBotModel(id, providerID, modelID string) (Bot, error) {
-	res, err := s.db.Exec(`UPDATE bots SET model_provider_id=?,model_id=? WHERE id=? AND archived=0`, providerID, modelID, id)
-	if err != nil {
-		return Bot{}, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return Bot{}, sql.ErrNoRows
-	}
-	return s.Bot(id)
+	return s.UpdateBotConfig(id, BotConfigUpdate{ModelProviderID: &providerID, ModelID: &modelID})
 }
+
 func (s *Store) UpdateBotExtensions(id string, mcpServers, skills *[]string) (Bot, error) {
-	if mcpServers != nil {
-		res, err := s.db.Exec(`UPDATE bots SET mcp_servers=? WHERE id=? AND archived=0`, encodeStringList(*mcpServers), id)
-		if err != nil {
-			return Bot{}, err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return Bot{}, sql.ErrNoRows
-		}
-	}
-	if skills != nil {
-		res, err := s.db.Exec(`UPDATE bots SET skills=? WHERE id=? AND archived=0`, encodeStringList(*skills), id)
-		if err != nil {
-			return Bot{}, err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return Bot{}, sql.ErrNoRows
-		}
-	}
-	return s.Bot(id)
+	return s.UpdateBotConfig(id, BotConfigUpdate{MCPServers: mcpServers, Skills: skills})
 }
+
 func (s *Store) UpdateBotUI(id string, appearance *BotAppearance, pinned *bool) (Bot, error) {
-	if appearance != nil {
-		if !appearance.Valid() {
-			return Bot{}, ErrConflict
-		}
-		if _, err := s.db.Exec(`UPDATE bots SET appearance=? WHERE id=? AND archived=0`, appearanceJSON(*appearance), id); err != nil {
-			return Bot{}, err
-		}
-	}
-	if pinned != nil {
-		if _, err := s.db.Exec(`UPDATE bots SET pinned=? WHERE id=? AND archived=0`, *pinned, id); err != nil {
-			return Bot{}, err
-		}
-	}
-	return s.Bot(id)
+	return s.UpdateBotConfig(id, BotConfigUpdate{Appearance: appearance, Pinned: pinned})
 }
 
 // BotConfigUpdate describes an atomic partial update to an active Bot's configuration.
@@ -221,36 +184,48 @@ type BotConfigUpdate struct {
 
 // UpdateBotConfig atomically applies any non-nil Bot configuration fields for an active Bot.
 func (s *Store) UpdateBotConfig(id string, patch BotConfigUpdate) (Bot, error) {
-	if (patch.ModelProviderID != nil) != (patch.ModelID != nil) {
-		return Bot{}, ErrConflict
+	if err := validateBotConfig(patch); err != nil {
+		return Bot{}, err
 	}
-	if patch.ModelProviderID != nil {
-		p, m := strings.TrimSpace(*patch.ModelProviderID), strings.TrimSpace(*patch.ModelID)
-		if (p == "") != (m == "") {
-			return Bot{}, ErrConflict
-		}
-	}
-	if patch.Appearance != nil && !patch.Appearance.Valid() {
-		return Bot{}, ErrConflict
-	}
-	if patch.HostControl != nil && !ValidHostControl(*patch.HostControl) {
-		return Bot{}, ErrConflict
-	}
-
 	tx, err := s.db.Begin()
 	if err != nil {
 		return Bot{}, err
 	}
 	defer tx.Rollback()
-
-	var archived bool
-	if err = tx.QueryRow(`SELECT archived FROM bots WHERE id=?`, id).Scan(&archived); err != nil {
+	if err := applyBotConfig(tx, id, patch); err != nil {
 		return Bot{}, err
 	}
-	if archived {
+	b, err := queryBot(tx, id)
+	if err != nil {
+		return Bot{}, err
+	}
+	if b.Archived {
 		return Bot{}, sql.ErrNoRows
 	}
+	return b, tx.Commit()
+}
 
+func validateBotConfig(patch BotConfigUpdate) error {
+	if (patch.ModelProviderID != nil) != (patch.ModelID != nil) {
+		return ErrConflict
+	}
+	if patch.ModelProviderID != nil {
+		p, m := strings.TrimSpace(*patch.ModelProviderID), strings.TrimSpace(*patch.ModelID)
+		if (p == "") != (m == "") {
+			return ErrConflict
+		}
+	}
+	if patch.Appearance != nil && !patch.Appearance.Valid() {
+		return ErrConflict
+	}
+	if patch.HostControl != nil && !ValidHostControl(*patch.HostControl) {
+		return ErrConflict
+	}
+
+	return nil
+}
+
+func applyBotConfig(tx *sql.Tx, id string, patch BotConfigUpdate) error {
 	var sets []string
 	var args []any
 	if patch.Name != nil {
@@ -290,20 +265,18 @@ func (s *Store) UpdateBotConfig(id string, patch BotConfigUpdate) (Bot, error) {
 		args = append(args, strings.TrimSpace(*patch.Memory))
 	}
 	if len(sets) == 0 {
-		return Bot{}, ErrConflict
+		return nil
 	}
 	args = append(args, id)
 	res, err := tx.Exec(`UPDATE bots SET `+strings.Join(sets, ",")+` WHERE id=? AND archived=0`, args...)
 	if err != nil {
-		return Bot{}, err
+		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return Bot{}, sql.ErrNoRows
+		return sql.ErrNoRows
 	}
-	if err = tx.Commit(); err != nil {
-		return Bot{}, err
-	}
-	return s.Bot(id)
+
+	return nil
 }
 
 // BotBusy reports whether an active Bot currently has queued or active tasks.

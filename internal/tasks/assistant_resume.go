@@ -17,8 +17,8 @@ import (
 )
 
 type resumedInput struct {
-	text    string
-	secrets []string
+	text        string
+	credentials map[string]string
 }
 
 type actionFingerprintContextKey struct{}

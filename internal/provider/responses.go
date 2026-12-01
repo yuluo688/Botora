@@ -201,8 +201,9 @@ func (r *Responses) request(ctx context.Context, msgs []*schema.Message, opts ..
 	}
 	// The compatible endpoint may not expose a tokenizer. Count serialized
 	// UTF-8 bytes conservatively for messages while weighting dense JSON tool schemas.
-	if budgeted && max(0, multimodalTextBudget(len(payload), msgs)-toolBudgetDiscount(tools)) > r.ContextWindow()-OutputReserve(r.ContextWindow()) {
-		if compacted, ok := compactToolHistory(msgs); ok {
+	excess := multimodalTextBudget(len(payload), msgs) - toolBudgetDiscount(tools) - (r.ContextWindow() - OutputReserve(r.ContextWindow()))
+	if budgeted && excess > 0 {
+		if compacted, ok := compactModelInput(msgs, excess); ok {
 			return r.request(ctx, compacted, opts...)
 		}
 		return nil, nil, ErrContextBudget

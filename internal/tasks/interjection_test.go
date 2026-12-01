@@ -95,6 +95,36 @@ func TestOverlappingInterjectionsIncludeEarlierUserMessage(t *testing.T) {
 	t.Log("second interjection received earlier pending user message as a user turn, without an invented assistant reply")
 }
 
+func TestCancelInterjectionKeepsParentRunning(t *testing.T) {
+	a := newTestAssistant(t)
+	m := &overlappingInterjectionModel{started: make(chan struct{}, 1), release: make(chan struct{})}
+	a.s.ctx = t.Context()
+	a.s.active = map[string]*run{a.r.t.ID: a.r}
+	a.r.opt.ProductionModel = m
+	defer func() { close(m.release); a.s.wg.Wait() }()
+	interjection, err := a.s.SubmitMessage("b1", "cancel-interjection", "暂时补充", true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-m.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("interjection model did not start")
+	}
+	if a.s.Usage().ActiveTasks != 2 {
+		t.Fatal("interjection was not counted as active")
+	}
+	cancelled, err := a.s.Cancel(interjection.ID, interjection.Version)
+	if err != nil || cancelled.State != "cancelled" {
+		t.Fatal(cancelled, err)
+	}
+	a.s.wg.Wait()
+	parent, err := a.s.db.Task(a.r.t.ID)
+	if err != nil || parent.State != "running" || a.s.Usage().ActiveTasks != 1 {
+		t.Fatal(parent, err)
+	}
+}
+
 func lastInterjectionUserMessage(msgs []*schema.Message) string {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role == schema.User {

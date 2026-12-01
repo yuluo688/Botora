@@ -9,28 +9,39 @@ import (
 	"botora/internal/botid"
 )
 
-var ErrBotLimit = errors.New("此实例已达到 Bot 数量上限")
-
 func (s *Store) BotExists(id string) error {
 	var n int
 	return s.db.QueryRow(`SELECT 1 FROM bots WHERE id=? AND archived=0`, id).Scan(&n)
 }
 
-func (s *Store) FindBotRequest(key string) (Bot, string, BotAppearance, bool, error) {
-	var bot Bot
-	var savedName, savedRole, savedAppearance, actualAppearance string
-	err := s.db.QueryRow(`SELECT b.id,b.name,b.role,r.name,r.role,r.appearance,b.appearance,b.model_provider_id,b.model_id,b.host_control,b.pinned,b.archived FROM bot_requests r JOIN bots b ON b.id=r.bot_id WHERE r.request_id=?`, key).
-		Scan(&bot.ID, &bot.Name, &bot.Role, &savedName, &savedRole, &savedAppearance, &actualAppearance, &bot.ModelProviderID, &bot.ModelID, &bot.HostControl, &bot.Pinned, &bot.Archived)
+type BotCreation struct {
+	Key, Name, RequestedRole, Role, Welcome string
+	Config                                  BotConfigUpdate
+}
+
+func (s *Store) FindBotRequest(req BotCreation) (Bot, bool, error) {
+	return findBotRequest(s.db, req)
+}
+
+func findBotRequest(q botQuery, req BotCreation) (Bot, bool, error) {
+	var id, name, role, appearance string
+	err := q.QueryRow(`SELECT bot_id,name,role,appearance FROM bot_requests WHERE request_id=?`, req.Key).
+		Scan(&id, &name, &role, &appearance)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Bot{}, "", BotAppearance{}, false, nil
+		return Bot{}, false, nil
 	}
 	if err != nil {
-		return Bot{}, "", BotAppearance{}, false, err
+		return Bot{}, false, err
 	}
-	bot.Name = savedName
-	bot.Appearance = parseAppearance(actualAppearance)
-	bot.HostControl = NormalizeHostControl(bot.HostControl)
-	return bot, savedRole, parseAppearance(savedAppearance), true, nil
+	bot, err := queryBot(q, id)
+	if err != nil {
+		return Bot{}, false, err
+	}
+	if name != req.Name || role != req.RequestedRole || bot.Archived ||
+		req.Config.Appearance != nil && !req.Config.Appearance.Normalized().Equal(parseAppearance(appearance)) {
+		return Bot{}, false, ErrConflict
+	}
+	return bot, true, nil
 }
 
 func (s *Store) CreateBot(key, name, role string, appearances ...BotAppearance) (Bot, error) {
@@ -38,38 +49,36 @@ func (s *Store) CreateBot(key, name, role string, appearances ...BotAppearance) 
 	if len(appearances) > 0 {
 		appearance = appearances[0].Normalized()
 	}
-	bot, _, err := s.CreateBotWithRequest(key, name, role, role, appearance)
+	bot, _, err := s.CreateBotWithRequest(BotCreation{
+		Key: key, Name: name, RequestedRole: role, Role: role,
+		Config: BotConfigUpdate{Appearance: &appearance},
+	})
 	return bot, err
 }
 
-func (s *Store) CreateBotWithRequest(key, name, requestedRole, effectiveRole string, appearance BotAppearance) (Bot, bool, error) {
-	appearance = appearance.Normalized()
-	encoded := appearanceJSON(appearance)
+func (s *Store) CreateBotWithRequest(req BotCreation) (Bot, bool, error) {
+	if err := validateBotConfig(req.Config); err != nil {
+		return Bot{}, false, err
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return Bot{}, false, err
 	}
 	defer tx.Rollback()
-	var bot Bot
-	var savedName, savedRole, savedAppearance, actualAppearance string
-	err = tx.QueryRow(`SELECT b.id,b.name,b.role,r.name,r.role,r.appearance,b.appearance,b.model_provider_id,b.model_id,b.host_control,b.pinned,b.archived FROM bot_requests r JOIN bots b ON b.id=r.bot_id WHERE r.request_id=?`, key).Scan(&bot.ID, &bot.Name, &bot.Role, &savedName, &savedRole, &savedAppearance, &actualAppearance, &bot.ModelProviderID, &bot.ModelID, &bot.HostControl, &bot.Pinned, &bot.Archived)
-	if err == nil {
-		if savedName != name || savedRole != requestedRole || !sameAppearance(parseAppearance(savedAppearance), appearance) || bot.Archived {
-			return Bot{}, false, ErrConflict
-		}
-		bot.Appearance = parseAppearance(actualAppearance)
-		bot.HostControl = NormalizeHostControl(bot.HostControl)
-		return bot, false, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return Bot{}, false, err
+	if bot, exists, err := findBotRequest(tx, req); exists || err != nil {
+		return bot, false, err
 	}
 	var last int
 	if err = tx.QueryRow(`SELECT COALESCE(MAX(CAST(substr(id,2) AS INTEGER)),0) FROM bots`).Scan(&last); err != nil {
 		return Bot{}, false, err
 	}
-	bot = Bot{ID: botid.Of(last + 1), Name: name, Role: effectiveRole, Appearance: appearance, HostControl: HostControlStandard}
-	root, err := openBotRoot(s.dir, bot.ID)
+	appearance := RandomBotAppearance()
+	if req.Config.Appearance != nil {
+		appearance = req.Config.Appearance.Normalized()
+	}
+	encoded := appearanceJSON(appearance)
+	botID := botid.Of(last + 1)
+	root, err := openBotRoot(s.dir, botID)
 	if err != nil {
 		return Bot{}, false, err
 	}
@@ -80,14 +89,26 @@ func (s *Store) CreateBotWithRequest(key, name, requestedRole, effectiveRole str
 	if info, err := root.Lstat("workspace"); err != nil || !info.IsDir() {
 		return Bot{}, false, errors.New("工作区必须为实际目录")
 	}
-	work := filepath.Join(s.dir, "bots", bot.ID, "workspace")
-	if _, err = tx.Exec(`INSERT INTO bots(id,name,role,workspace,appearance) VALUES(?,?,?,?,?)`, bot.ID, name, effectiveRole, work, encoded); err != nil {
+	work := filepath.Join(s.dir, "bots", botID, "workspace")
+	if _, err = tx.Exec(`INSERT INTO bots(id,name,role,workspace,appearance) VALUES(?,?,?,?,?)`, botID, req.Name, req.Role, work, encoded); err != nil {
 		return Bot{}, false, err
 	}
-	if _, err = tx.Exec(`INSERT INTO conversations(id,bot_id) VALUES(?,?)`, ID(), bot.ID); err != nil {
+	req.Config.Appearance = nil // written with the new Bot above
+	if err = applyBotConfig(tx, botID, req.Config); err != nil {
 		return Bot{}, false, err
 	}
-	if _, err = tx.Exec(`INSERT INTO bot_requests(bot_id,request_id,name,role,appearance) VALUES(?,?,?,?,?)`, bot.ID, key, name, requestedRole, encoded); err != nil {
+	convID := ID()
+	if _, err = tx.Exec(`INSERT INTO conversations(id,bot_id) VALUES(?,?)`, convID, botID); err != nil {
+		return Bot{}, false, err
+	}
+	if _, err = tx.Exec(`INSERT INTO bot_requests(bot_id,request_id,name,role,appearance) VALUES(?,?,?,?,?)`, botID, req.Key, req.Name, req.RequestedRole, encoded); err != nil {
+		return Bot{}, false, err
+	}
+	if err = saveBotWelcome(tx, botID, convID, req.Welcome); err != nil {
+		return Bot{}, false, err
+	}
+	bot, err := queryBot(tx, botID)
+	if err != nil {
 		return Bot{}, false, err
 	}
 	if err = s.commitEvents(tx); err != nil {

@@ -1,7 +1,10 @@
 package httpapi
 
 import (
+	"database/sql"
+	"errors"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -21,23 +24,91 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		a.problem(w, r, 400, "invalid_request", "请输入有效密码", nil)
 		return
 	}
-	a.loginMu.Lock()
-	if time.Now().Before(a.nextLogin) {
-		a.loginMu.Unlock()
+	ip := a.loginClientIP(r)
+	if !a.beginLogin(ip) {
 		w.Header().Set("Retry-After", "2")
 		a.problem(w, r, 429, "rate_limit", "请稍后再尝试登录", nil)
 		return
 	}
-	a.nextLogin = time.Now().Add(2 * time.Second)
-	a.loginMu.Unlock()
+	failed := false
+	defer func() { a.endLogin(ip, failed) }()
+	hash, err := a.db.Password()
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		a.problem(w, r, 500, "storage_error", "暂时无法验证密码", nil)
+		return
+	}
+	if errors.Is(err, sql.ErrNoRows) || bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Password)) != nil {
+		failed = err == nil
+		a.problem(w, r, 401, "invalid_login", "密码错误或尚未设置管理员密码", nil)
+		return
+	}
+	// Password changes and issuance must not race after verifying the hash.
 	a.passwordMu.Lock()
 	defer a.passwordMu.Unlock()
-	hash, err := a.db.Password()
-	if err != nil || bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Password)) != nil {
+	current, err := a.db.Password()
+	if err != nil || hash != current {
 		a.problem(w, r, 401, "invalid_login", "密码错误或尚未设置管理员密码", nil)
 		return
 	}
 	a.issueSession(w, r, 200)
+}
+
+func (a *API) loginClientIP(r *http.Request) netip.Addr {
+	peer, _ := netip.ParseAddrPort(r.RemoteAddr)
+	ip := peer.Addr().Unmap()
+	if !ip.IsLoopback() || !strings.HasPrefix(a.origin, "https://") {
+		return ip
+	}
+	switch a.loginIPHeader {
+	case "X-Forwarded-For":
+		values := r.Header.Values(a.loginIPHeader)
+		if len(values) > 0 {
+			raw := values[len(values)-1]
+			client, _ := netip.ParseAddr(strings.TrimSpace(raw[strings.LastIndexByte(raw, ',')+1:]))
+			return client.Unmap()
+		}
+	case "CF-Connecting-IP":
+		if values := r.Header.Values(a.loginIPHeader); len(values) == 1 {
+			client, _ := netip.ParseAddr(strings.TrimSpace(values[0]))
+			return client.Unmap()
+		}
+	}
+	// A shared proxy address does not identify an individual client.
+	return netip.Addr{}
+}
+
+func (a *API) beginLogin(ip netip.Addr) bool {
+	a.loginMu.Lock()
+	defer a.loginMu.Unlock()
+	now := time.Now()
+	for key, until := range a.loginAttempts {
+		if !until.IsZero() && !now.Before(until) {
+			delete(a.loginAttempts, key)
+		}
+	}
+	if _, exists := a.loginAttempts[ip]; exists {
+		return false
+	}
+	select {
+	case a.loginSlots <- struct{}{}:
+		if ip.IsValid() {
+			a.loginAttempts[ip] = time.Time{}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *API) endLogin(ip netip.Addr, failed bool) {
+	a.loginMu.Lock()
+	defer a.loginMu.Unlock()
+	<-a.loginSlots
+	if failed && ip.IsValid() {
+		a.loginAttempts[ip] = time.Now().Add(2 * time.Second)
+	} else {
+		delete(a.loginAttempts, ip)
+	}
 }
 
 func (a *API) issueSession(w http.ResponseWriter, r *http.Request, status int) {

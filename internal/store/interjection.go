@@ -52,7 +52,7 @@ func (s *Store) submitInterjection(bot, key, text, parent string, resumeVersion 
 	if resumeVersion > 0 && (parentTask.State != "waiting_user" || parentTask.Version != resumeVersion) {
 		return Task{}, Task{}, false, ErrConflict
 	}
-	t, err := submitTx(tx, key, newChatTask(bot, text, ""))
+	t, err := s.submitTx(tx, key, newChatTask(bot, text, ""))
 	if err != nil {
 		return Task{}, Task{}, false, err
 	}
@@ -113,7 +113,7 @@ func (s *Store) SubmitIdleInterjection(bot, key, text string) (Task, bool, error
 	if !errors.Is(err, sql.ErrNoRows) {
 		return Task{}, false, err
 	}
-	t, err := submitTx(tx, key, newChatTask(bot, text, ""))
+	t, err := s.submitTx(tx, key, newChatTask(bot, text, ""))
 	if err != nil {
 		return Task{}, false, err
 	}

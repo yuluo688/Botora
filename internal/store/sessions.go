@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"time"
 )
 
@@ -11,6 +12,8 @@ func (s *Store) Password() (string, error) {
 }
 
 func (s *Store) SetPassword(hash string) error {
+	s.sessionMu.Lock()
+	defer s.sessionMu.Unlock()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -25,7 +28,13 @@ func (s *Store) SetPassword(hash string) error {
 	if err = revokePublicationApprovals(tx, "管理员密码已更新，旧批准已撤销"); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for owner := range s.sessionWatches {
+		s.cancelSessionWatches(owner)
+	}
+	return nil
 }
 
 // InitPassword only succeeds once, even with simultaneous setup requests.
@@ -70,6 +79,47 @@ func (s *Store) SessionDeadline(hash string) (time.Time, error) {
 }
 
 func (s *Store) DeleteSession(hash string) error {
+	s.sessionMu.Lock()
+	defer s.sessionMu.Unlock()
 	_, err := s.db.Exec(`DELETE FROM auth_sessions WHERE token_hash=?`, hash)
+	if err == nil {
+		s.cancelSessionWatches(hash)
+	}
 	return err
+}
+
+// WatchSession binds a long-lived request to both expiry and explicit revocation.
+func (s *Store) WatchSession(parent context.Context, owner string) (context.Context, context.CancelFunc, error) {
+	s.sessionMu.Lock()
+	defer s.sessionMu.Unlock()
+	deadline, err := s.SessionDeadline(owner)
+	if err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithDeadline(parent, deadline)
+	if s.sessionWatches == nil {
+		s.sessionWatches = make(map[string]map[context.Context]context.CancelFunc)
+	}
+	watches := s.sessionWatches[owner]
+	if watches == nil {
+		watches = make(map[context.Context]context.CancelFunc)
+		s.sessionWatches[owner] = watches
+	}
+	watches[ctx] = cancel
+	return ctx, func() {
+		cancel()
+		s.sessionMu.Lock()
+		defer s.sessionMu.Unlock()
+		delete(s.sessionWatches[owner], ctx)
+		if len(s.sessionWatches[owner]) == 0 {
+			delete(s.sessionWatches, owner)
+		}
+	}, nil
+}
+
+func (s *Store) cancelSessionWatches(owner string) {
+	for _, cancel := range s.sessionWatches[owner] {
+		cancel()
+	}
+	delete(s.sessionWatches, owner)
 }

@@ -335,19 +335,26 @@ func serveInstance(cfg config.Config, cfgPath, key, xToken, updGitHubToken strin
 	}
 	env := updater.DetectEnvironment(execPath, buildinfo.Version, launcherPipe)
 	blockerProbe := func() updater.Blockers {
-		usage := svc.Usage()
+		active, manualClaim := svc.UpdateActivity()
 		counts, _ := db.TaskCounts()
 		manual := counts["manual"]
-		if usage.Manual && manual == 0 {
+		if manualClaim && manual == 0 {
 			manual = 1
 		}
 		return updater.Blockers{
-			ActiveTasks:     usage.ActiveTasks,
+			ActiveTasks:     active,
 			QueuedTasks:     counts["queued"],
 			ManualTakeovers: manual,
 		}
 	}
 	onApply := func(hCfg updater.HelperConfig) error {
+		ok, err := svc.BeginUpdate(hCfg.Force)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return updater.ErrApplyBlocked
+		}
 		hCfg.ParentPID = os.Getpid()
 		hCfg.TrayPID = trayPID
 		if env.Kind == updater.KindLinuxWritable && env.ManagedSystemd {
@@ -363,6 +370,7 @@ func serveInstance(cfg config.Config, cfgPath, key, xToken, updGitHubToken strin
 			return nil
 		}
 		if err := updater.LaunchSelfUpdateHelper(hCfg); err != nil {
+			svc.AbortUpdate()
 			return err
 		}
 		if launcherPipe {
@@ -444,7 +452,9 @@ func serveInstance(cfg config.Config, cfgPath, key, xToken, updGitHubToken strin
 		}()
 	}
 
-	server := &http.Server{Addr: cfg.Listen, Handler: httpapi.NewApplication(db, svc, cfg.PublicOrigin, setupToken, settings), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, BaseContext: func(_ net.Listener) context.Context { return ctx }}
+	handler := httpapi.NewApplication(db, svc, cfg.PublicOrigin, setupToken, settings,
+		httpapi.ApplicationOptions{LoginClientIPHeader: cfg.LoginClientIPHeader})
+	server := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, BaseContext: func(_ net.Listener) context.Context { return ctx }}
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)

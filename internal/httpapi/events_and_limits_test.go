@@ -14,7 +14,45 @@ import (
 	"botora/internal/store"
 	"botora/internal/tasks"
 	"botora/internal/teststore"
+	"golang.org/x/crypto/bcrypt"
 )
+
+func TestLoginFailureThrottleSeparatesTrustedClients(t *testing.T) {
+	db, err := teststore.OpenWithBot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const pass = "fixture-Login-1!"
+	hash, err := bcrypt.GenerateFromPassword([]byte(pass), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InitPassword(string(hash)); err != nil {
+		t.Fatal(err)
+	}
+	const origin = "https://botora.example.test"
+	handler := NewApplication(db, nil, origin, "", nil, ApplicationOptions{LoginClientIPHeader: "X-Forwarded-For"})
+	login := func(forwarded, password string) int {
+		body, _ := json.Marshal(map[string]string{"password": password})
+		req := httptest.NewRequest("POST", origin+"/api/session", strings.NewReader(string(body)))
+		req.RemoteAddr = "127.0.0.1:54321"
+		req.Header.Set("Origin", origin)
+		req.Header.Set("X-Forwarded-For", forwarded)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := login("192.0.2.1, 198.51.100.1", "wrong"); code != 401 {
+		t.Fatalf("wrong password: %d", code)
+	}
+	if code := login("192.0.2.2, 198.51.100.1", "wrong"); code != 429 {
+		t.Fatalf("same observed IP escaped cooldown: %d", code)
+	}
+	if code := login("198.51.100.2", pass); code != 200 {
+		t.Fatalf("a different client was throttled: %d", code)
+	}
+}
 
 func TestSettingsAllowsMoreThan32Models(t *testing.T) {
 	dir := t.TempDir()
@@ -70,6 +108,15 @@ func TestEventsStreamWakesImmediatelyOnDBWrite(t *testing.T) {
 	if err := db.AddSession(digest(token), "csrf", time.Now().Add(time.Minute).Unix()); err != nil {
 		t.Fatal(err)
 	}
+	old, err := db.SubmitChat("b1", "sse-history", "old", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 120 {
+		if err := db.Event(old.ID, "tool_step", "old history"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	h := NewApplication(db, nil, "http://127.0.0.1:8794", "", nil)
 	srv := httptest.NewServer(h)
 	defer srv.Close()
@@ -103,6 +150,17 @@ func TestEventsStreamWakesImmediatelyOnDBWrite(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for SSE handshake")
 	}
+	for ready, timeout := false, time.After(time.Second); !ready; {
+		select {
+		case line := <-lines:
+			if strings.Contains(line, old.ID) {
+				t.Fatal("fresh connection replayed historical events")
+			}
+			ready = line == `data: {"fresh":true}`
+		case <-timeout:
+			t.Fatal("fresh connection did not send ready")
+		}
+	}
 
 	started := time.Now()
 	task, err := db.SubmitChat("b1", "sse-wake", "hi", "")
@@ -110,7 +168,7 @@ func TestEventsStreamWakesImmediatelyOnDBWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := time.After(300 * time.Millisecond)
-	for {
+	for delivered := false; !delivered; {
 		select {
 		case line, ok := <-lines:
 			if !ok {
@@ -120,10 +178,25 @@ func TestEventsStreamWakesImmediatelyOnDBWrite(t *testing.T) {
 				if elapsed := time.Since(started); elapsed > 250*time.Millisecond {
 					t.Fatalf("SSE event arrived too slowly (%v), appears to be polling", elapsed)
 				}
-				return
+				delivered = true
 			}
 		case <-deadline:
 			t.Fatal("SSE stream did not wake promptly after SubmitChat")
+		}
+	}
+
+	if err := db.DeleteSession(digest(token)); err != nil {
+		t.Fatal(err)
+	}
+	revokeDeadline := time.After(time.Second)
+	for {
+		select {
+		case _, ok := <-lines:
+			if !ok {
+				return
+			}
+		case <-revokeDeadline:
+			t.Fatal("revoked session did not close its stream")
 		}
 	}
 }

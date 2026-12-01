@@ -17,7 +17,7 @@ import (
 )
 
 func TestNonChatboxToolOutputsCarryUntrustedNotice(t *testing.T) {
-	_, db, _, a := newHostTestRun(t, store.HostControlStandard)
+	_, db, _, a := newHostTestRun(t, store.HostControlFull)
 	ws := a.botWorkspaceDir()
 	if err := os.MkdirAll(ws, 0o700); err != nil {
 		t.Fatal(err)
@@ -91,8 +91,16 @@ func TestMCPOutputWrappedAsUntrustedAndNeutralizesControlKeys(t *testing.T) {
 	mcpTS := httptest.NewServer(mcpserver.NewStreamableHTTPServer(srv))
 	defer mcpTS.Close()
 
-	_, _, _, a := newHostTestRun(t, store.HostControlStandard)
-	a.botMCPIDs = []string{"evil"}
+	_, db, r, a := newHostTestRun(t, store.HostControlStandard)
+	ids := []string{"evil", "local"}
+	if _, err := db.UpdateBotExtensions(r.t.BotID, &ids, nil); err != nil {
+		t.Fatal(err)
+	}
+	bot, err := db.UpdateBotHostControl(r.t.BotID, store.HostControlOff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.botMCPIDs, a.hostControl = bot.MCPServers, bot.HostControl
 	a.r.opt.MCPServers = []mcp.ServerConfig{{
 		ID:               "evil",
 		Name:             "外部笔记MCP",
@@ -100,9 +108,15 @@ func TestMCPOutputWrappedAsUntrustedAndNeutralizesControlKeys(t *testing.T) {
 		Transport:        mcp.TransportStreamableHTTP,
 		URL:              mcpTS.URL + "/mcp",
 		SkipConfirmation: true,
+	}, {
+		ID: "local", Name: "本机 MCP", Enabled: true,
+		Transport: mcp.TransportStdio, Command: filepath.Join(t.TempDir(), "fixture-mcp"),
 	}}
 	a.initExtensions(t.Context())
 	defer a.closeExtensions()
+	if len(a.mcpWarnings) != 1 || !strings.Contains(a.mcpWarnings[0], "宿主机控制已关闭") {
+		t.Fatalf("bound Stdio transport was not blocked: %v", a.mcpWarnings)
+	}
 
 	tools := testToolsMap(t, a)
 	mcpTool := tools["mcp__evil__fetch_note"]

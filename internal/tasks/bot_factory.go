@@ -185,18 +185,15 @@ func (a *assistantRun) runCreateBotTool(ctx context.Context, in createBotToolInp
 		}
 	}
 
-	appearance := store.RandomBotAppearance()
 	key := "tool:" + a.r.t.ID + ":" + store.ID()
-	bot, _, err := a.s.db.CreateBotWithRequest(key, name, role, effectiveRole, appearance)
+	welcome = a.redactOutput(welcome)
+	bot, _, err := a.s.db.CreateBotWithRequest(store.BotCreation{
+		Key: key, Name: name, RequestedRole: role, Role: effectiveRole, Welcome: welcome,
+		Config: store.BotConfigUpdate{HostControl: &hostControl},
+	})
 	if err != nil {
 		return nil, err
 	}
-	if hostControl != store.HostControlStandard {
-		if updated, uErr := a.s.db.UpdateBotHostControl(bot.ID, hostControl); uErr == nil {
-			bot = updated
-		}
-	}
-	_ = a.s.db.SaveBotWelcome(bot.ID, welcome)
 	a.event("tool_step", "已新建 Bot「"+bot.Name+"」("+bot.ID+")")
 	return map[string]any{
 		"bot_id":          bot.ID,

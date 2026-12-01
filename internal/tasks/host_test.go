@@ -34,6 +34,7 @@ func testToolsMap(t *testing.T, a *assistantRun) map[string]tool.InvokableTool {
 
 func TestAssistantHostToolsScopeAndDirectExecution(t *testing.T) {
 	a := newTestAssistant(t)
+	a.hostControl = store.HostControlFull
 
 	tools := testToolsMap(t, a)
 	for _, name := range []string{"get_host_status", "host_list", "host_glob", "host_grep", "host_read", "host_write", "host_edit", "host_exec"} {
@@ -97,7 +98,7 @@ func TestAssistantHostToolsScopeAndDirectExecution(t *testing.T) {
 		t.Fatalf("host_grep failed: %s %v", out, err)
 	}
 
-	// Read-only host_exec runs directly
+	// Full mode executes commands directly.
 	cmd := "echo host-exec-ok"
 	if runtime.GOOS == "windows" {
 		cmd = `Write-Output "host-exec-ok"`
@@ -127,6 +128,74 @@ func TestAssistantHostToolsScopeAndDirectExecution(t *testing.T) {
 	}
 	if !completed || !failed {
 		t.Fatalf("expected distinct success and exit code events from host_exec, got %+v", events)
+	}
+}
+
+func TestStandardHostCommandsRequireIndividualApproval(t *testing.T) {
+	_, _, r, a := newHostTestRun(t, store.HostControlStandard)
+	command := "echo fixture-approved"
+	for _, name := range []string{"host_exec", "host_background"} {
+		args := map[string]string{"command": command}
+		if name == "host_background" {
+			args["action"] = "start"
+		}
+		raw, _ := json.Marshal(args)
+		call := func() string {
+			out, err := testToolsMap(t, a)[name].InvokableRun(t.Context(), string(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+		if out := call(); !strings.Contains(out, `"waiting_for_user_confirmation":true`) {
+			t.Fatalf("%s skipped approval: %s", name, out)
+		}
+		prompt := r.t.PendingInput
+		if strings.Contains(prompt.Description, "高危命令") || !strings.Contains(prompt.Description, command) || len(prompt.Options) != 2 {
+			t.Fatalf("incorrect exact-command prompt: %+v", prompt)
+		}
+		if _, err := a.s.SubmitTaskInput(r.t.ID, r.t.Version, store.UserInputSubmission{
+			PromptID: prompt.PromptID, SelectedOptions: []string{"approve"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if out := call(); strings.Contains(out, `"waiting_for_user_confirmation":true`) || strings.Contains(out, `"error":`) {
+			t.Fatalf("%s did not execute approved command: %s", name, out)
+		}
+	}
+}
+
+func TestStandardHostGrepIgnoresProtectedDescendants(t *testing.T) {
+	_, _, r, a := newHostTestRun(t, store.HostControlStandard)
+	dir := t.TempDir()
+	secretPath := filepath.Join(dir, ".env")
+	const private = "fixture.private.value"
+	if err := os.WriteFile(secretPath, []byte("fixture-match="+private), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("fixture-match=public"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tools := testToolsMap(t, a)
+	grepArgs, _ := json.Marshal(map[string]string{"path": dir, "query": "fixture-match"})
+	out, err := tools["host_grep"].InvokableRun(t.Context(), string(grepArgs))
+	if err != nil || !strings.Contains(out, `"protected_paths_skipped":1`) ||
+		!strings.Contains(out, "fixture-match=public") || strings.Contains(out, private) {
+		t.Fatalf("unexpected directory results: %s %v", out, err)
+	}
+	readArgs, _ := json.Marshal(map[string]string{"path": secretPath})
+	out, err = tools["host_read"].InvokableRun(t.Context(), string(readArgs))
+	if err != nil || !strings.Contains(out, `"waiting_for_user_confirmation":true`) || strings.Contains(out, private) {
+		t.Fatalf("protected read did not wait for consent: %s %v", out, err)
+	}
+	if _, err := a.s.SubmitTaskInput(r.t.ID, r.t.Version, store.UserInputSubmission{
+		PromptID: r.t.PendingInput.PromptID, SelectedOptions: []string{"approve"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out, err = testToolsMap(t, a)["host_read"].InvokableRun(t.Context(), string(readArgs))
+	if err != nil || !strings.Contains(out, private) {
+		t.Fatalf("approved protected read failed: %s %v", out, err)
 	}
 }
 
@@ -353,59 +422,5 @@ func TestSensitiveHostWriteTriggersConfirmationAndTamperedApprovalIsRejected(t *
 	out2, err := tools["host_write"].InvokableRun(t.Context(), string(tamperedArgs))
 	if err != nil || !strings.Contains(out2, `"waiting_for_user_confirmation":true`) {
 		t.Fatalf("tampered write reused approval or failed to re-prompt: %s %v", out2, err)
-	}
-}
-
-func TestTaskScopedCategoryApprovalAllowsSameCategoryOnly(t *testing.T) {
-	a := newTestAssistant(t)
-	a.r.wake = make(chan struct{}, 1)
-	a.s.active = map[string]*run{a.r.t.ID: a.r}
-
-	dir := t.TempDir()
-	f1 := filepath.Join(dir, "a.txt")
-	f2 := filepath.Join(dir, "b.txt")
-	_ = os.WriteFile(f1, []byte("1"), 0600)
-	_ = os.WriteFile(f2, []byte("2"), 0600)
-
-	cmdFor := func(p string) string {
-		if runtime.GOOS == "windows" {
-			return `Remove-Item -LiteralPath "` + p + `" -Force`
-		}
-		return `rm -f "` + p + `"`
-	}
-
-	tools := testToolsMap(t, a)
-	arg1, _ := json.Marshal(map[string]any{"command": cmdFor(f1)})
-	out, err := tools["host_exec"].InvokableRun(t.Context(), string(arg1))
-	if err != nil || !strings.Contains(out, `"waiting_for_user_confirmation":true`) {
-		t.Fatalf("expected confirmation prompt, got: %s %v", out, err)
-	}
-	if _, err := a.s.SubmitTaskInput(a.r.t.ID, a.r.t.Version, store.UserInputSubmission{
-		PromptID:        a.r.t.PendingInput.PromptID,
-		SelectedOptions: []string{"approve_category"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	tools = testToolsMap(t, a)
-	// Both f1 and f2 deletion should now succeed without prompting again in the same task.
-	if out1, err := tools["host_exec"].InvokableRun(t.Context(), string(arg1)); err != nil || strings.Contains(out1, `"waiting_for_user_confirmation"`) {
-		t.Fatalf("f1 failed after category approval: %s %v", out1, err)
-	}
-	arg2, _ := json.Marshal(map[string]any{"command": cmdFor(f2)})
-	if out2, err := tools["host_exec"].InvokableRun(t.Context(), string(arg2)); err != nil || strings.Contains(out2, `"waiting_for_user_confirmation"`) {
-		t.Fatalf("f2 prompted again despite category approval: %s %v", out2, err)
-	}
-	if _, err := os.Stat(f1); !os.IsNotExist(err) {
-		t.Fatal("f1 was not deleted")
-	}
-	if _, err := os.Stat(f2); !os.IsNotExist(err) {
-		t.Fatal("f2 was not deleted")
-	}
-
-	// A different risk category (e.g. encoded_command or process_kill) must STILL prompt!
-	otherArg, _ := json.Marshal(map[string]any{"command": "shutdown /r /t 0"})
-	if out3, err := tools["host_exec"].InvokableRun(t.Context(), string(otherArg)); err != nil || !strings.Contains(out3, `"waiting_for_user_confirmation":true`) {
-		t.Fatalf("critical power command bypassed confirmation: %s %v", out3, err)
 	}
 }

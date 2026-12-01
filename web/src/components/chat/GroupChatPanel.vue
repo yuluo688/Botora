@@ -106,6 +106,8 @@ const mentionQuery = ref('')
 const mentionStart = ref(-1)
 const mentionIndex = ref(0)
 const mentionListId = useId()
+const selectedMentionIDs = new Map<string, string>()
+watch(() => props.group.id, () => selectedMentionIDs.clear())
 
 let scrollObserver: ResizeObserver | undefined
 
@@ -298,6 +300,7 @@ function handleInputUpdate(): void {
 }
 
 function selectMention(bot: Bot): void {
+  selectedMentionIDs.set(bot.name.toLowerCase(), bot.id)
   const el = composer.value
   const pos = el?.selectionStart ?? text.value.length
   if (mentionStart.value >= 0) {
@@ -408,10 +411,23 @@ function send(): void {
     text.value = finalText
     quote.value = null
   }
-  const mentions = members.value
-    .filter((m) => finalText.toLowerCase().includes(`@${m.name.toLowerCase()}`))
-    .map((m) => m.id)
+  const mentions = mentionTargets(finalText)
+  selectedMentionIDs.clear()
   emit('send', { mentions, imageIds, fileIds })
+}
+
+function mentionTargets(body: string): string[] {
+  const ids = new Map<string, string>()
+  for (const bot of members.value) {
+    const name = bot.name.toLowerCase()
+    if (!ids.has(name) || selectedMentionIDs.get(name) === bot.id) ids.set(name, bot.id)
+  }
+  const names = [...ids.keys()].sort((a, b) => b.length - a.length)
+    .map((name) => name.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&'))
+  if (!names.length) return []
+  const word = String.raw`[\p{L}\p{Nd}\p{M}_]`
+  const pattern = new RegExp(`(?<!${word})@(${names.join('|')})(?!${word})`, 'gu')
+  return [...new Set(Array.from(body.toLowerCase().matchAll(pattern), (match) => ids.get(match[1]!)!))]
 }
 
 function handleFileSelect(event: Event): void {
@@ -732,6 +748,7 @@ watch(
 
             <UserInputCard
               v-if="msg.task_id && ((msg.pending_input && msg.state === 'waiting_user') || msg.input_receipt)"
+              :key="`${msg.task_id}:${msg.pending_input?.prompt_id || msg.input_receipt?.prompt_id || ''}`"
               :task-id="msg.task_id"
               :prompt="msg.state === 'waiting_user' ? msg.pending_input : null"
               :receipt="msg.input_receipt"

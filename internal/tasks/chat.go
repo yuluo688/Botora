@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"botora/internal/agent"
 	"botora/internal/browser"
@@ -203,12 +204,15 @@ func (s *Service) chatContextForParent(task store.Task, parent string, budget ..
 		c.CurrentImages = toAgentImages(currentImgs)
 	}
 	remainingFileText := totalAgentFileTextPreviewBudget
-	currentFiles, fileErr := s.db.TaskInputFiles(task.ID)
+	currentFiles, fileErr := s.db.TaskInputFilePreviews(task.ID, singleAgentFileTextPreviewBudget+utf8.UTFMax)
 	if fileErr == nil && len(currentFiles) > 0 {
 		c.CurrentFiles = toAgentFiles(currentFiles, &remainingFileText)
 	}
 	remainingImages := store.MaxChatInputImages - len(c.CurrentImages)
 	for i := len(history) - 1; i >= 0 && remainingImages > 0; i-- {
+		if len(history[i].InputImages) == 0 {
+			continue
+		}
 		imgs, err := s.db.TaskInputImages(history[i].TaskID)
 		if err != nil || len(imgs) == 0 {
 			continue
@@ -223,9 +227,17 @@ func (s *Service) chatContextForParent(task store.Task, parent string, budget ..
 		if len(history[i].InputFiles) == 0 {
 			continue
 		}
-		if files, err := s.db.TaskInputFiles(history[i].TaskID); err == nil && len(files) > 0 {
-			c.Turns[i].Files = toAgentFiles(files, &remainingFileText)
+		files := make([]store.ChatInputFile, len(history[i].InputFiles))
+		for j, info := range history[i].InputFiles {
+			files[j].ChatInputFileInfo = info
 		}
+		if remainingFileText > 0 {
+			files, err = s.db.TaskInputFilePreviews(history[i].TaskID, min(remainingFileText, singleAgentFileTextPreviewBudget)+utf8.UTFMax)
+			if err != nil {
+				return c, 0, err
+			}
+		}
+		c.Turns[i].Files = toAgentFiles(files, &remainingFileText)
 	}
 	return c, olderBefore, nil
 }
@@ -386,9 +398,7 @@ func (s *Service) chat(r *run, task store.Task) {
 			a.taintedUntrusted.Store(true)
 		}
 		a.inputRuntime = history.Runtime + "\n" + resumeInstructions(checkpoint, task.InputReceipt, r.resumedInput)
-		for _, secret := range r.resumedInput.secrets {
-			a.noticeSecrets[secret] = struct{}{}
-		}
+		a.rememberInputCredentials(r.resumedInput.credentials)
 		r.resumedInput = resumedInput{}
 		history.RuntimeAfterGoal, history.Runtime = !isGroup, a.inputRuntime
 		if a.workspaceSession != nil {
@@ -400,10 +410,12 @@ func (s *Service) chat(r *run, task store.Task) {
 	initialGenerationSeen := false
 	var progress agent.AssistantProgress
 	for {
+		r.gate.Lock()
 		s.mu.Lock()
 		if r.ctx.Err() != nil {
 			s.interruptOnExit(r)
 			s.mu.Unlock()
+			r.gate.Unlock()
 			return
 		}
 		if r.t.State != "running" {
@@ -423,6 +435,7 @@ func (s *Service) chat(r *run, task store.Task) {
 				}
 			}
 			s.mu.Unlock()
+			r.gate.Unlock()
 			lost := false
 			select {
 			case <-pageDone:
@@ -507,12 +520,10 @@ func (s *Service) chat(r *run, task store.Task) {
 			}
 			if a.loginView.URL == "" {
 				if r.pendingInputResult != "" {
-					for _, secret := range r.pendingInputSecrets {
-						a.noticeSecrets[secret] = struct{}{}
-					}
+					a.rememberInputCredentials(r.pendingInputCredentials)
 					a.inputRuntime = r.pendingInputResult
 					r.pendingInputResult = ""
-					r.pendingInputSecrets = nil
+					r.pendingInputCredentials = nil
 				}
 				if a.inputRuntime != "" && !strings.Contains(conversation.Runtime, a.inputRuntime) {
 					conversation.Runtime += "\n" + a.inputRuntime
@@ -549,6 +560,7 @@ func (s *Service) chat(r *run, task store.Task) {
 		ctx, cancel := context.WithCancel(parent)
 		r.stepCancel = cancel
 		s.mu.Unlock()
+		r.gate.Unlock()
 		if stagedInputsNote != "" {
 			if strings.TrimSpace(conversation.Runtime) != "" {
 				conversation.Runtime += "\n" + stagedInputsNote
@@ -830,17 +842,29 @@ func (s *Service) finishAssistantGeneration(a *assistantRun, gen uint64, reply s
 		if blocked == "" && a.loginDelivery == "" {
 			blocked = "未提交可核对的授权页面摘录"
 		}
-		delivery := a.loginDelivery
+		delivery := a.redactOutput(a.loginDelivery)
 		if blocked != "" {
 			delivery = ""
 		}
-		updated, err = s.db.FinishAuthorizedRead(r.t.ID, r.t.Version, delivery, blocked)
+		updated, err = s.db.FinishAuthorizedRead(r.t.ID, r.t.Version, delivery, a.redactOutput(blocked))
 	} else {
 		files := []*store.ChatAttachment{attachment}
 		if attachment != nil {
 			files = append(files, extras...)
 		}
-		updated, err = s.db.FinishAssistant(r.t.ID, r.t.Version, reply, a.receipt, a.noteText, blocked, shot, files...)
+		for i, file := range files {
+			if file == nil || len(a.noticeSecrets) == 0 || !utf8.Valid(file.Data) || bytes.IndexByte(file.Data, 0) >= 0 {
+				continue
+			}
+			if content := a.redactOutput(string(file.Data)); content != string(file.Data) {
+				redacted := *file
+				redacted.Data = []byte(content)
+				files[i] = &redacted
+			}
+		}
+		receipt := store.BrowseReceipt{URL: a.redactOutput(a.receipt.URL), Evidence: a.redactOutput(a.receipt.Evidence)}
+		updated, err = s.db.FinishAssistant(r.t.ID, r.t.Version, a.redactOutput(reply),
+			receipt, a.redactOutput(a.noteText), a.redactOutput(blocked), shot, files...)
 	}
 	if err != nil {
 		_ = s.change(r, "interrupted", "未能保存结果；未自动重试")

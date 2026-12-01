@@ -4,6 +4,7 @@ import (
 	"embed"
 	"io/fs"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -19,16 +20,18 @@ var assets embed.FS
 const cookie = "botora_session"
 
 type API struct {
-	db         *store.Store
-	tasks      *tasks.Service
-	origin     string
-	loginMu    sync.Mutex
-	nextLogin  time.Time
-	passwordMu sync.Mutex
-	nextChange time.Time
-	setupToken string
-	settings   *ApplicationSettings
-	updater    *updater.Manager
+	db            *store.Store
+	tasks         *tasks.Service
+	origin        string
+	loginMu       sync.Mutex
+	loginAttempts map[netip.Addr]time.Time
+	loginSlots    chan struct{}
+	loginIPHeader string
+	passwordMu    sync.Mutex
+	nextChange    time.Time
+	setupToken    string
+	settings      *ApplicationSettings
+	updater       *updater.Manager
 }
 
 func New(db *store.Store, svc *tasks.Service, origin string) http.Handler {
@@ -39,17 +42,27 @@ func NewWithHook(db *store.Store, svc *tasks.Service, origin string, hook *GitHu
 	return newAPI(&API{db: db, tasks: svc, origin: origin}, hook)
 }
 
-func NewApplication(db *store.Store, svc *tasks.Service, origin, setupToken string, settings *ApplicationSettings) http.Handler {
+func NewApplication(db *store.Store, svc *tasks.Service, origin, setupToken string, settings *ApplicationSettings, options ...ApplicationOptions) http.Handler {
 	var upd *updater.Manager
 	if settings != nil {
 		settings.mu.Lock()
 		upd = settings.updater
 		settings.mu.Unlock()
 	}
-	return newAPI(&API{db: db, tasks: svc, origin: origin, setupToken: setupToken, settings: settings, updater: upd}, nil)
+	a := &API{db: db, tasks: svc, origin: origin, setupToken: setupToken, settings: settings, updater: upd}
+	if len(options) > 0 {
+		a.loginIPHeader = options[0].LoginClientIPHeader
+	}
+	return newAPI(a, nil)
+}
+
+type ApplicationOptions struct {
+	LoginClientIPHeader string
 }
 
 func newAPI(a *API, hook *GitHubHook) http.Handler {
+	a.loginAttempts = make(map[netip.Addr]time.Time)
+	a.loginSlots = make(chan struct{}, 2)
 	m := http.NewServeMux()
 	m.HandleFunc("POST /api/session", a.login)
 	m.HandleFunc("GET /api/session", a.auth(a.session))
