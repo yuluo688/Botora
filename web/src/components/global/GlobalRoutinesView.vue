@@ -6,6 +6,7 @@ import {
   toggleBotRoutine,
 } from '@/api'
 import BotAvatar from '@/components/bot/BotAvatar.vue'
+import RoutineHistoryDialog from '@/components/bot/RoutineHistoryDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
@@ -38,6 +39,7 @@ const search = ref('')
 const filterBotId = ref('')
 const filterSchedule = ref('')
 const deleteTarget = ref<Routine | null>(null)
+const historyTarget = ref<Routine | null>(null)
 const deleteError = ref('')
 let listRequest = 0
 
@@ -267,6 +269,16 @@ watch(() => props.revision, () => void load())
               <Icon name="external" :size="14" /> 上次结果
             </button>
             <button
+              v-if="item.last_task"
+              type="button"
+              class="icon-button"
+              aria-label="执行历史"
+              title="执行历史"
+              @click="historyTarget = item"
+            >
+              <Icon name="clock" :size="15" />
+            </button>
+            <button
               type="button"
               class="icon-button global-routine-del"
               aria-label="删除定时任务"
@@ -281,6 +293,13 @@ watch(() => props.revision, () => void load())
       </div>
     </div>
 
+    <RoutineHistoryDialog
+      v-if="historyTarget"
+      :routine="historyTarget"
+      :revision="revision"
+      @close="historyTarget = null"
+      @task="historyTarget = null; emit('task', $event)"
+    />
     <ConfirmDialog
       v-if="deleteTarget"
       title="删除定时任务"

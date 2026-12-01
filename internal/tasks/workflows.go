@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"botora/internal/provider"
 	"botora/internal/store"
 )
 
@@ -39,6 +40,21 @@ func (s *Service) schedule() {
 		case <-tick.C:
 		}
 	}
+}
+
+// The caller holds s.mu and has checked the active execution generation.
+func (s *Service) retryRoutine(r *run, cause error, message string) bool {
+	if !provider.IsTransient(cause) {
+		return false
+	}
+	updated, queued, err := s.db.RetryRoutineTask(r.t.ID, r.t.Version, message, time.Now())
+	if err != nil {
+		slog.Error("could not schedule routine retry", "task", r.t.ID, "error", err)
+	}
+	if queued {
+		r.t = updated
+	}
+	return queued
 }
 
 func (s *Service) publish() {

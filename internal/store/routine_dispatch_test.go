@@ -1,9 +1,129 @@
 package store
 
 import (
+	"database/sql"
+	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestRoutineHistoryBackfilledFromPriorSchema(t *testing.T) {
+	dir := t.TempDir()
+	old := createHistoricalSchema(t, filepath.Join(dir, dbFilename), 30)
+	execMigrationFixture(t, old, `INSERT INTO bots(id,name,workspace) VALUES('b1','旧 Bot','workspace');
+INSERT INTO tasks(id,bot_id,client_request_id,goal,state,version,run_id,message,created_at,updated_at)
+  VALUES('old-task','b1','internal:routine:old-routine:2026-10-05T09:00:00Z','检查','succeeded',3,'old-run','已完成','2026-10-05T09:00:00Z','2026-10-05T09:00:01Z');
+INSERT INTO routines(id,bot_id,name,goal,site,zone,wall_time,enabled,next_at,last_task)
+  VALUES('old-routine','b1','历史例程','检查','','UTC','09:00',1,1791277200,'old-task');`)
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	runs, err := db.RoutineRuns("b1", "old-routine", 0)
+	want := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC).Unix()
+	if err != nil || len(runs) != 1 || runs[0].ScheduledAt != want || runs[0].TaskID != "old-task" || runs[0].State != "succeeded" {
+		t.Fatalf("routine history was not preserved by migration: %+v %v", runs, err)
+	}
+}
+
+func TestRoutineRetryBackoffHistoryAndNotification(t *testing.T) {
+	dir := t.TempDir()
+	db, err := openWithTestBot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	at := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
+	r, err := db.AddRoutine(Routine{BotID: "b1", Name: "巡检", Goal: "读取状态", Schedule: ScheduleOnce, RunAt: at.Add(time.Minute).Unix()}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at = at.Add(time.Minute)
+	if err := db.FireRoutines(at, false); err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.Claim(t.Context(), "b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for want := 2; want <= 3; want++ {
+		queued, retry, err := db.RetryRoutineTask(task.ID, task.Version, "模型暂不可用", at)
+		if err != nil || !retry || queued.ID != task.ID || queued.RunID != "" || queued.State != "queued" {
+			t.Fatalf("retry attempt %d was not queued: %+v %v %v", want, queued, retry, err)
+		}
+		if want == 2 {
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			db, err = Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Recover(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		history, err := db.RoutineRuns("b1", r.ID, 0)
+		if err != nil || len(history) != 1 || history[0].Attempts != want || history[0].RetryAt < at.Add(time.Duration(5<<(want-2))*time.Second).Unix() {
+			t.Fatalf("retry not persisted: %+v %v", history, err)
+		}
+		at = time.Unix(history[0].RetryAt, 0)
+		if err := db.FireRoutines(at.Add(-time.Second), false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Claim(t.Context(), "b1"); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("retry claim escaped backoff: %v", err)
+		}
+		oldRun := task.RunID
+		if err := db.FireRoutines(at, false); err != nil {
+			t.Fatal(err)
+		}
+		task, err = db.Claim(t.Context(), "b1")
+		if err != nil || task.ID != queued.ID || task.RunID == oldRun {
+			t.Fatalf("retry attempt %d was not reclaimed: %+v %v", want, task, err)
+		}
+	}
+	if _, retry, err := db.RetryRoutineTask(task.ID, task.Version, "模型暂不可用", at); err != nil || retry {
+		t.Fatalf("exhausted retry budget: %v %v", retry, err)
+	}
+	if _, err := db.Transition(task.ID, task.Version, "failed", "最终执行失败"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.FireRoutines(at.Add(time.Hour), false); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := db.RoutineRuns("b1", r.ID, 0)
+	if err != nil || len(runs) != 1 || runs[0].State != "failed" || runs[0].Attempts != 3 || runs[0].RetryAt != 0 {
+		t.Fatalf("unexpected terminal run: %+v %v", runs, err)
+	}
+	if _, err := db.RoutineRuns("b2", r.ID, 0); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("routine history escaped Bot scope: %v", err)
+	}
+	if earlier, err := db.RoutineRuns("b1", r.ID, runs[0].ScheduledAt); err != nil || len(earlier) != 0 {
+		t.Fatalf("history cursor duplicated a run: %+v %v", earlier, err)
+	}
+	var failures, retries int
+	events, err := db.Events(task.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		switch e.Type {
+		case "routine_failed":
+			failures++
+		case "routine_retry":
+			retries++
+		}
+	}
+	if failures != 1 || retries != 2 {
+		t.Fatalf("unexpected routine events: %+v", events)
+	}
+}
 
 func TestOnceReminderDeliversWithoutModelAfterMissedTick(t *testing.T) {
 	db, err := openWithTestBot(t.TempDir())

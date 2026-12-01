@@ -161,6 +161,11 @@ func TestWebSetupAndSettings(t *testing.T) {
 	p.Key = ""
 	p.Endpoint = "https://models.example/v1/chat/completions"
 	initial.DefaultModel = "a"
+	initial.BackupModel = &appsettings.ModelReference{ProviderID: "p1", ModelID: "missing"}
+	save(initial, 400)
+	initial.BackupModel.ModelID = "a"
+	save(initial, 400)
+	initial.BackupModel.ModelID = "b"
 	save(initial, 200)
 
 	reloaded, optReloaded, err := NewApplicationSettings(db, dir, origin, appsettings.Settings{}, nil)
@@ -169,6 +174,7 @@ func TestWebSetupAndSettings(t *testing.T) {
 	}
 	selected = reloaded.current.FindModel("p1", "b")
 	if selected == nil || selected.Key != "secret-chat" || selected.Effort != "xhigh" || selected.ContextTokens != 131072 ||
+		reloaded.current.BackupModel == nil || *reloaded.current.BackupModel != *initial.BackupModel ||
 		len(optReloaded.Models) != 2 || optReloaded.DefaultProviderID != "p1" || optReloaded.DefaultModelID != "a" ||
 		optReloaded.ProductionModel != optReloaded.Models[tasks.ModelKey("p1", "a")] {
 		t.Fatal("multiple model configs or default selection did not persist")

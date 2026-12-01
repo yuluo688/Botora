@@ -30,6 +30,7 @@ type Profiles struct {
 	host            string // empty only for the legacy profile family
 	workspace       bool
 	direct          bool
+	identityMu      sync.Mutex
 	shared          *Manager
 	identity        *workspaceIdentity
 	identitySource  string
@@ -84,10 +85,27 @@ func NewLoginProfiles(ctx context.Context, dir, exe, proxy, host string, shared 
 	return p, err
 }
 
-func (p *Profiles) reserve(bot string) (*Manager, error) {
+func (p *Profiles) reserve(ctx context.Context, bot string) (*Manager, error) {
+	if !botid.Valid(bot) {
+		return nil, fmt.Errorf("未知浏览器资料")
+	}
+	config := ManagerConfig{AcquireProcess: p.shared.config.AcquireProcess}
+	var identity *workspaceIdentity
+	if p.workspace {
+		config = p.shared.config
+		config.DirectWorkspace = p.direct
+		config.NativeWorkspace = p.direct && nativeWorkspaceAvailable()
+		if !config.NativeWorkspace {
+			var err error
+			identity, err = p.profileIdentity(ctx, config)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.closed || !botid.Valid(bot) {
+	if p.closed {
 		return nil, fmt.Errorf("未知浏览器资料")
 	}
 	if p.byBot[bot] != nil {
@@ -123,33 +141,30 @@ func (p *Profiles) reserve(bot string) (*Manager, error) {
 			return nil, fmt.Errorf("%s 的 Chromium 资料目录应为私有目录", bot)
 		}
 	}
-	m := New(p.ctx, p.exe, p.proxy, time.Minute)
-	if p.workspace {
-		config := p.shared.config
-		config.DirectWorkspace = p.direct
-		config.NativeWorkspace = p.direct && nativeWorkspaceAvailable()
-		if !config.NativeWorkspace {
-			source, err := workspaceIdentitySource(p.exe)
-			if err != nil {
-				return nil, err
-			}
-			if p.identity == nil || p.identitySource != source {
-				identity, err := readWorkspaceIdentity(p.ctx, p.exe, p.proxy, config)
-				if err != nil {
-					return nil, err
-				}
-				p.identity = identity
-				p.identitySource = source
-			}
-		}
-		m = NewWithConfig(p.ctx, p.exe, p.proxy, time.Minute, config)
-		if !config.NativeWorkspace {
-			m.identity = p.identity
-		}
-	}
+	m := NewWithConfig(p.ctx, p.exe, p.proxy, time.Minute, config)
+	m.identity = identity
 	m.profile, m.stream = filepath.Join(dir, private[len(private)-1]), p.shared.stream
 	p.byBot[bot] = m
 	return m, nil
+}
+
+func (p *Profiles) profileIdentity(ctx context.Context, config ManagerConfig) (*workspaceIdentity, error) {
+	// Waiting for resources can trigger idle profile reclamation, which needs
+	// p.mu. Keep the browser probe outside that lock.
+	p.identityMu.Lock()
+	defer p.identityMu.Unlock()
+	source, err := workspaceIdentitySource(p.exe)
+	if err != nil {
+		return nil, err
+	}
+	if p.identity == nil || p.identitySource != source {
+		p.identity, err = readWorkspaceIdentity(ctx, p.exe, p.proxy, config)
+		if err != nil {
+			return nil, err
+		}
+		p.identitySource = source
+	}
+	return p.identity, nil
 }
 
 // OpenWorkspace opens a single page in the Bot's persistent default browser
@@ -162,11 +177,11 @@ func (p *Profiles) OpenWorkspace(ctx context.Context, bot, address string) (*Pro
 	if !ok {
 		return nil, fmt.Errorf("请输入有效的 HTTP 或 HTTPS 地址")
 	}
-	m, err := p.reserve(bot)
+	m, err := p.reserve(ctx, bot)
 	if err != nil {
 		return nil, err
 	}
-	root, err := m.rootContext()
+	root, err := m.rootContext(ctx)
 	if err != nil {
 		p.release(bot)
 		return nil, err
@@ -396,7 +411,7 @@ func (p *Profiles) OpenAt(ctx context.Context, bot, address string) (*ProfileSes
 	if err != nil || entry.Host == "" || (p.host != "" && (entry.Scheme != "https" || entry.Host != p.host || entry.User != nil)) {
 		return nil, fmt.Errorf("登录入口不在此资料的站点范围内")
 	}
-	m, err := p.reserve(bot)
+	m, err := p.reserve(ctx, bot)
 	if err != nil {
 		return nil, err
 	}
@@ -421,7 +436,7 @@ func (p *Profiles) OpenTemporaryLogin(ctx context.Context, address string) (*Pro
 }
 
 func openProfile(ctx context.Context, m *Manager, entry *url.URL, scoped bool, release func()) (*ProfileSession, error) {
-	root, err := m.rootContext()
+	root, err := m.rootContext(ctx)
 	if err != nil {
 		release()
 		return nil, err

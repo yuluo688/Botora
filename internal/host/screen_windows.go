@@ -29,7 +29,6 @@ var (
 	procGetDpiForMonitor              = shcore.NewProc("GetDpiForMonitor")
 	procGetSystemMetrics              = user32.NewProc("GetSystemMetrics")
 	procGetCursorPos                  = user32.NewProc("GetCursorPos")
-	procSetCursorPos                  = user32.NewProc("SetCursorPos")
 	procGetDC                         = user32.NewProc("GetDC")
 	procReleaseDC                     = user32.NewProc("ReleaseDC")
 	procGetThreadDesktop              = user32.NewProc("GetThreadDesktop")

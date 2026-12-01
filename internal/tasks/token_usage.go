@@ -11,8 +11,21 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
+func (s *Service) TokenUsageEnabled() bool {
+	if s == nil {
+		return true
+	}
+	opt := s.opt.Load()
+	return opt == nil || !opt.TokenUsageDisabled
+}
+
 func (s *Service) withTokenUsage(ctx context.Context, taskID, botID string) context.Context {
 	return provider.WithUsageRecorder(ctx, func(source provider.UsageSource, usage *schema.TokenUsage) {
+		s.tokenUsageMu.RLock()
+		defer s.tokenUsageMu.RUnlock()
+		if !s.TokenUsageEnabled() {
+			return
+		}
 		rec := store.TokenUsageRecord{
 			TaskID: taskID, BotID: botID, ProviderID: source.ProviderID, ProviderName: source.ProviderName,
 			Protocol: source.Protocol, ModelID: source.ModelID,

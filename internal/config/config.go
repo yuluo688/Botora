@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -30,6 +31,7 @@ type Config struct {
 	BrowserLoginJSON  string           `json:"browser_login_read_json_prefix"`
 	WorkspacePatches  bool             `json:"workspace_patches"`
 	DesktopImage      string           `json:"desktop_image"`
+	DesktopVideoIP    string           `json:"desktop_video_ip,omitempty"`
 }
 
 // NewFixtureModel returns nil for the default local demo. The key is only
@@ -86,6 +88,13 @@ func Load(path string) (Config, error) {
 	}
 	if u.Scheme != "https" && (u.Scheme != "http" || !net.ParseIP(u.Hostname()).IsLoopback() || u.Host != c.Listen) {
 		return c, errors.New("非本地访问必须配置 HTTPS 源")
+	}
+	if c.DesktopVideoIP != "" {
+		ip, err := netip.ParseAddr(c.DesktopVideoIP)
+		if err != nil || ip.Zone() != "" || !ip.Unmap().IsGlobalUnicast() {
+			return c, errors.New("desktop_video_ip 必须是指定网卡的单播 IP 地址")
+		}
+		c.DesktopVideoIP = ip.Unmap().String()
 	}
 	if c.BrowserLoginURL != "" {
 		site, ok := sites.LoginEntry(c.BrowserLoginURL)

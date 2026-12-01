@@ -19,6 +19,9 @@ func (a *API) events(w http.ResponseWriter, r *http.Request, info authInfo) {
 	rc := http.NewResponseController(w)
 	heartbeat := time.NewTicker(10 * time.Second)
 	defer heartbeat.Stop()
+	var liveSignal <-chan struct{}
+	var liveDue <-chan time.Time
+	var liveRevision uint64
 	var updateCh <-chan updater.Status
 	if a.updater != nil {
 		ch, unsub := a.updater.Subscribe()
@@ -33,7 +36,18 @@ func (a *API) events(w http.ResponseWriter, r *http.Request, info authInfo) {
 	if !write(": connected\n\n") {
 		return
 	}
+	writeLive := func() bool {
+		if turns, revision := a.tasks.LiveChatFeed(liveRevision); revision != liveRevision {
+			b, _ := json.Marshal(turns)
+			if !write(fmt.Sprintf("event: chat_stream\ndata: %s\n\n", b)) {
+				return false
+			}
+			liveRevision = revision
+		}
+		return true
+	}
 	ready := false
+durableEvents:
 	for {
 		waitCh := a.db.EventSignal()
 		events, err := a.db.Events("", last)
@@ -55,19 +69,37 @@ func (a *API) events(w http.ResponseWriter, r *http.Request, info authInfo) {
 				return
 			}
 			ready = true
-		}
-		select {
-		case <-r.Context().Done():
-			return
-		case <-waitCh:
-		case st := <-updateCh:
-			b, _ := json.Marshal(st)
-			if !write(fmt.Sprintf("event: system_update\ndata: %s\n\n", b)) {
-				return
+			if a.tasks != nil {
+				liveSignal = a.tasks.LiveChatSignal()
+				if !writeLive() {
+					return
+				}
 			}
-		case <-heartbeat.C:
-			if _, err = a.db.Session(info.owner); err != nil || !write(": ok\n\n") {
+		}
+		for {
+			select {
+			case <-r.Context().Done():
 				return
+			case <-waitCh:
+				continue durableEvents
+			case <-liveSignal:
+				liveSignal = nil
+				liveDue = time.After(100 * time.Millisecond)
+			case <-liveDue:
+				liveDue = nil
+				liveSignal = a.tasks.LiveChatSignal()
+				if !writeLive() {
+					return
+				}
+			case st := <-updateCh:
+				b, _ := json.Marshal(st)
+				if !write(fmt.Sprintf("event: system_update\ndata: %s\n\n", b)) {
+					return
+				}
+			case <-heartbeat.C:
+				if _, err = a.db.Session(info.owner); err != nil || !write(": ok\n\n") {
+					return
+				}
 			}
 		}
 	}

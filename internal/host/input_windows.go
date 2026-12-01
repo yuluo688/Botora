@@ -33,6 +33,7 @@ const (
 	mouseEventfMiddleUp    = 0x0040
 	mouseEventfWheel       = 0x0800
 	mouseEventfHWheel      = 0x1000
+	mouseEventfNoCoalesce  = 0x2000
 	mouseEventfVirtualDesk = 0x4000
 	mouseEventfAbsolute    = 0x8000
 
@@ -80,7 +81,7 @@ func sendMouseInputs(items ...inputMouse) error {
 		uintptr(unsafe.Pointer(&items[0])),
 		unsafe.Sizeof(items[0]),
 	)
-	if sent == 0 {
+	if sent != uintptr(len(items)) {
 		if err != nil && !errors.Is(err, windows.ERROR_SUCCESS) {
 			return desktopContextError(err)
 		}
@@ -102,47 +103,38 @@ func sendKeybdInputs(items []inputKeybd) error {
 			uintptr(unsafe.Pointer(&batch[0])),
 			unsafe.Sizeof(batch[0]),
 		)
-		if sent == 0 {
+		if sent != uintptr(len(batch)) {
 			if err != nil && !errors.Is(err, windows.ERROR_SUCCESS) {
 				return desktopContextError(err)
 			}
 			return desktopContextError(errors.New("键盘输入发送失败（系统可能处于锁屏或受保护桌面）"))
-		}
-		if end < len(items) {
-			time.Sleep(2 * time.Millisecond)
 		}
 	}
 	return nil
 }
 
 func normalizeDesktopPoint(x, y, vx, vy, vw, vh int) (int32, int32) {
-	nx := int32(0)
-	ny := int32(0)
-	if vw > 1 {
-		nx = int32(math.Round(float64(x-vx) * 65535.0 / float64(vw-1)))
-	}
-	if vh > 1 {
-		ny = int32(math.Round(float64(y-vy) * 65535.0 / float64(vh-1)))
-	}
-	return nx, ny
+	// SendInput maps the 16-bit range over the whole virtual rectangle.
+	// Target each pixel's center so rounding cannot select its neighbor.
+	nx := ((2*int64(x-vx) + 1) * 32768) / int64(vw)
+	ny := ((2*int64(y-vy) + 1) * 32768) / int64(vh)
+	return int32(nx), int32(ny)
 }
 
-func validateAndMovePointer(x, y int) (int32, int32, error) {
-	EnsureDPIAwareness()
+func mouseDesktopRect() (vx, vy, vw, vh int, err error) {
+	vx, vy, vw, vh = virtualDesktopRect(nil)
+	if vw > 0 && vh > 0 {
+		return vx, vy, vw, vh, nil
+	}
 	displays, err := enumDisplays()
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, 0, err
 	}
-	vx, vy, vw, vh := virtualDesktopRect(displays)
+	vx, vy, vw, vh = virtualDesktopRect(displays)
 	if vw <= 0 || vh <= 0 {
-		return 0, 0, errors.New("当前会话没有可用的图形桌面")
+		return 0, 0, 0, 0, errors.New("当前会话没有可用的图形桌面")
 	}
-	if x < vx || y < vy || x >= vx+vw || y >= vy+vh {
-		return 0, 0, errors.New("鼠标坐标超出当前桌面可见范围")
-	}
-	_, _, _ = procSetCursorPos.Call(uintptr(int32(x)), uintptr(int32(y)))
-	nx, ny := normalizeDesktopPoint(x, y, vx, vy, vw, vh)
-	return nx, ny, nil
+	return vx, vy, vw, vh, nil
 }
 
 func mouseButtonFlags(button string) (downFlag, upFlag uint32, err error) {
@@ -165,10 +157,14 @@ func mouseControlPlatform(ctx context.Context, req MouseRequest) (MouseResult, e
 		return MouseResult{Action: req.Action, CursorX: cx, CursorY: cy}, nil
 	}
 
-	nx, ny, err := validateAndMovePointer(req.X, req.Y)
+	vx, vy, vw, vh, err := mouseDesktopRect()
 	if err != nil {
 		return MouseResult{}, err
 	}
+	if req.X < vx || req.Y < vy || req.X >= vx+vw || req.Y >= vy+vh {
+		return MouseResult{}, errors.New("鼠标坐标超出当前桌面可见范围")
+	}
+	nx, ny := normalizeDesktopPoint(req.X, req.Y, vx, vy, vw, vh)
 
 	absMove := func(ax, ay int32) inputMouse {
 		return inputMouse{
@@ -176,14 +172,18 @@ func mouseControlPlatform(ctx context.Context, req MouseRequest) (MouseResult, e
 			mi: mouseInput{
 				dx:      ax,
 				dy:      ay,
-				dwFlags: mouseEventfMove | mouseEventfAbsolute | mouseEventfVirtualDesk,
+				dwFlags: mouseEventfMove | mouseEventfAbsolute | mouseEventfVirtualDesk | mouseEventfNoCoalesce,
 			},
 		}
 	}
+	buttonEvent := func(flags uint32) inputMouse {
+		return inputMouse{typ: inputTypeMouse, mi: mouseInput{dwFlags: flags}}
+	}
+	move := absMove(nx, ny)
 
 	switch req.Action {
 	case "move":
-		if err := sendMouseInputs(absMove(nx, ny)); err != nil {
+		if err := sendMouseInputs(move); err != nil {
 			return MouseResult{}, err
 		}
 	case "click":
@@ -191,42 +191,20 @@ func mouseControlPlatform(ctx context.Context, req MouseRequest) (MouseResult, e
 		if bErr != nil {
 			return MouseResult{}, bErr
 		}
-		if err := sendMouseInputs(
-			absMove(nx, ny),
-			inputMouse{typ: inputTypeMouse, mi: mouseInput{dx: nx, dy: ny, dwFlags: downF | mouseEventfAbsolute | mouseEventfVirtualDesk}},
-			inputMouse{typ: inputTypeMouse, mi: mouseInput{dx: nx, dy: ny, dwFlags: upF | mouseEventfAbsolute | mouseEventfVirtualDesk}},
-		); err != nil {
+		if err := sendMouseInputs(move, buttonEvent(downF), buttonEvent(upF)); err != nil {
 			return MouseResult{}, err
 		}
 	case "double_click":
-		if err := sendMouseInputs(
-			absMove(nx, ny),
-			inputMouse{typ: inputTypeMouse, mi: mouseInput{dx: nx, dy: ny, dwFlags: mouseEventfLeftDown | mouseEventfAbsolute | mouseEventfVirtualDesk}},
-			inputMouse{typ: inputTypeMouse, mi: mouseInput{dx: nx, dy: ny, dwFlags: mouseEventfLeftUp | mouseEventfAbsolute | mouseEventfVirtualDesk}},
-		); err != nil {
-			return MouseResult{}, err
-		}
-		time.Sleep(45 * time.Millisecond)
-		if err := sendMouseInputs(
-			inputMouse{typ: inputTypeMouse, mi: mouseInput{dx: nx, dy: ny, dwFlags: mouseEventfLeftDown | mouseEventfAbsolute | mouseEventfVirtualDesk}},
-			inputMouse{typ: inputTypeMouse, mi: mouseInput{dx: nx, dy: ny, dwFlags: mouseEventfLeftUp | mouseEventfAbsolute | mouseEventfVirtualDesk}},
-		); err != nil {
+		down, up := buttonEvent(mouseEventfLeftDown), buttonEvent(mouseEventfLeftUp)
+		if err := sendMouseInputs(move, down, up, down, up); err != nil {
 			return MouseResult{}, err
 		}
 	case "right_click":
-		if err := sendMouseInputs(
-			absMove(nx, ny),
-			inputMouse{typ: inputTypeMouse, mi: mouseInput{dx: nx, dy: ny, dwFlags: mouseEventfRightDown | mouseEventfAbsolute | mouseEventfVirtualDesk}},
-			inputMouse{typ: inputTypeMouse, mi: mouseInput{dx: nx, dy: ny, dwFlags: mouseEventfRightUp | mouseEventfAbsolute | mouseEventfVirtualDesk}},
-		); err != nil {
+		if err := sendMouseInputs(move, buttonEvent(mouseEventfRightDown), buttonEvent(mouseEventfRightUp)); err != nil {
 			return MouseResult{}, err
 		}
 	case "middle_click":
-		if err := sendMouseInputs(
-			absMove(nx, ny),
-			inputMouse{typ: inputTypeMouse, mi: mouseInput{dx: nx, dy: ny, dwFlags: mouseEventfMiddleDown | mouseEventfAbsolute | mouseEventfVirtualDesk}},
-			inputMouse{typ: inputTypeMouse, mi: mouseInput{dx: nx, dy: ny, dwFlags: mouseEventfMiddleUp | mouseEventfAbsolute | mouseEventfVirtualDesk}},
-		); err != nil {
+		if err := sendMouseInputs(move, buttonEvent(mouseEventfMiddleDown), buttonEvent(mouseEventfMiddleUp)); err != nil {
 			return MouseResult{}, err
 		}
 	case "down":
@@ -234,10 +212,7 @@ func mouseControlPlatform(ctx context.Context, req MouseRequest) (MouseResult, e
 		if bErr != nil {
 			return MouseResult{}, bErr
 		}
-		if err := sendMouseInputs(
-			absMove(nx, ny),
-			inputMouse{typ: inputTypeMouse, mi: mouseInput{dx: nx, dy: ny, dwFlags: downF | mouseEventfAbsolute | mouseEventfVirtualDesk}},
-		); err != nil {
+		if err := sendMouseInputs(move, buttonEvent(downF)); err != nil {
 			return MouseResult{}, err
 		}
 	case "up":
@@ -245,18 +220,10 @@ func mouseControlPlatform(ctx context.Context, req MouseRequest) (MouseResult, e
 		if bErr != nil {
 			return MouseResult{}, bErr
 		}
-		if err := sendMouseInputs(
-			absMove(nx, ny),
-			inputMouse{typ: inputTypeMouse, mi: mouseInput{dx: nx, dy: ny, dwFlags: upF | mouseEventfAbsolute | mouseEventfVirtualDesk}},
-		); err != nil {
+		if err := sendMouseInputs(move, buttonEvent(upF)); err != nil {
 			return MouseResult{}, err
 		}
 	case "drag":
-		displays, err := enumDisplays()
-		if err != nil {
-			return MouseResult{}, err
-		}
-		vx, vy, vw, vh := virtualDesktopRect(displays)
 		if req.EndX < vx || req.EndY < vy || req.EndX >= vx+vw || req.EndY >= vy+vh {
 			return MouseResult{}, errors.New("拖拽终点坐标超出当前桌面可见范围")
 		}
@@ -264,39 +231,41 @@ func mouseControlPlatform(ctx context.Context, req MouseRequest) (MouseResult, e
 		if bErr != nil {
 			return MouseResult{}, bErr
 		}
-		if err := sendMouseInputs(
-			absMove(nx, ny),
-			inputMouse{typ: inputTypeMouse, mi: mouseInput{dx: nx, dy: ny, dwFlags: downF | mouseEventfAbsolute | mouseEventfVirtualDesk}},
-		); err != nil {
+		if err := sendMouseInputs(move, buttonEvent(downF)); err != nil {
 			return MouseResult{}, err
 		}
+		released := false
+		defer func() {
+			if !released {
+				_ = sendMouseInputs(buttonEvent(upF))
+			}
+		}()
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
 		const steps = 14
 		for step := 1; step <= steps; step++ {
-			if ctx.Err() != nil {
-				_, _, _ = validateAndMovePointer(req.EndX, req.EndY)
-				_ = sendMouseInputs(inputMouse{typ: inputTypeMouse, mi: mouseInput{dwFlags: upF}})
+			select {
+			case <-ctx.Done():
 				return MouseResult{}, ctx.Err()
+			case <-tick.C:
 			}
 			t := float64(step) / float64(steps)
 			ix := int(math.Round(float64(req.X) + float64(req.EndX-req.X)*t))
 			iy := int(math.Round(float64(req.Y) + float64(req.EndY-req.Y)*t))
-			_, _, _ = procSetCursorPos.Call(uintptr(int32(ix)), uintptr(int32(iy)))
 			mx, my := normalizeDesktopPoint(ix, iy, vx, vy, vw, vh)
-			_ = sendMouseInputs(absMove(mx, my))
-			time.Sleep(10 * time.Millisecond)
+			if err := sendMouseInputs(absMove(mx, my)); err != nil {
+				return MouseResult{}, err
+			}
 		}
-		ex, ey := normalizeDesktopPoint(req.EndX, req.EndY, vx, vy, vw, vh)
-		if err := sendMouseInputs(
-			inputMouse{typ: inputTypeMouse, mi: mouseInput{dx: ex, dy: ey, dwFlags: upF | mouseEventfAbsolute | mouseEventfVirtualDesk}},
-		); err != nil {
+		if err := sendMouseInputs(buttonEvent(upF)); err != nil {
 			return MouseResult{}, err
 		}
+		released = true
 	case "scroll":
 		if req.DeltaY == 0 && req.DeltaX == 0 {
 			return MouseResult{}, errors.New("scroll 需要非零 delta_y 或 delta_x")
 		}
-		var inputs []inputMouse
-		inputs = append(inputs, absMove(nx, ny))
+		inputs := []inputMouse{move}
 		if req.DeltaY != 0 {
 			dy := clampWheelDelta(req.DeltaY)
 			inputs = append(inputs, inputMouse{

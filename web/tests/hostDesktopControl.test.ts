@@ -177,6 +177,50 @@ describe('useBrowserControl host desktop fixes', () => {
     )
   })
 
+  it('uses the server ICE credentials and requests compatibility playback if video fails', async () => {
+    vi.stubGlobal('WebSocket', MockWebSocket)
+    const configured = vi.fn()
+    const close = vi.fn()
+    vi.stubGlobal('RTCRtpReceiver', { getCapabilities: () => ({ codecs: [] }) })
+    vi.stubGlobal('RTCPeerConnection', class {
+      iceGatheringState = 'complete'
+      localDescription = { sdp: 'a=rtpmap:96 H264/90000' }
+      addTransceiver = vi.fn()
+      createDataChannel = vi.fn()
+      createOffer = vi.fn(async () => this.localDescription)
+      setLocalDescription = vi.fn(async () => {})
+      close = close
+
+      constructor(config: RTCConfiguration) {
+        configured(config)
+      }
+    })
+
+    const { wrapper, ctrl } = createControlHarness()
+    wrappers.push(wrapper)
+    ctrl.controlToken.value = 'tok-turn'
+    ctrl.connect()
+    const ws = MockWebSocket.instances[0]
+    ws.emitOpen()
+    const iceServers = [{ urls: ['turns:turn.example.test:443?transport=tcp'], username: 'u', credential: 'c' }]
+    ws.emitJSON({
+      ack: 0,
+      selected_page: 'host-desktop',
+      host_desktop: true,
+      desktop_video: true,
+      desktop_video_ice_servers: iceServers,
+    })
+    await flushMicrotasks()
+
+    expect(configured).toHaveBeenCalledExactlyOnceWith({ iceServers })
+    const offer = JSON.parse(ws.sent[1])
+    expect(offer).toMatchObject({ kind: 'desktop_video_offer', sdp: 'a=rtpmap:96 H264/90000' })
+    ws.emitJSON({ video_id: offer.video_id, desktop_video_unavailable: true })
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(ctrl.desktopVideo.value).toBe(false)
+    expect(JSON.parse(ws.sent[2])).toEqual({ kind: 'desktop_video_fallback', video_id: offer.video_id })
+  })
+
   it('paints a buffered frame once canvas mounts and sends right-click and Ctrl+plus shortcuts', async () => {
     vi.stubGlobal('WebSocket', MockWebSocket)
     vi.stubGlobal(

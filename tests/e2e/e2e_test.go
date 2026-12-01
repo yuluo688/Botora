@@ -30,6 +30,26 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
+func requireControlDenied(t *testing.T, ctx context.Context, ws *websocket.Conn) {
+	t.Helper()
+	wait, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	defer ws.CloseNow()
+	_, data, err := ws.Read(wait)
+	if err == nil {
+		var refusal map[string]json.RawMessage
+		var notice string
+		if json.Unmarshal(data, &refusal) != nil || string(refusal["ack"]) != "0" ||
+			len(refusal) != 2 || json.Unmarshal(refusal["notice"], &notice) != nil || notice == "" {
+			t.Fatal("unauthorized control stream received unexpected data")
+		}
+		_, _, err = ws.Read(wait)
+	}
+	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatal("unauthorized control stream was not denied", err)
+	}
+}
+
 func TestThreeBotsTakeover(t *testing.T) {
 	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("set BOTORA_E2E=1 to use a real local browser")
@@ -268,12 +288,7 @@ func testThreeBotsTakeover(t *testing.T, live *countedModel) {
 		}
 		return ws
 	}
-	bad := dial("wrong")
-	_, _, err = bad.Read(ctx)
-	bad.CloseNow()
-	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
-		t.Fatalf("wrong token accepted: %v", err)
-	}
+	requireControlDenied(t, ctx, dial("wrong"))
 	ws := dial(claim.Token)
 	defer ws.CloseNow()
 	firstCtx, done := context.WithTimeout(ctx, 5*time.Second)
@@ -285,12 +300,7 @@ func testThreeBotsTakeover(t *testing.T, live *countedModel) {
 	if frame.ID == 0 || len(frame.JPEG) < 100 || frame.CSSWidth != browser.Width {
 		t.Fatalf("invalid frame metadata id=%d css=%d", frame.ID, frame.CSSWidth)
 	}
-	dup := dial(claim.Token)
-	_, _, err = dup.Read(firstCtx)
-	dup.CloseNow()
-	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
-		t.Fatalf("second operator accepted: %v", err)
-	}
+	requireControlDenied(t, ctx, dial(claim.Token))
 	var seq uint64
 	var progress = func(bot string) int {
 		event, err := db.Events(ids[bot], 0)

@@ -18,8 +18,14 @@ func (s *Service) Usage() Usage {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	workerLimit := 0
+	if s.resources != nil {
+		s.resources.mu.Lock()
+		workerLimit = s.resources.taskLimitLocked()
+		s.resources.mu.Unlock()
+	}
 	return Usage{
-		WorkerLimit:     0,
+		WorkerLimit:     workerLimit,
 		ActiveTasks:     len(s.active),
 		BrowserLimit:    0,
 		BrowserSessions: int(s.browserActive.Load()),

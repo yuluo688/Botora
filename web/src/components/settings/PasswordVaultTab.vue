@@ -346,7 +346,7 @@ defineExpose({ closeForm })
     <div v-if="panel.loading" class="settings-state-card" role="status"><p>正在读取密码库…</p></div>
     <div v-else-if="!panel.loaded" class="settings-state-card"><button type="button" @click="load">重新读取</button></div>
     <template v-else-if="category === 'login'">
-      <p class="settings-hint">登录凭据由所有 Bot 共享。</p>
+      <p class="settings-hint">新增的登录凭据由所有 Bot 共享，早期版本保存的 Bot 专用凭据保留原有授权范围。</p>
       <div v-if="!logins.length" class="settings-state-card">
         <p class="muted">还没有保存的登录凭据。</p>
       </div>
@@ -355,7 +355,7 @@ defineExpose({ closeForm })
           <thead><tr><th>名称</th><th>登录页地址</th><th>操作</th></tr></thead>
           <tbody>
             <tr v-for="item in logins" :key="item.id">
-              <th scope="row">{{ item.name }}</th>
+              <th scope="row">{{ item.name }}<template v-if="item.bot_id">（仅 {{ item.bot_id }}）</template></th>
               <td><span class="settings-cell-text" :title="item.login_url">{{ item.login_url }}</span></td>
               <td class="settings-table-controls">
                 <button type="button" class="text-button settings-danger-action" :disabled="busy" @click="deleteError = ''; deleteTarget = item">删除</button>

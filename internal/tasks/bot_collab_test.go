@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"botora/internal/host"
 	"botora/internal/store"
 	"botora/internal/teststore"
 	"github.com/cloudwego/eino/components/model"
@@ -98,7 +99,10 @@ func TestDelegationWaitsForApprovalAndUsesTargetBotTools(t *testing.T) {
 	if _, err := db.UpdateBotHostControl(second.ID, store.HostControlFull); err != nil {
 		t.Fatal(err)
 	}
-	svc := New(t.Context(), db, nil, Options{ProductionModel: delegateTestModel{}})
+	resources := NewResources(func(context.Context) host.Resources {
+		return resourceSample(0.25, 0, 800)
+	})
+	svc := New(t.Context(), db, nil, Options{ProductionModel: delegateTestModel{}, Resources: resources})
 	defer svc.Close()
 	parent, err := svc.SubmitMessage("b1", "delegation", "把写报告委派给撰稿助手", true, "")
 	if err != nil {

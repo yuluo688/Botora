@@ -389,8 +389,8 @@ func (a *assistantRun) requestConfirmation(ctx context.Context, key, allowCatego
 		a.s.mu.Unlock()
 		return nil, errFenced
 	}
-	checkpoint := a.checkpoint()
-	checkpoint.ApprovalHash, checkpoint.Category = approvalFingerprint(key), allowCategory
+	pending, _ := ctx.Value(actionFingerprintContextKey{}).(string)
+	checkpoint := store.AssistantCheckpoint{ApprovalHash: approvalFingerprint(key), Category: allowCategory, PendingAction: pending}
 	updated, err := a.s.db.RequestAssistantInput(a.r.t.ID, a.r.t.Version, prompt, checkpoint)
 	if err != nil {
 		a.s.mu.Unlock()

@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"botora/internal/appsecret"
 	"botora/internal/store"
 	"golang.org/x/net/idna"
 )
@@ -97,16 +98,16 @@ func WebsiteLoginAddress(raw string) (page, origin string, err error) {
 	return u.String(), u.Scheme + "://" + u.Host, nil
 }
 
-func (v *WebsiteVault) HasLogins(ctx context.Context) bool {
-	return v.vault.db.HasWebsiteLogin(ctx)
+func (v *WebsiteVault) HasLogins(ctx context.Context, botID string) bool {
+	return v.vault.db.HasWebsiteLogin(ctx, botID)
 }
 
-func (v *WebsiteVault) ProtectsOrigin(ctx context.Context, address string) (bool, error) {
+func (v *WebsiteVault) ProtectsOrigin(ctx context.Context, botID, address string) (bool, error) {
 	_, origin, err := WebsiteLoginAddress(address)
 	if err != nil {
 		return false, nil
 	}
-	return v.vault.db.HasWebsiteLoginOrigin(ctx, origin)
+	return v.vault.db.HasWebsiteLoginOrigin(ctx, botID, origin)
 }
 
 func (v *WebsiteVault) Save(ctx context.Context, info store.WebsiteLogin, username *string, password string) (store.WebsiteLogin, error) {
@@ -221,5 +222,5 @@ func (v *WebsiteVault) open(record store.SealedWebsiteLogin) (websiteSecret, err
 }
 
 func websiteLoginAAD(l store.SealedWebsiteLogin) []byte {
-	return []byte("botora/website-login/v2\x00" + l.ID + "\x00" + l.LoginURL)
+	return appsecret.WebsiteLoginAAD(l.ID, l.LoginURL)
 }

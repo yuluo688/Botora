@@ -60,6 +60,7 @@ func NewAnthropic(c Config) (model.ToolCallingChatModel, error) {
 	}
 
 	client := newNoRedirectClient()
+	client.Transport = anthropicTransport{base: client.Transport}
 	baseURL := *u
 	baseURL.RawQuery, baseURL.Fragment = "", ""
 	if strings.HasSuffix(u.Path, "/v1/messages") {
@@ -126,11 +127,31 @@ func NewAnthropic(c Config) (model.ToolCallingChatModel, error) {
 		mapAPIError: func(err error) (HTTPError, bool) {
 			var ptrErr *anthropic.Error
 			if errors.As(err, &ptrErr) && ptrErr != nil {
+				if ptrErr.StatusCode < 400 {
+					var streamErr HTTPError
+					ok := errors.As(streamAPIError("Anthropic", string(ptrErr.Type())), &streamErr)
+					return streamErr, ok
+				}
+				if ptrErr.Response != nil {
+					return statusError(ptrErr.Response, "Anthropic"), true
+				}
 				return HTTPError{Status: ptrErr.StatusCode, Protocol: "Anthropic"}, true
 			}
 			return HTTPError{}, false
 		},
 	}, nil
+}
+
+type anthropicTransport struct{ base http.RoundTripper }
+
+func (t anthropicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	res, err := t.base.RoundTrip(req)
+	if err == nil && res.StatusCode >= 400 && req.Context().Value(managedRetriesKey{}) != nil {
+		// The upstream SDK otherwise retries HTTP statuses before Botora can
+		// apply provider cooldown or switch a long Retry-After to the backup.
+		res.Header.Set("x-should-retry", "false")
+	}
+	return res, err
 }
 
 type rewritePathRoundTripper struct {

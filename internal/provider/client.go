@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -140,84 +141,91 @@ func isTransientConnectionError(err error) bool {
 		strings.Contains(msg, "http2: server sent GOAWAY")
 }
 
-func doJSONPostOnce(ctx context.Context, client *http.Client, endpoint, apiKey, protocol string, timeout time.Duration, payload []byte) ([]byte, bool, error) {
-	started := time.Now()
-	reqCtx := ctx
-	cancel := func() {}
+func requestContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
 	if timeout > 0 {
-		reqCtx, cancel = context.WithTimeout(ctx, timeout)
+		return context.WithTimeout(ctx, timeout)
 	}
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	return context.WithCancel(ctx)
+}
+
+func jsonRequest(ctx context.Context, endpoint, apiKey string, payload []byte) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
+	return req, nil
+}
+
+func classifyConnection(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if cause := unwrapURLError(err); isTransientConnectionError(cause) {
+		return errors.Join(ErrConnection, cause)
+	}
+	return ErrConnection
+}
+
+func statusError(res *http.Response, protocol string) HTTPError {
+	value := strings.TrimSpace(res.Header.Get("Retry-After"))
+	var delay time.Duration
+	if seconds, err := strconv.ParseInt(value, 10, 32); err == nil && seconds > 0 {
+		delay = time.Duration(seconds) * time.Second
+	} else if until, err := http.ParseTime(value); err == nil {
+		delay = max(0, time.Until(until))
+	}
+	return HTTPError{Status: res.StatusCode, Protocol: protocol, RetryAfter: delay}
+}
+
+func readModelBody(ctx context.Context, body io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, maxResponseBytes+1))
+	if err != nil {
+		if ctx.Err() != nil || isTransientConnectionError(err) {
+			return nil, classifyConnection(ctx, err)
+		}
+		return nil, errors.New("无法读取模型输出")
+	}
+	if len(data) > maxResponseBytes {
+		return nil, errors.New("模型输出过大")
+	}
+	return data, nil
+}
+
+func doJSONPostOnce(ctx context.Context, client *http.Client, endpoint, apiKey, protocol string, timeout time.Duration, payload []byte) ([]byte, error) {
+	started := time.Now()
+	reqCtx, cancel := requestContext(ctx, timeout)
+	defer cancel()
+	req, err := jsonRequest(reqCtx, endpoint, apiKey, payload)
+	if err != nil {
+		return nil, err
+	}
 	res, err := client.Do(req)
 	if err != nil {
-		if reqCtx.Err() != nil {
-			if errors.Is(reqCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-				slog.Warn("model request timed out", "protocol", protocol, "host", req.URL.Hostname(), "timeout", timeout)
-			}
-			return nil, false, reqCtx.Err()
-		}
-		cause := unwrapURLError(err)
-		if isTransientConnectionError(cause) {
-			return nil, true, cause
-		}
-		slog.Warn("model request connection failed", "protocol", protocol, "host", req.URL.Hostname(), "error", cause)
-		return nil, false, ErrConnection
+		return nil, classifyConnection(reqCtx, err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, false, HTTPError{Status: res.StatusCode, Protocol: protocol}
+		return nil, statusError(res, protocol)
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
+	data, err := readModelBody(reqCtx, res.Body)
 	if err != nil {
-		if reqCtx.Err() != nil {
-			if errors.Is(reqCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-				slog.Warn("model response stream timed out", "protocol", protocol, "host", req.URL.Hostname(), "timeout", timeout)
-			}
-			return nil, false, reqCtx.Err()
-		}
-		return nil, false, errors.New("无法读取模型输出")
-	}
-	if len(data) > maxResponseBytes {
-		return nil, false, errors.New("模型输出过大")
+		return nil, err
 	}
 	if elapsed := time.Since(started); elapsed >= 15*time.Second {
 		slog.Info("model request completed", "protocol", protocol, "host", req.URL.Hostname(), "elapsed", elapsed.Round(time.Millisecond))
 	}
-	return data, false, nil
+	return data, nil
 }
 
 func doJSONPost(ctx context.Context, client *http.Client, endpoint, apiKey, protocol string, timeout time.Duration, payload []byte) ([]byte, error) {
-	u, _ := url.Parse(endpoint)
-	host := ""
-	if u != nil {
-		host = u.Hostname()
+	if ctx.Value(managedRetriesKey{}) != nil {
+		return doJSONPostOnce(ctx, client, endpoint, apiKey, protocol, timeout, payload)
 	}
-	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
-		if attempt > 0 {
-			timer := time.NewTimer(200 * time.Millisecond)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return nil, ctx.Err()
-			case <-timer.C:
-			}
-		}
-		data, retry, err := doJSONPostOnce(ctx, client, endpoint, apiKey, protocol, timeout, payload)
-		if err == nil {
-			return data, nil
-		}
-		if !retry {
-			return nil, err
-		}
-		lastErr = err
-	}
-	slog.Warn("model request connection failed", "protocol", protocol, "host", host, "error", lastErr)
-	return nil, ErrConnection
+	ctx, cancel := requestContext(ctx, timeout)
+	defer cancel()
+	return retryModel(ctx, func(ctx context.Context) ([]byte, error) {
+		return doJSONPostOnce(ctx, client, endpoint, apiKey, protocol, 0, payload)
+	})
 }

@@ -109,6 +109,37 @@ func TestRetiredConfigFieldsAreRejected(t *testing.T) {
 	}
 }
 
+func TestDesktopVideoIP(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "botora.json")
+	for _, tc := range []struct {
+		input, want string
+		valid       bool
+	}{
+		{"", "", true},
+		{"100.100.12.34", "100.100.12.34", true},
+		{"::ffff:100.100.12.34", "100.100.12.34", true},
+		{"fd7a:115c:a1e0::1", "fd7a:115c:a1e0::1", true},
+		{"0.0.0.0", "", false},
+		{"100.100.12.34/32", "", false},
+		{"127.0.0.1", "", false},
+		{"ff02::1", "", false},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			data, err := json.Marshal(map[string]string{"data_dir": ".", "desktop_video_ip": tc.input})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(file)
+			if (err == nil) != tc.valid || (tc.valid && cfg.DesktopVideoIP != tc.want) {
+				t.Fatalf("desktop_video_ip = %q, error = %v, want %q (valid: %t)", cfg.DesktopVideoIP, err, tc.want, tc.valid)
+			}
+		})
+	}
+}
+
 func TestScopedLoginReadConfig(t *testing.T) {
 	for _, tc := range []struct {
 		path, data, fixed string

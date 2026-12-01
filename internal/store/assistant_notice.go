@@ -46,7 +46,7 @@ func (s *Store) recordAssistantNotice(id string, version int, text string, waiti
 	t.Notice = text
 	if waiting {
 		if checkpoint != nil {
-			if err := saveAssistantCheckpoint(tx, id, *checkpoint, false); err != nil {
+			if err := saveAssistantWaitCheckpoint(tx, id, *checkpoint); err != nil {
 				return t, err
 			}
 		}

@@ -145,14 +145,16 @@ func (a *API) task(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	inputImages, _ := a.db.TaskInputImageInfos(id)
 	inputFiles, _ := a.db.TaskInputFileInfos(id)
 	exchanges, _ := a.db.BotExchanges(id)
-	usage, err := a.db.TaskTokenUsage(r.Context(), id)
-	if err != nil {
-		a.fail(w, r, err, id)
-		return
-	}
 	var tokenUsage *store.TokenUsageTotals
-	if usage.Responses > 0 {
-		tokenUsage = &usage
+	if a.tasks.TokenUsageEnabled() {
+		usage, err := a.db.TaskTokenUsage(r.Context(), id)
+		if err != nil {
+			a.fail(w, r, err, id)
+			return
+		}
+		if usage.Responses > 0 {
+			tokenUsage = &usage
+		}
 	}
 	var canDraftSkill bool
 	if a.settings != nil && t.State == "succeeded" {

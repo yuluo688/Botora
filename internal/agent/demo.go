@@ -82,6 +82,14 @@ func (m *stepTextMiddleware) AfterModelRewriteState(ctx context.Context, state *
 }
 
 func executeSegment(ctx context.Context, m model.ToolCallingChatModel, tools []tool.BaseTool, messages []adk.Message, iterations int, instruction string, progress *AssistantProgress, handlers ...adk.ChatModelAgentMiddleware) (string, error) {
+	emitLive, _ := ctx.Value(liveOutputKey{}).(func(LiveOutput))
+	if emitLive != nil {
+		// Tools can run their own model calls while holding the action gate.
+		// Those calls are internal and have no place in the outer reply stream.
+		ctx = context.WithValue(ctx, liveOutputKey{}, (func(LiveOutput))(nil))
+		m = liveModel{ToolCallingChatModel: m, emit: emitLive}
+		handlers = append(append([]adk.ChatModelAgentMiddleware(nil), handlers...), &liveToolMiddleware{emit: emitLive})
+	}
 	if onStepText, _ := ctx.Value(stepTextContextKey{}).(func(string)); onStepText != nil {
 		extended := make([]adk.ChatModelAgentMiddleware, 0, len(handlers)+1)
 		extended = append(extended, handlers...)
@@ -97,7 +105,7 @@ func executeSegment(ctx context.Context, m model.ToolCallingChatModel, tools []t
 	if err != nil {
 		return "", err
 	}
-	it := adk.NewRunner(ctx, adk.RunnerConfig{Agent: a}).Run(ctx, messages)
+	it := adk.NewRunner(ctx, adk.RunnerConfig{Agent: a, EnableStreaming: emitLive != nil}).Run(ctx, messages)
 	var result string
 	var failure error
 	var call adk.Message

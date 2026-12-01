@@ -32,6 +32,7 @@ import type {
   ContextMenuItem,
   GroupConversation,
   GroupMessage,
+  LiveChatTurn,
   MessageSubmissionState,
   SessionInfo,
 } from '@/types'
@@ -45,6 +46,7 @@ const props = withDefaults(
     draft: string
     submission?: MessageSubmissionState
     conversation?: GroupConversation | null
+    liveChat?: Record<string, LiveChatTurn>
     session: SessionInfo
     taskState: (entry?: { kind?: string; state?: string } | null) => string
     visible?: boolean
@@ -713,6 +715,7 @@ watch(
                 :notices="msg.notices"
                 :fallback-notice="msg.notice"
                 :reply="msg.body"
+                :live="msg.task_id ? liveChat?.[msg.task_id] : undefined"
                 :pending-input-title="msg.pending_input?.title"
                 :input-receipt-title="msg.input_receipt?.title"
                 :exchanges="msg.exchanges"

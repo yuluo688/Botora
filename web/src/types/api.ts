@@ -29,6 +29,7 @@ export interface SessionInfo {
   workspace_patches: boolean
   desktop_editor: boolean
   browser_login_url: string
+  token_usage_enabled?: boolean
 }
 
 export interface SetupStatus {

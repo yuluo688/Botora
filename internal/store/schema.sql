@@ -1,4 +1,4 @@
--- SQLite schema 30.
+-- SQLite schema 31. The routine run history is declared in routine_schema.go.
 
 CREATE TABLE assistant_checkpoints (
   task_id TEXT PRIMARY KEY REFERENCES tasks(id),

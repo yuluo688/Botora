@@ -118,6 +118,7 @@ func newAPI(a *API, hook *GitHubHook) http.Handler {
 	if a.settings != nil {
 		m.HandleFunc("GET /api/settings", a.auth(a.appSettings))
 		m.HandleFunc("PUT /api/settings", a.auth(a.appSettings))
+		m.HandleFunc("GET /api/settings/system-log", a.auth(a.downloadSystemLog))
 		m.HandleFunc("GET /api/settings/password-vault", a.auth(a.websiteLogins))
 		m.HandleFunc("POST /api/settings/password-vault", a.auth(a.saveWebsiteLogin))
 		m.HandleFunc("PUT /api/settings/password-vault/{id}", a.auth(a.saveWebsiteLogin))

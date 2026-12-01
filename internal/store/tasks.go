@@ -243,6 +243,7 @@ func (s *Store) claim(ctx context.Context, filter string, args []any) (Task, err
 	}
 	defer tx.Rollback()
 	t, err := scan(tx.QueryRow(`SELECT `+columns+` FROM tasks WHERE state='queued' AND `+filter+`
+ AND NOT EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.task_id=tasks.id AND rr.retry_at>0)
  AND NOT EXISTS (SELECT 1 FROM tasks other WHERE other.bot_id=tasks.bot_id AND other.state IN ('running','waiting_user','pausing','manual'))
  ORDER BY created_at,id LIMIT 1`, args...))
 	if err != nil {
@@ -261,6 +262,14 @@ func (s *Store) claim(ctx context.Context, filter string, args []any) (Task, err
 	}
 	t, err = transition(tx, t, "running", message)
 	if err != nil {
+		return t, err
+	}
+	if t.Kind == KindChat {
+		if err := startAssistantJournal(tx, t.ID); err != nil {
+			return t, err
+		}
+	}
+	if err := startRoutineRun(tx, t.ID); err != nil {
 		return t, err
 	}
 	return t, s.commitEvents(tx)
@@ -307,7 +316,8 @@ func transition(tx *sql.Tx, t Task, state, message string) (Task, error) {
 	if _, err := tx.Exec(`UPDATE group_messages SET state=?,status_text=? WHERE task_id=?`, t.State, t.Message, t.ID); err != nil {
 		return t, err
 	}
-	if state == "succeeded" || state == "failed" || state == "cancelled" || state == "interrupted" {
+	terminal := state == "succeeded" || state == "failed" || state == "cancelled" || state == "interrupted"
+	if terminal {
 		exchangeState := "failed"
 		if state == "succeeded" {
 			exchangeState = "succeeded"
@@ -319,7 +329,13 @@ func transition(tx *sql.Tx, t Task, state, message string) (Task, error) {
 			return t, err
 		}
 	}
-	return t, event(tx, t.ID, state, message)
+	if err := event(tx, t.ID, state, message); err != nil {
+		return t, err
+	}
+	if terminal {
+		return t, finishRoutineRun(tx, t)
+	}
+	return t, nil
 }
 
 func (s *Store) Recover() error {
@@ -346,7 +362,8 @@ func (s *Store) Recover() error {
 	}
 	rows.Close()
 	for _, t := range interrupted {
-		if t.Kind == KindChat && (t.State == "waiting_user" || t.State == "manual" || t.State == "pausing") {
+		canResume := t.CanResumeOnRestart()
+		if t.Kind == KindChat {
 			checkpoint, _, err := loadAssistantCheckpoint(tx, t.ID)
 			if err != nil {
 				return err
@@ -354,15 +371,21 @@ func (s *Store) Recover() error {
 			if t.PendingInput != nil && checkpoint.PromptID == t.PendingInput.PromptID {
 				continue
 			}
-			if checkpoint.AwaitBrowser {
-				if err := saveAssistantCheckpoint(tx, t.ID, checkpoint, true); err != nil {
-					return err
-				}
-				if _, err := transition(tx, t, "queued", "浏览器连接已断开，任务已排队核对页面状态并继续"); err != nil {
+			if t.State != "running" && checkpoint.AwaitBrowser {
+				if _, err := requeueTask(tx, t, "浏览器连接已断开，任务已排队核对页面状态并继续"); err != nil {
 					return err
 				}
 				continue
 			}
+			// An already-running task from an older release may have changed
+			// external state before the operation journal was introduced.
+			canResume = canResume && checkpoint.JournalStarted
+		}
+		if canResume {
+			if _, err := requeueTask(tx, t, "检测到上次执行中断，已排队从检查点继续"); err != nil {
+				return err
+			}
+			continue
 		}
 		message := "浏览器现场已丢失，最后动作可能未确认；未自动重放"
 		if t.Kind == KindChat || t.Kind == KindPatch {
@@ -383,6 +406,47 @@ func (s *Store) Recover() error {
 		return err
 	}
 	return s.commitTaskAndEvents(tx)
+}
+
+// Only the chat assistant journals mutations. Patch proposals and public
+// browsing can reopen their inputs. An isolated editor or live human session
+// has state that cannot be reconstructed securely after process loss.
+func (t Task) CanResumeOnRestart() bool {
+	return t.State == "running" && (t.Kind == KindChat || t.Kind == KindChatBrowse || t.Kind == KindPatch)
+}
+
+func (s *Store) RequeueInterruptedTask(id string, version int) (Task, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Task{}, err
+	}
+	defer tx.Rollback()
+	t, err := scan(tx.QueryRow(`SELECT `+columns+` FROM tasks WHERE id=?`, id))
+	if err != nil {
+		return t, err
+	}
+	if t.Version != version || !t.CanResumeOnRestart() {
+		return t, ErrConflict
+	}
+	t, err = requeueTask(tx, t, "服务停止，已排队从检查点继续")
+	if err != nil {
+		return t, err
+	}
+	return t, s.commitTaskAndEvents(tx)
+}
+
+func requeueTask(tx *sql.Tx, t Task, message string) (Task, error) {
+	if t.Kind == KindChat {
+		checkpoint, _, err := loadAssistantCheckpoint(tx, t.ID)
+		if err != nil {
+			return t, err
+		}
+		if err := saveAssistantCheckpoint(tx, t.ID, checkpoint, true); err != nil {
+			return t, err
+		}
+	}
+	t.RunID = ""
+	return transition(tx, t, "queued", message)
 }
 
 func event(tx *sql.Tx, id, kind, message string) error {

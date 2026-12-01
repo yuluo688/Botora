@@ -740,10 +740,7 @@ func (a *assistantRun) runRequestHostTakeover(ctx context.Context, in hostTakeov
 	if err := a.validateNotice(msg); err != nil {
 		return nil, err
 	}
-	if _, err := host.GetScreenInfo(ctx); err != nil {
-		return nil, err
-	}
-	if _, err := host.CaptureScreen(ctx, host.CaptureScreenRequest{MaxWidth: 320, Quality: 30, IncludeCursor: false}); err != nil {
+	if err := host.CheckDesktopTakeover(ctx); err != nil {
 		return nil, fmt.Errorf("当前无法开启桌面接管画面：%w", err)
 	}
 	a.markHostScreenActive(true)

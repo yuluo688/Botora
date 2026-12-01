@@ -51,7 +51,7 @@ func TestGroupChatAndImageUploadUI(t *testing.T) {
 			reply = "这是一段用于校验气泡左边缘与右边缘是否完全对齐输入框的回复。\n\n" +
 				strings.Repeat("alignment-check-word ", 24) +
 				"\n\n```text\n" + strings.Repeat(strings.Repeat("x", 90)+"\n", 20) + "```"
-		} else if strings.Contains(text, "群体") || strings.Contains(text, "群聊") {
+		} else if strings.Contains(text, "你正在群聊「产品架构群」") {
 			time.Sleep(100 * time.Millisecond)
 			reply = fmt.Sprintf("群聊成员第 %d 轮观点：已完成交叉验证。", n)
 		}
@@ -169,13 +169,13 @@ func TestGroupChatAndImageUploadUI(t *testing.T) {
 	)
 	run(chromedp.Click(`.header-inspector[aria-expanded="false"]`), chromedp.WaitVisible(`#bot-inspector`))
 	// Upload an image and send image+prompt in single chat
+	run(chromedp.SetUploadFiles(`form.chat-compose input[type="file"]`, []string{samplePNG}))
+	run(chromedp.WaitVisible(`.composer-image-chip img`))
+	run(chromedp.SendKeys(`#chat-message`, "请查看这张示意图并输出代码示例"))
+	run(chromedp.Click(`form.chat-compose .send-button`))
+	run(chromedp.WaitVisible(`.user-image-tile img`))
+	run(chromedp.WaitVisible(`.code-copy-btn`))
 	run(
-		chromedp.SetUploadFiles(`form.chat-compose input[type="file"]`, []string{samplePNG}),
-		pollJS(`document.querySelector('.composer-image-chip') !== null && !document.querySelector('.composer-image-status')`),
-		chromedp.SendKeys(`#chat-message`, "请查看这张示意图并输出代码示例"),
-		chromedp.Click(`form.chat-compose .send-button`),
-		chromedp.WaitVisible(`.user-image-tile img`),
-		chromedp.WaitVisible(`.code-copy-btn`),
 		pollJS(`document.documentElement.scrollWidth <= 1440 && document.querySelector('.chat-pane').scrollWidth <= document.querySelector('.chat-pane').clientWidth`),
 		pollJS(`(() => { const flow = document.querySelector('.thread-flow.single-chat'); const compose = document.querySelector('.chat-compose'); const reply = document.querySelector('.chat-bubble.reply'); const prompt = document.querySelector('.chat-bubble.prompt'); if (!flow || !compose || !reply || !prompt) return false; const fr = flow.getBoundingClientRect(); const cr = compose.getBoundingClientRect(); const rr = reply.getBoundingClientRect(); const pr = prompt.getBoundingClientRect(); return Math.abs(fr.left - cr.left) <= 1 && Math.abs(fr.right - cr.right) <= 1 && Math.abs(rr.left - cr.left) <= 1 && Math.abs(pr.right - cr.right) <= 1; })()`),
 	)
@@ -211,6 +211,7 @@ func TestGroupChatAndImageUploadUI(t *testing.T) {
 		chromedp.Click(`.header-inspector`),
 		pollJS(`document.querySelector('.workspace.inspector-closed') !== null`),
 		chromedp.SendKeys(`#chat-message`, "长文本溢出校验"),
+		chromedp.WaitEnabled(`form.chat-compose .send-button`),
 		chromedp.Click(`form.chat-compose .send-button`),
 		pollJS(`(() => { const log = document.querySelector('.chat-log'); const flow = document.querySelector('.thread-flow.single-chat'); const compose = document.querySelector('.chat-compose'); const replies = document.querySelectorAll('.chat-bubble.reply'); const prompts = document.querySelectorAll('.chat-bubble.prompt'); const reply = replies[replies.length - 1]; const prompt = prompts[prompts.length - 1]; if (!log || !flow || !compose || !reply || !prompt) return false; if (log.scrollHeight <= log.clientHeight) return false; const fr = flow.getBoundingClientRect(); const cr = compose.getBoundingClientRect(); const rr = reply.getBoundingClientRect(); const pr = prompt.getBoundingClientRect(); return reply.textContent.includes('alignment-check-word') && Math.abs(fr.left - cr.left) <= 1 && Math.abs(fr.right - cr.right) <= 1 && Math.abs(rr.left - cr.left) <= 1 && Math.abs(rr.right - cr.right) <= 1 && Math.abs(pr.right - cr.right) <= 1; })()`),
 	)

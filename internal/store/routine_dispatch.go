@@ -12,6 +12,8 @@ func (s *Store) FireRoutines(at time.Time, browse bool) error {
 	return s.FireAvailableRoutines(at, true, browse)
 }
 
+var errRoutineSource = errors.New("例程的示教或公开网页入口已失效")
+
 // Commit the schedule advance with its task. Coalesce missed occurrences into
 // one run, while keeping recurring runs from overlapping.
 func (s *Store) FireAvailableRoutines(at time.Time, chat, browse bool) error {
@@ -20,12 +22,24 @@ func (s *Store) FireAvailableRoutines(at time.Time, chat, browse bool) error {
 		return err
 	}
 	defer tx.Rollback()
+	var retries int64
+	if chat {
+		released, err := tx.Exec(`UPDATE routine_runs SET retry_at=0
+			WHERE retry_at>0 AND retry_at<=? AND (? OR NOT EXISTS(SELECT 1 FROM tasks WHERE id=routine_runs.task_id AND kind='chat_browse'))`, at.Unix(), browse)
+		if err != nil {
+			return err
+		}
+		retries, err = released.RowsAffected()
+		if err != nil {
+			return err
+		}
+	}
 	due, err := dueRoutines(tx, at)
 	if err != nil {
 		return err
 	}
 
-	fired := false
+	fired := retries > 0
 	for _, r := range due {
 		reminder := r.Kind == RoutineReminder
 		if !reminder && !chat {
@@ -35,28 +49,34 @@ func (s *Store) FireAvailableRoutines(at time.Time, chat, browse bool) error {
 			continue
 		}
 		once := r.Schedule == ScheduleOnce
-		var taskID string
+		next, scheduleErr := r.nextAfter(at)
 		key := "internal:routine:" + r.ID + ":" + time.Unix(r.Next, 0).UTC().Format(time.RFC3339)
-		if reminder {
+		var taskID string
+		switch {
+		case scheduleErr != nil:
+			taskID, err = failRoutineDispatch(tx, r, key, scheduleErr.Error())
+			once = true // Disable a schedule whose timing no longer validates.
+		case reminder:
 			taskID, err = deliverRoutineReminder(tx, r, key)
-		} else {
+		default:
 			taskID, err = enqueueRoutine(tx, r, key)
+			if errors.Is(err, errRoutineSource) {
+				taskID, err = failRoutineDispatch(tx, r, key, err.Error())
+			}
 		}
 		if err != nil {
 			return err
 		}
-		if once && taskID == "" {
+		if taskID == "" {
+			// Keep the occurrence due while the last run is active or the
+			// Bot queue is full. Coalesce it once the Bot can catch up.
 			continue
 		}
-		if taskID != "" {
-			r.Last = taskID
-			fired = true
-		}
-		next, err := r.nextAfter(at)
-		if err != nil {
+		if err := registerRoutineRun(tx, r, taskID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE routines SET enabled=?,next_at=?,last_task=NULLIF(?,'') WHERE id=?`, !once, next, r.Last, r.ID); err != nil {
+		fired = true
+		if _, err := tx.Exec(`UPDATE routines SET enabled=?,next_at=?,last_task=? WHERE id=?`, !once, next, taskID, r.ID); err != nil {
 			return err
 		}
 	}
@@ -69,6 +89,7 @@ func (s *Store) FireAvailableRoutines(at time.Time, chat, browse bool) error {
 func dueRoutines(tx *sql.Tx, at time.Time) ([]Routine, error) {
 	rows, err := tx.Query(`SELECT `+routineColumns+` FROM routines
 		WHERE enabled=1 AND next_at<=? AND `+supportedRoutine+` AND bot_id IN (SELECT id FROM bots WHERE archived=0)
+		AND NOT EXISTS(SELECT 1 FROM tasks WHERE id=routines.last_task AND state IN ('queued','running','waiting_user','manual','pausing'))
 		ORDER BY next_at,id`, at.Unix())
 	if err != nil {
 		return nil, err
@@ -86,25 +107,19 @@ func dueRoutines(tx *sql.Tx, at time.Time) ([]Routine, error) {
 }
 
 func enqueueRoutine(tx *sql.Tx, r Routine, key string) (string, error) {
-	if r.Last != "" {
-		var blocked bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE id=? AND state IN ('queued','running','waiting_user','manual','pausing'))`, r.Last).Scan(&blocked); err != nil || blocked {
-			return "", err
-		}
-	}
 	site := r.Site
 	if r.Lesson != "" {
 		var err error
 		site, err = lessonStartURL(tx, r.Lesson)
 		if errors.Is(err, ErrConflict) || errors.Is(err, sql.ErrNoRows) {
-			return "", nil
+			return "", errRoutineSource
 		}
 		if err != nil {
 			return "", err
 		}
 	}
 	if _, valid := sites.PublicWeb(site); !valid && (r.Source != "" || r.Lesson != "") {
-		return "", nil
+		return "", errRoutineSource
 	}
 	task, err := submitTx(tx, key, newChatTask(r.BotID, r.Goal, site))
 	if errors.Is(err, ErrQueueFull) {
@@ -127,6 +142,18 @@ func enqueueRoutine(tx *sql.Tx, r Routine, key string) (string, error) {
 		SELECT ?,'routine_triggered','定时任务已触发',?
 		WHERE NOT EXISTS(SELECT 1 FROM task_events WHERE task_id=? AND type='routine_triggered')`,
 		task.ID, now(), task.ID)
+	return task.ID, err
+}
+
+func failRoutineDispatch(tx *sql.Tx, r Routine, key, reason string) (string, error) {
+	task, err := submitTx(tx, key, newChatTask(r.BotID, r.Goal, ""))
+	if err != nil {
+		return "", err
+	}
+	if err := registerRoutineRun(tx, r, task.ID); err != nil {
+		return "", err
+	}
+	_, err = transition(tx, task, "failed", reason)
 	return task.ID, err
 }
 

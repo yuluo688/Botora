@@ -68,26 +68,18 @@ func (c *ChatCompletions) WithTools(tools []*schema.ToolInfo) (model.ToolCalling
 	n.tools = append([]*schema.ToolInfo(nil), tools...)
 	return &n, nil
 }
-func (c *ChatCompletions) Stream(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
-	m, err := c.Generate(ctx, msgs, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return schema.StreamReaderFromArray([]*schema.Message{m}), nil
-}
-
-func (c *ChatCompletions) Generate(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+func (c *ChatCompletions) request(ctx context.Context, msgs []*schema.Message, stream bool, opts ...model.Option) ([]byte, map[string]bool, error) {
 	input := make([]any, 0, len(msgs))
 	pending, used := map[string]bool{}, map[string]bool{}
 	for _, m := range msgs {
 		if m.Role != schema.Tool && len(pending) != 0 {
-			return nil, errors.New("上一轮函数调用结果不完整")
+			return nil, nil, errors.New("上一轮函数调用结果不完整")
 		}
 		switch m.Role {
 		case schema.System, schema.User:
 			content, err := inputContent(m, false)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			input = append(input, map[string]any{"role": m.Role, "content": content})
 		case schema.Assistant:
@@ -96,7 +88,7 @@ func (c *ChatCompletions) Generate(ctx context.Context, msgs []*schema.Message, 
 				calls := make([]any, 0, len(m.ToolCalls))
 				for _, call := range m.ToolCalls {
 					if call.ID == "" || used[call.ID] {
-						return nil, errors.New("重复或空 call_id")
+						return nil, nil, errors.New("重复或空 call_id")
 					}
 					used[call.ID], pending[call.ID] = true, true
 					calls = append(calls, map[string]any{"id": call.ID, "type": "function", "function": map[string]string{"name": call.Function.Name, "arguments": call.Function.Arguments}})
@@ -106,18 +98,22 @@ func (c *ChatCompletions) Generate(ctx context.Context, msgs []*schema.Message, 
 			input = append(input, item)
 		case schema.Tool:
 			if !pending[m.ToolCallID] {
-				return nil, errors.New("孤立或重复的函数结果")
+				return nil, nil, errors.New("孤立或重复的函数结果")
 			}
 			delete(pending, m.ToolCallID)
 			input = append(input, map[string]any{"role": "tool", "tool_call_id": m.ToolCallID, "content": m.Content})
 		default:
-			return nil, errors.New("不支持的消息角色")
+			return nil, nil, errors.New("不支持的消息角色")
 		}
 	}
 	if len(pending) > 0 {
-		return nil, errors.New("函数调用结果不完整")
+		return nil, nil, errors.New("函数调用结果不完整")
 	}
 	body := map[string]any{"model": c.config.Model, "messages": input}
+	if stream {
+		body["stream"] = true
+		body["stream_options"] = map[string]bool{"include_usage": true}
+	}
 	if c.config.ReasoningEffort != "" {
 		body["reasoning_effort"] = c.config.ReasoningEffort
 	}
@@ -127,7 +123,7 @@ func (c *ChatCompletions) Generate(ctx context.Context, msgs []*schema.Message, 
 	for _, t := range options.Tools {
 		params, err := toolSchemaParameters(t)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		tools = append(tools, map[string]any{"type": "function", "function": map[string]any{"name": t.Name, "description": t.Desc, "parameters": params}})
 		allowed[t.Name] = true
@@ -141,18 +137,30 @@ func (c *ChatCompletions) Generate(ctx context.Context, msgs []*schema.Message, 
 	}
 	payload, err := json.Marshal(body)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if budgeted && max(0, multimodalTextBudget(len(payload), msgs)-toolBudgetDiscount(tools)) > c.ContextWindow()-OutputReserve(c.ContextWindow()) {
 		if compacted, ok := compactToolHistory(msgs); ok {
-			return c.Generate(ctx, compacted, opts...)
+			return c.request(ctx, compacted, stream, opts...)
 		}
-		return nil, ErrContextBudget
+		return nil, nil, ErrContextBudget
+	}
+	return payload, allowed, nil
+}
+
+func (c *ChatCompletions) Generate(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	payload, allowed, err := c.request(ctx, msgs, false, opts...)
+	if err != nil {
+		return nil, err
 	}
 	data, err := doJSONPost(ctx, c.client, c.config.Endpoint, c.config.APIKey, "Chat Completions", c.config.Timeout, payload)
 	if err != nil {
 		return nil, err
 	}
+	return c.decode(ctx, data, allowed)
+}
+
+func (c *ChatCompletions) decode(ctx context.Context, data []byte, allowed map[string]bool) (*schema.Message, error) {
 	var result struct {
 		Choices []struct {
 			Finish  string `json:"finish_reason"`
@@ -166,10 +174,14 @@ func (c *ChatCompletions) Generate(ctx context.Context, msgs []*schema.Message, 
 			}
 		}
 		Usage json.RawMessage
+		Error *struct{ Code string }
 	}
 	decodeErr := json.Unmarshal(data, &result)
 	usage := decodeOpenAIUsage(result.Usage)
 	c.config.recordUsage(ctx, usage)
+	if decodeErr == nil && result.Error != nil {
+		return nil, streamAPIError("Chat Completions", result.Error.Code)
+	}
 	if decodeErr != nil || len(result.Choices) != 1 || result.Choices[0].Message.Role != "assistant" {
 		return nil, errors.New("Chat Completions 输出非法")
 	}

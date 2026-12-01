@@ -141,7 +141,13 @@ func TestWorkspaceFileDeliveredThroughChatUI(t *testing.T) {
 	panel, closePanel := chromedp.NewContext(alloc)
 	defer closePanel()
 	downloads := t.TempDir()
-	if err = chromedp.Do(panel, allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "Fixture-Password1!"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, "把工作区 docs/report.bin 和 docs/second.txt 附给我"), chromedp.Click(`.send-button`), pollJS(`document.querySelectorAll('.chat-artifact a[download]').length === 2`), chromedp.Click(`.chat-artifact a[download]`)); err != nil {
+	if err = chromedp.Do(panel,
+		allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`),
+		chromedp.SendKeys(`#password`, "Fixture-Password1!"), chromedp.Click(`.login form button[type="submit"]`),
+		chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, "把工作区 docs/report.bin 和 docs/second.txt 附给我"),
+		chromedp.WaitEnabled(`form.chat-compose .send-button`), chromedp.Click(`form.chat-compose .send-button`),
+		pollJS(`document.querySelectorAll('.chat-artifact a[download]').length === 2`), chromedp.Click(`.chat-artifact a[download]`),
+	); err != nil {
 		t.Fatal(err)
 	}
 	if err = chromedp.Do(panel,

@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
+	"botora/internal/host"
 	"botora/internal/store"
 	"github.com/cloudwego/eino/components/tool"
 )
@@ -19,29 +21,35 @@ type resumedInput struct {
 	secrets []string
 }
 
+type actionFingerprintContextKey struct{}
+
 func approvalFingerprint(key string) string {
 	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:])
 }
 
-func (a *assistantRun) checkpoint() store.AssistantCheckpoint {
-	a.actionsMu.Lock()
-	defer a.actionsMu.Unlock()
-	return store.AssistantCheckpoint{Actions: maps.Clone(a.actions)}
-}
-
 func resumeInstructions(checkpoint store.AssistantCheckpoint, receipt *store.UserInputReceipt, input resumedInput) string {
 	var msg strings.Builder
-	msg.WriteString("服务已重启，正在从已保存的任务状态继续。先观察当前文件或页面状态，再继续；浏览器控件坐标、会话中的旧观察和上次命令的内存结果已失效。")
+	msg.WriteString("服务已重启或任务已重新排队，正在从已保存的任务状态继续。先观察当前文件或页面状态，再继续；浏览器控件坐标、会话中的旧观察和上次命令的内存结果已失效。")
 	if checkpoint.AwaitBrowser {
 		msg.WriteString("\n上次停止在等待浏览器协助。先从原任务要求的地址重新观察页面，确实需要接管时重新发起请求。")
 	}
-	if len(checkpoint.Actions) > 0 {
-		names := make(map[string]bool)
-		for _, name := range checkpoint.Actions {
-			names[name] = true
+	completed, uncertain := make(map[string]int), make(map[string]int)
+	for _, name := range checkpoint.Actions {
+		uncertain[name]++
+	}
+	for _, action := range checkpoint.Receipts {
+		if action.Completed {
+			completed[action.Tool]++
+		} else {
+			uncertain[action.Tool]++
 		}
-		fmt.Fprintf(&msg, "\n重启前已尝试过这些可能改变状态的工具：%s。核对实际结果；相同的修改操作不会自动重放。", strings.Join(slices.Sorted(maps.Keys(names)), "、"))
+	}
+	if len(completed) > 0 {
+		fmt.Fprintf(&msg, "\n已记录完成的修改：%s。根据已经执行的工作继续，不要再次修改。", actionCounts(completed))
+	}
+	if len(uncertain) > 0 {
+		fmt.Fprintf(&msg, "\n已发起但结果未确认的修改：%s。先只读核对实际结果。相同的修改操作不会自动重放，也不要通过更换参数名称、控件 ID 或工具重试同一效果。", actionCounts(uncertain))
 	}
 	if input.text != "" {
 		msg.WriteString("\n" + input.text)
@@ -75,16 +83,24 @@ func resumeInstructions(checkpoint store.AssistantCheckpoint, receipt *store.Use
 	return msg.String()
 }
 
+func actionCounts(counts map[string]int) string {
+	names := slices.Sorted(maps.Keys(counts))
+	for i, name := range names {
+		names[i] = fmt.Sprintf("%s（%d 项）", name, counts[name])
+	}
+	return strings.Join(names, "、")
+}
+
 func tracksAction(name string) bool {
 	switch name {
 	case "host_write", "host_edit", "host_exec", "host_mouse", "host_keyboard", "host_windows", "host_launch",
-		"host_clipboard", "host_file_manage", "host_process", "host_background", "replace_note",
+		"host_clipboard", "host_file_manage", "host_process", "host_background",
 		"click_browser_workspace", "pointer_browser_workspace", "type_browser_workspace", "key_browser_workspace",
 		"evaluate_browser_workspace", "handle_browser_dialog", savedLoginTool, scheduleToolName,
 		createBotToolName, updateBotToolName, deleteBotToolName, createGroupToolName, installMCPTool, installSkillTool:
 		return true
 	}
-	return strings.HasPrefix(name, "mcp__")
+	return false
 }
 
 func actionMayChangeState(name, arguments string) bool {
@@ -104,6 +120,8 @@ func actionMayChangeState(name, arguments string) bool {
 		return action != "stat"
 	case "host_background":
 		return action == "start" || action == "stop"
+	case "pointer_browser_workspace":
+		return action != "move"
 	default:
 		return true
 	}
@@ -132,6 +150,9 @@ type trackedAction struct {
 
 func (t *trackedAction) InvokableRun(ctx context.Context, arguments string, opts ...tool.Option) (string, error) {
 	a := t.a
+	if len(arguments) > 512<<10 {
+		return `{"error":"工具参数格式无效或过大"}`, nil
+	}
 	if !actionMayChangeState(t.name, arguments) {
 		return t.InvokableTool.InvokableRun(ctx, arguments, opts...)
 	}
@@ -145,24 +166,109 @@ func (t *trackedAction) InvokableRun(ctx context.Context, arguments string, opts
 			canonicalArgs = string(canonical)
 		}
 	}
-	fingerprint := approvalFingerprint(t.name + "\x00" + canonicalArgs)
 	if err := a.toolReady(ctx, t.gen, t.name); err != nil {
 		return toolWaitResult(err)
 	}
-	if _, seen := a.restoredActions[fingerprint]; seen {
+	legacyKey := approvalFingerprint(t.name + "\x00" + canonicalArgs)
+	fingerprint := legacyKey
+	if strings.HasSuffix(t.name, "_browser_workspace") || t.name == "handle_browser_dialog" || t.name == savedLoginTool {
+		a.r.gate.Lock()
+		fingerprint = a.browserActionFingerprint(t.name, canonicalArgs)
+		a.r.gate.Unlock()
+	} else if args, ok := value.(map[string]any); ok {
+		fingerprint = a.hostActionFingerprint(t.name, args, legacyKey)
+	}
+	previous, seen := a.restoredActions[fingerprint]
+	if !seen {
+		previous, seen = a.restoredActions[legacyKey]
+	}
+	if seen {
+		if previous.Completed {
+			return `{"previously_attempted":true,"completed":true,"message":"恢复前已成功完成相同的修改。请继续后续步骤。"}`, nil
+		}
 		return `{"previously_attempted":true,"message":"恢复前已经尝试过相同的修改。请先核对实际状态。"}`, nil
 	}
-	out, err := t.InvokableTool.InvokableRun(ctx, arguments, opts...)
 	a.s.mu.Lock()
-	awaitingConfirmation := a.r.t.PendingInput != nil || a.r.gen != t.gen
+	taskID, runID := a.r.t.ID, a.r.t.RunID
 	a.s.mu.Unlock()
-	if !awaitingConfirmation && !strings.Contains(out, `"waiting_for_user_confirmation":true`) && !strings.HasPrefix(out, `{"error":`) {
-		a.actionsMu.Lock()
-		if a.actions == nil {
-			a.actions = make(map[string]string)
+	if err := a.s.db.BeginAssistantAction(taskID, runID, fingerprint, t.name); err != nil {
+		return "", fmt.Errorf("保存工具执行前检查点：%w", err)
+	}
+	out, err := t.InvokableTool.InvokableRun(context.WithValue(ctx, actionFingerprintContextKey{}, fingerprint), arguments, opts...)
+	var outcome struct {
+		Error    json.RawMessage `json:"error"`
+		Waiting  bool            `json:"waiting_for_user_confirmation"`
+		ExitCode int             `json:"exit_code"`
+		TimedOut bool            `json:"timed_out"`
+	}
+	if err == nil && json.Unmarshal([]byte(out), &outcome) == nil && len(outcome.Error) == 0 && !outcome.Waiting && outcome.ExitCode == 0 && !outcome.TimedOut {
+		if err := a.s.db.CompleteAssistantAction(taskID, runID, fingerprint); err != nil {
+			return "", fmt.Errorf("保存工具执行结果检查点：%w", err)
 		}
-		a.actions[fingerprint] = t.name
-		a.actionsMu.Unlock()
 	}
 	return out, err
+}
+
+func (a *assistantRun) hostActionFingerprint(name string, args map[string]any, fallback string) string {
+	var pathKey string
+	switch name {
+	case "host_write":
+		pathKey = "path"
+		mode, _ := args["mode"].(string)
+		if mode = strings.TrimSpace(mode); mode == "" {
+			mode = "overwrite"
+		}
+		args["mode"] = mode
+	case "host_edit":
+		pathKey = "path"
+		if _, ok := args["replace_all"]; !ok {
+			args["replace_all"] = false
+		}
+	case "host_exec":
+		pathKey = "cwd"
+		delete(args, "timeout_seconds")
+	default:
+		return fallback
+	}
+	path, _ := args[pathKey].(string)
+	a.s.mu.Lock()
+	bot := a.r.t.BotID
+	a.s.mu.Unlock()
+	workspace, err := a.s.db.EnsureBotWorkspace(bot)
+	if err != nil {
+		return fallback
+	}
+	resolved, err := host.ResolvePath(workspace, path)
+	if err != nil {
+		return fallback
+	}
+	args[pathKey] = resolved
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return fallback
+	}
+	return approvalFingerprint(name + "\x00" + string(raw))
+}
+
+func (a *assistantRun) browserActionFingerprint(name, canonicalArgs string) string {
+	// Observation IDs and CSS coordinates can change after reopening. Use the
+	// observed control's identity when available, with coordinates as a fallback.
+	if name == "click_browser_workspace" {
+		var args map[string]string
+		_ = json.Unmarshal([]byte(canonicalArgs), &args)
+		x, xErr := strconv.ParseFloat(args["x"], 64)
+		y, yErr := strconv.ParseFloat(args["y"], 64)
+		if xErr == nil && yErr == nil {
+			for _, element := range a.workspaceView.Elements {
+				if x == element.X && y == element.Y && element.Label != "" {
+					return approvalFingerprint(name + "\x00" + a.workspaceView.URL + "\x00" + element.Role + "\x00" + element.Label)
+				}
+			}
+		}
+		delete(args, "observation_id")
+		if raw, err := json.Marshal(args); err == nil {
+			canonicalArgs = string(raw)
+		}
+	}
+	return approvalFingerprint(name + "\x00" + a.workspaceView.URL + "\x00" + canonicalArgs)
 }

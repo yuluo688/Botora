@@ -236,6 +236,10 @@ func TestAssistantMCPConfirmationAndSkillExecution(t *testing.T) {
 			if mcpCalls.Load() != 0 {
 				t.Fatalf("MCP tool ran before user approval")
 			}
+			checkpoint, _, err := db.AssistantCheckpoint(taskID)
+			if err != nil || len(checkpoint.Receipts) != 0 {
+				t.Fatalf("approval prompt was recorded as an invoked MCP action: %+v (%v)", checkpoint, err)
+			}
 			if _, err := svc.SubmitTaskInput(taskID, waiting.Version, store.UserInputSubmission{
 				PromptID:        waiting.PendingInput.PromptID,
 				SelectedOptions: []string{"approve"},

@@ -147,6 +147,8 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
   const controlState = ref('连接中')
   const controlHint = ref('')
   const canvas = ref<HTMLCanvasElement | null>(null)
+  const video = ref<HTMLVideoElement | null>(null)
+  const desktopVideo = ref(false)
   const imeInput = ref<HTMLTextAreaElement | null>(null)
   const imeStyle = ref<{ left: string; top: string }>({ left: '12px', top: '12px' })
   const typed = ref('')
@@ -165,6 +167,15 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
   const controlToken = ref<string | null>(null)
 
   let ws: WebSocket | null = null
+  let peer: RTCPeerConnection | null = null
+  let pointerChannel: RTCDataChannel | null = null
+  let videoStream: MediaStream | null = null
+  let videoFrame: ControlFrame | null = null
+  let videoID = 0
+  let videoRetry = false
+  let videoTimer: ReturnType<typeof setTimeout> | null = null
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  let reconnectCount = 0
   let seq = 0
   let frame: ControlFrame | null = null
   let latest: ControlFrame | null = null
@@ -174,10 +185,12 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
   const PASSIVE_THROTTLE_MS = 32
   const HOVER_THROTTLE_MS = 80
   const HOVER_DEADZONE_PX = 3
+  const DESKTOP_HOVER_RETRY_MS = 55
   const TEXT_BATCH_MS = 24
 
   let lastHover = -HOVER_THROTTLE_MS
   let lastHoverPoint: { x: number; y: number } | null = null
+  let hoverRetryTimer: ReturnType<typeof setTimeout> | null = null
   let lastMove = -PASSIVE_THROTTLE_MS
   let moveTimer: ReturnType<typeof setTimeout> | null = null
   let pendingMove: { x: number; y: number } | null = null
@@ -212,23 +225,35 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
   }
 
   function send(kind: string, data: Record<string, unknown> = {}): void {
+    clearHoverRetry()
     if (kind !== 'text' && kind !== 'hover' && kind !== 'move' && pendingText) {
       flushText()
     }
-    if (!frame || switchingPage.value || !ws || ws.readyState !== WebSocket.OPEN) return
-    if (ws.bufferedAmount > 24_000 && PASSIVE_KINDS.has(kind)) return
+    const socket = ws
+    if (!frame || switchingPage.value || !socket || socket.readyState !== WebSocket.OPEN) return
+    const channel = kind === 'hover' && desktopVideo.value && pointerChannel?.readyState === 'open'
+      ? pointerChannel
+      : socket
+    if (channel.bufferedAmount > 24_000 && PASSIVE_KINDS.has(kind)) return
     const { frame_id, navigation, viewport, target_id } = frame
-    ws.send(
-      JSON.stringify({
-        kind,
-        seq: ++seq,
-        frame_id,
-        navigation,
-        viewport,
-        target_id,
-        ...data,
-      }),
-    )
+    const packet = JSON.stringify({ kind, seq: ++seq, frame_id, navigation, viewport, target_id, ...data })
+    channel.send(packet)
+    if (channel !== socket) {
+      // A lost final move has no subsequent hover to correct it.
+      hoverRetryTimer = setTimeout(() => {
+        hoverRetryTimer = null
+        if (ws === socket && socket.readyState === WebSocket.OPEN && socket.bufferedAmount <= 24_000) {
+          socket.send(packet)
+        }
+      }, DESKTOP_HOVER_RETRY_MS)
+    }
+  }
+
+  function clearHoverRetry(): void {
+    if (hoverRetryTimer !== null) {
+      clearTimeout(hoverRetryTimer)
+      hoverRetryTimer = null
+    }
   }
 
   function flushText(): void {
@@ -265,6 +290,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
   }
 
   function clearPassiveTimers(): void {
+    clearHoverRetry()
     if (moveTimer !== null) {
       clearTimeout(moveTimer)
       moveTimer = null
@@ -308,6 +334,123 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     if (scrollToSend && frame && !switchingPage.value && !teaching.value) {
       lastScroll = Date.now()
       send('scroll', scrollToSend)
+    }
+  }
+
+  function stopDesktopVideo(): void {
+    if (videoTimer !== null) clearTimeout(videoTimer)
+    videoTimer = null
+    const oldPeer = peer
+    peer = null
+    pointerChannel = null
+    oldPeer?.close()
+    if (video.value) video.value.srcObject = null
+    videoStream = null
+    videoFrame = null
+    desktopVideo.value = false
+  }
+
+  function desktopPlaybackReady(): void {
+    const element = video.value
+    if (!desktopVideo.value || !videoFrame || !element?.videoWidth || element.readyState < 2) return
+    if (frame?.viewport !== videoFrame.viewport) cancelGesture()
+    frame = videoFrame
+    element.style.setProperty('--frame-ratio', String(element.videoWidth / element.videoHeight))
+    element.style.setProperty('--frame-width', `${Math.min(element.videoWidth, 960)}px`)
+    hasFrame.value = true
+    controllable.value = true
+    controlState.value = '由你控制'
+    if (videoTimer !== null) clearTimeout(videoTimer)
+    videoTimer = null
+  }
+
+  function fallbackDesktopVideo(socket: WebSocket): void {
+    if (ws !== socket || socket.readyState !== WebSocket.OPEN || !hostDesktop.value || switchingPage.value) return
+    cancelGesture()
+    stopDesktopVideo()
+    frame = null
+    hasFrame.value = false
+    controllable.value = false
+    controlState.value = '正在连接兼容画面'
+    socket.send(JSON.stringify({ kind: 'desktop_video_fallback', video_id: videoID }))
+  }
+
+  function recoverDesktopVideo(socket: WebSocket, iceServers?: RTCIceServer[]): void {
+    if (!hasFrame.value || videoRetry) {
+      fallbackDesktopVideo(socket)
+    } else if (iceServers?.length) {
+      // A new control socket requests fresh credentials even after a long takeover.
+      socket.close(4000, 'desktop video reconnect')
+    } else {
+      void startDesktopVideo(socket, iceServers, true)
+    }
+  }
+
+  async function startDesktopVideo(socket: WebSocket, iceServers?: RTCIceServer[], retry = false): Promise<void> {
+    cancelGesture()
+    stopDesktopVideo()
+    frame = null
+    latest = null
+    paintEpoch += 1
+    hasFrame.value = false
+    controllable.value = false
+    const id = ++videoID
+    videoRetry = retry
+    desktopVideo.value = true
+    controlState.value = retry ? '正在重连桌面视频' : '正在连接桌面视频'
+    let current: RTCPeerConnection
+    try {
+      current = new RTCPeerConnection({ iceServers })
+    } catch {
+      fallbackDesktopVideo(socket)
+      return
+    }
+    peer = current
+    const active = () => peer === current && ws === socket && socket.readyState === WebSocket.OPEN
+    videoTimer = setTimeout(() => {
+      if (active()) fallbackDesktopVideo(socket)
+    }, (hostOS.value === 'linux' ? 105_000 : 18_000) + (iceServers?.length ? 10_000 : 0))
+    current.onconnectionstatechange = () => {
+      if (!active() || current.connectionState !== 'failed') return
+      recoverDesktopVideo(socket, iceServers)
+    }
+    current.ontrack = (event) => {
+      if (!active() || event.track.kind !== 'video') return
+      if ('jitterBufferTarget' in event.receiver) event.receiver.jitterBufferTarget = 0
+      videoStream = event.streams[0] ?? new MediaStream([event.track])
+      if (video.value) video.value.srcObject = videoStream
+    }
+    try {
+      const transceiver = current.addTransceiver('video', { direction: 'recvonly' })
+      const h264 = RTCRtpReceiver.getCapabilities?.('video')?.codecs.filter(
+        (codec) => codec.mimeType.toLowerCase() === 'video/h264',
+      )
+      if (h264?.length) transceiver.setCodecPreferences?.(h264)
+      pointerChannel = current.createDataChannel('desktop-pointer', { ordered: false, maxRetransmits: 0 })
+      await current.setLocalDescription(await current.createOffer())
+      if (current.iceGatheringState !== 'complete') {
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            current.removeEventListener('icegatheringstatechange', change)
+            clearTimeout(timeout)
+            resolve()
+          }
+          const change = () => {
+            if (current.iceGatheringState === 'complete') done()
+          }
+          const timeout = setTimeout(done, iceServers?.length ? 5000 : 1800)
+          current.addEventListener('icegatheringstatechange', change)
+        })
+      }
+      if (!active()) return
+      const sdp = current.localDescription?.sdp
+      if (!sdp?.includes('H264/90000')) {
+        fallbackDesktopVideo(socket)
+        return
+      }
+      socket.send(JSON.stringify({ kind: 'desktop_video_offer', video_id: id, sdp }))
+    } catch {
+      if (active()) fallbackDesktopVideo(socket)
     }
   }
 
@@ -384,6 +527,8 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
 
   function connect(): void {
     if (!controlToken.value || ws || options.view.value !== 'control') return
+    if (reconnectTimer !== null) clearTimeout(reconnectTimer)
+    reconnectTimer = null
     seq = 0
     frame = null
     hasFrame.value = false
@@ -405,18 +550,41 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     )
     ws = socket
     socketActive.value = true
+    let desktopVideoICE: RTCIceServer[] | undefined
 
     socket.onopen = () => {
       if (ws !== socket) return
       const hello = revision
         ? { token: controlToken.value, saved_revision: revision }
-        : { token: controlToken.value, task_id: taskID }
+        : { token: controlToken.value, task_id: taskID, desktop_video: true }
       socket.send(JSON.stringify(hello))
     }
 
     socket.onmessage = (event: MessageEvent<string>) => {
       if (ws !== socket) return
       const packet = JSON.parse(event.data) as ControlPacket
+      if ('video_id' in packet) {
+        if (packet.video_id !== videoID || !peer || !hostDesktop.value || switchingPage.value) return
+        if (packet.desktop_video_blocked) {
+          stopDesktopVideo()
+          frame = null
+          hasFrame.value = false
+          controllable.value = false
+          controlState.value = '桌面尚未授权'
+          controlHint.value = packet.desktop_video_blocked
+        } else if (packet.desktop_video_unavailable) {
+          recoverDesktopVideo(socket, desktopVideoICE)
+        } else if (packet.desktop_video_answer) {
+          const current = peer
+          void current.setRemoteDescription({ type: 'answer', sdp: packet.desktop_video_answer }).catch(() => {
+            if (peer === current) fallbackDesktopVideo(socket)
+          })
+        } else if (packet.desktop_video_frame) {
+          videoFrame = packet.desktop_video_frame
+          desktopPlaybackReady()
+        }
+        return
+      }
       if ('workspace_pages' in packet && packet.workspace_pages) {
         if (options.workspace.value) {
           options.workspace.value = {
@@ -439,6 +607,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
           hostOS.value = packet.host_desktop === true ? (packet.host_os ?? '') : ''
           switchingPage.value = ''
           if (changed) {
+            stopDesktopVideo()
             frame = null
             latest = null
             paintEpoch += 1
@@ -448,6 +617,10 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
           controllable.value = Boolean(frame)
           if (changed || isReadOnly(options.task.value)) {
             scrolling.value = isReadOnly(options.task.value)
+          }
+          if (changed) {
+            desktopVideoICE = packet.desktop_video_ice_servers
+            if (packet.desktop_video) void startDesktopVideo(socket, desktopVideoICE)
           }
         }
         if (packet.notice) controlHint.value = packet.notice
@@ -462,14 +635,17 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
       }
       if (switchingPage.value) return
       if (isFramePacket(packet)) {
+        if (desktopVideo.value) return
         latest = packet
         void paint()
       }
     }
 
-    socket.onclose = () => {
+    socket.onclose = (event) => {
       if (ws !== socket) return
       const hadFrame = hasFrame.value || frame !== null || latest !== null
+      const wasDesktop = hostDesktop.value
+      stopDesktopVideo()
       const priorHint = controlHint.value.trim()
       const defaultDisconnectHint = '短时间内可重连，超时请回到工作区重新接管。'
       clearPassiveTimers()
@@ -502,11 +678,20 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
             ? defaultDisconnectHint
             : '未能获取接管画面，请确认桌面会话或页面状态后重试。'
       options.scheduleSync()
+      if (wasDesktop && hadFrame) reconnectCount = 0
+      if ((wasDesktop || reconnectCount > 0) && event.code !== 1008 && reconnectCount < 3 && controlToken.value) {
+        const delay = 400 * 2 ** reconnectCount++
+        reconnectTimer = setTimeout(connect, delay)
+      }
     }
   }
 
   function stopControl(): void {
     cancelGesture()
+    stopDesktopVideo()
+    if (reconnectTimer !== null) clearTimeout(reconnectTimer)
+    reconnectTimer = null
+    reconnectCount = 0
     const socket = ws
     ws = null
     socket?.close()
@@ -607,7 +792,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     const browser = interactiveWeb.value
     if (
       (!publicFrame.value && !browser && !desktop) ||
-      !image ||
+      (!image && !desktopVideo.value) ||
       !controllable.value ||
       switchingPage.value ||
       socket?.readyState !== WebSocket.OPEN
@@ -635,7 +820,17 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
       ) return
     }
     const link = document.createElement('a')
-    link.href = `data:image/jpeg;base64,${image}`
+    if (desktopVideo.value && video.value?.videoWidth) {
+      const still = document.createElement('canvas')
+      still.width = video.value.videoWidth
+      still.height = video.value.videoHeight
+      still.getContext('2d')?.drawImage(video.value, 0, 0)
+      link.href = still.toDataURL('image/jpeg', 0.9)
+    } else if (image) {
+      link.href = `data:image/jpeg;base64,${image}`
+    } else {
+      return
+    }
     link.download = desktop
       ? 'botora-host-screen.jpg'
       : browser
@@ -645,8 +840,9 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
   }
 
   function point(event: { clientX: number; clientY: number }): { x: number; y: number } {
-    if (!canvas.value || !frame) return { x: 0, y: 0 }
-    const bounds = canvas.value.getBoundingClientRect()
+    const surface = desktopVideo.value ? video.value : canvas.value
+    if (!surface || !frame) return { x: 0, y: 0 }
+    const bounds = surface.getBoundingClientRect()
     if (bounds.width <= 0 || bounds.height <= 0) return { x: 0, y: 0 }
     return {
       x: Math.max(
@@ -673,10 +869,11 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
   }
 
   function down(e: PointerEvent): void {
+    const surface = desktopVideo.value ? video.value : canvas.value
     const allowExtraButton = hostDesktop.value && (e.button === 1 || e.button === 2)
     if (
       !frame ||
-      !canvas.value ||
+      !surface ||
       switchingPage.value ||
       teaching.value ||
       webState.value?.dialog ||
@@ -689,7 +886,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     lastHoverPoint = null
     const directInput = interactiveWeb.value || hostDesktop.value
     if (directInput) {
-      const bounds = canvas.value.getBoundingClientRect()
+      const bounds = surface.getBoundingClientRect()
       if (bounds.width > 0 && bounds.height > 0) {
         const localX = Math.max(4, Math.min(bounds.width - 8, e.clientX - bounds.left))
         const localY = Math.max(4, Math.min(bounds.height - 24, e.clientY - bounds.top))
@@ -698,10 +895,10 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
       if (imeInput.value && e.pointerType !== 'touch') {
         imeInput.value.focus({ preventScroll: true })
       } else {
-        canvas.value.focus({ preventScroll: true })
+        surface.focus({ preventScroll: true })
       }
     }
-    canvas.value.setPointerCapture(e.pointerId)
+    surface.setPointerCapture(e.pointerId)
     const p = point(e)
     const button = pointerButton(e.button)
     gesture = {
@@ -709,7 +906,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
       x: p.x,
       y: p.y,
       moved: false,
-      scroll: scrolling.value || (directInput && e.pointerType === 'touch'),
+      scroll: scrolling.value || (interactiveWeb.value && e.pointerType === 'touch'),
       button,
     }
     if (!gesture.scroll) send('down', button === 'left' ? p : { ...p, button })
@@ -719,15 +916,16 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     if (!frame || switchingPage.value || webState.value?.dialog) return
     if (!gesture) {
       const now = e.timeStamp || Date.now()
+      const hoverInterval = hostDesktop.value ? 16 : HOVER_THROTTLE_MS
       if (
         (interactiveWeb.value || hostDesktop.value) &&
         e.pointerType === 'mouse' &&
-        now - lastHover >= HOVER_THROTTLE_MS
+        now - lastHover >= hoverInterval
       ) {
         const p = point(e)
         if (
           !lastHoverPoint ||
-          Math.hypot(p.x - lastHoverPoint.x, p.y - lastHoverPoint.y) >= HOVER_DEADZONE_PX
+          Math.hypot(p.x - lastHoverPoint.x, p.y - lastHoverPoint.y) >= (hostDesktop.value ? 1 : HOVER_DEADZONE_PX)
         ) {
           lastHover = now
           lastHoverPoint = p
@@ -741,13 +939,14 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     if (!gesture.scroll) {
       const now = Date.now()
       const elapsed = now - lastMove
-      if (elapsed >= PASSIVE_THROTTLE_MS && moveTimer === null) {
+      const moveInterval = hostDesktop.value ? 16 : PASSIVE_THROTTLE_MS
+      if (elapsed >= moveInterval && moveTimer === null) {
         lastMove = now
         send('move', p)
       } else {
         pendingMove = p
         if (moveTimer === null) {
-          moveTimer = setTimeout(flushMove, Math.max(0, PASSIVE_THROTTLE_MS - elapsed))
+          moveTimer = setTimeout(flushMove, Math.max(0, moveInterval - elapsed))
         }
       }
       return
@@ -1024,13 +1223,19 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     }
   })
 
+  watch(video, (el) => {
+    if (el && videoStream) el.srcObject = videoStream
+  })
+
   onMounted(() => {
     window.addEventListener('resize', cancelGesture)
+    window.addEventListener('blur', cancelGesture)
   })
 
   onBeforeUnmount(() => {
     disposed = true
     window.removeEventListener('resize', cancelGesture)
+    window.removeEventListener('blur', cancelGesture)
     stopControl()
   })
 
@@ -1049,6 +1254,9 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     controlState,
     controlHint,
     canvas,
+    video,
+    desktopVideo,
+    desktopPlaybackReady,
     imeInput,
     imeStyle,
     typed,

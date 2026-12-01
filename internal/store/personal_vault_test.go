@@ -1,12 +1,8 @@
 package store
 
-import (
-	"database/sql"
-	"errors"
-	"testing"
-)
+import "testing"
 
-func TestBotScopedWebsiteLoginIsExcludedFromSharedVault(t *testing.T) {
+func TestBotScopedWebsiteLoginRemainsIsolated(t *testing.T) {
 	db, err := openWithTestBot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -19,22 +15,26 @@ func TestBotScopedWebsiteLoginIsExcludedFromSharedVault(t *testing.T) {
 		VALUES(?,?,?,?,?,1,'b1')`, id, name, page, origin, []byte("old ciphertext")); err != nil {
 		t.Fatal(err)
 	}
-	if logins, err := db.WebsiteLogins(ctx); err != nil || len(logins) != 0 || db.HasWebsiteLogin(ctx) {
-		t.Fatal("Bot-scoped login was listed", logins, err)
+	other, err := db.CreateBot("another-bot", "其他 Bot", "")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := db.WebsiteLoginByID(ctx, id); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatal("Bot-scoped login was read by ID", err)
+	if logins, err := db.WebsiteLogins(ctx); err != nil || len(logins) != 1 || logins[0].BotID != "b1" || !db.HasWebsiteLogin(ctx, "b1") || db.HasWebsiteLogin(ctx, other.ID) {
+		t.Fatal("unexpected Bot scope", logins, err)
 	}
-	if logins, err := db.WebsiteLoginsForPage(ctx, "b1", page, id); err != nil || len(logins) != 0 {
-		t.Fatal("Bot-scoped login was selected for use", logins, err)
+	if logins, err := db.WebsiteLoginsForPage(ctx, "b1", page, id); err != nil || len(logins) != 1 || logins[0].ID != id {
+		t.Fatal("Bot-scoped login was unavailable to its Bot", logins, err)
 	}
-	if err := db.DeleteWebsiteLogin(ctx, id, 1); !errors.Is(err, ErrConflict) {
-		t.Fatal("Bot-scoped login was affected by shared vault delete", err)
+	if logins, err := db.WebsiteLoginsForPage(ctx, other.ID, page, id); err != nil || len(logins) != 0 {
+		t.Fatal("another Bot received a scoped login", logins, err)
 	}
 	if _, err := db.SaveWebsiteLogin(ctx, SealedWebsiteLogin{
 		WebsiteLogin: WebsiteLogin{ID: ID(), Name: name, LoginURL: page, Origin: origin},
 		Ciphertext:   []byte("shared ciphertext"),
 	}); err != nil {
 		t.Fatal("Bot-scoped login blocked saving a shared login", err)
+	}
+	if err := db.DeleteWebsiteLogin(ctx, id, 1); err != nil {
+		t.Fatal("administrator could not manage restored credential", err)
 	}
 }

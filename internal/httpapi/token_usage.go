@@ -6,6 +6,10 @@ import (
 )
 
 func (a *API) tokenUsage(w http.ResponseWriter, r *http.Request, _ authInfo) {
+	if !a.tasks.TokenUsageEnabled() {
+		a.problem(w, r, 403, "token_usage_disabled", "Token 用量统计已关闭", nil)
+		return
+	}
 	var since int64
 	if q := r.URL.Query().Get("since"); q != "" {
 		var err error

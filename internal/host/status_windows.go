@@ -84,11 +84,16 @@ func readUptimeSeconds() uint64 {
 	return uint64(r1) / 1000
 }
 
-func readMemoryStatus() MemoryStatus {
+func readMemoryCounters() (memoryStatusEx, bool) {
 	var ms memoryStatusEx
 	ms.length = uint32(unsafe.Sizeof(ms))
 	r1, _, _ := procGlobalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&ms)))
-	if r1 == 0 {
+	return ms, r1 != 0
+}
+
+func readMemoryStatus() MemoryStatus {
+	ms, ok := readMemoryCounters()
+	if !ok {
 		return MemoryStatus{}
 	}
 	return buildMemoryStatus(ms.totalPhys, ms.availPhys)

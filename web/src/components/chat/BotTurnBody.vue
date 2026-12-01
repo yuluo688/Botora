@@ -10,7 +10,7 @@ import {
   isTerminalErrorState,
   sanitizeTerminalMessage,
 } from '@/utils/chatTurn'
-import type { Bot, BotExchange, TaskState } from '@/types'
+import type { Bot, BotExchange, LiveChatTurn, TaskState } from '@/types'
 
 const props = withDefaults(
   defineProps<{
@@ -20,6 +20,7 @@ const props = withDefaults(
     notices?: string[]
     fallbackNotice?: string
     reply?: string
+    live?: LiveChatTurn
     replyDeleted?: boolean
     pendingInputTitle?: string
     inputReceiptTitle?: string
@@ -61,6 +62,9 @@ const emit = defineEmits<{
 }>()
 
 const hasVisibleReply = computed(() => Boolean(props.reply?.trim()) && !props.replyDeleted)
+const liveOutput = computed(() =>
+  props.state === 'running' && !props.replyDeleted && !hasVisibleReply.value ? props.live : undefined,
+)
 
 const showTakeoverCard = computed(
   () =>
@@ -101,7 +105,9 @@ const showLiveStatus = computed(
 )
 
 const liveStatusText = computed(() =>
-  formatLiveStatusLabel(props.state, props.progress || props.message),
+  liveOutput.value?.tool
+    ? `正在调用工具 ${liveOutput.value.tool}`
+    : formatLiveStatusLabel(props.state, props.progress || props.message),
 )
 
 const showTerminalNote = computed(
@@ -185,6 +191,9 @@ function exchangeStateLabel(state: string): string {
         :task-id="taskId"
         :attachments="attachments"
       />
+    </div>
+    <div v-else-if="liveOutput?.text" class="chat-bubble reply" aria-busy="true">
+      <MarkdownText :text="liveOutput.text" :bot-id="botId" :task-id="taskId" />
     </div>
 
     <div v-if="showTakeoverCard" class="takeover-card" role="status">

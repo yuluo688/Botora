@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"net/http"
 	"runtime"
@@ -12,14 +13,18 @@ import (
 	"time"
 
 	"botora/internal/browser"
+	"botora/internal/host"
 	"botora/internal/tasks"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"github.com/pion/webrtc/v4"
 )
 
 type controlInput struct {
 	browser.Input
-	PageID string `json:"page_id"`
+	PageID  string `json:"page_id"`
+	SDP     string `json:"sdp,omitempty"`
+	VideoID uint32 `json:"video_id,omitempty"`
 }
 
 type controlInputQueue struct {
@@ -48,11 +53,11 @@ func clampScrollDelta(delta float64) float64 {
 	return math.Max(-1200, math.Min(1200, delta))
 }
 
-func (q *controlInputQueue) push(in controlInput) {
+func (q *controlInputQueue) push(in controlInput) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.closed {
-		return
+		return false
 	}
 	if n := len(q.items); n > 0 {
 		tail := &q.items[n-1]
@@ -60,23 +65,23 @@ func (q *controlInputQueue) push(in controlInput) {
 			switch {
 			case (in.Kind == "hover" || in.Kind == "move") && tail.Kind == in.Kind:
 				*tail = in
-				return
+				return true
 			case in.Kind == "scroll" && tail.Kind == "scroll" && !math.IsNaN(tail.Delta) && !math.IsNaN(in.Delta):
 				merged := clampScrollDelta(tail.Delta + in.Delta)
 				*tail = in
 				tail.Delta = merged
-				return
+				return true
 			case in.Kind == "text" && tail.Kind == "text" && len(tail.Text)+len(in.Text) <= 512:
 				tail.Seq = in.Seq
 				tail.Text += in.Text
-				return
+				return true
 			}
 		}
 	}
 	const maxQueuedInputs = 32
 	if len(q.items) >= maxQueuedInputs {
 		if in.Kind == "hover" || in.Kind == "move" {
-			return
+			return true
 		}
 		for i, item := range q.items {
 			if item.Kind == "hover" || item.Kind == "move" {
@@ -84,12 +89,16 @@ func (q *controlInputQueue) push(in controlInput) {
 				break
 			}
 		}
+		if len(q.items) >= maxQueuedInputs {
+			return false
+		}
 	}
 	q.items = append(q.items, in)
 	select {
 	case q.ready <- struct{}{}:
 	default:
 	}
+	return true
 }
 
 func (q *controlInputQueue) pop(ctx context.Context) (controlInput, bool) {
@@ -146,6 +155,7 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 		Token         string `json:"token"`
 		TaskID        string `json:"task_id"`
 		SavedRevision string `json:"saved_revision"`
+		DesktopVideo  bool   `json:"desktop_video"`
 	}
 	authCtx, stop := context.WithTimeout(r.Context(), 4*time.Second)
 	err = wsjson.Read(authCtx, conn, &first)
@@ -159,7 +169,11 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 	}
 	var c *tasks.Control
 	if first.SavedRevision == "" {
-		c, err = a.tasks.ConnectBot(r.Context(), bot, id, info.owner, first.Token)
+		if bot != "" && first.DesktopVideo {
+			c, err = a.tasks.ConnectBotVideo(r.Context(), bot, id, info.owner, first.Token)
+		} else {
+			c, err = a.tasks.ConnectBot(r.Context(), bot, id, info.owner, first.Token)
+		}
 	} else if bot != "" && id == "" {
 		c, err = a.tasks.ConnectSavedWorkspace(r.Context(), bot, first.SavedRevision, info.owner, first.Token)
 	} else {
@@ -174,6 +188,9 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 		noticeCancel()
 		_ = conn.Close(websocket.StatusPolicyViolation, "control unavailable")
 		return
+	}
+	if first.DesktopVideo {
+		conn.SetReadLimit(40 << 10)
 	}
 	defer conn.CloseNow()
 	defer a.tasks.Disconnect(c)
@@ -203,13 +220,15 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 		return wsjson.Write(out, conn, v)
 	}
 	type inputResult struct {
-		Seq            uint64 `json:"ack"`
-		Notice         string `json:"notice,omitempty"`
-		PageID         string `json:"selected_page,omitempty"`
-		PublicFrame    bool   `json:"public_frame,omitempty"`
-		InteractiveWeb bool   `json:"interactive_web,omitempty"`
-		HostDesktop    bool   `json:"host_desktop,omitempty"`
-		HostOS         string `json:"host_os,omitempty"`
+		Seq             uint64             `json:"ack"`
+		Notice          string             `json:"notice,omitempty"`
+		PageID          string             `json:"selected_page,omitempty"`
+		PublicFrame     bool               `json:"public_frame,omitempty"`
+		InteractiveWeb  bool               `json:"interactive_web,omitempty"`
+		HostDesktop     bool               `json:"host_desktop,omitempty"`
+		HostOS          string             `json:"host_os,omitempty"`
+		DesktopVideo    bool               `json:"desktop_video,omitempty"`
+		DesktopVideoICE []webrtc.ICEServer `json:"desktop_video_ice_servers,omitempty"`
 	}
 	type webUpdate struct {
 		Web browser.ManualState `json:"web"`
@@ -218,6 +237,7 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 		Pages []tasks.WorkspacePage `json:"workspace_pages"`
 	}
 	var lastInputAt atomic.Int64
+	desktopSignals := make(chan controlInput, 2)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -231,17 +251,52 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 			if _, err := a.db.Session(info.owner); err != nil {
 				return
 			}
+			if in.Kind == "desktop_video_offer" || in.Kind == "desktop_video_fallback" {
+				select {
+				case desktopSignals <- in:
+				default:
+					return
+				}
+				continue
+			}
 			if in.Kind != "hover" {
 				lastInputAt.Store(time.Now().UnixMilli())
 			}
-			inputs.push(in)
+			if !inputs.push(in) {
+				return
+			}
 		}
 	}()
-	hostOS := ""
-	if c.HostDesktop() {
-		hostOS = runtime.GOOS
+	var iceServers []webrtc.ICEServer
+	var refreshICEAfter time.Time
+	pageResult := func(seq uint64) inputResult {
+		cast := c.DesktopVideoCast()
+		result := inputResult{Seq: seq, PageID: c.PageID(), PublicFrame: c.PublicFrame(),
+			InteractiveWeb: c.InteractiveWeb(), HostDesktop: c.HostDesktop(), DesktopVideo: cast != nil}
+		if result.HostDesktop {
+			result.HostOS = runtime.GOOS
+		}
+		if cast != nil && a.settings != nil && a.settings.desktopTURN != nil {
+			if !time.Now().Before(refreshICEAfter) {
+				issueCtx, cancelIssue := context.WithCancel(ctx)
+				stopOnCastEnd := context.AfterFunc(cast.Context(), cancelIssue)
+				servers, err := a.settings.desktopTURN.iceServers(issueCtx)
+				stopOnCastEnd()
+				cancelIssue()
+				iceServers = servers
+				refreshICEAfter = time.Now().Add(desktopTURNLifetime - 5*time.Minute)
+				if err != nil {
+					refreshICEAfter = time.Now().Add(10 * time.Second)
+					if ctx.Err() == nil && cast.Context().Err() == nil {
+						slog.Warn("无法取得桌面视频中继凭据，尝试直连", "error", err)
+					}
+				}
+			}
+			result.DesktopVideoICE = iceServers
+		}
+		return result
 	}
-	if bot != "" && write(inputResult{PageID: c.PageID(), PublicFrame: c.PublicFrame(), InteractiveWeb: c.InteractiveWeb(), HostDesktop: c.HostDesktop(), HostOS: hostOS}) != nil {
+	if bot != "" && write(pageResult(0)) != nil {
 		return
 	}
 	var lastTabs string
@@ -383,6 +438,18 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 	}()
 	frameDelivered := false
 	activeFrames := c.Frames()
+	var videoCancel context.CancelFunc
+	var videoDone <-chan struct{}
+	stopVideo := func() {
+		if videoCancel != nil {
+			videoCancel()
+			<-videoDone
+			videoCancel, videoDone = nil, nil
+		}
+	}
+	defer stopVideo()
+	var videoID uint32
+	var jpegFallback bool
 	for {
 		select {
 		case <-ctx.Done():
@@ -394,10 +461,51 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 				closeNotice = err.Error()
 			}
 			return
+		case <-videoDone:
+			stopVideo()
+		case in := <-desktopSignals:
+			cast := c.DesktopVideoCast()
+			if cast == nil || jpegFallback || in.VideoID == 0 || in.VideoID < videoID {
+				continue
+			}
+			stopVideo()
+			videoID = in.VideoID
+			if in.Kind == "desktop_video_fallback" {
+				jpegFallback = true
+				cast.EnableJPEG()
+				continue
+			}
+			videoCtx, end := context.WithCancel(ctx)
+			done := make(chan struct{})
+			videoCancel, videoDone = end, done
+			go func(offer string, id uint32, servers []webrtc.ICEServer) {
+				defer close(done)
+				sendPacket := func(packet desktopVideoPacket) bool {
+					if videoCtx.Err() != nil {
+						return false
+					}
+					packet.ID = id
+					select {
+					case <-videoCtx.Done():
+						return false
+					case priorityOut <- packet:
+						return true
+					}
+				}
+				err := a.runDesktopPeer(videoCtx, c, cast, offer, servers, sendPacket)
+				if err != nil && videoCtx.Err() == nil && cast.Context().Err() == nil {
+					packet := desktopVideoPacket{Unavailable: true}
+					if errors.Is(err, host.ErrDesktopConsent) {
+						packet = desktopVideoPacket{Blocked: err.Error()}
+					}
+					_ = sendPacket(packet)
+				}
+			}(in.SDP, in.VideoID, iceServers)
 		case action := <-tabActions:
 			// Switch the capture in the same loop that watches its lifetime.
 			// The old cast ends during a switch without ending the control stream.
 			in := action.input
+			oldPage := c.PageID()
 			var err error
 			if in.Kind == "close_page" {
 				err = a.tasks.CloseControlPage(c, in.Seq, in.PageID)
@@ -407,15 +515,14 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 			if errors.Is(err, tasks.ErrControl) {
 				return
 			}
+			if oldPage != c.PageID() {
+				stopVideo()
+				videoID, jpegFallback = 0, false
+			}
 			if activeFrames != nil {
 				activeFrames = c.Frames()
 			}
-			tabHostOS := ""
-			if c.HostDesktop() {
-				tabHostOS = runtime.GOOS
-			}
-			result := inputResult{Seq: in.Seq, PageID: c.PageID(), PublicFrame: c.PublicFrame(),
-				InteractiveWeb: c.InteractiveWeb(), HostDesktop: c.HostDesktop(), HostOS: tabHostOS}
+			result := pageResult(in.Seq)
 			if err != nil {
 				result.Notice = "页面操作未完成：标签可能已关闭或是最后一个标签"
 			}

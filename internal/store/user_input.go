@@ -246,7 +246,7 @@ func (s *Store) requestUserInput(id string, version int, prompt UserInputPrompt,
 	}
 	if checkpoint != nil {
 		checkpoint.PromptID = prompt.PromptID
-		if err := saveAssistantCheckpoint(tx, id, *checkpoint, false); err != nil {
+		if err := saveAssistantWaitCheckpoint(tx, id, *checkpoint); err != nil {
 			return t, err
 		}
 	}
@@ -292,20 +292,23 @@ func (s *Store) submitUserInput(id string, version int, sub UserInputSubmission,
 		return t, UserInputPrompt{}, UserInputReceipt{}, err
 	}
 	nextState := "running"
-	if resume {
-		checkpoint, _, err := loadAssistantCheckpoint(tx, id)
-		if err != nil {
-			return t, UserInputPrompt{}, UserInputReceipt{}, err
-		}
-		if checkpoint.PromptID != prompt.PromptID {
-			return t, UserInputPrompt{}, UserInputReceipt{}, ErrConflict
-		}
+	checkpoint, _, err := loadAssistantCheckpoint(tx, id)
+	if err != nil {
+		return t, UserInputPrompt{}, UserInputReceipt{}, err
+	}
+	if resume && checkpoint.PromptID != prompt.PromptID {
+		return t, UserInputPrompt{}, UserInputReceipt{}, ErrConflict
+	}
+	if checkpoint.PromptID == prompt.PromptID {
+		checkpoint.Decision = ""
 		if !sub.Skipped && len(sub.SelectedOptions) == 1 {
 			checkpoint.Decision = sub.SelectedOptions[0]
 		}
-		if err := saveAssistantCheckpoint(tx, id, checkpoint, true); err != nil {
+		if err := saveAssistantCheckpoint(tx, id, checkpoint, resume); err != nil {
 			return t, UserInputPrompt{}, UserInputReceipt{}, err
 		}
+	}
+	if resume {
 		nextState = "queued"
 	}
 	encodedReceipt, err := json.Marshal(receipt)

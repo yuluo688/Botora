@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"runtime/debug"
+	"math"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -54,6 +54,7 @@ type Options struct {
 	DefaultProviderID       string
 	DefaultModelID          string
 	DefaultFallbackDisabled bool
+	TokenUsageDisabled      bool
 	MCPServers              []mcp.ServerConfig
 	MCPCatalog              MCPCatalog
 	Skills                  *skill.Store
@@ -71,6 +72,7 @@ type Options struct {
 	Desktop                 *desktop.Runner
 	WorkspaceIdleTTL        time.Duration
 	WorkspaceIdleMax        int
+	Resources               *Resources
 }
 
 type MCPCatalog interface {
@@ -115,9 +117,11 @@ type Service struct {
 	cancel          context.CancelFunc
 	db              *store.Store
 	browser         *browser.Manager
+	resources       *Resources
 	opt             atomic.Pointer[Options]
 	mu              sync.Mutex
 	screenMu        sync.Mutex
+	tokenUsageMu    sync.RWMutex
 	active          map[string]*run
 	idleBrowsers    map[string]*browser.ProfileSession // one retained workspace per Bot
 	idleTimers      map[string]*time.Timer
@@ -130,11 +134,14 @@ type Service struct {
 	closing         bool
 	browserActive   atomic.Int64
 	modelActive     atomic.Int64
+	liveRevision    atomic.Uint64
+	liveSignal      chan struct{}
 	desktopActive   atomic.Int64
 	bg              *host.BgManager
 	resumedInputs   map[string]resumedInput
 	wakeDispatch    chan struct{}
 	wakePublish     chan struct{}
+	wakeReclaim     chan struct{}
 }
 
 type hostApproval struct {
@@ -155,6 +162,7 @@ type run struct {
 	gen                    uint64
 	wake                   chan struct{}
 	stepCancel             context.CancelFunc
+	live                   *liveChatTurn
 	last                   browser.State
 	public                 lessonPage
 	webURL                 string // last verified anonymous URL for legacy chat browsing
@@ -182,6 +190,7 @@ type run struct {
 	deniedActionKeys       map[string]bool
 	hostScreenActive       bool
 	hostResumeHandback     bool
+	waitingDelegation      int // protected by Service.mu
 	closed                 chan struct{}
 }
 
@@ -192,6 +201,7 @@ func New(ctx context.Context, db *store.Store, b *browser.Manager, opt Options) 
 		cancel:          cancel,
 		db:              db,
 		browser:         b,
+		resources:       opt.Resources,
 		active:          make(map[string]*run),
 		idleBrowsers:    make(map[string]*browser.ProfileSession),
 		idleTimers:      make(map[string]*time.Timer),
@@ -206,6 +216,12 @@ func New(ctx context.Context, db *store.Store, b *browser.Manager, opt Options) 
 	go s.dispatch()
 	go s.schedule()
 	go s.publish()
+	if s.resources != nil {
+		s.wakeReclaim = make(chan struct{}, 1)
+		s.wg.Add(2)
+		go s.monitorResources()
+		go s.reclaimBrowserResources()
+	}
 	return s
 }
 
@@ -223,7 +239,7 @@ func (s *Service) prepare(opt Options) *Options {
 	if opt.WorkspaceIdleMax == 0 {
 		if prev := s.opt.Load(); prev != nil && prev.WorkspaceIdleMax != 0 {
 			opt.WorkspaceIdleMax = prev.WorkspaceIdleMax
-		} else {
+		} else if s.resources == nil {
 			opt.WorkspaceIdleMax = defaultWorkspaceIdleMax
 		}
 	}
@@ -264,7 +280,11 @@ func (s *Service) ApplySettings(opt Options, save func() error) error {
 	if err := save(); err != nil {
 		return err
 	}
-	s.opt.Store(s.prepare(opt))
+	next := s.prepare(opt)
+	// Drain usage writes before publishing settings that disable collection.
+	s.tokenUsageMu.Lock()
+	s.opt.Store(next)
+	s.tokenUsageMu.Unlock()
 	s.triggerPublish()
 	return nil
 }
@@ -331,6 +351,9 @@ func (s *Service) workspaceIdleTTL() time.Duration {
 func (s *Service) workspaceIdleMax() int {
 	opt := s.opt.Load()
 	if opt == nil || opt.WorkspaceIdleMax == 0 {
+		if s.resources != nil {
+			return math.MaxInt
+		}
 		return defaultWorkspaceIdleMax
 	}
 	if opt.WorkspaceIdleMax < 0 {
@@ -422,7 +445,6 @@ func (s *Service) finishIdleSession(bot string, session *browser.ProfileSession,
 	cancel()
 	session.Close()
 	s.decBrowser()
-	debug.FreeOSMemory()
 }
 
 func (s *Service) waitClosingBrowser(ctx context.Context, bot string) {
@@ -553,13 +575,28 @@ func (s *Service) claimNextAvailable() bool {
 		return false
 	}
 	busy := make([]string, 0, len(s.active)+1)
+	activeWorkers := 0
 	for _, r := range s.active {
 		busy = append(busy, r.t.BotID)
+		switch r.t.State {
+		case "waiting_user", "manual", "pausing":
+		default:
+			if r.waitingDelegation == 0 {
+				activeWorkers++
+			}
+		}
+	}
+	if s.resources != nil && !s.resources.reserveTask(activeWorkers) {
+		s.mu.Unlock()
+		return false
 	}
 	if s.idleControl != nil {
 		busy = append(busy, s.idleControl.t.BotID)
 	}
 	t, err := s.db.ClaimNext(s.ctx, busy)
+	if s.resources != nil {
+		s.resources.finishTaskClaim(err == nil)
+	}
 	if err != nil {
 		s.mu.Unlock()
 		if !errors.Is(err, sql.ErrNoRows) && s.ctx.Err() == nil {
@@ -749,7 +786,16 @@ func (s *Service) interruptOnExit(r *run) {
 		(r.browserCheckpoint && (r.t.State == "waiting_user" || r.t.State == "manual" || r.t.State == "pausing")) {
 		return
 	}
-	if r.t.State != "cancelled" && r.t.State != "interrupted" {
+	if r.t.CanResumeOnRestart() {
+		updated, err := s.db.RequeueInterruptedTask(r.t.ID, r.t.Version)
+		if err != nil {
+			slog.Error("could not requeue interrupted task", "task", r.t.ID, "error", err)
+			return // Leave the durable running row for startup recovery.
+		}
+		r.t = updated
+		return
+	}
+	if r.t.State == "running" || r.t.State == "waiting_user" || r.t.State == "manual" || r.t.State == "pausing" {
 		message := "服务停止；浏览器现场无法恢复，未重放"
 		if r.t.Kind == store.KindChat || r.t.Kind == store.KindPatch {
 			message = "服务停止；未完成的模型回复未自动重试"

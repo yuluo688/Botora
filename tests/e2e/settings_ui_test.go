@@ -100,6 +100,15 @@ func TestAppSettingsDialogDesktopAndMobile(t *testing.T) {
 	}
 
 	const password = "Synthetic-Test1!"
+	backupModelFits := pollJS(`(() => {
+		const label = document.querySelector('label[for="backup-model"]');
+		if (!label) return false;
+		const text = new Range();
+		text.selectNodeContents(label);
+		const selector = document.querySelector('.settings-backup-model [role="combobox"]');
+		return text.getClientRects().length === 1 && selector &&
+			text.getBoundingClientRect().right < selector.getBoundingClientRect().left;
+	})()`)
 	run(
 		setDeviceMetrics(1440, 900, false),
 		chromedp.Navigate(origin),
@@ -112,8 +121,28 @@ func TestAppSettingsDialogDesktopAndMobile(t *testing.T) {
 		chromedp.WaitVisible(`.app-settings #add-provider-btn`),
 		pollJS(`document.activeElement?.classList.contains('app-settings')`),
 		pollJS(`(() => { const d = document.querySelector('.app-settings'); const m = document.querySelector('.app-settings-main'); return d.scrollWidth <= d.clientWidth && m.scrollWidth <= m.clientWidth; })()`),
+		backupModelFits,
 	)
 	capture("settings-desktop-model.png")
+
+	systemTab := chromedp.Search(`//nav[contains(@class,'app-settings-nav')]//button[contains(.,'系统管理')]`)
+	systemSwitchesSettled := pollJS(`Array.from(document.querySelectorAll('[aria-label="系统管理"] .settings-switch'))
+		.every(el => !el.getAnimations({subtree:true}).some(animation => animation.playState === 'running'))`)
+	run(
+		chromedp.Click(systemTab),
+		chromedp.WaitVisible(`#system-token_usage_enabled`),
+		pollJS(`document.querySelector('#system-auto_start').checked &&
+			document.querySelector('#system-token_usage_enabled').checked &&
+			!document.querySelector('#system-system_log_enabled').checked`),
+		chromedp.Click(`#system-token_usage_enabled`),
+		pollJS(`!document.querySelector('.global-rail [aria-label="Token 用量"]')`),
+		chromedp.Click(`#system-system_log_enabled`),
+		chromedp.WaitVisible(`[download="botora.log"]`),
+		pollJS(`(() => { const d = document.querySelector('.app-settings'); const m = document.querySelector('.app-settings-main'); return d.scrollWidth <= d.clientWidth && m.scrollWidth <= m.clientWidth; })()`),
+		systemSwitchesSettled,
+	)
+	capture("settings-desktop-system.png")
+	run(chromedp.Click(chromedp.Search(`//nav[contains(@class,'app-settings-nav')]//button[contains(.,'模型配置')]`)), chromedp.WaitVisible(`#add-provider-btn`))
 
 	// Open provider editor, pick 128K preset, switch protocol to inspect mismatch + quick fix
 	run(
@@ -149,6 +178,7 @@ func TestAppSettingsDialogDesktopAndMobile(t *testing.T) {
 		setDeviceMetrics(390, 844, true),
 		chromedp.Click(`.mobile-nav button[aria-label="应用设置"]`),
 		chromedp.WaitVisible(`.app-settings-page #add-provider-btn`),
+		backupModelFits,
 		pollJS(`(() => {
 			const p = document.querySelector('.app-settings-page');
 			const m = document.querySelector('.app-settings-main');
@@ -163,6 +193,21 @@ func TestAppSettingsDialogDesktopAndMobile(t *testing.T) {
 		})()`),
 	)
 	capture("settings-mobile-model.png")
+
+	run(
+		chromedp.Click(systemTab),
+		chromedp.WaitVisible(`[download="botora.log"]`),
+		pollJS(`!document.querySelector('#system-token_usage_enabled').checked &&
+			!document.querySelector('.mobile-nav [aria-label="Token 用量"]')`),
+		chromedp.Click(`#system-token_usage_enabled`),
+		pollJS(`document.querySelector('.mobile-nav [aria-label="Token 用量"]') &&
+			document.querySelector('#system-token_usage_enabled').checked &&
+			document.documentElement.scrollWidth <= 390 &&
+			document.querySelector('.app-settings-nav').scrollWidth <= document.querySelector('.app-settings-nav').clientWidth &&
+			Array.from(document.querySelectorAll('[aria-label="系统管理"] .settings-toggle-card')).every(el => el.scrollWidth <= el.clientWidth)`),
+		systemSwitchesSettled,
+	)
+	capture("settings-mobile-system.png")
 
 	run(
 		chromedp.Click(chromedp.Search(`//nav[contains(@class,'app-settings-nav')]//button[contains(.,'管理员密码')]`)),

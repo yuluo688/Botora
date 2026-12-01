@@ -313,6 +313,23 @@ begin
     Result := '请先关闭正在运行的 Botora，再继续安装。';
 end;
 
+#ifdef BotoraAutoStartKey
+function EnableDefaultAutoStart: Boolean;
+begin
+  Result := not FileExists(ExpandConstant('{#BotoraDataDir}\botora.sqlite'));
+end;
+
+procedure RemoveAutoStart;
+var
+  Command: String;
+begin
+  if RegQueryStringValue(HKCU64, '{#BotoraAutoStartKey}', 'Botora', Command)
+    and (CompareText(Command, '"' + ExpandConstant('{app}\botora-tray.exe') + '"') = 0) then
+    if not RegDeleteValue(HKCU64, '{#BotoraAutoStartKey}', 'Botora') then
+      Log('无法移除 Botora 开机启动项。');
+end;
+#endif
+
 procedure CancelButtonClick(CurPageID: Integer; var Cancel, Confirm: Boolean);
 begin
   Confirm := False;
@@ -539,6 +556,9 @@ begin
   if CurUninstallStep <> usPostUninstall then exit;
   ProgramRemains := FileExists(ExpandConstant('{app}\botora.exe'))
     or FileExists(ExpandConstant('{app}\botora-tray.exe'));
+#ifdef BotoraAutoStartKey
+  if not ProgramRemains then RemoveAutoStart;
+#endif
   RemovalError := '';
   if RemoveData and not ProgramRemains then begin
     if ShowUninstall then begin

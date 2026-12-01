@@ -57,6 +57,7 @@ export interface ProviderModel {
   id: string
   context_tokens?: number
   reasoning_effort?: ReasoningEffort
+  include_encrypted_reasoning?: boolean
 }
 
 export interface ModelProvider {
@@ -87,6 +88,7 @@ export interface AppSettings {
   default_provider_id?: string
   default_model_id?: string
   use_default_for_unspecified?: boolean
+  backup_model?: { provider_id: string; model_id: string } | null
   fixture_model?: ModelConfig | null
   github_login?: boolean
   workspace_patches?: boolean
@@ -100,6 +102,9 @@ export interface AppSettings {
   update_auto_download?: boolean
   update_channel?: 'stable' | 'beta' | (string & {})
   update_mirror_url?: string
+  auto_start?: boolean
+  token_usage_enabled?: boolean
+  system_log_enabled?: boolean
 }
 
 export interface ProbeProviderPayload {
@@ -121,6 +126,7 @@ export interface SettingsResponse {
   session: import('./api').SessionInfo
   https: boolean
   linux: boolean
+  auto_start_supported?: boolean
   notice?: string
 }
 
@@ -129,6 +135,7 @@ export interface WebsiteLogin {
   name: string
   login_url: string
   revision: number
+  bot_id?: string
 }
 
 export interface WebsiteLoginPayload {

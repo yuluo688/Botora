@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -20,6 +21,7 @@ func (a *API) workflowRoutes(m *http.ServeMux) {
 	m.HandleFunc("DELETE /api/bots/{bot}/memory", a.auth(a.memory))
 	m.HandleFunc("GET /api/routines", a.auth(a.allRoutines))
 	m.HandleFunc("GET /api/bots/{bot}/routines", a.auth(a.routines))
+	m.HandleFunc("GET /api/bots/{bot}/routines/{routine}/runs", a.auth(a.routineRuns))
 	m.HandleFunc("PATCH /api/bots/{bot}/routines/{routine}", a.auth(a.routine))
 	m.HandleFunc("DELETE /api/bots/{bot}/routines/{routine}", a.auth(a.routine))
 	m.HandleFunc("POST /api/tasks/{id}/handoff", a.auth(a.handoff))
@@ -193,6 +195,28 @@ func (a *API) routines(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		return
 	}
 	jsonOut(w, 200, list)
+}
+
+func (a *API) routineRuns(w http.ResponseWriter, r *http.Request, _ authInfo) {
+	bot := r.PathValue("bot")
+	if !a.requireBot(w, r, bot) {
+		return
+	}
+	var before int64
+	if cursor := r.URL.Query().Get("before"); cursor != "" {
+		var err error
+		before, err = strconv.ParseInt(cursor, 10, 64)
+		if err != nil || before <= 0 {
+			a.problem(w, r, 400, "invalid_cursor", "执行历史的时间游标无效", nil)
+			return
+		}
+	}
+	runs, err := a.db.RoutineRuns(bot, r.PathValue("routine"), before)
+	if err != nil {
+		a.fail(w, r, err, "")
+		return
+	}
+	jsonOut(w, 200, runs)
 }
 
 func (a *API) routine(w http.ResponseWriter, r *http.Request, _ authInfo) {

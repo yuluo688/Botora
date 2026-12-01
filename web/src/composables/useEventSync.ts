@@ -14,6 +14,7 @@ import {
   type ChatGroup,
   type Conversation,
   type GroupConversation,
+  type LiveChatTurn,
   type SessionInfo,
   type SystemUpdateStatus,
   type TaskDetail,
@@ -37,6 +38,7 @@ export interface UseEventSyncOptions {
   onTaskError: (msg: string) => void
   onCloseViewer: () => void
   onReminder: (message: string) => void
+  onRoutineFailure?: (message: string) => void
   onRoutineChange: () => void
   onSystemUpdate?: (status: SystemUpdateStatus) => void
 }
@@ -46,6 +48,7 @@ export function useEventSync(options: UseEventSyncOptions) {
   const groups = ref<ChatGroup[]>([])
   const conversation = ref<Conversation | null>(null)
   const groupConversation = ref<GroupConversation | null>(null)
+  const liveChat = ref<Record<string, LiveChatTurn>>({})
   const workspace = ref<Workspace | null>(null)
   const task = ref<TaskDetail | null>(null)
   const status = ref<SyncStatus>('连接中')
@@ -86,6 +89,7 @@ export function useEventSync(options: UseEventSyncOptions) {
     task.value = null
     conversation.value = null
     groupConversation.value = null
+    liveChat.value = {}
     workspace.value = null
     syncError.value = ''
     status.value = '连接中'
@@ -293,6 +297,15 @@ export function useEventSync(options: UseEventSyncOptions) {
     source = stream
     let ready = false
     stream.addEventListener('ready', () => { ready = true })
+    stream.addEventListener('chat_stream', (event: MessageEvent<string>) => {
+      if (source !== stream) return
+      try {
+        const turns = JSON.parse(event.data) as LiveChatTurn[]
+        liveChat.value = Object.fromEntries(turns.map((turn) => [turn.task_id, turn]))
+      } catch {
+        // The next snapshot replaces transient output after a reconnect.
+      }
+    })
     stream.addEventListener('system_update', (event: MessageEvent<string>) => {
       if (source !== stream) return
       try {
@@ -304,6 +317,7 @@ export function useEventSync(options: UseEventSyncOptions) {
     })
     stream.onopen = () => {
       status.value = '已连接'
+      liveChat.value = {}
       scheduleSync()
     }
     stream.onmessage = (message: MessageEvent<string>) => {
@@ -313,7 +327,8 @@ export function useEventSync(options: UseEventSyncOptions) {
       try {
         const event = JSON.parse(message.data) as TaskEvent
         if (event.type === 'routine_reminder' && event.message) options.onReminder(event.message)
-        if (['routine_created', 'routine_triggered', 'routine_reminder'].includes(event.type)) options.onRoutineChange()
+        if (event.type === 'routine_failed' && event.message) options.onRoutineFailure?.(event.message)
+        if (event.type.startsWith('routine_')) options.onRoutineChange()
       } catch {
         // Synchronization also covers event streams without task payloads.
       }
@@ -333,6 +348,7 @@ export function useEventSync(options: UseEventSyncOptions) {
     groups,
     conversation,
     groupConversation,
+    liveChat,
     workspace,
     task,
     status,

@@ -115,9 +115,11 @@ func testWaitingLoginThroughChat(t *testing.T, challenge string) {
 		var payload struct {
 			Tools []struct{ Name string }
 			Input []struct {
-				Type   string `json:"type"`
-				CallID string `json:"call_id"`
-				Output string `json:"output"`
+				Type    string          `json:"type"`
+				Role    string          `json:"role"`
+				Content json.RawMessage `json:"content"`
+				CallID  string          `json:"call_id"`
+				Output  string          `json:"output"`
 			}
 		}
 		if json.Unmarshal(raw, &payload) != nil {
@@ -177,6 +179,11 @@ func testWaitingLoginThroughChat(t *testing.T, challenge string) {
 		}
 		var step, output string
 		for _, item := range payload.Input {
+			// Earlier complete tool exchanges are carried ahead of this
+			// generation's interjection. Resume by inspecting the live page.
+			if item.Role == "system" && bytes.Contains(item.Content, []byte("执行期间用户补充了以下消息")) {
+				step, output = "", ""
+			}
 			if item.Type == "function_call_output" {
 				step, output = item.CallID, item.Output
 			}
@@ -215,15 +222,17 @@ func testWaitingLoginThroughChat(t *testing.T, challenge string) {
 			if !bytes.Contains(raw, []byte(password)) || !bytes.Contains(raw, []byte("当前浏览器控制权属于 Bot")) {
 				t.Error("resumed task lost user information or invented human ownership")
 			}
-			call("resume-inspect", "inspect_browser_workspace", map[string]string{})
-		case "resume-inspect":
-			if challenge == "missing-code" && strings.Contains(output, "Additional verification required") {
+			if challenge == "missing-code" && bytes.Contains(raw, []byte("当前短信验证码")) {
 				if !bytes.Contains(raw, []byte("654321")) {
 					t.Error("newly supplied code was lost on resume")
 				}
-				clickObserved("code-focus", "Code", output)
-				return
+				call("resume-code-inspect", "inspect_browser_workspace", map[string]string{})
+			} else {
+				call("resume-inspect", "inspect_browser_workspace", map[string]string{})
 			}
+		case "resume-code-inspect":
+			clickObserved("code-focus", "Code", output)
+		case "resume-inspect":
 			if !strings.Contains(output, "Login fixture") || strings.Contains(output, `"error"`) {
 				t.Error("resumed task did not observe the original login page")
 				w.WriteHeader(400)
@@ -408,7 +417,7 @@ func testWaitingLoginThroughChat(t *testing.T, challenge string) {
 	if challenge == "progress" {
 		goal = "请核对这项任务并告诉我进展。"
 	}
-	if err := chromedp.Do(panel, chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "Fixture-Panel1!"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.Click(`.send-button`)); err != nil {
+	if err := chromedp.Do(panel, chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "Fixture-Panel1!"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitEnabled(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.WaitEnabled(`.send-button`), chromedp.Click(`.send-button`)); err != nil {
 		t.Fatal("waiting login UI", err)
 	}
 	if challenge == "progress" {
@@ -422,8 +431,10 @@ func testWaitingLoginThroughChat(t *testing.T, challenge string) {
 		t.Log("the model's own progress text was displayed verbatim while running and its own final reply replaced the progress view")
 		return
 	}
-	if err := chromedp.Do(panel, pollJS(fmt.Sprintf(`document.querySelector('.takeover-card .chat-bubble.reply')?.textContent.trim() === %q`, loginNotice))); err != nil {
-		t.Fatal("model help wording was replaced or supplemented by a preset", err)
+	if err := chromedp.Do(panel, pollJS(fmt.Sprintf(`document.querySelector('.takeover-card .chat-bubble.reply')?.textContent.trim() === %q`, loginNotice), chromedp.WithPollingTimeout(12*time.Second))); err != nil {
+		thread, dbErr := db.Conversation("b1", 0)
+		uiText, _ := chromedp.Run(panel, chromedp.Evaluate[string](`document.querySelector('.assistant-turn-body')?.innerText || ''`))
+		t.Fatalf("model help wording missing: %v; UI %q; conversation %+v (%v)", err, uiText, thread.Turns, dbErr)
 	}
 	thread, err := db.Conversation("b1", 0)
 	if err != nil || len(thread.Turns) != 1 || thread.Turns[0].State != "waiting_user" || svc.Usage().Manual {
@@ -434,11 +445,12 @@ func testWaitingLoginThroughChat(t *testing.T, challenge string) {
 	if challenge == "provided-code" {
 		supplement += " 短信验证码 654321。"
 	}
-	if err := chromedp.Do(panel, chromedp.SendKeys(`#chat-message`, supplement), chromedp.Click(`.send-button`)); err != nil {
+	if err := chromedp.Do(panel, chromedp.SendKeys(`#chat-message`, supplement), chromedp.WaitEnabled(`.send-button`), chromedp.Click(`.send-button`)); err != nil {
 		t.Fatal("supplement submission", err)
 	}
 	wantState := "succeeded"
-	condition := `Array.from(document.querySelectorAll('.chat-bubble.reply')).some(e=>e.textContent.includes('已正常登录并核对到 signed in marker 426')) && !document.querySelector('.takeover-card')`
+	const completedLogin = `Array.from(document.querySelectorAll('.chat-bubble.reply:not([aria-busy])')).some(e=>e.textContent.includes('已正常登录并核对到 signed in marker 426')) && !document.querySelector('.takeover-card')`
+	condition := completedLogin
 	if challenge == "failed" {
 		wantState = "waiting_user"
 		condition = fmt.Sprintf(`document.querySelector('.takeover-card .chat-bubble.reply')?.textContent.trim() === %q && !document.querySelector('.attention-bar')?.textContent.includes('fixture-pass-426')`, failedNotice)
@@ -456,7 +468,7 @@ func testWaitingLoginThroughChat(t *testing.T, challenge string) {
 		if svc.Usage().Manual || verificationInputs.Load() != 0 || visionCalls.Load() != 1 {
 			t.Fatal("missing code skipped assessment, guessed a code or claimed human control")
 		}
-		if err := chromedp.Do(panel, chromedp.SendKeys(`#chat-message`, "当前短信验证码是 654321，请继续。"), chromedp.Click(`.send-button`), pollJS(`Array.from(document.querySelectorAll('.chat-bubble.reply')).some(e=>e.textContent.includes('已正常登录并核对到 signed in marker 426')) && !document.querySelector('.takeover-card')`)); err != nil {
+		if err := chromedp.Do(panel, chromedp.SendKeys(`#chat-message`, "当前短信验证码是 654321，请继续。"), chromedp.WaitEnabled(`.send-button`), chromedp.Click(`.send-button`), pollJS(completedLogin)); err != nil {
 			t.Fatal("supplied code did not resume the existing task", err)
 		}
 		wantState = "succeeded"

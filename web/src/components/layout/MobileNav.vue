@@ -44,6 +44,7 @@ const emit = defineEmits<{
       <Icon name="screen" :size="19" />{{ view === 'control' ? '接管画面' : '工作区' }}
     </button>
     <button
+      v-if="session.token_usage_enabled !== false"
       type="button"
       aria-label="Token 用量"
       :aria-current="globalPage === 'usage' ? 'page' : undefined"

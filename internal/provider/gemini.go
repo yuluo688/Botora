@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"strings"
 
@@ -88,10 +89,12 @@ func NewGemini(c Config) (model.ToolCallingChatModel, error) {
 		thinking = buildGeminiThinkingConfig(c.Model, c.ReasoningEffort)
 	}
 
+	client := newNoRedirectClient()
+	client.Transport = geminiTransport{client.Transport}
 	cli, err := genai.NewClient(context.Background(), &genai.ClientConfig{
 		APIKey:     c.APIKey,
 		Backend:    genai.BackendGeminiAPI,
-		HTTPClient: newNoRedirectClient(),
+		HTTPClient: client,
 		HTTPOptions: genai.HTTPOptions{
 			BaseURL:    baseURL.String(),
 			APIVersion: version,
@@ -128,6 +131,18 @@ func NewGemini(c Config) (model.ToolCallingChatModel, error) {
 			return HTTPError{}, false
 		},
 	}, nil
+}
+
+type geminiTransport struct{ base http.RoundTripper }
+
+func (t geminiTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	res, err := t.base.RoundTrip(req)
+	if err == nil && res.StatusCode >= 400 {
+		if observed, ok := req.Context().Value(responseStatusKey{}).(*HTTPError); ok {
+			*observed = statusError(res, "Gemini")
+		}
+	}
+	return res, err
 }
 
 func buildGeminiThinkingConfig(modelName, effort string) *genai.ThinkingConfig {

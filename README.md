@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/Go-1.27.4-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.27.4" />
   <img src="https://img.shields.io/badge/Vue-3.5%20%7C%20TS%206-4FC08D?style=flat-square&logo=vue.js&logoColor=white" alt="Vue 3.5 | TypeScript 6" />
   <img src="https://img.shields.io/badge/SQLite-Zero--CGO-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite Zero-CGO" />
-  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-475569?style=flat-square" alt="Windows | Linux" />
+  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-475569?style=flat-square" alt="Windows | macOS | Linux" />
 </p>
 
 <p>
@@ -34,7 +34,7 @@ Botora 是一款开箱即用的自托管 AI 工作台。后端采用 **Go + 纯 
 
 ### 多 Bot 工作台与 V2 个性化形象
 
-- **独立隔离，并行调度**：新实例从 1 个通用助手开始，每个 Bot 拥有独立的对话历史、待办队列、工作区目录与 Chromium 资料；按 Bot 串行排队、跨 Bot 并行执行。
+- **独立隔离，并行调度**：新实例从 1 个通用助手开始，每个 Bot 拥有独立的对话历史、待办队列、工作区目录与 Chromium 资料。任务按 Bot 串行排队，跨 Bot 并行度随 CPU 与可用内存调整。Linux 同时考虑容器的 cgroup 配额。浏览器启动会预留内存，资源吃紧时优先回收闲置浏览器。
 - **V2 粘土风形象系统**：支持 **18 种粘土色 × 12 种 3D 造型 × 2 种材质风格（极简实色 / 钛丝微光）× 16 种眼神表情**，内置工作状态动效、置顶排序与归档恢复（移除 Bot 时保留历史与文件并暂停例程，可随时从侧栏恢复）。
 - **记忆管理与智能编排**：近期对话原文直达模型，超出预算自动整理摘要并支持检索历史原文；每 Bot 支持独立维护或清空「长期偏好」（≤ 1200 字符），删除消息会从后续上下文与摘要中排除。支持在对话中让 Bot 直接创建、调整或移除其他 Bot 与群聊。
 
@@ -42,6 +42,8 @@ Botora 是一款开箱即用的自托管 AI 工作台。后端采用 **Go + 纯 
 
 - **四大原生协议**：在「应用设置 → 模型配置」支持配置多组服务商，原生适配 **OpenAI Responses**、**OpenAI Chat Completions**、**Anthropic Messages**（`/v1/messages`）与 **Google Gemini**（`generateContent`）。
 - **灵活的模型与推理控制**：支持模型在线探测、上下文窗口配置、思考档位设置（`reasoning.effort` / `reasoning_effort` / Anthropic thinking）、全局默认模型、**按 Bot 独立覆写模型**及对话内快捷切换。
+- **模型容错**：连接中断、限流和服务端临时故障会触发有限次退避重试。「模型配置」可指定备用模型。冷却按提供商共享，选用另一家提供商可在主提供商限流时继续运行。
+- **实时回复**：单聊和群聊按模型增量显示文本和当前工具。流式连接中断后会结束当轮生成，保留已有任务进度。
 - **Token 用量看板**：内置全局「Token 用量」统计（今日 / 近 7 天 / 近 30 天 / 全部，按 Bot 或服务商模型聚合）以及单次任务明细。
 
 ### 多 Bot 群聊与协作
@@ -54,7 +56,7 @@ Botora 是一款开箱即用的自托管 AI 工作台。后端采用 **Go + 纯 
 - **持久会话状态**：每 Bot 拥有独立 Chromium 资料目录（`bots/<Bot ID>/browser-workspace`），Cookie 与 `localStorage` 跨任务与重启保留；支持多标签页管理、闲置浏览器接管及受控根地址恢复。
 - **完整页面操作与交付**：支持控件点击与坐标交互、JS 求值、视觉识图、**1440 × 810 桌面横屏视口截图**与整页滚动截图，以及将浏览器下载文件（≤ 8 MiB）附带回原对话。
 - **CDP 实时人工接管**：在右侧「画面」栏即可接管当前同一浏览器页面，支持铺满窗口、**保留人工控制返回聊天**、本地保存当前画面截图，以及不落库的账号密码安全输入卡片。
-- **检查点断点恢复**：支持各类网页验证的自动优先检查，并在需要人工介入或补充信息时保存检查点，恢复或重启后继续执行。
+- **任务检查点恢复**：运行中的对话任务在重启后自动回到队列，补丁预览和公开浏览会重新打开输入。已登记的修改可按执行回执去重，未确认的修改先核对现场。浏览器标签页、表单、桌面现场和临时凭据由当前会话维护，重启后按需重新观察或提供。
 
 ### 宿主机控制与分级审批
 
@@ -62,12 +64,29 @@ Botora 是一款开箱即用的自托管 AI 工作台。后端采用 **Go + 纯 
 - **系统与桌面操控**：涵盖宿主机状态查看、文件检索与读写编辑、PowerShell / `sh` 命令执行（最长 300 秒）与后台进程管理，以及桌面截图、键鼠、窗口管理、剪贴板、应用启动与远程桌面接管。
 - **风险分级交互确认**：标准模式下，高危命令、系统/凭据/`Botora` 数据目录写入、桌面 GUI、进程终止以及受网页/外部 MCP 内容污染后的命令，均弹出含详细预览的交互确认卡片（支持「允许这一次」与非极危类别「本任务内同类放行」）。
 
+#### 电脑桌面接管
+
+接管主显示器时优先建立 H.264 WebRTC 直连，也可以使用已配置的 TURN 中继。视频连接失败时切换到 JPEG 兼容画面。视频由浏览器原生播放，鼠标光标本地绘制。断线期间任务保持暂停，可以重连或交还。
+
+| 系统 | 视频接管准备 |
+| --- | --- |
+| Windows | 在已登录的 Windows 10/11 桌面会话中运行 Botora。将含 `ddagrab`、`libx264` 和所需硬编编码器的 FFmpeg 放入 Botora 进程的 `PATH`。DXGI 采集画面，按可用性尝试 NVENC、QSV、AMF 和软件编码。 |
+| macOS | macOS 12.3 或更新版本，使用开启 cgo 构建的 Botora。在系统设置中授予屏幕录制和辅助功能权限。ScreenCaptureKit 与 VideoToolbox 路径适用于 Intel 和 Apple Silicon。[macOS 配置与实机验收](docs/guides/desktop-takeover-macos.md) |
+| Linux X11 | 以桌面会话用户运行，保留正确的 `DISPLAY` 和 X11 授权。需要带 `x11grab` 和 `libx264` 的 FFmpeg，以及支持 XTEST 的 X 服务器。可接管使用同样方式授权的 Xvfb 虚拟桌面。 |
+| Linux Wayland | 需要支持 ScreenCast 和 RemoteDesktop 的桌面门户、PipeWire、GStreamer 的 `pipewiresrc` 和 FFmpeg。首次接管需要在宿主机选择显示器，并授权键鼠。仅提供 ScreenCast 的门户无法接管键鼠。 |
+
+Linux 可用的 VA-API 或 NVENC 优先参与编码选择。没有图形会话的主机可以正常运行 Botora，桌面接管需要先提供可访问的虚拟显示器。
+
+通过 Tailscale 私网访问时，用 `tailscale serve --bg http://127.0.0.1:8796` 为现有开发服务提供 HTTPS 入口，将 `public_origin` 设为 Serve 显示的完整 HTTPS 源，将 `desktop_video_ip` 设为宿主机的 `tailscale ip -4` 地址。配置该地址后，桌面 WebRTC 只公布该网卡的地址并通过私网连接。访问端和宿主机需要加入同一私网。 [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve)
+
+通过 HTTP 反代或 Cloudflare Tunnel 访问时，可在 Cloudflare Realtime 创建 TURN 密钥，并为 Botora **服务进程**设置 `BOTORA_CLOUDFLARE_TURN_KEY_ID` 和 `BOTORA_CLOUDFLARE_TURN_API_TOKEN`。重启后，Botora 在桌面接管授权通过时请求有效期为四小时的凭据，浏览器和宿主机将通过 UDP 或 TLS 443 尝试连接中继。长期令牌由服务端保管。 [Cloudflare TURN 凭据说明](https://developers.cloudflare.com/realtime/turn/generate-credentials/)
+
 ### 扩展生态、定时任务、文件与密码库
 
 | 能力 | 说明 |
 | --- | --- |
 | **MCP 与 Skill 扩展** | 支持接入 `Streamable HTTP`、`SSE` 与 `Stdio` 类型的 MCP 服务（Stdio 需宿主机控制与对应运行时）；支持对话创建或从工作区、附件及公开 HTTPS（含 GitHub）导入 `SKILL.md`，支持按 Bot 独立绑定。 |
-| **定时任务（Routines）** | 支持 **一次性（`once`）**、**固定间隔（`interval`）**、**每日（`daily`）** 与 **每周（`weekly`）** 触发，覆盖普通 Bot 任务与提醒（`reminder`），可在 Bot 面板与全局「定时任务」视图统一启停管理。 |
+| **定时任务（Routines）** | 支持一次性、固定间隔、每日和每周触发。离线或上一轮仍在执行时，错过的定时任务合并补跑一次。遇到可重试的故障时保留同一任务，最多重试两次。可从 Bot 面板或全局「定时任务」查看执行历史，最终失败时发送站内通知。 |
 | **文件工作区与全局视图** | 每 Bot 独立 `workspace/`（单文件 ≤ 8 MiB，支持 ≤ 32 KiB `.txt`/`.md` 带冲突检测的在线编辑与副本保存）；全局「文件」视图支持按 Bot 与类型筛选、瀑布流/列表切换与图片灯箱。 |
 | **多媒体附件收发** | 聊天支持输入最多 **4 张图片**（PNG/JPEG/WebP，单张 ≤ 4 MiB）与 **8 个文件**（单文件 ≤ 8 MiB）；Bot 回复可附带生成文本（≤ 32 KiB）、浏览器下载或工作区文件（每轮最多 4 个、合计 ≤ 8 MiB）。 |
 | **本地加密密码库** | 「应用设置 → 密码库」支持管理**网站登录凭据**（同源 POST 表单自动代填，不向模型暴露密码明文）与自定义**个人资料**字段，由本地 `.application-key` 与 SQLite 加密保存。 |
@@ -153,7 +172,7 @@ Botora 默认仅允许监听回环地址（如 `127.0.0.1`），适合本机使�
 
 ## 技术架构
 
-- **后端**：Go `1.27.4` · `modernc.org/sqlite`（SQLite schema v30）· CloudWeGo Eino ADK · `chromedp` · `mark3labs/mcp-go` · `tetratelabs/wazero`
+- **后端**：Go `1.27.4` · `modernc.org/sqlite`（SQLite schema v31）· CloudWeGo Eino ADK · `chromedp` · `mark3labs/mcp-go` · `tetratelabs/wazero`
 - **前端**：Vue `3.5` · TypeScript `6` · Vite `8` · Vitest `5`（严格按序加载的原生分层 CSS，零第三方 UI 组件库依赖）
 
 <details>
@@ -200,7 +219,13 @@ Botora 默认仅允许监听回环地址（如 `127.0.0.1`），适合本机使�
 | `botora version` | 打印版本信息 |
 
 > [!CAUTION]
-> 备份前请先停止服务并完整保存数据目录，包括 `botora.sqlite`、存在的 WAL/SHM 文件及 `.application-key`。新安装直接初始化 schema 30，已有 schema 30 的 `botora.sqlite` 可继续使用。更早的数据库需要由对应版本的程序打开。
+> 运行完整备份命令前，请先停止服务。备份包含数据库、浏览器资料、Bot 工作区及本地加密密钥，请妥善保管。
+
+新安装直接初始化 schema 31。Botora 启动时可将 schema 1–30 直接升级，先在数据目录的 `migration-backups/` 下保存含 WAL 已提交数据的数据库快照及原始 `.application-key`（如存在），再在一个事务内完成升级。升级失败时，SQLite 会回滚事务，原库仍可由对应版本读取。
+
+旧版应用内更新器只接受相同的 schema 版本。升级到 schema 31 时，请停止服务并手动更新程序，然后启动以执行迁移。
+
+数据目录中只存在旧版 `bothub.sqlite` 时，Botora 会将它导入为 `botora.sqlite` 并保留原文件。当前默认目录没有数据库时，Botora 会查找 BotHub 的默认目录。使用过自定义数据目录时，可继续在配置文件中指定原来的 `data_dir`。旧版 Bot 专用登录凭据会保留原有授权范围。
 
 对话模型通过「应用设置」中的提供商配置。若页面提示已保存的应用设置无法读取，请重新填写模型 API 和其他所需配置。
 

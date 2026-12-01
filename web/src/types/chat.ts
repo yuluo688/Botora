@@ -150,6 +150,12 @@ export interface GroupMessage {
   deleted?: boolean
 }
 
+export interface LiveChatTurn {
+  task_id: string
+  text?: string
+  tool?: string
+}
+
 export interface GroupConversation {
   id: string
   group: ChatGroup

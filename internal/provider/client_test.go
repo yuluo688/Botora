@@ -99,7 +99,7 @@ func TestDoJSONPostExhaustsRetriesAndSkipsPermanentErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("connection refused fails on first attempt", func(t *testing.T) {
+	t.Run("connection refused retries before failing", func(t *testing.T) {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
@@ -113,22 +113,22 @@ func TestDoJSONPostExhaustsRetriesAndSkipsPermanentErrors(t *testing.T) {
 			return base.RoundTrip(r)
 		})}
 		_, err = doJSONPost(t.Context(), client, "http://"+addr+"/v1/responses", "k", "", 5*time.Second, []byte(`{}`))
-		if !errors.Is(err, ErrConnection) || calls.Load() != 1 {
-			t.Fatalf("expected immediate failure without retry, got err=%v calls=%d", err, calls.Load())
+		if !errors.Is(err, ErrConnection) || calls.Load() != 3 {
+			t.Fatalf("expected ErrConnection after 3 attempts, got err=%v calls=%d", err, calls.Load())
 		}
 	})
 
-	t.Run("HTTP error fails on first attempt", func(t *testing.T) {
+	t.Run("invalid request fails on first attempt", func(t *testing.T) {
 		var calls atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			calls.Add(1)
-			w.WriteHeader(http.StatusBadGateway)
+			w.WriteHeader(http.StatusBadRequest)
 		}))
 		defer srv.Close()
 		_, err := doJSONPost(t.Context(), srv.Client(), srv.URL, "k", "", 5*time.Second, []byte(`{}`))
 		var httpErr HTTPError
-		if !errors.As(err, &httpErr) || httpErr.Status != 502 || calls.Load() != 1 {
-			t.Fatalf("expected single-attempt HTTPError 502, got err=%v calls=%d", err, calls.Load())
+		if !errors.As(err, &httpErr) || httpErr.Status != 400 || calls.Load() != 1 {
+			t.Fatalf("expected single-attempt HTTPError 400, got err=%v calls=%d", err, calls.Load())
 		}
 	})
 

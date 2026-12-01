@@ -25,7 +25,7 @@ func TestChromiumClosesOnAbruptParentExit(t *testing.T) {
 		m.config.DirectWorkspace = true
 		m.config.NativeWorkspace = nativeWorkspaceAvailable()
 		m.profile = os.Getenv("BOTORA_CHROME_PROFILE")
-		root, err := m.rootContext()
+		root, err := m.rootContext(t.Context())
 		if err != nil {
 			os.Exit(2)
 		}

@@ -20,6 +20,7 @@ const props = withDefaults(
     search: string
     globalPage: 'chat' | 'routines' | 'files' | 'usage' | 'settings'
     canManageSettings: boolean
+    tokenUsageEnabled?: boolean
     needsModelSetup?: boolean
     view: 'dashboard' | 'detail' | 'control'
     locking: boolean
@@ -56,6 +57,7 @@ const props = withDefaults(
     ) => void
   }>(),
   {
+    tokenUsageEnabled: true,
     groups: () => [],
     filteredGroups: () => [],
     activeGroup: '',
@@ -153,7 +155,7 @@ function handleSearchInput(event: Event): void {
           @input="handleSearchInput"
         >
       </div>
-      <GlobalRail :global-page="globalPage" :view="view" @navigate="emit('navigate', $event)" />
+      <GlobalRail :global-page="globalPage" :view="view" :token-usage-enabled="tokenUsageEnabled" @navigate="emit('navigate', $event)" />
       <div class="sidebar-mobile-hubs mobile-only">
         <button
           type="button"

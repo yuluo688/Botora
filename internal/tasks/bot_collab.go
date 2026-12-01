@@ -466,6 +466,17 @@ func (a *assistantRun) getDelegatedTask(ctx context.Context, in delegatedTaskInp
 	db, taskID := a.s.db, a.r.t.ID
 	wait, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
+	// A parent waiting for another Bot stays exclusive to its own Bot, but
+	// yields its worker budget so the child can run on a one-worker host.
+	a.s.mu.Lock()
+	a.r.waitingDelegation++
+	a.s.mu.Unlock()
+	a.s.triggerDispatch()
+	defer func() {
+		a.s.mu.Lock()
+		a.r.waitingDelegation--
+		a.s.mu.Unlock()
+	}()
 	for {
 		changed := db.EventSignal()
 		result, err := db.DelegatedTask(ctx, taskID, in.TaskID)

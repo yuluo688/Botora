@@ -39,17 +39,20 @@ func (l *lease) closeManual() {
 }
 
 type Control struct {
-	l           *lease
-	page        *browser.Page
-	ctx         context.Context
-	cancel      context.CancelFunc
-	cast        *browser.Cast
-	editor      *desktop.Session
-	desktopCast *desktop.Cast
-	hostCast    *host.ScreenCast
-	pt          browser.Pointer
-	seq         uint64
-	workspace   controlPage
+	l            *lease
+	page         *browser.Page
+	ctx          context.Context
+	cancel       context.CancelFunc
+	cast         *browser.Cast
+	editor       *desktop.Session
+	desktopCast  *desktop.Cast
+	hostCast     *host.ScreenCast
+	hostVideo    bool
+	hostViewport uint64
+	hoverSeq     uint64
+	pt           browser.Pointer
+	seq          uint64
+	workspace    controlPage
 }
 
 func (c *Control) Done() <-chan struct{} { return c.ctx.Done() }
@@ -57,6 +60,12 @@ func (c *Control) PageID() string        { return c.workspace.ID }
 func (c *Control) PublicFrame() bool     { return c.workspace.PublicFrame }
 func (c *Control) InteractiveWeb() bool  { return c.workspace.InteractiveWeb }
 func (c *Control) HostDesktop() bool     { return c.workspace.HostDesktop }
+func (c *Control) DesktopVideoCast() *host.ScreenCast {
+	if c.hostVideo {
+		return c.hostCast
+	}
+	return nil
+}
 func (c *Control) WebState() browser.ManualState {
 	if !c.InteractiveWeb() {
 		return browser.ManualState{}
@@ -111,7 +120,13 @@ func (c *Control) startCapture(p controlPage) error {
 	c.cast, c.desktopCast, c.hostCast, c.pt = nil, nil, nil, browser.Pointer{}
 	var err error
 	if p.hostDesktop {
-		c.hostCast, err = host.StartScreenCastChecked(c.ctx, 1)
+		viewport := c.hostViewport + 1
+		c.hostViewport += 1 << 20
+		if c.hostVideo {
+			c.hostCast = host.StartScreenCastDeferred(c.ctx, viewport)
+			return nil
+		}
+		c.hostCast, err = host.StartScreenCastChecked(c.ctx, viewport)
 		return err
 	}
 	if c.editor != nil {
@@ -304,17 +319,21 @@ func (s *Service) Connect(ctx context.Context, id, owner, token string) (*Contro
 }
 
 func (s *Service) ConnectBot(ctx context.Context, bot, id, owner, token string) (*Control, error) {
-	return s.connect(ctx, bot, id, "", owner, token)
+	return s.connect(ctx, bot, id, "", owner, token, false)
+}
+
+func (s *Service) ConnectBotVideo(ctx context.Context, bot, id, owner, token string) (*Control, error) {
+	return s.connect(ctx, bot, id, "", owner, token, true)
 }
 
 func (s *Service) ConnectSavedWorkspace(ctx context.Context, bot, revision, owner, token string) (*Control, error) {
 	if bot == "" || len(revision) != 48 {
 		return nil, ErrControl
 	}
-	return s.connect(ctx, bot, "", revision, owner, token)
+	return s.connect(ctx, bot, "", revision, owner, token, false)
 }
 
-func (s *Service) connect(ctx context.Context, bot, id, revision, owner, token string) (*Control, error) {
+func (s *Service) connect(ctx context.Context, bot, id, revision, owner, token string, video bool) (*Control, error) {
 	s.mu.Lock()
 	l := s.lease
 	if l == nil || l.r.t.ID != id || l.r.savedRevision != revision || (bot != "" && l.r.t.BotID != bot) || l.owner != owner || l.token != token || l.conn != nil || time.Now().After(l.expires) || l.r.t.State != "manual" {
@@ -334,7 +353,7 @@ func (s *Service) connect(ctx context.Context, bot, id, revision, owner, token s
 		return nil, ErrControl
 	}
 	c, cancel := context.WithCancel(ctx)
-	control := &Control{l: l, ctx: c, cancel: cancel}
+	control := &Control{l: l, ctx: c, cancel: cancel, hostVideo: video}
 	l.conn = control
 	l.timer.Stop()
 	s.mu.Unlock()
@@ -613,6 +632,26 @@ func (s *Service) ControlFrameDelivered(c *Control) {
 	}
 }
 
+// DesktopHover accepts only disposable cursor movement from the unordered channel.
+// Reliable input still uses the control socket and its own sequence fence.
+func (s *Service) DesktopHover(c *Control, cast *host.ScreenCast, in browser.Input) {
+	if in.Kind != "hover" {
+		return
+	}
+	r := c.l.r
+	r.gate.Lock()
+	defer r.gate.Unlock()
+	s.mu.Lock()
+	if !s.validControl(c) || c.hostCast != cast || r.lesson != nil ||
+		in.Seq <= c.seq || in.Seq <= c.hoverSeq {
+		s.mu.Unlock()
+		return
+	}
+	c.hoverSeq = in.Seq
+	s.mu.Unlock()
+	_ = cast.Apply(c.ctx, in)
+}
+
 func (s *Service) Input(c *Control, in browser.Input) error {
 	r := c.l.r
 	r.gate.Lock()
@@ -632,6 +671,10 @@ func (s *Service) Input(c *Control, in browser.Input) error {
 		return nil
 	}
 	c.seq = in.Seq
+	if c.hostCast != nil && in.Kind == "hover" && in.Seq <= c.hoverSeq {
+		s.mu.Unlock()
+		return nil
+	}
 	readOnly := c.workspace.ReadOnly
 	if r.lesson != nil && in.Kind != "cancel" {
 		s.mu.Unlock()

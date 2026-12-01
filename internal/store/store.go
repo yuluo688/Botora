@@ -5,14 +5,11 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
-
-	_ "modernc.org/sqlite"
 )
 
 type signal struct {
@@ -148,25 +145,25 @@ func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	file := filepath.Join(dir, dbFilename)
+	file, err := filepath.Abs(filepath.Join(dir, dbFilename))
+	if err != nil {
+		return nil, err
+	}
+	if err := importLegacyDatabase(filepath.Dir(file), file); err != nil {
+		return nil, err
+	}
 	f, err := os.OpenFile(file, os.O_CREATE|os.O_RDONLY, 0600)
 	if err != nil {
 		return nil, err
 	}
-	f.Close()
-	// Use a URI so Windows drive letters, Unicode, spaces and literal #/% are
-	// preserved. The connection PRAGMAs also apply if database/sql reconnects.
-	name := filepath.ToSlash(file)
-	if filepath.VolumeName(file) != "" && !strings.HasPrefix(name, "/") {
-		name = "/" + name
+	if err := f.Close(); err != nil {
+		return nil, err
 	}
-	u := url.URL{Scheme: "file", Path: name, RawQuery: url.Values{"_pragma": {"busy_timeout(3000)", "foreign_keys(ON)"}}.Encode()}
-	db, err := sql.Open("sqlite", u.String())
+	db, err := openSQLite(file, nil)
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1)
-	if err := initDB(db); err != nil {
+	if err := initDB(db, file, filepath.Dir(file)); err != nil {
 		db.Close()
 		return nil, err
 	}

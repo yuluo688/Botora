@@ -137,7 +137,8 @@ func TestBotCreatesReminderThroughChatUI(t *testing.T) {
 		pollJS(`innerWidth === 390 && !document.querySelector('.global-routines form, .routine-create') && `+viewFits))
 	capture("routine-bot-only-mobile")
 	run(setDeviceMetrics(1440, 900, false), chromedp.Click(`.global-rail [aria-label="对话"]`),
-		chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, request), chromedp.Click(`.send-button`),
+		chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, request),
+		chromedp.WaitEnabled(`form.chat-compose .send-button`), chromedp.Click(`form.chat-compose .send-button`),
 		pollJS(`document.querySelector('.chat-bubble.reply')?.textContent.includes('已创建定时提醒')`))
 	if err := svc.ApplySettings(tasks.Options{}, func() error { return nil }); err != nil {
 		t.Fatal(err)

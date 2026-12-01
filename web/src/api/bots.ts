@@ -3,6 +3,7 @@ import type {
   CreateBotPayload,
   HostControlLevel,
   Routine,
+  RoutineRun,
   SavedLesson,
   UpdateBotPayload,
   UpdateBotUIPayload,
@@ -66,6 +67,11 @@ export function listAllRoutines(): Promise<Routine[]> {
 
 export function listBotRoutines(botId: string): Promise<Routine[]> {
   return apiRequest<Routine[]>(`/bots/${botId}/routines`)
+}
+
+export function listRoutineRuns(botId: string, routineId: string, before?: number): Promise<RoutineRun[]> {
+  const query = before ? `?before=${before}` : ''
+  return apiRequest<RoutineRun[]>(`/bots/${botId}/routines/${routineId}/runs${query}`)
 }
 
 export function toggleBotRoutine(

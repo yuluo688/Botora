@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net"
 	"net/http"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"botora/internal/appsettings"
 	"botora/internal/browser"
@@ -20,6 +23,7 @@ import (
 	"botora/internal/sites"
 	"botora/internal/skill"
 	"botora/internal/store"
+	"botora/internal/systemlog"
 	"botora/internal/tasks"
 	"botora/internal/updater"
 	"botora/internal/xpost"
@@ -36,9 +40,13 @@ type ApplicationSettings struct {
 	current           appsettings.Settings
 	hook              atomic.Pointer[GitHubHook]
 	updater           *updater.Manager
+	autoStart         func(bool) error
+	systemLog         *systemlog.File
 	profiles          *browser.Profiles
 	loginProfiles     *browser.Profiles
 	workspaceProfiles *browser.Profiles
+	desktopVideoIP    net.IP
+	desktopTURN       *cloudflareTURN
 	loginURL          string
 	loginRead         string
 	loginText         string
@@ -111,7 +119,7 @@ func NewApplicationSettings(db *store.Store, dir, origin string, initial appsett
 	if err != nil {
 		return nil, tasks.Options{}, fmt.Errorf("初始化 Skill 存储目录失败：%w", err)
 	}
-	a := &ApplicationSettings{db: db, vault: appsettings.NewVault(db, dir), skills: skills, origin: origin, dir: dir, profiles: profiles}
+	a := &ApplicationSettings{db: db, vault: appsettings.NewVault(db, dir), skills: skills, origin: origin, dir: dir, profiles: profiles, systemLog: systemlog.New(dir)}
 	a.websiteVault = a.vault.WebsiteVault()
 	saved, exists, err := a.vault.Load()
 	switch {
@@ -135,6 +143,9 @@ func NewApplicationSettings(db *store.Store, dir, origin string, initial appsett
 	if err := configureDesktop(&opt, saved.DesktopImage); err != nil {
 		a.notice = desktopUnavailable
 	}
+	if err := a.systemLog.Configure(saved.SystemLogEnabled(), nil); err != nil {
+		slog.Warn("无法开启系统日志", "error", err)
+	}
 	a.activate(saved, hook)
 	return a, opt, nil
 }
@@ -157,7 +168,7 @@ func configuredModel(m *appsettings.Model, providerID, providerName string) (mod
 	}
 	cfg := provider.Config{Endpoint: m.Endpoint, Model: m.Name, Protocol: protocol, APIKey: m.Key,
 		ProviderID: providerID, ProviderName: providerName, IncludeEncryptedReasoning: m.Reason,
-		ContextTokens: m.ContextTokens, ReasoningEffort: m.Effort}
+		ContextTokens: m.ContextTokens, ReasoningEffort: m.Effort, Timeout: 3 * time.Minute}
 	switch protocol {
 	case "chat_completions":
 		return provider.NewChatCompletions(cfg)
@@ -175,11 +186,14 @@ func (a *ApplicationSettings) options(s appsettings.Settings) (tasks.Options, *G
 	opt.WebsiteVault = a.websiteVault
 	var err error
 	opt.DefaultFallbackDisabled = !s.UseDefaultEnabled()
+	opt.TokenUsageDisabled = !s.TokenUsageEnabled()
 	if len(s.Providers) > 0 {
 		opt.Models = make(map[string]model.ToolCallingChatModel)
+		candidates := make(map[string]provider.Candidate)
 		opt.DefaultProviderID = s.DefaultProvider
 		opt.DefaultModelID = s.DefaultModel
 		for _, p := range s.Providers {
+			health := &provider.Health{}
 			proto := strings.TrimSpace(p.Protocol)
 			if proto == "" {
 				proto = "responses"
@@ -190,6 +204,7 @@ func (a *ApplicationSettings) options(s appsettings.Settings) (tasks.Options, *G
 					Name:          pm.ID,
 					Protocol:      proto,
 					Effort:        pm.Effort,
+					Reason:        pm.Reason,
 					Key:           p.Key,
 					ContextTokens: pm.ContextTokens,
 				}, p.ID, p.Name)
@@ -200,13 +215,23 @@ func (a *ApplicationSettings) options(s appsettings.Settings) (tasks.Options, *G
 					}
 					return opt, nil, fmt.Errorf("提供商 %s：%w", label, err)
 				}
-				opt.Models[tasks.ModelKey(p.ID, pm.ID)] = compiled
+				key := tasks.ModelKey(p.ID, pm.ID)
+				candidates[key] = provider.Candidate{ID: key, Model: compiled, Health: health}
 				opt.ModelCatalog = append(opt.ModelCatalog, tasks.ModelChoice{
 					ProviderID:   p.ID,
 					ProviderName: p.Name,
 					ModelID:      pm.ID,
 				})
 			}
+		}
+		var backups []provider.Candidate
+		if s.BackupModel != nil {
+			if backup, ok := candidates[tasks.ModelKey(s.BackupModel.ProviderID, s.BackupModel.ModelID)]; ok {
+				backups = append(backups, backup)
+			}
+		}
+		for key, primary := range candidates {
+			opt.Models[key] = provider.Resilient(primary, backups...)
 		}
 		opt.ProductionModel = opt.Models[tasks.ModelKey(s.DefaultProvider, s.DefaultModel)]
 	}
@@ -331,6 +356,9 @@ func (a *API) normalizeProviders(next *appsettings.Settings, old appsettings.Set
 			if !provider.ValidEffort(m.Effort) {
 				return fmt.Errorf("提供商 %s：不支持的思考程度", p.Name)
 			}
+			if m.Reason && p.Protocol != "responses" {
+				return fmt.Errorf("提供商 %s：加密推理只支持 Responses 协议", p.Name)
+			}
 		}
 	}
 	keepProviderSecrets(next.Providers, old.Providers)
@@ -341,6 +369,16 @@ func (a *API) normalizeProviders(next *appsettings.Settings, old appsettings.Set
 	}
 	if next.DefaultProvider != "" && next.FindModel(next.DefaultProvider, next.DefaultModel) == nil {
 		return errors.New("全局默认模型必须在已配置提供商的模型列表中")
+	}
+	if backup := next.BackupModel; backup != nil {
+		backup.ProviderID = strings.TrimSpace(backup.ProviderID)
+		backup.ModelID = strings.TrimSpace(backup.ModelID)
+		if next.FindModel(backup.ProviderID, backup.ModelID) == nil {
+			return errors.New("备用模型必须在已配置提供商的模型列表中")
+		}
+		if backup.ProviderID == next.DefaultProvider && backup.ModelID == next.DefaultModel {
+			return errors.New("备用模型须与全局默认模型不同")
+		}
 	}
 	return nil
 }
@@ -554,12 +592,13 @@ func (a *API) appSettings(w http.ResponseWriter, r *http.Request, info authInfo)
 	defer s.mu.Unlock()
 	respond := func() {
 		jsonOut(w, 200, struct {
-			Settings appsettings.Settings `json:"settings"`
-			Session  map[string]any       `json:"session"`
-			HTTPS    bool                 `json:"https"`
-			Linux    bool                 `json:"linux"`
-			Notice   string               `json:"notice,omitempty"`
-		}{s.current.Public(), a.sessionInfo(info.csrf), strings.HasPrefix(a.origin, "https://"), runtime.GOOS == "linux", s.notice})
+			Settings           appsettings.Settings `json:"settings"`
+			Session            map[string]any       `json:"session"`
+			HTTPS              bool                 `json:"https"`
+			Linux              bool                 `json:"linux"`
+			AutoStartSupported bool                 `json:"auto_start_supported"`
+			Notice             string               `json:"notice,omitempty"`
+		}{s.current.Public(), a.sessionInfo(info.csrf), strings.HasPrefix(a.origin, "https://"), runtime.GOOS == "linux", s.autoStart != nil, s.notice})
 	}
 	if r.Method == http.MethodGet {
 		respond()
@@ -574,6 +613,16 @@ func (a *API) appSettings(w http.ResponseWriter, r *http.Request, info authInfo)
 	if next.Revision != old.Revision {
 		a.problem(w, r, 409, "settings_changed", "设置已在另一窗口更改，请重新打开后编辑", nil)
 		return
+	}
+	// Clients that omit system preferences keep the saved values.
+	if next.AutoStart == nil {
+		next.AutoStart = old.AutoStart
+	}
+	if next.TokenUsage == nil {
+		next.TokenUsage = old.TokenUsage
+	}
+	if next.SystemLog == nil {
+		next.SystemLog = old.SystemLog
 	}
 	if err := a.normalizeProviders(&next, old); err != nil {
 		a.problem(w, r, 400, "invalid_settings", err.Error(), nil)
@@ -642,15 +691,27 @@ func (a *API) appSettings(w http.ResponseWriter, r *http.Request, info authInfo)
 	}
 	next.Revision++
 	if err = a.tasks.ApplySettings(opt, func() error {
-		if err := s.vault.Save(next, next.XAccount != old.XAccount || next.XToken != old.XToken); err != nil {
+		if err := s.saveWithSystemPreferences(next, old); err != nil {
 			return err
 		}
 		s.activate(next, hook)
 		s.notice = notice
 		return nil
 	}); err != nil {
-		a.problem(w, r, 500, "storage_error", "无法保存应用设置", nil)
+		switch {
+		case errors.Is(err, errAutoStartUnavailable):
+			a.problem(w, r, 400, "auto_start_unavailable", errAutoStartUnavailable.Error(), nil)
+		case errors.Is(err, errAutoStartUpdate):
+			a.problem(w, r, 500, "auto_start_error", errAutoStartUpdate.Error(), nil)
+		case errors.Is(err, systemlog.ErrUnavailable):
+			a.problem(w, r, 500, "system_log_error", systemlog.ErrUnavailable.Error(), nil)
+		default:
+			a.problem(w, r, 500, "storage_error", "无法保存应用设置", nil)
+		}
 		return
+	}
+	if next.AutoStartEnabled() != old.AutoStartEnabled() || next.TokenUsageEnabled() != old.TokenUsageEnabled() || next.SystemLogEnabled() != old.SystemLogEnabled() {
+		slog.Info("系统管理设置已更新", "auto_start", next.AutoStartEnabled(), "token_usage", next.TokenUsageEnabled(), "system_log", next.SystemLogEnabled())
 	}
 	if s.updater != nil {
 		s.updater.UpdatePreferences(next.UpdatePrefs())

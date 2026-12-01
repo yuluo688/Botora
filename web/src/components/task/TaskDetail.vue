@@ -127,7 +127,7 @@ function attachmentUrl(task: TaskDetail, position: number): string {
         @submitted="emit('refresh')"
       />
 
-      <section v-if="task.token_usage" class="panel diagnostics">
+      <section v-if="task.token_usage && session.token_usage_enabled !== false" class="panel diagnostics">
         <h2>Token 用量</h2>
         <dl v-if="task.token_usage.reported_responses" class="task-usage">
           <div><dt>输入</dt><dd>{{ formatCount(task.token_usage.input_tokens) }}</dd></div>

@@ -189,7 +189,7 @@ func (a *assistantRun) userInputTool(gen uint64) tool.BaseTool {
 				a.s.mu.Unlock()
 				return "", errFenced
 			}
-			updated, err := a.s.db.RequestAssistantInput(a.r.t.ID, a.r.t.Version, prompt, a.checkpoint())
+			updated, err := a.s.db.RequestAssistantInput(a.r.t.ID, a.r.t.Version, prompt, store.AssistantCheckpoint{})
 			if err != nil {
 				a.s.mu.Unlock()
 				b, _ := json.Marshal(map[string]string{"error": err.Error()})

@@ -11,18 +11,40 @@ import (
 func DataDir() (string, error) {
 	if runtime.GOOS == "windows" {
 		if dir := os.Getenv("LOCALAPPDATA"); dir != "" {
-			return filepath.Join(dir, "Botora"), nil
+			return defaultDataDir(dir, "Botora", "BotHub"), nil
 		}
 	}
 	if runtime.GOOS == "linux" {
 		if dir := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(dir) {
-			return filepath.Join(dir, "botora"), nil
+			return defaultDataDir(dir, "botora", "bothub"), nil
 		}
 		home, err := os.UserHomeDir()
-		return filepath.Join(home, ".local", "share", "botora"), err
+		if err != nil {
+			return "", err
+		}
+		return defaultDataDir(filepath.Join(home, ".local", "share"), "botora", "bothub"), nil
 	}
 	dir, err := os.UserConfigDir()
-	return filepath.Join(dir, "Botora"), err
+	if err != nil {
+		return "", err
+	}
+	return defaultDataDir(dir, "Botora", "BotHub"), nil
+}
+
+func defaultDataDir(parent, current, legacy string) string {
+	current = filepath.Join(parent, current)
+	for _, name := range []string{"botora.sqlite", "bothub.sqlite"} {
+		if _, err := os.Lstat(filepath.Join(current, name)); !errors.Is(err, os.ErrNotExist) {
+			return current
+		}
+	}
+	legacy = filepath.Join(parent, legacy)
+	for _, name := range []string{"botora.sqlite", "bothub.sqlite"} {
+		if info, err := os.Lstat(filepath.Join(legacy, name)); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+			return legacy
+		}
+	}
+	return current
 }
 
 func BrowserPath(override string) (string, error) {

@@ -57,16 +57,17 @@ func (a *API) session(w http.ResponseWriter, _ *http.Request, info authInfo) {
 
 func (a *API) sessionInfo(csrf string) map[string]any {
 	return map[string]any{
-		"csrf":              csrf,
-		"settings":          a.settings != nil,
-		"password_minimum":  passwordMinimum,
-		"chat":              a.tasks.ChatEnabled(),
-		"chat_open":         a.tasks.ChatOpenEnabled(),
-		"x_account_id":      a.tasks.XAccount(),
-		"github_login":      a.tasks.ProfilesEnabled(),
-		"workspace_patches": a.tasks.WorkspaceEnabled(),
-		"desktop_editor":    a.tasks.DesktopEnabled(),
-		"browser_login_url": a.tasks.BrowserLoginURL(),
+		"csrf":                csrf,
+		"settings":            a.settings != nil,
+		"password_minimum":    passwordMinimum,
+		"chat":                a.tasks.ChatEnabled(),
+		"chat_open":           a.tasks.ChatOpenEnabled(),
+		"x_account_id":        a.tasks.XAccount(),
+		"github_login":        a.tasks.ProfilesEnabled(),
+		"workspace_patches":   a.tasks.WorkspaceEnabled(),
+		"desktop_editor":      a.tasks.DesktopEnabled(),
+		"browser_login_url":   a.tasks.BrowserLoginURL(),
+		"token_usage_enabled": a.tasks.TokenUsageEnabled(),
 	}
 }
 

@@ -53,7 +53,7 @@ func (a *assistantRun) publishNotice(ctx context.Context, message string, waitin
 	var t store.Task
 	var err error
 	if waiting && a.r.workspaceWeb {
-		t, err = a.s.db.RecordBrowserHelp(a.r.t.ID, a.r.t.Version, message, a.checkpoint())
+		t, err = a.s.db.RecordBrowserHelp(a.r.t.ID, a.r.t.Version, message, store.AssistantCheckpoint{})
 	} else {
 		t, err = a.s.db.RecordAssistantNotice(a.r.t.ID, a.r.t.Version, message, waiting)
 	}

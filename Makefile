@@ -1,5 +1,10 @@
 .PHONY: dev-backend dev-web build test test-e2e vet typecheck web-test check clean
 
+CGO_ENABLED ?= $(if $(filter Darwin,$(shell uname -s)),1,0)
+ifeq ($(shell uname -s),Darwin)
+export MACOSX_DEPLOYMENT_TARGET ?= 12.0
+endif
+
 dev-backend:
 	go run ./cmd/botora serve -config deploy/botora.source-dev.example.json
 
@@ -17,7 +22,7 @@ build-web:
 
 build: build-web
 	mkdir -p bin
-	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/botora ./cmd/botora
+	CGO_ENABLED=$(CGO_ENABLED) go build -trimpath -ldflags="-s -w" -o bin/botora ./cmd/botora
 	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/rainprobe ./cmd/rainprobe
 
 test:

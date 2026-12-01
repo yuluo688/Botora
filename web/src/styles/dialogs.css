@@ -1296,6 +1296,10 @@ dialog.bot-dialog.app-settings {
   margin: 2px 0 0;
 }
 
+.settings-backup-model .settings-toggle-copy {
+  flex-shrink: 0;
+}
+
 .settings-switch {
   appearance: none;
   -webkit-appearance: none;
@@ -2587,7 +2591,7 @@ button.danger-button:hover:not(:disabled) {
   flex: none;
   display: flex;
   flex-direction: row;
-  gap: 6px;
+  gap: 4px;
   padding: 12px 16px 2px;
   border: 0;
   background: transparent;
@@ -2605,7 +2609,7 @@ button.danger-button:hover:not(:disabled) {
   justify-content: center;
   height: 40px;
   min-height: 40px;
-  padding: 0 8px;
+  padding: 0 4px;
   background: var(--surface);
   border-color: var(--line);
   border-radius: 7px;
@@ -3206,6 +3210,7 @@ button.danger-button:hover:not(:disabled) {
 
 .routine-panel .routine-item footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   margin: 0 0 6px 26px;

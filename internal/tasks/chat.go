@@ -373,10 +373,13 @@ func (s *Service) chat(r *run, task store.Task) {
 		return
 	}
 	if resuming {
-		a.restoredActions = checkpoint.Actions
-		a.actions = maps.Clone(checkpoint.Actions)
+		a.restoredActions = make(map[string]store.AssistantActionReceipt, len(checkpoint.Actions)+len(checkpoint.Receipts))
+		for key, name := range checkpoint.Actions {
+			a.restoredActions[key] = store.AssistantActionReceipt{Tool: name}
+		}
+		maps.Copy(a.restoredActions, checkpoint.Receipts)
 		r.resumedApproval = &checkpoint
-		if len(checkpoint.Actions) > 0 {
+		if len(a.restoredActions) > 0 {
 			a.taintedUntrusted.Store(true)
 		}
 		a.inputRuntime = history.Runtime + "\n" + resumeInstructions(checkpoint, task.InputReceipt, r.resumedInput)
@@ -568,6 +571,9 @@ func (s *Service) chat(r *run, task store.Task) {
 			runCtx = agent.WithStepTextCallback(runCtx, func(text string) {
 				a.publishStepText(ctx, text)
 			})
+			runCtx = agent.WithLiveOutput(runCtx, func(output agent.LiveOutput) {
+				a.publishLive(ctx, gen, output)
+			})
 		}
 		stopHeartbeat := a.startWaitHeartbeat(ctx)
 		reply, err := a.runAssistantTurn(runCtx, gen, conversation, promptGoal, &progress)
@@ -598,6 +604,7 @@ func (s *Service) chat(r *run, task store.Task) {
 			r.gate.Unlock()
 		}
 		cancel()
+		s.clearLive(r)
 		r.gate.Lock()
 		if a.loginRequested && a.loginView.URL == "" && r.ctx.Err() == nil {
 			s.mu.Lock()
@@ -818,7 +825,10 @@ func (s *Service) finishAssistantGeneration(a *assistantRun, gen uint64, reply s
 		blocked = a.gateError
 	}
 	if modelErr != nil && blocked == "" {
-		blocked = modelFailure(modelErr, "模型未返回有效回复；未自动重试")
+		blocked = modelFailure(modelErr, "模型未返回有效回复")
+		if r.login == nil && s.retryRoutine(r, modelErr, "模型服务暂时不可用。") {
+			return true
+		}
 	}
 	if strings.TrimSpace(reply) == "" && blocked == "" {
 		blocked = "模型未返回有效回复"
@@ -889,11 +899,13 @@ func modelFailure(err error, fallback string) string {
 	case errors.Is(err, adk.ErrExceedMaxIterations):
 		return "已达到本次任务的模型执行上限。请查看已有进度后继续。"
 	case errors.As(err, &status):
-		return fmt.Sprintf("模型接口返回 HTTP %d；未自动重试", status.Status)
+		return fmt.Sprintf("模型接口返回 HTTP %d", status.Status)
 	case errors.Is(err, context.DeadlineExceeded):
-		return "模型或网页任务超时；未自动重试"
+		return "模型或网页任务超时"
 	case errors.Is(err, provider.ErrConnection):
-		return "无法连接模型接口；未自动重试"
+		return "无法连接模型接口"
+	case errors.Is(err, provider.ErrCoolingDown):
+		return err.Error()
 	case errors.Is(err, provider.ErrContextBudget):
 		return "本轮所需上下文超过模型预算；原记录已保留，未自动重试"
 	default:

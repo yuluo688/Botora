@@ -118,7 +118,7 @@ const sessionCheck = ref<'checking' | 'ready' | 'failed'>('checking')
 const message = ref('')
 const setup = ref<SetupStatus | null>(null)
 const appSettings = ref<'general' | 'first-model' | null>(null)
-const settingsInitialTab = ref<'model' | 'mcp' | 'skills' | 'password' | 'vault' | 'update'>('model')
+const settingsInitialTab = ref<'model' | 'mcp' | 'skills' | 'password' | 'vault' | 'system' | 'update'>('model')
 const systemUpdate = ref<SystemUpdateStatus | null>(null)
 const updateBannerDismissed = ref('')
 const restartingUpdate = reactive({ active: false, version: '' })
@@ -272,6 +272,7 @@ const syncState = useEventSync({
     const summary = chars.length > 80 ? `${chars.slice(0, 80).join('')}…` : text
     notify(`定时提醒：${summary}`)
   },
+  onRoutineFailure: (text) => notify(text),
   onRoutineChange: () => { routineRevision.value += 1 },
   onSystemUpdate: (st) => { systemUpdate.value = st },
 })
@@ -281,6 +282,7 @@ const {
   groups,
   conversation,
   groupConversation,
+  liveChat,
   workspace,
   task,
   status,
@@ -620,6 +622,7 @@ function openTokenUsage(): void {
 }
 
 function navigateGlobal(page: GlobalPage): void {
+  if (page === 'usage' && auth.value?.token_usage_enabled === false) return
   globalPage.value = page
   fullWorkspace.value = false
   mobilePane.value = 'chat'
@@ -759,6 +762,7 @@ async function handleLogin(payload: AuthSubmitPayload): Promise<void> {
 function updateSession(session: SessionInfo): void {
   const rotated = auth.value?.csrf !== session.csrf
   auth.value = session
+  if (session.token_usage_enabled === false && globalPage.value === 'usage') navigateGlobal('chat')
   void loadModelProviders()
   if (rotated) startEvents()
   else scheduleSync()
@@ -833,7 +837,7 @@ async function triggerBannerUpdate(): Promise<void> {
 function openSettings(
   mode: 'general' | 'first-model' = 'general',
   returnPane: 'list' | 'chat' = 'chat',
-  tab: 'model' | 'mcp' | 'skills' | 'password' | 'vault' | 'update' = 'model',
+  tab: typeof settingsInitialTab.value = 'model',
 ): void {
   if (!auth.value?.settings) return
   settingsInitialTab.value = tab
@@ -1708,6 +1712,7 @@ onBeforeUnmount(() => {
       :search="search"
       :global-page="globalPage"
       :can-manage-settings="Boolean(auth.settings)"
+      :token-usage-enabled="auth.token_usage_enabled"
       :needs-model-setup="needsModelSetup"
       :view="view"
       :locking="control.locking"
@@ -1969,6 +1974,7 @@ onBeforeUnmount(() => {
         :draft="groupDrafts[currentGroup.id] || ''"
         :submission="groupSubmissions[currentGroup.id]"
         :conversation="groupConversation"
+        :live-chat="liveChat"
         :session="auth"
         :task-state="formatTaskState"
         :visible="chatVisible"
@@ -1994,6 +2000,7 @@ onBeforeUnmount(() => {
         :draft="drafts[currentBot.id] || ''"
         :submission="submissions[currentBot.id]"
         :conversation="conversation"
+        :live-chat="liveChat"
         :workspace="workspace"
         :session="auth"
         :task-state="formatTaskState"

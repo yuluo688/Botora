@@ -106,9 +106,26 @@ func TestTextFileDeliveredThroughChatUI(t *testing.T) {
 	panel, closePanel := chromedp.NewContext(alloc)
 	defer closePanel()
 	downloads := t.TempDir()
-	if err := chromedp.Do(panel, allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "Fixture-Password1!"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, "请把计划写成 Markdown 文件给我"), chromedp.Click(`.send-button`), chromedp.WaitVisible(`.chat-artifact a[download]`), pollJS(`document.querySelector('.chat-artifact a[download]')?.textContent.includes('plan.md')`), chromedp.Click(`.chat-artifact a[download]`)); err != nil {
+	if err := chromedp.Do(panel, allowDownloads(downloads), chromedp.Navigate(origin)); err != nil {
 		t.Fatal(err)
 	}
+	step := func(name string, actions ...chromedp.Action[chromedp.Void]) {
+		t.Helper()
+		stepCtx, done := context.WithTimeout(panel, 10*time.Second)
+		defer done()
+		if err := chromedp.Do(stepCtx, actions...); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	step("打开登录页面", chromedp.WaitVisible(`#password`))
+	step("登录并进入对话", chromedp.SendKeys(`#password`, "Fixture-Password1!"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`))
+	step("发送消息",
+		chromedp.SendKeys(`#chat-message`, "请把计划写成 Markdown 文件给我"),
+		chromedp.WaitEnabled(`form.chat-compose .send-button`),
+		chromedp.Click(`form.chat-compose .send-button`),
+	)
+	step("等待 Markdown 附件", chromedp.WaitVisible(`.chat-artifact a[download]`), pollJS(`document.querySelector('.chat-artifact a[download]')?.textContent.includes('plan.md')`))
+	step("下载附件", chromedp.Click(`.chat-artifact a[download]`))
 	path := filepath.Join(downloads, "plan.md")
 	for {
 		data, e := os.ReadFile(path)

@@ -24,8 +24,9 @@ const emit = defineEmits<{
   back: []
 }>()
 
-function bindCanvas(el: Element | ComponentPublicInstance | null): void {
+function bindSurface(el: Element | ComponentPublicInstance | null): void {
   props.control.canvas = el instanceof HTMLCanvasElement ? el : null
+  props.control.video = el instanceof HTMLVideoElement ? el : null
 }
 
 function bindImeInput(el: Element | ComponentPublicInstance | null): void {
@@ -87,7 +88,7 @@ function toggleCredentialCard(): void {
           title="宿主机桌面画面"
         >
           <Icon name="screen" :size="11" />
-          <span>宿主机桌面</span>
+          <span>宿主机桌面<span v-if="control.hasFrame && !control.desktopVideo"> · 兼容画面</span></span>
         </span>
         <span
           v-else-if="control.interactiveWeb || control.currentPage?.url"
@@ -316,13 +317,21 @@ function toggleCredentialCard(): void {
         @compositionend="control.handleImeCompositionEnd"
         @input="control.handleImeInput"
       />
-      <canvas
-        v-show="control.hasFrame && !control.switchingPage"
-        :ref="bindCanvas"
-        width="520"
-        height="760"
+      <component
+        :is="control.desktopVideo ? 'video' : 'canvas'"
+        v-show="(control.hasFrame || control.desktopVideo) && !control.switchingPage"
+        :ref="bindSurface"
+        :class="{ 'viewer-video': control.desktopVideo }"
+        :autoplay="control.desktopVideo || undefined"
+        :playsinline="control.desktopVideo || undefined"
+        :muted="control.desktopVideo || undefined"
+        :width="control.desktopVideo ? 960 : 520"
+        :height="control.desktopVideo ? 540 : 760"
         aria-label="当前接管画面"
         :tabindex="control.interactiveWeb || control.hostDesktop ? 0 : undefined"
+        @loadeddata="control.desktopPlaybackReady"
+        @playing="control.desktopPlaybackReady"
+        @resize="control.desktopPlaybackReady"
         @keydown="control.sendKey"
         @pointerdown.prevent="control.down"
         @pointermove.prevent="control.move"
@@ -406,7 +415,7 @@ function toggleCredentialCard(): void {
           <Icon name="download" :size="14" /> 保存截图
         </button>
         <button
-          v-if="!control.isReadOnly(task) && ((!control.interactiveWeb && !control.hostDesktop) || !isNarrow)"
+          v-if="!control.isReadOnly(task) && (control.hostDesktop || !control.interactiveWeb || !isNarrow)"
           type="button"
           :aria-pressed="control.scrolling"
           @click="control.scrolling = !control.scrolling; control.cancelGesture()"

@@ -270,6 +270,7 @@ func TestPasswordVaultUIAndBotSignIn(t *testing.T) {
 		chromedp.Click(chromedp.Search(`//button[contains(@class,'bot-row') and contains(.,'后来创建的 Bot')]`)),
 		pollJS(`document.querySelector('#chat-title')?.textContent.includes('后来创建的 Bot')`),
 		chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, "请使用密码库登录本地测试站点"),
+		chromedp.WaitEnabled(`form.chat-compose .send-button`),
 		chromedp.Click(`.send-button`),
 		pollJS(`Array.from(document.querySelectorAll('.chat-bubble.reply')).some(b => b.textContent.includes('已核对登录成功'))`))
 	if loginPosts.Load() != 1 || crossPosts.Load() != 0 {

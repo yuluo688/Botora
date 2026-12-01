@@ -33,19 +33,19 @@ func TestLoginProfileDirectoriesArePrivateAndExclusive(t *testing.T) {
 	if session, err := one.OpenAt(t.Context(), "b1", "https://other.example.org/login"); err == nil || session != nil {
 		t.Fatal("a different site used this profile family")
 	}
-	b1, err := one.reserve("b1")
+	b1, err := one.reserve(t.Context(), "b1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := one.reserve("b1"); err == nil {
+	if _, err := one.reserve(t.Context(), "b1"); err == nil {
 		t.Fatal("duplicate session did not respect the exclusive reservation")
 	}
-	b2, err := one.reserve("b2")
+	b2, err := one.reserve(t.Context(), "b2")
 	if err != nil || b1.profile == b2.profile || b1.stream != b2.stream || filepath.Dir(b1.profile) != filepath.Join(dir, "bots", "b1", "browser-login") {
 		t.Fatal("Bot profiles are not separated or did not share the stream cap", err)
 	}
 	one.release("b1")
-	again, err := one.reserve("b1")
+	again, err := one.reserve(t.Context(), "b1")
 	if err != nil || again.profile != b1.profile {
 		t.Fatal("a new session did not reuse the same Bot/host directory", err)
 	}
@@ -54,7 +54,7 @@ func TestLoginProfileDirectoriesArePrivateAndExclusive(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer two.Close()
-	changed, err := two.reserve("b1")
+	changed, err := two.reserve(t.Context(), "b1")
 	if err != nil || changed.profile == b1.profile {
 		t.Fatal("another host reused the first site's profile", err)
 	}
@@ -63,7 +63,7 @@ func TestLoginProfileDirectoriesArePrivateAndExclusive(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer legacy.Close()
-	old, err := legacy.reserve("b1")
+	old, err := legacy.reserve(t.Context(), "b1")
 	if err != nil || old.profile == b1.profile || filepath.Base(old.profile) != "browser-profile" {
 		t.Fatal("legacy profile changed or shares the new profile", err)
 	}

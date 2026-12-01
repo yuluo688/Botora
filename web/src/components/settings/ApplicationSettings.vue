@@ -15,6 +15,7 @@ import { describePasswordPolicy, passwordValidationError } from '@/utils/passwor
 import {
   analyzeEndpoint,
   blankProvider,
+  buildModelSelectOptions,
   cloneProvider,
   CONTEXT_TOKEN_PRESETS,
   endpointPlaceholderForProtocol,
@@ -44,8 +45,9 @@ import PasswordVaultTab from './PasswordVaultTab.vue'
 import SkillSettingsTab from './SkillSettingsTab.vue'
 import SystemUpdateTab from './SystemUpdateTab.vue'
 
-type SettingsTab = 'model' | 'mcp' | 'skills' | 'password' | 'vault' | 'update'
+type SettingsTab = 'model' | 'mcp' | 'skills' | 'password' | 'vault' | 'system' | 'update'
 type ModelPage = 'list' | 'edit-provider'
+type SystemToggle = 'auto_start' | 'token_usage_enabled' | 'system_log_enabled'
 
 const props = defineProps<{
   session: SessionInfo
@@ -89,8 +91,15 @@ const settingsTabs = [
   { id: 'skills', name: 'Skill 技能', short: 'Skill', icon: 'file' },
   { id: 'password', name: '管理员密码', short: '管理员密码', icon: 'lock' },
   { id: 'vault', name: '密码库', short: '密码库', icon: 'folder' },
+  { id: 'system', name: '系统管理', short: '系统管理', icon: 'sliders' },
   { id: 'update', name: '系统更新', short: '更新', icon: 'download' },
 ] as const
+
+const systemToggles: { key: SystemToggle; label: string; description: string; defaultValue: boolean }[] = [
+  { key: 'auto_start', label: '开机启动', description: '登录 Windows 后在后台启动 Botora。', defaultValue: true },
+  { key: 'token_usage_enabled', label: 'Token 用量', description: '记录模型用量并显示用量报告。关闭后立即停止统计。', defaultValue: true },
+  { key: 'system_log_enabled', label: '系统日志', description: '在本机记录 Botora 的运行事件和错误。', defaultValue: false },
+]
 
 const activeTab = ref<SettingsTab>(props.initialTab ?? 'model')
 const modelPage = ref<ModelPage>('list')
@@ -134,6 +143,9 @@ const updateBusy = ref(false)
 const updatePrefsBusy = ref(false)
 const updatePrefsNotice = ref('')
 const updatePrefsError = ref('')
+const autoStartSupported = ref(false)
+const systemBusy = ref(false)
+const systemError = ref('')
 const mcpDirty = ref(false)
 const skillDirty = ref(false)
 const mcpBusy = ref(false)
@@ -142,6 +154,12 @@ const mcpNotice = ref('')
 const defaultProviderId = ref('')
 const defaultModelId = ref('')
 const useDefaultForUnspecified = ref(true)
+const backupModel = ref('')
+const backupOptions = computed(() =>
+  buildModelSelectOptions(providers.value, '', '不使用备用模型').filter(
+    (option) => option.value !== `${defaultProviderId.value}\0${defaultModelId.value}`,
+  ),
+)
 
 interface ProviderDraftSnapshot {
   name: string
@@ -221,7 +239,7 @@ function isDraftModified(): boolean {
 }
 
 const anyBusy = computed(
-  () => loading.value || modelBusy.value || mcpBusy.value || passwordBusy.value || probeBusy.value || vaultBusy.value || updateBusy.value || updatePrefsBusy.value,
+  () => loading.value || modelBusy.value || mcpBusy.value || passwordBusy.value || probeBusy.value || vaultBusy.value || updateBusy.value || updatePrefsBusy.value || systemBusy.value,
 )
 
 const isModelDirty = computed(() => {
@@ -232,7 +250,7 @@ const isModelDirty = computed(() => {
     defaultModelId.value,
     useDefaultForUnspecified.value,
     savedSettings.value,
-  )
+  ) || backupModel.value !== backupValue(savedSettings.value)
   if (modelPage.value === 'edit-provider') {
     return listDirty || isDraftModified()
   }
@@ -401,9 +419,10 @@ function handleDialogClick(event: MouseEvent): void {
   }
 }
 
-function receive(data: Pick<SettingsResponse, 'settings' | 'session' | 'notice'>): void {
+function receive(data: Pick<SettingsResponse, 'settings' | 'session' | 'notice' | 'auto_start_supported'>): void {
   savedSettings.value = data.settings
   settingsNotice.value = data.notice ?? ''
+  if (data.auto_start_supported !== undefined) autoStartSupported.value = data.auto_start_supported
   const extracted = extractProvidersFromSettings(data.settings)
   providers.value = extracted
   mcpServers.value = (data.settings.mcp_servers ?? []).map((srv) => ({
@@ -415,6 +434,27 @@ function receive(data: Pick<SettingsResponse, 'settings' | 'session' | 'notice'>
   defaultProviderId.value = data.settings.default_provider_id ?? ''
   defaultModelId.value = data.settings.default_model_id ?? ''
   useDefaultForUnspecified.value = data.settings.use_default_for_unspecified ?? true
+  backupModel.value = backupValue(data.settings)
+}
+
+async function changeSystemSetting(option: typeof systemToggles[number], event: Event): Promise<void> {
+  const input = event.currentTarget as HTMLInputElement
+  const enabled = input.checked
+  const settings = savedSettings.value
+  input.checked = settings?.[option.key] ?? option.defaultValue
+  if (!settings || anyBusy.value) return
+  systemBusy.value = true
+  systemError.value = ''
+  try {
+    const res = await saveAppSettings({ ...settings, [option.key]: enabled })
+    Object.assign(settings, res.settings)
+    emit('session', res.session)
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) emit('expired')
+    else systemError.value = formatErrorMessage(err)
+  } finally {
+    systemBusy.value = false
+  }
 }
 
 async function persistUpdatePreferences(
@@ -617,12 +657,16 @@ async function persistSettings(
   modelBusy.value = true
   clearModelFeedback()
   try {
+    const [backupProvider, backupId] = backupModel.value.split('\0')
+    const validBackup = (backupProvider !== nextDefaultProvider || backupId !== nextDefaultModel) &&
+      nextProviders.some((p) => p.id === backupProvider && p.models.some((m) => m.id === backupId))
     const res = await saveAppSettings({
       ...savedSettings.value,
       providers: nextProviders,
       default_provider_id: nextDefaultProvider,
       default_model_id: nextDefaultModel,
       use_default_for_unspecified: nextFallback,
+      backup_model: validBackup ? { provider_id: backupProvider, model_id: backupId } : null,
     })
     receive(res)
     emit('session', res.session)
@@ -638,6 +682,15 @@ async function persistSettings(
     modelBusy.value = false
   }
 }
+
+function backupValue(settings: AppSettings): string {
+  const backup = settings.backup_model
+  return backup ? `${backup.provider_id}\0${backup.model_id}` : ''
+}
+
+watch(backupOptions, (options) => {
+  if (!options.some((option) => option.value === backupModel.value)) backupModel.value = ''
+})
 
 async function saveDraftProvider(): Promise<void> {
   clearModelFeedback()
@@ -680,6 +733,7 @@ async function saveDraftProvider(): Promise<void> {
       id: m.id,
       context_tokens: normalizedContextTokens() || m.context_tokens || 0,
       reasoning_effort: providerEffortDraft.value || '',
+      include_encrypted_reasoning: normalizeProtocol(p.protocol) === 'responses' && m.include_encrypted_reasoning || undefined,
     })),
   }
 
@@ -768,7 +822,7 @@ async function saveListChanges(): Promise<void> {
     defaultProviderId.value,
     defaultModelId.value,
     useDefaultForUnspecified.value,
-    '已保存默认模型设置',
+    '已保存模型设置',
   )
 }
 
@@ -914,7 +968,7 @@ defineExpose({ requestLeave, hasUnsavedChanges })
 
         <div class="app-settings-body">
           <nav v-if="!setupModel && !mobileSubpage" class="app-settings-nav" aria-label="设置分类">
-            <button v-for="item in settingsTabs" :key="item.id" type="button" :aria-pressed="activeTab === item.id" @click="switchTab(item.id)">
+            <button v-for="item in settingsTabs" :key="item.id" type="button" :aria-pressed="activeTab === item.id" :disabled="systemBusy" @click="switchTab(item.id)">
               <Icon :name="item.icon" :size="16" />
               <span class="settings-tab-full">{{ item.name }}</span><span class="settings-tab-short">{{ item.short }}</span>
             </button>
@@ -1050,6 +1104,20 @@ defineExpose({ requestLeave, hasUnsavedChanges })
                 :disabled="modelBusy"
                 @change="clearModelFeedback"
               >
+            </div>
+
+              <div v-if="providers.length > 0" class="settings-toggle-card settings-backup-model">
+              <div class="settings-toggle-copy">
+                <label for="backup-model" class="settings-toggle-title">备用模型</label>
+              </div>
+              <DarkSelect
+                id="backup-model"
+                v-model="backupModel"
+                aria-label="备用模型"
+                :options="backupOptions"
+                :disabled="modelBusy"
+                @change="clearModelFeedback"
+              />
             </div>
 
             <div class="settings-footer">
@@ -1354,6 +1422,43 @@ defineExpose({ requestLeave, hasUnsavedChanges })
             @busy-change="vaultBusy = $event"
             @expired="emit('expired')"
           />
+        </section>
+
+        <section v-show="activeTab === 'system'" class="app-settings-panel" aria-label="系统管理" :aria-busy="systemBusy">
+          <div class="settings-panel-head"><h3>系统管理</h3></div>
+          <div v-if="!savedSettings" class="settings-state-card">
+            <p v-if="loading" class="muted" role="status">正在读取设置…</p>
+            <template v-else-if="loadError">
+              <p class="error" role="alert">{{ loadError }}</p>
+              <button type="button" @click="load">重试</button>
+            </template>
+          </div>
+          <template v-else>
+            <div v-for="option in systemToggles" :key="option.key" class="settings-toggle-card">
+              <div class="settings-toggle-copy">
+                <label :for="`system-${option.key}`" class="settings-toggle-title">{{ option.label }}</label>
+                <p :id="`system-${option.key}-description`" class="muted small">
+                  {{ option.key === 'auto_start' && !autoStartSupported ? '请通过 Windows 托盘版管理开机启动。' : option.description }}
+                </p>
+              </div>
+              <input
+                :id="`system-${option.key}`"
+                type="checkbox"
+                role="switch"
+                class="settings-switch"
+                :aria-describedby="`system-${option.key}-description`"
+                :checked="savedSettings[option.key] ?? option.defaultValue"
+                :disabled="anyBusy || (option.key === 'auto_start' && !autoStartSupported)"
+                @change="changeSystemSetting(option, $event)"
+              >
+            </div>
+            <p v-if="systemError" class="error small" role="alert">{{ systemError }}</p>
+            <div v-if="savedSettings.system_log_enabled">
+              <a class="text-button" href="/api/settings/system-log" download="botora.log">
+                <Icon name="download" :size="14" /> 下载系统日志
+              </a>
+            </div>
+          </template>
         </section>
 
         <section v-show="activeTab === 'update'" class="app-settings-panel" aria-label="系统更新">

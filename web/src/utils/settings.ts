@@ -355,6 +355,7 @@ export function cloneProvider(p: ModelProvider): ModelProvider {
       id: m.id,
       context_tokens: m.context_tokens || 0,
       reasoning_effort: (m.reasoning_effort ?? '').trim(),
+      include_encrypted_reasoning: m.include_encrypted_reasoning || undefined,
     })),
   }
 }
@@ -396,7 +397,8 @@ export function isProvidersStateEqual(
       (m, j) =>
         m.id === o.models[j].id &&
         (m.context_tokens || 0) === (o.models[j].context_tokens || 0) &&
-        (m.reasoning_effort ?? '').trim() === (o.models[j].reasoning_effort ?? '').trim(),
+        (m.reasoning_effort ?? '').trim() === (o.models[j].reasoning_effort ?? '').trim() &&
+        Boolean(m.include_encrypted_reasoning) === Boolean(o.models[j].include_encrypted_reasoning),
     )
   })
 }

@@ -55,6 +55,7 @@ type ManagerConfig struct {
 	AssetRoots      *x509.CertPool
 	DirectWorkspace bool
 	NativeWorkspace bool
+	AcquireProcess  func(context.Context) (release func(), err error)
 }
 
 func NewWithConfig(ctx context.Context, exe, proxy string, idle time.Duration, cfg ManagerConfig) *Manager {
@@ -67,11 +68,14 @@ func NewWithConfig(ctx context.Context, exe, proxy string, idle time.Duration, c
 	return &Manager{ctx: ctx, exe: exe, proxy: proxy, idlePeriod: idle, stream: make(chan struct{}, 1), config: cfg}
 }
 
-func (m *Manager) rootContext() (context.Context, error) {
+func (m *Manager) rootContext(ctx context.Context) (context.Context, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.ctx.Err() != nil {
 		return nil, m.ctx.Err()
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	if m.idle != nil {
 		m.idle.Stop()
@@ -89,6 +93,13 @@ func (m *Manager) rootContext() (context.Context, error) {
 		if m.stop != nil {
 			m.stop()
 			m.stop = nil
+		}
+		if m.config.AcquireProcess != nil {
+			release, err := m.config.AcquireProcess(ctx)
+			if err != nil {
+				return nil, err
+			}
+			defer release()
 		}
 		var nativePID int
 		restoreNativeForeground := func(int) {}
@@ -136,9 +147,13 @@ func (m *Manager) rootContext() (context.Context, error) {
 		alloc, cancelAlloc := chromedp.NewExecAllocator(m.ctx, opts...)
 		root, cancelRoot := chromedp.NewContext(alloc, chromedp.WithErrorf(func(string, ...any) {}))
 		startup := time.AfterFunc(16*time.Second, cancelRoot)
+		stopRequest := context.AfterFunc(ctx, cancelRoot)
 		err := chromedp.Do(root)
 		if !startup.Stop() && err == nil {
 			err = context.DeadlineExceeded
+		}
+		if !stopRequest() && err == nil {
+			err = ctx.Err()
 		}
 		if err != nil {
 			cancelRoot()
@@ -247,6 +262,19 @@ func (m *Manager) closeLocked() error {
 
 func (m *Manager) Close() { _ = m.shutdown() }
 
+// TrimIdle frees the shared Chromium process only when no page or caller owns it.
+func (m *Manager) TrimIdle() bool {
+	if !m.mu.TryLock() {
+		return false
+	}
+	defer m.mu.Unlock()
+	if m.uses != 0 || m.stop == nil {
+		return false
+	}
+	_ = m.closeLocked()
+	return true
+}
+
 func (m *Manager) shutdown() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -254,7 +282,7 @@ func (m *Manager) shutdown() error {
 }
 
 func (m *Manager) Version() (string, error) {
-	root, err := m.rootContext()
+	root, err := m.rootContext(m.ctx)
 	if err != nil {
 		return "", err
 	}
@@ -336,7 +364,7 @@ func (m *Manager) newWebGroup(ctx context.Context, site sites.Site, offlineRende
 }
 
 func (m *Manager) newGroup(ctx context.Context, proxy string) (*Group, error) {
-	root, err := m.rootContext()
+	root, err := m.rootContext(ctx)
 	if err != nil {
 		return nil, err
 	}

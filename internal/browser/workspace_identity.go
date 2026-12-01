@@ -47,7 +47,7 @@ func workspaceIdentitySource(exe string) (string, error) {
 func readWorkspaceIdentity(ctx context.Context, exe, proxy string, config ManagerConfig) (*workspaceIdentity, error) {
 	probe := NewWithConfig(ctx, exe, proxy, time.Second, config)
 	defer probe.Close()
-	root, err := probe.rootContext()
+	root, err := probe.rootContext(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,8 @@ package tasks
 
 import (
 	"context"
+	"io"
+	"sync"
 	"sync/atomic"
 
 	"botora/internal/provider"
@@ -37,6 +39,20 @@ func (m countedModel) Generate(ctx context.Context, in []*schema.Message, opts .
 
 func (m countedModel) Stream(ctx context.Context, in []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
 	m.active.Add(1)
-	defer m.active.Add(-1)
-	return m.ToolCallingChatModel.Stream(ctx, in, opts...)
+	var once sync.Once
+	finish := func() { once.Do(func() { m.active.Add(-1) }) }
+	stop := context.AfterFunc(ctx, finish)
+	stream, err := m.ToolCallingChatModel.Stream(ctx, in, opts...)
+	if err != nil {
+		stop()
+		finish()
+		return nil, err
+	}
+	finished := func() {
+		stop()
+		finish()
+	}
+	return schema.StreamReaderWithConvert(stream, func(msg *schema.Message) (*schema.Message, error) { return msg, nil },
+		schema.WithOnEOF(func() (any, error) { finished(); return nil, io.EOF }),
+		schema.WithErrWrapper(func(err error) error { finished(); return err })), nil
 }

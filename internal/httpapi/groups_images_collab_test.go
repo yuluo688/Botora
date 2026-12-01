@@ -371,6 +371,38 @@ func TestAllRoutinesAndAllWorkspaceFilesEndpoints(t *testing.T) {
 	if len(routines) != 2 || routines[0].BotID == routines[1].BotID {
 		t.Fatalf("expected routines from both active bots, got %+v", routines)
 	}
+	at := time.Now().Add(-time.Minute)
+	reminder, err := db.AddRoutine(store.Routine{
+		BotID: "b1", Name: "执行历史", Goal: "按时提醒", Kind: store.RoutineReminder,
+		Schedule: store.ScheduleOnce, RunAt: at.Add(time.Second).Unix(),
+	}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.FireAvailableRoutines(time.Now(), false, false); err != nil {
+		t.Fatal(err)
+	}
+	var runs []store.RoutineRun
+	path := "/api/bots/b1/routines/" + reminder.ID + "/runs"
+	getJSON(path, &runs)
+	if len(runs) != 1 || runs[0].ScheduledAt != reminder.Next || runs[0].State != "succeeded" {
+		t.Fatalf("expected delivered reminder in execution history, got %+v", runs)
+	}
+	for _, test := range []struct {
+		path string
+		code int
+	}{
+		{path + "?before=bad", http.StatusBadRequest},
+		{"/api/bots/" + b2.ID + "/routines/" + reminder.ID + "/runs", http.StatusNotFound},
+	} {
+		request := httptest.NewRequest(http.MethodGet, origin+test.path, nil)
+		request.AddCookie(&http.Cookie{Name: cookie, Value: session})
+		response := httptest.NewRecorder()
+		h.ServeHTTP(response, request)
+		if response.Code != test.code {
+			t.Errorf("GET %s: got %d (%s), want %d", test.path, response.Code, response.Body.String(), test.code)
+		}
+	}
 
 	var allFiles []store.BotWorkspaceFiles
 	getJSON("/api/files", &allFiles)

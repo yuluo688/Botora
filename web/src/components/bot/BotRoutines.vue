@@ -7,6 +7,7 @@ import {
 } from '@/api'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Icon from '@/components/common/Icon.vue'
+import RoutineHistoryDialog from './RoutineHistoryDialog.vue'
 import { formatErrorMessage } from '@/utils/format'
 import {
   routineExpired,
@@ -30,6 +31,7 @@ const ready = ref(false)
 const busy = ref(false)
 const error = ref('')
 const deleteTarget = ref<Routine | null>(null)
+const historyTarget = ref<Routine | null>(null)
 const deleteError = ref('')
 let listRequest = 0
 
@@ -125,6 +127,9 @@ watch(() => props.revision, () => {
         >
           <Icon name="external" :size="14" />上次结果
         </button>
+        <button v-if="item.last_task" type="button" class="icon-button" aria-label="执行历史" title="执行历史" @click="historyTarget = item">
+          <Icon name="clock" :size="14" />
+        </button>
         <button class="icon-button routine-delete" type="button" aria-label="删除例程" :disabled="busy" @click="deleteError = ''; deleteTarget = item">
           <Icon name="delete" :size="15" />
         </button>
@@ -134,6 +139,13 @@ watch(() => props.revision, () => {
       {{ error }}
       <button v-if="!ready" type="button" @click="run(load)">重试</button>
     </p>
+    <RoutineHistoryDialog
+      v-if="historyTarget"
+      :routine="historyTarget"
+      :revision="revision"
+      @close="historyTarget = null"
+      @task="historyTarget = null; emit('task', $event)"
+    />
     <ConfirmDialog
       v-if="deleteTarget"
       title="删除 Bot 例程"

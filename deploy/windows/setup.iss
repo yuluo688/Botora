@@ -23,6 +23,7 @@
   #define BotoraInstallDir "{localappdata}\Programs\Botora"
   #define BotoraStartLink "{userprograms}\Botora\Botora"
   #define BotoraDesktopLink "{userdesktop}\Botora"
+  #define BotoraAutoStartKey "Software\Microsoft\Windows\CurrentVersion\Run"
 #endif
 
 [Setup]
@@ -76,6 +77,11 @@ Name: "desktopicon"; Description: "在桌面创建快捷方式"; Flags: unchecke
 [Icons]
 Name: "{#BotoraStartLink}"; Filename: "{app}\botora-tray.exe"; Parameters: "-open"; WorkingDir: "{app}"; IconFilename: "{app}\botora.ico"
 Name: "{#BotoraDesktopLink}"; Filename: "{app}\botora-tray.exe"; Parameters: "-open"; WorkingDir: "{app}"; IconFilename: "{app}\botora.ico"; Tasks: desktopicon
+
+#ifdef BotoraAutoStartKey
+[Registry]
+Root: HKCU64; Subkey: "{#BotoraAutoStartKey}"; ValueType: string; ValueName: "Botora"; ValueData: """{app}\botora-tray.exe"""; Flags: createvalueifdoesntexist; Check: EnableDefaultAutoStart
+#endif
 
 [Code]
 #include "paths.iss"

@@ -36,8 +36,9 @@ type Responses struct {
 }
 
 type HTTPError struct {
-	Status   int
-	Protocol string
+	Status     int
+	Protocol   string
+	RetryAfter time.Duration
 }
 
 func (e HTTPError) Error() string {
@@ -103,13 +104,6 @@ func (r *Responses) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatMo
 	n.tools = append([]*schema.ToolInfo(nil), tools...)
 	return &n, nil
 }
-func (r *Responses) Stream(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
-	m, err := r.Generate(ctx, msgs, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return schema.StreamReaderFromArray([]*schema.Message{m}), nil
-}
 
 const outputKey = "botora.responses.raw_output"
 
@@ -130,17 +124,22 @@ func history(msgs []*schema.Message) ([]any, error) {
 		case schema.Assistant:
 			// Persisted chat replies only keep visible text, not provider's raw
 			// reasoning or entire requests. In-run tool output still needs raw items.
-			if _, ok := m.Extra[outputKey]; !ok && len(m.ToolCalls) == 0 && m.Content != "" {
-				input = append(input, map[string]any{"role": m.Role, "content": m.Content})
-				continue
-			}
-			text, ok := m.Extra[outputKey].(string)
-			var raw []json.RawMessage
-			if !ok || json.Unmarshal([]byte(text), &raw) != nil {
-				return nil, errors.New("缺少原始 Responses 输出项")
-			}
-			for _, item := range raw {
-				input = append(input, item)
+			if text, ok := m.Extra[outputKey].(string); ok {
+				var raw []json.RawMessage
+				if json.Unmarshal([]byte(text), &raw) != nil {
+					return nil, errors.New("原始 Responses 输出项无效")
+				}
+				for _, item := range raw {
+					input = append(input, item)
+				}
+			} else {
+				if m.Content != "" {
+					input = append(input, map[string]any{"role": m.Role, "content": m.Content})
+				}
+				for _, call := range m.ToolCalls {
+					input = append(input, map[string]any{"type": "function_call", "call_id": call.ID,
+						"name": call.Function.Name, "arguments": call.Function.Arguments})
+				}
 			}
 			for _, call := range m.ToolCalls {
 				if call.ID == "" || used[call.ID] {
@@ -165,12 +164,15 @@ func history(msgs []*schema.Message) ([]any, error) {
 	return input, nil
 }
 
-func (r *Responses) Generate(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+func (r *Responses) request(ctx context.Context, msgs []*schema.Message, stream bool, opts ...model.Option) ([]byte, map[string]bool, error) {
 	input, err := history(msgs)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	body := map[string]any{"model": r.config.Model, "input": input, "store": false}
+	if stream {
+		body["stream"] = true
+	}
 	if r.config.ReasoningEffort != "" {
 		body["reasoning"] = map[string]string{"effort": r.config.ReasoningEffort}
 	}
@@ -183,7 +185,7 @@ func (r *Responses) Generate(ctx context.Context, msgs []*schema.Message, opts .
 	for _, t := range options.Tools {
 		params, err := toolSchemaParameters(t)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		tools = append(tools, map[string]any{"type": "function", "name": t.Name, "description": t.Desc, "parameters": params, "strict": false})
 		allowed[t.Name] = true
@@ -197,28 +199,44 @@ func (r *Responses) Generate(ctx context.Context, msgs []*schema.Message, opts .
 	}
 	payload, err := json.Marshal(body)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// The compatible endpoint may not expose a tokenizer. Count serialized
 	// UTF-8 bytes conservatively for messages while weighting dense JSON tool schemas.
 	if budgeted && max(0, multimodalTextBudget(len(payload), msgs)-toolBudgetDiscount(tools)) > r.ContextWindow()-OutputReserve(r.ContextWindow()) {
 		if compacted, ok := compactToolHistory(msgs); ok {
-			return r.Generate(ctx, compacted, opts...)
+			return r.request(ctx, compacted, stream, opts...)
 		}
-		return nil, ErrContextBudget
+		return nil, nil, ErrContextBudget
+	}
+	return payload, allowed, nil
+}
+
+func (r *Responses) Generate(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	payload, allowed, err := r.request(ctx, msgs, false, opts...)
+	if err != nil {
+		return nil, err
 	}
 	data, err := doJSONPost(ctx, r.client, r.config.Endpoint, r.config.APIKey, "", r.config.Timeout, payload)
 	if err != nil {
 		return nil, err
 	}
+	return r.decode(ctx, data, allowed)
+}
+
+func (r *Responses) decode(ctx context.Context, data []byte, allowed map[string]bool) (*schema.Message, error) {
 	var response struct {
 		Status string
 		Output []json.RawMessage
 		Usage  json.RawMessage
+		Error  *struct{ Code string }
 	}
 	decodeErr := json.Unmarshal(data, &response)
 	usage := decodeOpenAIUsage(response.Usage)
 	r.config.recordUsage(ctx, usage)
+	if decodeErr == nil && response.Error != nil {
+		return nil, streamAPIError("Responses", response.Error.Code)
+	}
 	if decodeErr != nil || response.Status != "completed" || len(response.Output) == 0 {
 		return nil, errors.New("Responses 输出非法或未完成")
 	}

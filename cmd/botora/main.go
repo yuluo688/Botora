@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -30,6 +31,7 @@ import (
 	"botora/internal/config"
 	"botora/internal/desktop"
 	"botora/internal/fixture"
+	"botora/internal/host"
 	"botora/internal/httpapi"
 	"botora/internal/launcher"
 	"botora/internal/platform"
@@ -199,7 +201,9 @@ func serveInstance(cfg config.Config, cfgPath, key, xToken, updGitHubToken strin
 	if os.Geteuid() == 0 {
 		return nil, false, errors.New("请使用普通用户运行，Botora 不会关闭 Chromium 沙箱")
 	}
-	configureRuntimeMemory()
+	sampler := host.NewResourceSampler()
+	memory := sampler.Memory().TotalBytes
+	configureRuntimeMemory(memory)
 	// Claim the address before touching shared state (including schema migrations).
 	listener, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
@@ -244,7 +248,10 @@ func serveInstance(cfg config.Config, cfgPath, key, xToken, updGitHubToken strin
 			return nil, false, err
 		}
 	}
-	b := browser.New(ctx, exe, proxy, envDuration(time.Minute, "BOTORA_BROWSER_IDLE"))
+	resources := tasks.NewResources(sampler.Sample)
+	b := browser.NewWithConfig(ctx, exe, proxy, envDuration(time.Minute, "BOTORA_BROWSER_IDLE"), browser.ManagerConfig{
+		AcquireProcess: resources.AcquireBrowser,
+	})
 	defer b.Close()
 	loginProxy, stopLogin, err := fixture.StartGitHubLogin()
 	if err != nil {
@@ -278,6 +285,32 @@ func serveInstance(cfg config.Config, cfgPath, key, xToken, updGitHubToken strin
 	if err != nil {
 		return nil, false, err
 	}
+	if cfg.DesktopVideoIP != "" {
+		settings.SetDesktopVideoIP(net.ParseIP(cfg.DesktopVideoIP))
+	} else if err := settings.EnableDesktopTURN(os.Getenv("BOTORA_CLOUDFLARE_TURN_KEY_ID"), os.Getenv("BOTORA_CLOUDFLARE_TURN_API_TOKEN")); err != nil {
+		return nil, false, err
+	}
+	previousLogger, console, consoleFlags := slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewMultiHandler(
+		slog.NewTextHandler(console, nil),
+		slog.NewTextHandler(settings.SystemLog(), nil),
+	)))
+	// Keep the one-time setup link and other CLI messages on the console.
+	log.SetOutput(console)
+	log.SetFlags(consoleFlags)
+	defer func() {
+		slog.SetDefault(previousLogger)
+		log.SetOutput(console)
+		log.SetFlags(consoleFlags)
+	}()
+	execPath, _ := os.Executable()
+	if launcherPipe && cfgPath == "" {
+		if apply := launcher.AutoStart(execPath); apply != nil {
+			if err := settings.SetAutoStart(apply); err != nil {
+				slog.Warn("无法应用开机启动设置", "error", err)
+			}
+		}
+	}
 	settings.EnableWorkspaceProfiles(workspaceProfiles, &options)
 	if cfg.BrowserLoginURL != "" {
 		if err := settings.EnableBrowserLogin(ctx, exe, cfg.BrowserLoginURL, cfg.BrowserLoginRead, cfg.BrowserLoginText, cfg.BrowserLoginPath, cfg.BrowserLoginJSON, b, &options); err != nil {
@@ -285,8 +318,9 @@ func serveInstance(cfg config.Config, cfgPath, key, xToken, updGitHubToken strin
 		}
 		defer options.LoginProfiles.Close()
 	}
-	options.WorkspaceIdleTTL = envDuration(defaultServeIdleTTL(), "BOTORA_WORKSPACE_IDLE")
-	options.WorkspaceIdleMax = envInt(1, "BOTORA_WORKSPACE_IDLE_MAX")
+	options.WorkspaceIdleTTL = envDuration(defaultServeIdleTTL(memory), "BOTORA_WORKSPACE_IDLE")
+	options.WorkspaceIdleMax = envInt(0, "BOTORA_WORKSPACE_IDLE_MAX")
+	options.Resources = resources
 	svc := tasks.New(ctx, db, b, options)
 	defer svc.Close()
 
@@ -294,7 +328,6 @@ func serveInstance(cfg config.Config, cfgPath, key, xToken, updGitHubToken strin
 		applyMu     sync.Mutex
 		pendingSysd *updater.HelperConfig
 		updateExit  atomic.Bool
-		execPath, _ = os.Executable()
 		trayPID     = 0
 	)
 	if launcherPipe {
@@ -420,7 +453,8 @@ func serveInstance(cfg config.Config, cfgPath, key, xToken, updGitHubToken strin
 		defer done()
 		_ = server.Shutdown(shutdown)
 	}()
-	log.Printf("Botora %s · 服务地址: %s", buildinfo.Version, cfg.PublicOrigin)
+	slog.Info("Botora 服务已启动", "version", buildinfo.Version, "origin", cfg.PublicOrigin)
+	defer slog.Info("Botora 服务已停止")
 	if setupToken != "" {
 		log.Printf("首次 HTTPS 初始化：仅管理员打开此一次性网页链接（不要分享） %s/#setup=%s", cfg.PublicOrigin, setupToken)
 	} else if openPanel && strings.HasPrefix(cfg.PublicOrigin, "http://") {
@@ -438,6 +472,7 @@ func serveInstance(cfg config.Config, cfgPath, key, xToken, updGitHubToken strin
 		}
 	}
 	if err = server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+		slog.Error("Botora 服务异常退出", "error", err)
 		return nil, false, err
 	}
 	<-stopped
@@ -449,11 +484,10 @@ func serveInstance(cfg config.Config, cfgPath, key, xToken, updGitHubToken strin
 
 // configureRuntimeMemory caps Go's soft heap target on memory-constrained hosts
 // when GOMEMLIMIT is unset, leaving headroom for concurrent Chromium processes.
-func configureRuntimeMemory() {
+func configureRuntimeMemory(total uint64) {
 	if _, ok := os.LookupEnv("GOMEMLIMIT"); ok {
 		return
 	}
-	total := platform.SystemMemoryBytes()
 	if total == 0 {
 		return
 	}
@@ -463,8 +497,8 @@ func configureRuntimeMemory() {
 	debug.SetMemoryLimit(limit)
 }
 
-func defaultServeIdleTTL() time.Duration {
-	if total := platform.SystemMemoryBytes(); total > 0 && total <= 4<<30 {
+func defaultServeIdleTTL(total uint64) time.Duration {
+	if total > 0 && total <= 4<<30 {
 		return 3 * time.Minute
 	}
 	return 10 * time.Minute

@@ -1,8 +1,8 @@
 package store
 
 import (
-	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,15 +20,16 @@ func openWithTestBot(dir string) (*Store, error) {
 	return db, nil
 }
 
-func TestOldSchemaIsRejectedWithoutChangingData(t *testing.T) {
+func TestUnknownSchemaIsRejectedWithoutChangingData(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, dbFilename)
-	old, err := sql.Open("sqlite", file)
+	old, err := openSQLite(file, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer old.Close()
-	if _, err := old.Exec(`CREATE TABLE saved_data(value TEXT); INSERT INTO saved_data VALUES('existing'); PRAGMA user_version=29`); err != nil {
+	unknownVersion := schemaVersion + 1
+	if _, err := old.Exec(fmt.Sprintf(`CREATE TABLE saved_data(value TEXT); INSERT INTO saved_data VALUES('existing'); PRAGMA user_version=%d`, unknownVersion)); err != nil {
 		t.Fatal(err)
 	}
 	if db, err := Open(dir); err == nil {
@@ -36,7 +37,7 @@ func TestOldSchemaIsRejectedWithoutChangingData(t *testing.T) {
 		t.Fatal("opened an unsupported schema")
 	}
 	var version int
-	if err := old.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 29 {
+	if err := old.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != unknownVersion {
 		t.Fatalf("unsupported schema version changed: %d (%v)", version, err)
 	}
 	var value, journal string
@@ -48,9 +49,16 @@ func TestOldSchemaIsRejectedWithoutChangingData(t *testing.T) {
 	}
 }
 
-func TestOldDatabaseFilenameIsIgnored(t *testing.T) {
+func TestCurrentDatabaseTakesPrecedenceOverLegacyFile(t *testing.T) {
 	dir := t.TempDir()
-	old := filepath.Join(dir, "bothub.sqlite")
+	initial, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := initial.Close(); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(dir, legacyDBFilename)
 	if err := os.WriteFile(old, []byte("existing file"), 0600); err != nil {
 		t.Fatal(err)
 	}

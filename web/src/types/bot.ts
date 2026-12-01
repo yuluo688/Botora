@@ -78,6 +78,16 @@ export interface Routine extends RoutineTiming {
   lesson_task?: string
 }
 
+export interface RoutineRun {
+  task_id: string
+  scheduled_at: number
+  attempts: number
+  retry_at?: number
+  state: string
+  message: string
+  updated_at: string
+}
+
 export interface SavedLesson {
   task_id: string
   site: string

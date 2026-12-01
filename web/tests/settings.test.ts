@@ -85,6 +85,53 @@ describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
     vi.unstubAllGlobals()
   })
 
+  it('applies system toggles immediately and keeps the saved state on failure', async () => {
+    let settings: AppSettings = { revision: 0 }
+    const fetchMock = vi.fn(async (_path: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        const next = JSON.parse(init.body as string) as AppSettings
+        expect(next.revision).toBe(settings.revision)
+        if (next.auto_start === false) {
+          return new Response(JSON.stringify({ message: '无法更新开机启动设置' }), { status: 500 })
+        }
+        settings = { ...next, revision: next.revision + 1 }
+      }
+      return new Response(JSON.stringify({
+        settings,
+        session: { ...sampleSession, token_usage_enabled: settings.token_usage_enabled ?? true },
+        auto_start_supported: true,
+      }), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mount(ApplicationSettings, { props: { session: sampleSession, initialTab: 'system' } })
+    await flushPromises()
+
+    const startup = wrapper.get<HTMLInputElement>('#system-auto_start')
+    const usage = wrapper.get<HTMLInputElement>('#system-token_usage_enabled')
+    const logging = wrapper.get<HTMLInputElement>('#system-system_log_enabled')
+    const download = 'a[download="botora.log"]'
+    expect(startup.element.checked).toBe(true)
+    expect(usage.element.checked).toBe(true)
+    expect(logging.element.checked).toBe(false)
+    expect(wrapper.find(download).exists()).toBe(false)
+
+    await usage.setValue(false)
+    await flushPromises()
+    expect(usage.element.checked).toBe(false)
+    expect(wrapper.emitted('session')?.[0]?.[0]).toMatchObject({ token_usage_enabled: false })
+
+    await logging.setValue(true)
+    await flushPromises()
+    expect(settings).toMatchObject({ revision: 2, token_usage_enabled: false, system_log_enabled: true })
+    expect(wrapper.get(download).attributes('href')).toBe('/api/settings/system-log')
+
+    await startup.setValue(false)
+    await flushPromises()
+    expect(startup.element.checked).toBe(true)
+    expect(wrapper.get('[aria-label="系统管理"] [role="alert"]').text()).toBe('无法更新开机启动设置')
+    wrapper.unmount()
+  })
+
   it('shows a settings notice while keeping model configuration available', async () => {
     const notice = '无法读取已保存的应用设置，请重新配置模型 API 和其他所需设置。'
     vi.stubGlobal('fetch', vi.fn(async () => makeSettingsResponse({ revision: 0 }, sampleSession, notice)))

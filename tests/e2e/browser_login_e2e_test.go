@@ -289,12 +289,7 @@ func TestBrowserLoginThroughWorkspace(t *testing.T) {
 		}
 		denied := func(ws *websocket.Conn) {
 			t.Helper()
-			wait, cancel := context.WithTimeout(ctx, 3*time.Second)
-			defer cancel()
-			defer ws.CloseNow()
-			if _, _, err := ws.Read(wait); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
-				t.Fatal("unauthorized control stream was not denied", err)
-			}
+			requireControlDenied(t, ctx, ws)
 		}
 		denied(dial(other, b.client))
 		if signedIn {

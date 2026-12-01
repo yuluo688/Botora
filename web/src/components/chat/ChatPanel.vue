@@ -40,6 +40,7 @@ import type {
   ChatTurn,
   ContextMenuItem,
   Conversation,
+  LiveChatTurn,
   MessageSubmissionState,
   SessionInfo,
   Task,
@@ -61,6 +62,7 @@ const props = withDefaults(
     draft: string
     submission?: MessageSubmissionState
     conversation?: Conversation | null
+    liveChat?: Record<string, LiveChatTurn>
     workspace?: Workspace | null
     session: SessionInfo
     taskState: (entry?: { kind?: string; state?: string } | null) => string
@@ -644,6 +646,7 @@ async function loadOlder(): Promise<void> {
               :notices="turn.notices"
               :fallback-notice="turn.notice"
               :reply="turn.reply"
+              :live="liveChat?.[turn.task_id]"
               :reply-deleted="turn.reply_deleted"
               :pending-input-title="turn.pending_input?.title"
               :input-receipt-title="turn.input_receipt?.title"

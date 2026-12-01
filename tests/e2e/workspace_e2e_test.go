@@ -203,12 +203,7 @@ func TestBotWorkspaceSwitchesVerifiedPages(t *testing.T) {
 		}
 		return ws
 	}
-	wrong := dial("b2", client)
-	_, _, err = wrong.Read(ctx)
-	wrong.CloseNow()
-	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
-		t.Fatal("cross-Bot token accepted", err)
-	}
+	requireControlDenied(t, ctx, dial("b2", client))
 	ws := dial("b1", client)
 	defer ws.CloseNow()
 	type packet struct {

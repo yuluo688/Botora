@@ -689,7 +689,7 @@
   overflow: hidden;
 }
 
-.screen canvas {
+.screen :is(canvas, .viewer-video) {
   display: block;
   width: min(100%, var(--frame-width, 520px), calc(62dvh * var(--frame-ratio, 0.6842)));
   height: auto;
@@ -1940,6 +1940,7 @@ pre.document-content {
 
 .global-routine-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   min-width: 0;
@@ -3002,7 +3003,7 @@ pre.document-content {
   height: 44px;
 }
 
-.viewer-wide .viewer .screen canvas {
+.viewer-wide .viewer .screen :is(canvas, .viewer-video) {
   display: block;
   width: min(100%, calc((100dvh - 148px) * var(--frame-ratio, 1.7778)));
   height: auto;
@@ -3395,7 +3396,7 @@ pre.document-content {
     margin-bottom: max(64px, calc(env(safe-area-inset-bottom) + 50px));
   }
 
-  .workspace .viewer .screen canvas {
+  .workspace .viewer .screen :is(canvas, .viewer-video) {
     width: min(100%, calc((100dvh - 211px) * var(--frame-ratio, .6842)));
     height: auto;
   }

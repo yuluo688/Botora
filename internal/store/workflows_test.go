@@ -108,15 +108,32 @@ func TestPersistentWorkflowLimitsAndRecovery(t *testing.T) {
 		t.Fatal("lost memory", err)
 	}
 	items, err := db.Routines("b3")
-	if err != nil || len(items) != 1 || items[0].Last != turn.Turns[0].TaskID || items[0].Next != at.Add(48*time.Hour+2*time.Minute).Unix() {
-		t.Fatal("did not skip unfinished run", items, err)
+	if err != nil || len(items) != 1 || items[0].Last != turn.Turns[0].TaskID || items[0].Next != at.Add(24*time.Hour+2*time.Minute).Unix() {
+		t.Fatal("missed occurrence was not left pending during the previous run", items, err)
 	}
 	if err = db.FireRoutines(at.Add(48*time.Hour+5*time.Minute), false); err != nil {
 		t.Fatal(err)
 	}
 	turn, err = db.Conversation("b3", 0)
 	if err != nil || len(turn.Turns) != 1 {
-		t.Fatal("scheduler replayed a missed tick", turn, err)
+		t.Fatal("scheduler overlapped a pending occurrence with the active run", turn, err)
+	}
+	active, err := db.Claim(t.Context(), "b3")
+	if err != nil || active.ID != items[0].Last {
+		t.Fatal(active, err)
+	}
+	if _, err := db.CompleteChat(active.ID, active.Version, "总结完成"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.FireRoutines(at.Add(48*time.Hour+5*time.Minute), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.FireRoutines(at.Add(48*time.Hour+6*time.Minute), false); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := db.RoutineRuns("b3", r.ID, 0)
+	if err != nil || len(runs) != 2 || runs[0].ScheduledAt != items[0].Next || runs[0].State != "queued" || runs[1].State != "succeeded" {
+		t.Fatal("scheduler did not coalesce missed occurrences after the preceding run finished", runs, err)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -51,6 +52,15 @@ type budgetModel struct {
 	mapAPIError func(error) (HTTPError, bool)
 }
 
+type responseStatusKey struct{}
+
+func (w *budgetModel) requestContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if w.protocol == "Gemini" {
+		ctx = context.WithValue(ctx, responseStatusKey{}, new(HTTPError))
+	}
+	return requestContext(ctx, w.config.Timeout)
+}
+
 func (w *budgetModel) ContextWindow() int {
 	if w.config.ContextTokens > 0 {
 		return w.config.ContextTokens
@@ -74,11 +84,108 @@ func (w *budgetModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChat
 }
 
 func (w *budgetModel) Stream(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
-	msg, err := w.Generate(ctx, msgs, opts...)
+	msgs, err := w.fitInput(ctx, msgs, opts...)
 	if err != nil {
 		return nil, err
 	}
-	return schema.StreamReaderFromArray([]*schema.Message{msg}), nil
+	reqCtx, cancel := w.requestContext(ctx)
+	source, err := w.target().Stream(reqCtx, msgs, opts...)
+	if err != nil {
+		err = w.classifyError(reqCtx, err)
+		cancel()
+		return nil, err
+	}
+	reader, writer := schema.Pipe[*schema.Message](1)
+	go func() {
+		defer writer.Close()
+		defer source.Close()
+		defer cancel()
+		var usage *schema.TokenUsage
+		var finish string
+		var hasText bool
+		var toolChunks []*schema.Message
+		for {
+			chunk, err := source.Recv()
+			if errors.Is(err, io.EOF) {
+				if reqCtx.Err() != nil {
+					writer.Send(nil, reqCtx.Err())
+				} else {
+					out, err := finishWrappedStream(finish, hasText, toolChunks)
+					if err == nil {
+						w.config.recordUsage(ctx, usage)
+					}
+					writer.Send(out, err)
+				}
+				return
+			}
+			if err != nil {
+				writer.Send(nil, w.classifyError(reqCtx, err))
+				return
+			}
+			if chunk == nil {
+				continue
+			}
+			hasText = hasText || chunk.Content != ""
+			if meta := chunk.ResponseMeta; meta != nil {
+				if meta.FinishReason != "" {
+					finish = meta.FinishReason
+				}
+				if meta.Usage != nil {
+					if usage == nil {
+						usage = meta.Usage
+					} else {
+						merged, _ := schema.ConcatMessages([]*schema.Message{
+							{ResponseMeta: &schema.ResponseMeta{Usage: usage}}, {ResponseMeta: meta},
+						})
+						usage = merged.ResponseMeta.Usage
+					}
+				}
+			}
+			if len(chunk.ToolCalls) != 0 {
+				toolChunks = append(toolChunks, schema.AssistantMessage("", chunk.ToolCalls))
+				copy := *chunk
+				copy.ToolCalls = nil
+				chunk = &copy
+			}
+			if writer.Send(chunk, nil) {
+				return
+			}
+		}
+	}()
+	return reader, nil
+}
+
+func finishWrappedStream(finish string, hasText bool, toolChunks []*schema.Message) (*schema.Message, error) {
+	switch finish {
+	case "end_turn", "tool_use", "stop_sequence", "STOP":
+	case "", "FINISH_REASON_UNSPECIFIED":
+		return nil, errIncompleteStream
+	default:
+		return nil, errors.New("模型输出未完成")
+	}
+	if len(toolChunks) == 0 {
+		if !hasText {
+			return nil, errors.New("模型没有有效的文本或工具调用")
+		}
+		return schema.AssistantMessage("", nil), nil
+	}
+	out, err := schema.ConcatMessages(toolChunks)
+	if err != nil {
+		return nil, errors.New("模型函数调用无法合并，未执行")
+	}
+	seen := make(map[string]bool, len(out.ToolCalls))
+	for i := range out.ToolCalls {
+		call := &out.ToolCalls[i]
+		if call.Function.Arguments == "" {
+			call.Function.Arguments = "{}"
+		}
+		var args map[string]json.RawMessage
+		if call.ID == "" || seen[call.ID] || call.Function.Name == "" || json.Unmarshal([]byte(call.Function.Arguments), &args) != nil || args == nil {
+			return nil, errors.New("模型函数调用非法，未执行")
+		}
+		seen[call.ID] = true
+	}
+	return out, nil
 }
 
 func toolBudgetDiscount(tools any) int {
@@ -91,7 +198,7 @@ func toolBudgetDiscount(tools any) int {
 	return len(raw) - (len(raw)+2)/3
 }
 
-func (w *budgetModel) Generate(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+func (w *budgetModel) fitInput(ctx context.Context, msgs []*schema.Message, opts ...model.Option) ([]*schema.Message, error) {
 	options := model.GetCommonOptions(&model.Options{Tools: w.tools}, opts...)
 	budgeted, _ := ctx.Value(budgetContextKey{}).(bool)
 	if budgeted {
@@ -105,24 +212,29 @@ func (w *budgetModel) Generate(ctx context.Context, msgs []*schema.Message, opts
 		window := w.ContextWindow()
 		if used > window-OutputReserve(window) {
 			if compacted, ok := compactToolHistory(msgs); ok {
-				return w.Generate(ctx, compacted, opts...)
+				return w.fitInput(ctx, compacted, opts...)
 			}
 			return nil, ErrContextBudget
 		}
 	}
+	return msgs, nil
+}
 
-	reqCtx := ctx
-	var cancel context.CancelFunc
-	if w.config.Timeout > 0 {
-		reqCtx, cancel = context.WithTimeout(ctx, w.config.Timeout)
-		defer cancel()
+func (w *budgetModel) target() model.ToolCallingChatModel {
+	if w.bound == nil {
+		return w.base
 	}
+	return w.bound
+}
 
-	target := w.bound
-	if target == nil {
-		target = w.base
+func (w *budgetModel) Generate(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	msgs, err := w.fitInput(ctx, msgs, opts...)
+	if err != nil {
+		return nil, err
 	}
-	out, err := target.Generate(reqCtx, msgs, opts...)
+	reqCtx, cancel := w.requestContext(ctx)
+	defer cancel()
+	out, err := w.target().Generate(reqCtx, msgs, opts...)
 	if err != nil {
 		return nil, w.classifyError(reqCtx, err)
 	}
@@ -143,6 +255,9 @@ func (w *budgetModel) classifyError(reqCtx context.Context, err error) error {
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
+	}
+	if observed, ok := reqCtx.Value(responseStatusKey{}).(*HTTPError); ok && observed.Status != 0 {
+		return *observed
 	}
 	if w.mapAPIError != nil {
 		if httpErr, ok := w.mapAPIError(err); ok && httpErr.Status > 0 {

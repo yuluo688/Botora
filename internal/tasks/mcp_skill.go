@@ -147,11 +147,32 @@ func (t *guardedMCPTool) Info(_ context.Context) (*schema.ToolInfo, error) {
 }
 
 func (t *guardedMCPTool) InvokableRun(ctx context.Context, argumentsInJSON string, opts ...tool.Option) (string, error) {
+	canonical, ok := canonicalMCPArguments(argumentsInJSON)
+	if !ok {
+		return `{"error":"工具参数格式无效或过大"}`, nil
+	}
+	identity, _ := json.Marshal([3]string{t.server.ID, t.origName, canonical})
+	fingerprint := approvalFingerprint("mcp-action\x00" + string(identity))
 	a := t.run
 	a.r.gate.Lock()
 	if err := a.toolReady(ctx, t.gen, t.info.Name); err != nil {
 		a.r.gate.Unlock()
 		return toolWaitResult(err)
+	}
+	previous, restored := a.restoredActions[fingerprint]
+	if !restored {
+		legacyArgs := canonical
+		if strings.TrimSpace(argumentsInJSON) == "" {
+			legacyArgs = argumentsInJSON
+		}
+		previous, restored = a.restoredActions[approvalFingerprint(t.info.Name+"\x00"+legacyArgs)]
+	}
+	if restored || a.mcpPending[fingerprint] {
+		a.r.gate.Unlock()
+		if restored && previous.Completed {
+			return `{"previously_attempted":true,"completed":true,"message":"恢复前已完成相同的 MCP 调用。请根据已完成的操作继续。"}`, nil
+		}
+		return `{"previously_attempted":true,"outcome_uncertain":true,"message":"相同的 MCP 调用已发起。请先只读核对实际结果。"}`, nil
 	}
 	if !t.server.SkipConfirmation {
 		sum := sha256.Sum256([]byte(t.info.Name + "\x00" + argumentsInJSON))
@@ -170,14 +191,37 @@ func (t *guardedMCPTool) InvokableRun(ctx context.Context, argumentsInJSON strin
 			return string(b), err
 		}
 	}
+	a.event("tool_step", fmt.Sprintf("调用 MCP 工具 · %s / %s", t.server.Name, t.origName))
+	a.s.mu.Lock()
+	taskID, runID := a.r.t.ID, a.r.t.RunID
+	a.s.mu.Unlock()
+	if err := a.s.db.BeginMCPAction(taskID, runID, fingerprint, t.info.Name); err != nil {
+		a.r.gate.Unlock()
+		return "", fmt.Errorf("保存 MCP 调用前检查点：%w", err)
+	}
+	if a.mcpPending == nil {
+		a.mcpPending = make(map[string]bool)
+	}
+	a.mcpPending[fingerprint] = true
 	a.calls++
 	a.r.gate.Unlock()
 
-	a.event("tool_step", fmt.Sprintf("调用 MCP 工具 · %s / %s", t.server.Name, t.origName))
-
 	callCtx, cancel := context.WithTimeout(ctx, mcpCallTimeout)
 	defer cancel()
-	out, err := t.inner.InvokableRun(callCtx, argumentsInJSON, opts...)
+	if callCtx.Err() != nil {
+		return "", errFenced
+	}
+	out, err := t.inner.InvokableRun(callCtx, canonical, opts...)
+	var outcome *struct{ IsError bool }
+	completed := err == nil && callCtx.Err() == nil && json.Unmarshal([]byte(out), &outcome) == nil && outcome != nil && !outcome.IsError
+	if completed {
+		if err := a.s.db.CompleteAssistantAction(taskID, runID, fingerprint); err != nil {
+			return "", fmt.Errorf("保存 MCP 调用结果检查点：%w", err)
+		}
+		a.r.gate.Lock()
+		delete(a.mcpPending, fingerprint)
+		a.r.gate.Unlock()
+	}
 
 	a.s.mu.Lock()
 	stillValid := a.r.gen == t.gen && a.r.t.State == "running" && ctx.Err() == nil
@@ -185,12 +229,36 @@ func (t *guardedMCPTool) InvokableRun(ctx context.Context, argumentsInJSON strin
 	if !stillValid {
 		return "", errFenced
 	}
-	if err != nil {
-		b, _ := json.Marshal(map[string]string{"error": err.Error()})
+	if !completed {
+		message := "MCP 服务未返回可核对的结果"
+		if err != nil {
+			message = err.Error()
+		}
+		b, _ := json.Marshal(map[string]any{"error": message, "outcome_uncertain": true})
 		return string(b), nil
 	}
-	a.recordToolTaint(t.info.Name, argumentsInJSON, out)
+	a.recordToolTaint(t.info.Name, canonical, out)
 	return wrapUntrustedMCPOutput(t.server.Name, t.origName, out), nil
+}
+
+func canonicalMCPArguments(raw string) (string, bool) {
+	if len(raw) > 512<<10 {
+		return "", false
+	}
+	if strings.TrimSpace(raw) == "" {
+		return "{}", true
+	}
+	if !json.Valid([]byte(raw)) {
+		return "", false
+	}
+	var args map[string]any
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&args); err != nil || args == nil {
+		return "", false
+	}
+	canonical, err := json.Marshal(args)
+	return string(canonical), err == nil
 }
 
 func (a *assistantRun) skillStore() *skill.Store {

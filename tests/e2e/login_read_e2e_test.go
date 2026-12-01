@@ -424,13 +424,7 @@ func testAuthorizedLoginRead(t *testing.T, dynamic bool, stop string) {
 		_ = wrong.CloseNow()
 		t.Fatal(err)
 	}
-	wrongCtx, stopWrong := context.WithTimeout(ctx, 4*time.Second)
-	_, _, err = wrong.Read(wrongCtx)
-	stopWrong()
-	_ = wrong.CloseNow()
-	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
-		t.Fatal("cross-Bot control accepted", err)
-	}
+	requireControlDenied(t, ctx, wrong)
 	if resumed.Load() != 0 || authenticated.Load() != 0 {
 		t.Fatal("resumed before explicit consent")
 	}

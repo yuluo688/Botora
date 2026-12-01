@@ -325,7 +325,10 @@ describe('Vue components', () => {
 
   it('refreshes a Bot-created reminder and opens its execution result', async () => {
     let items: Routine[] = []
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json(items)))
+    const fetchMock = vi.fn(async (url: string) => Response.json(url.endsWith('/runs') ? [{
+      task_id: 'task-1', scheduled_at: 1796000000, attempts: 2, state: 'failed', message: '检查失败', updated_at: '2026-11-29T00:00:00Z',
+    }] : items))
+    vi.stubGlobal('fetch', fetchMock)
     const wrapper = mount(GlobalRoutinesView, { props: { bots: [sampleBot], revision: 0 } })
     await flushPromises()
 
@@ -348,6 +351,14 @@ describe('Vue components', () => {
     expect(card.text()).not.toContain('启用')
     await card.get('.text-button').trigger('click')
     expect(wrapper.emitted('task')).toEqual([[{ id: 'task-1', bot_id: 'b1' }]])
+    await card.get('[aria-label="执行历史"]').trigger('click')
+    await flushPromises()
+    expect(fetchMock.mock.calls.map(([url]) => url)).toContain('/api/bots/b1/routines/r1/runs')
+    const history = document.querySelector<HTMLDialogElement>('.routine-history')!
+    expect(history.textContent).toContain('第 2 次尝试')
+    expect(history.textContent).toContain('检查失败')
+    history.querySelector<HTMLButtonElement>('li button')?.click()
+    expect(wrapper.emitted('task')).toEqual([[{ id: 'task-1', bot_id: 'b1' }], [{ id: 'task-1', bot_id: 'b1' }]])
     wrapper.unmount()
   })
 

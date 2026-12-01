@@ -31,6 +31,8 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
+var desktopBrowserFeedbackProbe func(*testing.T, context.Context)
+
 func TestHostControlWaitHeartbeatAndImageResizeE2E(t *testing.T) {
 	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("set BOTORA_E2E=1 and build Vue to test host control wait heartbeat and image resize in Chromium")
@@ -80,6 +82,18 @@ func TestHostControlWaitHeartbeatAndImageResizeE2E(t *testing.T) {
 			fullText.WriteByte('\n')
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(fullText.String(), "草拟个人资料") {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": "completed",
+				"output": []any{map[string]any{
+					"type": "message", "role": "assistant",
+					"content": []map[string]string{{
+						"type": "output_text", "text": `{"role":"电脑与文件处理","greeting":"你好，我可以帮助处理电脑上的文件。"}`,
+					}},
+				}},
+			})
+			return
+		}
 		sendCall := func(id, name, args string) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"status": "completed",
@@ -704,9 +718,151 @@ func TestHostControlFullCapabilitiesE2E(t *testing.T) {
 	if _, err := os.Stat(outsideDelFull); !os.IsNotExist(err) {
 		t.Fatalf("expected outsideDelFull deleted without confirmation in full mode, err=%v", err)
 	}
-	step("phase 3 open remote host desktop viewer and release back to bot",
+	if os.Getenv("BOTORA_DESKTOP_VIDEO_E2E") == "1" {
+		step("observe the desktop control socket and peer",
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				const NativeSocket = window.WebSocket;
+				window.WebSocket = class extends NativeSocket {
+					constructor(...args) {
+						super(...args);
+						if (new URL(this.url).pathname.endsWith('/workspace/control')) window.desktopTestSocket = this;
+					}
+				};
+				const NativePeer = window.RTCPeerConnection;
+				window.RTCPeerConnection = class extends NativePeer {
+					constructor(...args) {
+						super(...args);
+						window.desktopTestPeer = this;
+					}
+				};
+			})()`),
+		)
+	}
+	step("phase 3 open remote host desktop viewer",
 		chromedp.Click(`.takeover-card button`),
 		pollJS(`document.querySelector('.view-head')?.textContent?.includes('宿主机桌面')`, chromedp.WithPollingTimeout(10*time.Second)),
+	)
+	if os.Getenv("BOTORA_DESKTOP_VIDEO_E2E") == "1" {
+		const desktopVideo = ".screen video"
+		stable60 := os.Getenv("BOTORA_DESKTOP_EXPECT_60") == "1"
+		windows := 3
+		if stable60 {
+			windows = 15
+		}
+		type desktopPlaybackStats struct {
+			Width   int     `json:"width"`
+			Height  int     `json:"height"`
+			FPS     float64 `json:"fps"`
+			MinFPS  float64 `json:"minFPS"`
+			Drops   int     `json:"drops"`
+			Decoded int     `json:"decoded"`
+			GapP95  float64 `json:"gapP95"`
+			Kbps    float64 `json:"kbps"`
+		}
+		verifyViewport := func() chromedp.Action[chromedp.Void] {
+			return pollJS(`(() => {
+				const v = document.querySelector('.screen video');
+				const r = v?.getBoundingClientRect();
+				return v?.readyState >= 2 && r.width > 0 && r.height > 0 && r.left >= -1 &&
+					r.right <= innerWidth + 1 && document.documentElement.scrollWidth <= innerWidth + 1;
+			})()`, chromedp.WithPollingTimeout(12*time.Second))
+		}
+		snapshot := func(name string) {
+			t.Helper()
+			dir := os.Getenv("BOTORA_DESKTOP_E2E_ARTIFACT_DIR")
+			if dir == "" {
+				return
+			}
+			screen, err := chromedp.Run(panel, chromedp.CaptureScreenshot())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, name+".png"), screen, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		step("decode H.264 desktop video", chromedp.WaitVisible(desktopVideo), verifyViewport())
+		observed, err := chromedp.Run(panel, chromedp.Evaluate[desktopPlaybackStats](fmt.Sprintf(`(async () => {
+				const v = document.querySelector('.screen video');
+				const inbound = async () => {
+					let bytes = 0, decoded = 0;
+					for (const stat of (await window.desktopTestPeer.getStats()).values()) {
+						if (stat.type === 'inbound-rtp' && stat.kind === 'video') {
+							bytes += stat.bytesReceived ?? 0;
+							decoded += stat.framesDecoded ?? 0;
+						}
+					}
+					return {bytes, decoded};
+				};
+				const count = q => q.totalVideoFrames - q.droppedVideoFrames;
+				const firstInbound = await inbound(), first = v.getVideoPlaybackQuality(), start = performance.now();
+				let stamp, frameCallback, previous = first, last = first, end = start, minFPS = Infinity;
+				const gaps = [];
+				function frame(now, meta) {
+					if (stamp !== undefined) gaps.push(meta.presentationTime - stamp);
+					stamp = meta.presentationTime;
+					frameCallback = v.requestVideoFrameCallback(frame);
+				}
+				frameCallback = v.requestVideoFrameCallback(frame);
+				for (let i = 0; i < %d; i++) {
+					await new Promise(resolve => setTimeout(resolve, 1000));
+					last = v.getVideoPlaybackQuality();
+					const now = performance.now();
+					minFPS = Math.min(minFPS, 1000 * (count(last) - count(previous)) / (now - end));
+					previous = last;
+					end = now;
+				}
+				v.cancelVideoFrameCallback(frameCallback);
+				gaps.sort((a,b) => a-b);
+				const lastInbound = await inbound(), elapsed = end - start;
+				return {width: v.videoWidth, height: v.videoHeight,
+					fps: 1000 * (count(last) - count(first)) / elapsed, minFPS,
+					drops: last.droppedVideoFrames - first.droppedVideoFrames,
+					decoded: lastInbound.decoded - firstInbound.decoded,
+					gapP95: gaps[Math.ceil(gaps.length * 0.95) - 1] ?? 0,
+					kbps: 8 * (lastInbound.bytes - firstInbound.bytes) / elapsed};
+			})()`, windows), chromedp.EvalAwaitPromise))
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot("desktop-video")
+		if observed.FPS < 10 {
+			t.Fatalf("desktop video playback stalled: %+v", observed)
+		}
+		if stable60 && (observed.Width != 1920 || observed.Height != 1080 || observed.FPS < 58.5 ||
+			observed.MinFPS < 54 || observed.GapP95 <= 0 || observed.GapP95 > 30) {
+			t.Fatalf("desktop video failed sustained 1080p60 playback: %+v", observed)
+		}
+		t.Logf("desktop video Chromium playback: %+v", observed)
+		if desktopBrowserFeedbackProbe != nil && os.Getenv("BOTORA_DESKTOP_LATENCY_E2E") == "1" {
+			desktopBrowserFeedbackProbe(t, panel)
+		}
+		step("reconnect WebRTC while the task remains paused",
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				window.previousDesktopTestSocket = window.desktopTestSocket;
+				window.previousDesktopTestStream = document.querySelector('.screen video').srcObject;
+				window.desktopTestSocket.close(4000, 'test reconnect');
+			})()`),
+			pollJS(`(() => {
+				const video = document.querySelector('.screen video');
+				return window.desktopTestSocket !== window.previousDesktopTestSocket &&
+					video?.readyState >= 2 && video.srcObject !== window.previousDesktopTestStream;
+			})()`, chromedp.WithPollingTimeout(12*time.Second)),
+			verifyViewport(),
+		)
+		step("verify the same takeover on a mobile viewport",
+			chromedp.EmulateViewport(390, 844, chromedp.EmulateMobile, chromedp.EmulateTouch),
+			verifyViewport(),
+		)
+		snapshot("mobile-video")
+	} else if os.Getenv("BOTORA_DESKTOP_JPEG_E2E") == "1" {
+		step("show the JPEG compatibility view",
+			chromedp.WaitVisible(`.screen canvas`),
+			pollJS(`document.querySelector('.host-security-badge')?.textContent.includes('兼容画面')`,
+				chromedp.WithPollingTimeout(12*time.Second)),
+		)
+	}
+	step("phase 3 release desktop back to bot",
 		chromedp.WaitVisible(`.handback .accent`),
 		chromedp.Click(`.handback .accent`),
 		pollJS(`document.body.textContent.includes('已接管并交还桌面，任务收尾完成')`, chromedp.WithPollingTimeout(20*time.Second)),

@@ -4,20 +4,19 @@ package appsettings
 
 import (
 	"context"
-	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 
+	"botora/internal/appsecret"
 	"botora/internal/store"
 	"botora/internal/updater"
 )
@@ -26,6 +25,7 @@ type ProviderModel struct {
 	ID            string `json:"id"`
 	ContextTokens int    `json:"context_tokens,omitempty"`
 	Effort        string `json:"reasoning_effort,omitempty"`
+	Reason        bool   `json:"include_encrypted_reasoning,omitempty"`
 }
 
 type ModelProvider struct {
@@ -64,6 +64,11 @@ type Model struct {
 	ContextTokens int      `json:"context_tokens,omitempty"`
 }
 
+type ModelReference struct {
+	ProviderID string `json:"provider_id"`
+	ModelID    string `json:"model_id"`
+}
+
 type Settings struct {
 	Revision           int             `json:"revision"`
 	Providers          []ModelProvider `json:"providers,omitempty"`
@@ -71,6 +76,7 @@ type Settings struct {
 	DefaultProvider    string          `json:"default_provider_id,omitempty"`
 	DefaultModel       string          `json:"default_model_id,omitempty"`
 	UseDefaultModel    *bool           `json:"use_default_for_unspecified,omitempty"`
+	BackupModel        *ModelReference `json:"backup_model,omitempty"`
 	Diagnostic         *Model          `json:"fixture_model"`
 	GitHubLogin        bool            `json:"github_login"`
 	Patches            bool            `json:"workspace_patches"`
@@ -84,6 +90,9 @@ type Settings struct {
 	UpdateAutoDownload *bool           `json:"update_auto_download,omitempty"`
 	UpdateChannel      string          `json:"update_channel,omitempty"`
 	UpdateMirrorURL    string          `json:"update_mirror_url,omitempty"`
+	AutoStart          *bool           `json:"auto_start,omitempty"`
+	TokenUsage         *bool           `json:"token_usage_enabled,omitempty"`
+	SystemLog          *bool           `json:"system_log_enabled,omitempty"`
 }
 
 // UpdatePrefs returns normalized updater preferences with safe defaults.
@@ -106,6 +115,18 @@ func (s Settings) UseDefaultEnabled() bool {
 	return s.UseDefaultModel == nil || *s.UseDefaultModel
 }
 
+func (s Settings) AutoStartEnabled() bool {
+	return s.AutoStart == nil || *s.AutoStart
+}
+
+func (s Settings) TokenUsageEnabled() bool {
+	return s.TokenUsage == nil || *s.TokenUsage
+}
+
+func (s Settings) SystemLogEnabled() bool {
+	return s.SystemLog != nil && *s.SystemLog
+}
+
 func (s Settings) FindModel(providerID, modelID string) *Model {
 	if providerID == "" || modelID == "" {
 		return nil
@@ -123,6 +144,7 @@ func (s Settings) FindModel(providerID, modelID string) *Model {
 				Name:          m.ID,
 				Protocol:      p.Protocol,
 				Effort:        m.Effort,
+				Reason:        m.Reason,
 				Key:           p.Key,
 				ContextTokens: m.ContextTokens,
 			}
@@ -160,6 +182,9 @@ func (s Settings) Public() Settings {
 		s.Diagnostic = &m
 	}
 	s.XToken, s.GitHubSecret = "", ""
+	s.AutoStart = new(s.AutoStartEnabled())
+	s.TokenUsage = new(s.TokenUsageEnabled())
+	s.SystemLog = new(s.SystemLogEnabled())
 	return s
 }
 
@@ -172,7 +197,7 @@ type Vault struct {
 var ErrSettingsAuthentication = errors.New("已保存的应用设置未通过加密校验")
 
 func NewVault(db *store.Store, dir string) Vault {
-	return Vault{db: db, path: filepath.Join(dir, ".application-key"), keyMu: &sync.Mutex{}}
+	return Vault{db: db, path: filepath.Join(dir, appsecret.KeyFilename), keyMu: &sync.Mutex{}}
 }
 
 func (v Vault) Load() (Settings, bool, error) {
@@ -192,7 +217,7 @@ func (v Vault) Load() (Settings, bool, error) {
 	if err != nil {
 		return s, false, err
 	}
-	cleartext, err := gcm.Open(nil, nil, data, []byte("botora/application_v1"))
+	cleartext, err := gcm.Open(nil, nil, data, []byte(appsecret.ApplicationAAD))
 	if err != nil {
 		return s, false, ErrSettingsAuthentication
 	}
@@ -249,16 +274,16 @@ func (v Vault) seal(s Settings) (string, error) {
 		return "", err
 	}
 	defer clear(data)
-	sealed := gcm.Seal(nil, nil, data, []byte("botora/application_v1"))
+	sealed := gcm.Seal(nil, nil, data, []byte(appsecret.ApplicationAAD))
 	return base64.StdEncoding.EncodeToString(sealed), nil
 }
 
 func (v Vault) cipher(create bool) (cipher.AEAD, error) {
 	v.keyMu.Lock()
 	defer v.keyMu.Unlock()
-	var key [32]byte
-	defer clear(key[:])
 	if create {
+		var key [32]byte
+		defer clear(key[:])
 		f, err := os.OpenFile(v.path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err == nil {
 			rand.Read(key[:])
@@ -272,21 +297,5 @@ func (v Vault) cipher(create bool) (cipher.AEAD, error) {
 			return nil, err
 		}
 	}
-	f, err := os.Open(v.path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(key)) || (os.PathSeparator == '/' && info.Mode().Perm()&0077 != 0) {
-		return nil, errors.New("无有效的应用设置本地密钥")
-	}
-	if _, err := io.ReadFull(f, key[:]); err != nil {
-		return nil, err
-	}
-	block, err := aes.NewCipher(key[:])
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCMWithRandomNonce(block)
+	return appsecret.ReadCipher(v.path)
 }

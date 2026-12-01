@@ -26,6 +26,16 @@ export interface ControlAckPacket {
   interactive_web?: boolean
   host_desktop?: boolean
   host_os?: string
+  desktop_video?: boolean
+  desktop_video_ice_servers?: RTCIceServer[]
+}
+
+export interface ControlDesktopVideoPacket {
+  video_id: number
+  desktop_video_answer?: string
+  desktop_video_frame?: ControlFrame
+  desktop_video_unavailable?: boolean
+  desktop_video_blocked?: string
 }
 
 export interface ControlWebPacket {
@@ -36,7 +46,7 @@ export interface ControlPagesPacket {
   workspace_pages: WorkspacePage[]
 }
 
-export type ControlPacket = ControlFrame | ControlAckPacket | ControlWebPacket | ControlPagesPacket
+export type ControlPacket = ControlFrame | ControlAckPacket | ControlWebPacket | ControlPagesPacket | ControlDesktopVideoPacket
 
 export interface ControlGesture {
   id: number

@@ -125,7 +125,11 @@ func (s *Service) browse(r *run, task store.Task) {
 	if err != nil {
 		s.mu.Lock()
 		_ = s.record(r, "browse_error", fmt.Sprintf("%s · %v", site.URL, err))
+		retrying := r.ctx.Err() == nil && s.retryRoutine(r, err, "网页暂时无法访问。")
 		s.mu.Unlock()
+		if retrying {
+			return
+		}
 		fail(fmt.Sprintf("%s：%v", site.Name, err))
 		return
 	}
@@ -285,7 +289,9 @@ func (s *Service) browse(r *run, task store.Task) {
 		if errors.Is(err, browser.ErrPublicAccessGate) {
 			_ = s.change(r, "failed", browser.ErrPublicAccessGate.Error())
 		} else if err != nil {
-			_ = s.change(r, "failed", modelFailure(err, "模型未完成公开浏览任务；请查看页面事件，未自动重试"))
+			if !s.retryRoutine(r, err, "模型或网页暂时不可用。") {
+				_ = s.change(r, "failed", modelFailure(err, "模型未完成公开浏览任务；请查看页面事件"))
+			}
 		} else if expected != "" && initial.URL != expected {
 			_ = s.change(r, "failed", "最后观察到的页面没有达到例程检查点；未将结果标记为完成")
 		} else {
