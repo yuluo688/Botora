@@ -57,7 +57,7 @@ func (a *assistantRun) publishLive(ctx context.Context, gen uint64, output agent
 			a.r.live.text.WriteString(chunk)
 		}
 	}
-	a.lastEventUnix.Store(time.Now().Unix())
+	a.lastProgressUnixNano.Store(time.Now().UnixNano())
 	a.s.notifyLiveLocked()
 }
 

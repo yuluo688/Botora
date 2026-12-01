@@ -22,7 +22,7 @@ func retryable(err error) bool {
 		return response.Status == http.StatusRequestTimeout || response.Status == http.StatusTooManyRequests ||
 			(response.Status >= 500 && response.Status != http.StatusNotImplemented && response.Status != http.StatusHTTPVersionNotSupported)
 	}
-	return errors.Is(err, ErrConnection) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errIncompleteStream)
+	return errors.Is(err, ErrConnection) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrReadResponse) || errors.Is(err, errIncompleteStream)
 }
 
 func retryAfter(err error) time.Duration {
@@ -43,6 +43,10 @@ func retryModel[T any](ctx context.Context, call func(context.Context) (T, error
 		}
 		out, err = call(ctx)
 		if !retryable(err) || attempt+1 == attempts {
+			return out, err
+		}
+		var status HTTPError
+		if errors.As(err, &status) && status.Status == modelGatewayTimeoutStatus {
 			return out, err
 		}
 		backoff := (200 * time.Millisecond) << attempt

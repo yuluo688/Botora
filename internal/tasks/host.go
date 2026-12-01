@@ -304,15 +304,28 @@ func (a *assistantRun) runHostExec(ctx context.Context, in hostExecInput) (any, 
 			desc := fmt.Sprintf("风险原因：%s\n工作目录：%s\n待执行命令：%s", reason, absCwd, clipHostNotice(strings.TrimSpace(in.Command), 360))
 			return a.requestHostConfirmation(ctx, key, allowCat, "确认执行高危宿主机命令", desc, summary)
 		}
-		a.event("tool_step", "已按用户批准执行命令 · "+clipHostNotice(strings.TrimSpace(in.Command), 70))
+		a.event("tool_step", "正在执行已获批准的宿主机命令")
 	} else {
-		a.event("tool_step", "正在执行命令 · "+clipHostNotice(strings.TrimSpace(in.Command), 70))
+		a.event("tool_step", "正在执行宿主机命令")
 	}
-	return host.Exec(ctx, ws, host.ExecRequest{
+	result, err := host.Exec(ctx, ws, host.ExecRequest{
 		Command:        in.Command,
 		Cwd:            absCwd,
 		TimeoutSeconds: timeoutSec,
 	})
+	if err != nil || ctx.Err() != nil {
+		return result, err
+	}
+	elapsed := float64(result.DurationMS) / 1000
+	switch {
+	case result.TimedOut:
+		a.event("tool_error", fmt.Sprintf("宿主机命令执行超时（已运行 %g 秒）", elapsed))
+	case result.ExitCode != 0:
+		a.event("tool_error", fmt.Sprintf("宿主机命令执行失败（退出码 %d，耗时 %g 秒）", result.ExitCode, elapsed))
+	default:
+		a.event("tool_step", fmt.Sprintf("宿主机命令执行完成（耗时 %g 秒）", elapsed))
+	}
+	return result, nil
 }
 
 func (a *assistantRun) consumeHostApproval(key, allowCategory string) bool {

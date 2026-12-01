@@ -64,7 +64,7 @@ func (a *assistantRun) publishNotice(ctx context.Context, message string, waitin
 	if waiting && a.r.workspaceWeb {
 		a.r.browserCheckpoint = true
 	}
-	a.lastEventUnix.Store(time.Now().Unix())
+	a.lastProgressUnixNano.Store(time.Now().UnixNano())
 	if waiting {
 		select {
 		case a.r.wake <- struct{}{}:

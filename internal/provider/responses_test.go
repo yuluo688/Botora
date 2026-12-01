@@ -50,6 +50,7 @@ func TestProbeStatelessHistoryThroughEino(t *testing.T) {
 		var body struct {
 			Model    string
 			Store    *bool
+			Stream   bool
 			Previous string `json:"previous_response_id"`
 			Input    []struct {
 				Type, Role, Output string
@@ -60,13 +61,18 @@ func TestProbeStatelessHistoryThroughEino(t *testing.T) {
 			Tools   []json.RawMessage
 			Include []string
 		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Model != "fixture-model" || body.Store == nil || *body.Store || body.Previous != "" || len(body.Tools) != 2 || len(body.Include) != 1 || r.Header.Get("Authorization") != "Bearer fake" {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Model != "fixture-model" || body.Store == nil || *body.Store || !body.Stream || body.Previous != "" || len(body.Tools) != 2 || len(body.Include) != 1 || r.Header.Get("Authorization") != "Bearer fake" {
 			t.Error("invalid stateless request", err)
 			w.WriteHeader(400)
 			return
 		}
 		out := func(items ...any) {
-			_ = json.NewEncoder(w).Encode(map[string]any{"status": "completed", "output": items})
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			_, _ = io.WriteString(w, ": keep-alive\r\n\r\nevent: response.output_item.added\r\ndata: {\"type\":\"response.output_item.added\"}\r\n\r\n")
+			_, _ = io.WriteString(w, "event: response.completed\r\ndata: {\"type\":\"response.completed\",\r\ndata: \"response\":")
+			data, _ := json.Marshal(map[string]any{"status": "completed", "output": items})
+			_, _ = w.Write(data)
+			_, _ = io.WriteString(w, "}\r\n\r\n")
 		}
 		call := func(id, name, args string) map[string]string {
 			return map[string]string{"type": "function_call", "id": "fc_" + id, "call_id": id, "name": name, "arguments": args}

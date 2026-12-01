@@ -82,7 +82,7 @@ func TestHostControlWaitHeartbeatAndImageResizeE2E(t *testing.T) {
 			fullText.WriteByte('\n')
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if strings.Contains(fullText.String(), "草拟个人资料") {
+		if strings.Contains(fullText.String(), "根据提供的 Bot 名称和分工草拟个人资料") {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"status": "completed",
 				"output": []any{map[string]any{
@@ -151,11 +151,11 @@ func TestHostControlWaitHeartbeatAndImageResizeE2E(t *testing.T) {
 			var cmd string
 			if runtime.GOOS == "windows" {
 				cmd = fmt.Sprintf(
-					`Add-Type -AssemblyName System.Drawing; $src=[System.Drawing.Image]::FromFile('%s'); $dst=New-Object System.Drawing.Bitmap(1920,1080); $g=[System.Drawing.Graphics]::FromImage($dst); $g.DrawImage($src,0,0,1920,1080); $g.Dispose(); $src.Dispose(); $dst.Save((Join-Path $PWD 'out-1080p.png'),[System.Drawing.Imaging.ImageFormat]::Png); $dst.Dispose()`,
+					`Start-Sleep -Seconds 17; Add-Type -AssemblyName System.Drawing; $src=[System.Drawing.Image]::FromFile('%s'); $dst=New-Object System.Drawing.Bitmap(1920,1080); $g=[System.Drawing.Graphics]::FromImage($dst); $g.DrawImage($src,0,0,1920,1080); $g.Dispose(); $src.Dispose(); $dst.Save((Join-Path $PWD 'out-1080p.png'),[System.Drawing.Imaging.ImageFormat]::Png); $dst.Dispose()`,
 					strings.ReplaceAll(stagedPath, `'`, `''`),
 				)
 			} else {
-				cmd = fmt.Sprintf(`python3 -c "from PIL import Image; Image.open(%q).resize((1920,1080)).save('out-1080p.png')"`, stagedPath)
+				cmd = fmt.Sprintf(`sleep 17 && python3 -c 'from PIL import Image; import sys; Image.open(sys.argv[1]).resize((1920,1080)).save("out-1080p.png")' '%s'`, strings.ReplaceAll(stagedPath, "'", "'\"'\"'"))
 			}
 			argsJSON, _ := json.Marshal(map[string]any{"command": cmd, "timeout_seconds": 60})
 			sendCall("resize", "host_exec", string(argsJSON))
@@ -323,8 +323,11 @@ func TestHostControlWaitHeartbeatAndImageResizeE2E(t *testing.T) {
 	step("wait send enabled", pollJS(`document.querySelector('form.chat-compose .send-button')?.disabled === false`, chromedp.WithPollingTimeout(10*time.Second)))
 	step("click send", chromedp.Click(`form.chat-compose .send-button`))
 	step("wait user image tile", chromedp.WaitVisible(`.user-image-tile img`))
-	step("wait 15s heartbeat in UI",
-		pollJS(`document.querySelector('.bot-live-text')?.textContent?.includes('正在等待模型或工具响应（已耗时') && !document.querySelector('.working-banner') && document.querySelector('form.chat-compose .send-button.is-stop') !== null`, chromedp.WithPollingTimeout(28*time.Second)),
+	step("wait for the model-specific wait notice",
+		pollJS(`document.querySelector('.bot-live-text')?.textContent?.includes('正在等待模型接口返回（本步骤已耗时') && !document.querySelector('.working-banner') && document.querySelector('form.chat-compose .send-button.is-stop') !== null`, chromedp.WithPollingTimeout(28*time.Second)),
+	)
+	step("wait for the command-specific wait notice",
+		pollJS(`document.querySelector('.bot-live-text')?.textContent?.includes('正在执行宿主机命令（本步骤已耗时')`, chromedp.WithPollingTimeout(28*time.Second)),
 	)
 	step("wait 1080p result and adapted markdown link",
 		pollJS(`document.body.textContent.includes('已将你上传的图片转换为 1920×1080 并作为附件返回') && document.querySelector('.chat-bubble.reply a.markdown-download-link')?.textContent === '下载 1080p 图片' && document.querySelectorAll('.chat-artifact a[download]').length === 1`, chromedp.WithPollingTimeout(35*time.Second)),
@@ -390,7 +393,7 @@ func TestHostControlWaitHeartbeatAndImageResizeE2E(t *testing.T) {
 	if cfg.Width != 1920 || cfg.Height != 1080 {
 		t.Fatalf("expected resized 1920x1080 PNG, got %dx%d", cfg.Width, cfg.Height)
 	}
-	t.Logf("E2E passed: slow-model 15s wait heartbeat rendered, staged PNG resized via host_exec, and downloaded %dx%d PNG (%d bytes)", cfg.Width, cfg.Height, len(rawOut))
+	t.Logf("E2E passed: separate model and command wait notices rendered, staged PNG resized via host_exec, and downloaded %dx%d PNG (%d bytes)", cfg.Width, cfg.Height, len(rawOut))
 }
 
 func TestHostControlFullCapabilitiesE2E(t *testing.T) {
@@ -587,6 +590,9 @@ func TestHostControlFullCapabilitiesE2E(t *testing.T) {
 				t.Fatalf("host_control=full should not prompt for regular outside file: %s", results["del_full"])
 			}
 			if strings.Contains(string(raw), "人工已交还电脑桌面") {
+				if strings.Contains(string(raw), "请先调用 host_screen(action=") {
+					t.Error("desktop handback mandated a visual model request")
+				}
 				sendText("已接管并交还桌面，任务收尾完成。")
 				return
 			}

@@ -104,17 +104,19 @@ const showLiveStatus = computed(
     !(props.state === 'waiting_user' && Boolean(props.pendingInputTitle)),
 )
 
-const liveStatusText = computed(() =>
-  liveOutput.value?.tool
-    ? `正在调用工具 ${liveOutput.value.tool}`
-    : formatLiveStatusLabel(props.state, props.progress || props.message),
-)
-
-const showTerminalNote = computed(
-  () => !hasVisibleReply.value && !props.replyDeleted && isTerminalErrorState(props.state),
-)
+const liveStatusText = computed(() => {
+  const status = formatLiveStatusLabel(props.state, props.progress || props.message)
+  const tool = liveOutput.value?.tool
+  return tool && !status.includes('（本步骤已耗时 ') ? `正在调用工具 ${tool}` : status
+})
 
 const terminalNoteText = computed(() => sanitizeTerminalMessage(props.state, props.message))
+const showTerminalNote = computed(
+  () =>
+    !props.replyDeleted &&
+    isTerminalErrorState(props.state) &&
+    props.reply?.trim() !== terminalNoteText.value,
+)
 
 function findBot(id: string): Bot | undefined {
   return props.bots.find((item) => item.id === id)

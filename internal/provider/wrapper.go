@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
 	"net/url"
 	"strings"
 
@@ -54,11 +53,14 @@ type budgetModel struct {
 
 type responseStatusKey struct{}
 
-func (w *budgetModel) requestContext(ctx context.Context) (context.Context, context.CancelFunc) {
+func (w *budgetModel) requestContext(ctx context.Context) (context.Context, context.CancelFunc, *requestTiming) {
 	if w.protocol == "Gemini" {
 		ctx = context.WithValue(ctx, responseStatusKey{}, new(HTTPError))
 	}
-	return requestContext(ctx, w.config.Timeout)
+	ctx, timing := trackRequest(ctx, w.config.Endpoint, w.protocol)
+	timing.timeout = w.config.Timeout
+	ctx, cancel := requestContext(ctx, w.config.Timeout)
+	return ctx, cancel, timing
 }
 
 func (w *budgetModel) ContextWindow() int {
@@ -88,10 +90,10 @@ func (w *budgetModel) Stream(ctx context.Context, msgs []*schema.Message, opts .
 	if err != nil {
 		return nil, err
 	}
-	reqCtx, cancel := w.requestContext(ctx)
+	reqCtx, cancel, timing := w.requestContext(ctx)
 	source, err := w.target().Stream(reqCtx, msgs, opts...)
 	if err != nil {
-		err = w.classifyError(reqCtx, err)
+		err = w.classifyError(ctx, reqCtx, timing, err)
 		cancel()
 		return nil, err
 	}
@@ -107,19 +109,20 @@ func (w *budgetModel) Stream(ctx context.Context, msgs []*schema.Message, opts .
 		for {
 			chunk, err := source.Recv()
 			if errors.Is(err, io.EOF) {
-				if reqCtx.Err() != nil {
-					writer.Send(nil, reqCtx.Err())
+				if stopped := timing.stopped(ctx, reqCtx, nil); stopped != nil {
+					writer.Send(nil, stopped)
 				} else {
 					out, err := finishWrappedStream(finish, hasText, toolChunks)
 					if err == nil {
 						w.config.recordUsage(ctx, usage)
+						timing.completed()
 					}
 					writer.Send(out, err)
 				}
 				return
 			}
 			if err != nil {
-				writer.Send(nil, w.classifyError(reqCtx, err))
+				writer.Send(nil, w.classifyError(ctx, reqCtx, timing, err))
 				return
 			}
 			if chunk == nil {
@@ -161,17 +164,17 @@ func finishWrappedStream(finish string, hasText bool, toolChunks []*schema.Messa
 	case "", "FINISH_REASON_UNSPECIFIED":
 		return nil, errIncompleteStream
 	default:
-		return nil, errors.New("模型输出未完成")
+		return nil, ErrIncompleteResponse
 	}
 	if len(toolChunks) == 0 {
 		if !hasText {
-			return nil, errors.New("模型没有有效的文本或工具调用")
+			return nil, ErrEmptyResponse
 		}
 		return schema.AssistantMessage("", nil), nil
 	}
 	out, err := schema.ConcatMessages(toolChunks)
 	if err != nil {
-		return nil, errors.New("模型函数调用无法合并，未执行")
+		return nil, ErrInvalidToolCall
 	}
 	seen := make(map[string]bool, len(out.ToolCalls))
 	for i := range out.ToolCalls {
@@ -181,7 +184,7 @@ func finishWrappedStream(finish string, hasText bool, toolChunks []*schema.Messa
 		}
 		var args map[string]json.RawMessage
 		if call.ID == "" || seen[call.ID] || call.Function.Name == "" || json.Unmarshal([]byte(call.Function.Arguments), &args) != nil || args == nil {
-			return nil, errors.New("模型函数调用非法，未执行")
+			return nil, ErrInvalidToolCall
 		}
 		seen[call.ID] = true
 	}
@@ -232,11 +235,11 @@ func (w *budgetModel) Generate(ctx context.Context, msgs []*schema.Message, opts
 	if err != nil {
 		return nil, err
 	}
-	reqCtx, cancel := w.requestContext(ctx)
+	reqCtx, cancel, timing := w.requestContext(ctx)
 	defer cancel()
 	out, err := w.target().Generate(reqCtx, msgs, opts...)
 	if err != nil {
-		return nil, w.classifyError(reqCtx, err)
+		return nil, w.classifyError(ctx, reqCtx, timing, err)
 	}
 	var usage *schema.TokenUsage
 	if out != nil && out.ResponseMeta != nil {
@@ -244,37 +247,41 @@ func (w *budgetModel) Generate(ctx context.Context, msgs []*schema.Message, opts
 	}
 	w.config.recordUsage(ctx, usage)
 	if out == nil || (out.Content == "" && len(out.ToolCalls) == 0) {
-		return nil, errors.New("模型没有有效的文本或工具调用")
+		timing.failure("empty_output")
+		return nil, ErrEmptyResponse
 	}
+	timing.completed()
 	return out, nil
 }
 
-func (w *budgetModel) classifyError(reqCtx context.Context, err error) error {
-	if reqCtx.Err() != nil {
-		return reqCtx.Err()
-	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return err
+func (w *budgetModel) classifyError(ctx, reqCtx context.Context, timing *requestTiming, err error) error {
+	if stopped := timing.stopped(ctx, reqCtx, err); stopped != nil {
+		return stopped
 	}
 	if observed, ok := reqCtx.Value(responseStatusKey{}).(*HTTPError); ok && observed.Status != 0 {
+		timing.failure("http_status", "status", observed.Status)
 		return *observed
 	}
 	if w.mapAPIError != nil {
 		if httpErr, ok := w.mapAPIError(err); ok && httpErr.Status > 0 {
+			timing.failure("http_status", "status", httpErr.Status)
 			return httpErr
 		}
 	}
-	cause := unwrapURLError(err)
-	if isTransientConnectionError(cause) || isNetworkDialError(cause) {
-		u, _ := url.Parse(w.config.Endpoint)
-		host := ""
-		if u != nil {
-			host = u.Hostname()
+	if RequestStage(timing.stage.Load()) == StageReadResponse {
+		if errors.Is(err, io.ErrUnexpectedEOF) || isTransientConnectionError(err) {
+			timing.failure("response_read")
+			return ErrReadResponse
 		}
-		slog.Warn("model request connection failed", "protocol", w.protocol, "host", host, "error", cause)
+		timing.failure("response_format")
+		return ErrInvalidResponse
+	}
+	if isTransientConnectionError(err) || isNetworkDialError(err) {
+		timing.failure("connection")
 		return ErrConnection
 	}
-	return err
+	timing.failure("request_format")
+	return ErrInvalidRequest
 }
 
 func isNetworkDialError(err error) bool {

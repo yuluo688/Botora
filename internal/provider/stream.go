@@ -6,8 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
-	"mime"
 	"net/http"
 	"slices"
 	"strings"
@@ -16,30 +16,42 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
-var errIncompleteStream = errors.New("模型输出连接中断或未完整结束")
+var errIncompleteStream = fmt.Errorf("模型输出连接中断或未完整结束：%w", ErrIncompleteResponse)
 
 type streamConsumer func(context.Context, io.Reader, func(*schema.Message) bool) error
 
 func openSSE(ctx context.Context, client *http.Client, cfg Config, protocol string, payload []byte,
 	decode func(context.Context, []byte) (*schema.Message, error), consume streamConsumer,
 ) (*schema.StreamReader[*schema.Message], error) {
-	reqCtx, cancel := requestContext(ctx, cfg.Timeout)
+	reqCtx, cancel, timing, beginResponse := startModelRequest(ctx, cfg.Endpoint, protocol, cfg.Timeout, cfg.StreamTimeout)
 	req, err := jsonRequest(reqCtx, cfg.Endpoint, cfg.APIKey, payload)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, ErrInvalidRequest
 	}
-	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Accept", "text/event-stream, application/json")
 	res, err := client.Do(req)
 	if err != nil {
-		err = classifyConnection(reqCtx, err)
+		if stopped := timing.stopped(ctx, reqCtx, err); stopped != nil {
+			err = stopped
+		} else {
+			timing.failure("connection")
+			err = ErrConnection
+		}
 		cancel()
 		return nil, err
 	}
 	if res.StatusCode != http.StatusOK {
 		res.Body.Close()
 		cancel()
+		timing.failure("http_status", "status", res.StatusCode)
 		return nil, statusError(res, protocol)
+	}
+	if err := beginResponse(res); err != nil {
+		stopped := timing.stopped(ctx, reqCtx, err)
+		res.Body.Close()
+		cancel()
+		return nil, stopped
 	}
 	deferClose := func() {
 		res.Body.Close()
@@ -49,15 +61,14 @@ func openSSE(ctx context.Context, client *http.Client, cfg Config, protocol stri
 	go func() {
 		defer writer.Close()
 		defer deferClose()
-		mediaType, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
 		send := func(m *schema.Message) bool { return !writer.Send(m, nil) }
 		var err error
-		if mediaType == "text/event-stream" {
-			err = consume(reqCtx, io.LimitReader(res.Body, maxResponseBytes), send)
+		if isEventStreamResponse(res) {
+			err = consume(reqCtx, res.Body, send)
 		} else {
 			// Some compatible endpoints ignore stream=true and return a JSON reply.
 			var data []byte
-			data, err = readModelBody(reqCtx, res.Body)
+			data, err = readJSONResponse(res)
 			if err == nil {
 				var msg *schema.Message
 				msg, err = decode(ctx, data)
@@ -66,21 +77,27 @@ func openSSE(ctx context.Context, client *http.Client, cfg Config, protocol stri
 				}
 			}
 		}
+		if stopped := timing.stopped(ctx, reqCtx, err); stopped != nil {
+			err = stopped
+		}
 		if err != nil {
-			if reqCtx.Err() != nil {
-				err = reqCtx.Err()
-			}
 			writer.Send(nil, err)
+		} else {
+			timing.completed()
 		}
 	}()
 	return reader, nil
 }
 
 func visitSSE(body io.Reader, visit func([]byte) (bool, error)) error {
-	scanner := bufio.NewScanner(body)
+	limited := &io.LimitedReader{R: body, N: maxResponseBytes + 1}
+	scanner := bufio.NewScanner(limited)
 	scanner.Buffer(make([]byte, 4096), maxResponseBytes)
 	var data bytes.Buffer
 	for scanner.Scan() {
+		if limited.N == 0 {
+			return ErrResponseTooLarge
+		}
 		line := scanner.Bytes()
 		if len(line) == 0 && data.Len() > 0 {
 			done, err := visit(data.Bytes())
@@ -96,55 +113,53 @@ func visitSSE(body io.Reader, visit func([]byte) (bool, error)) error {
 			data.Write(value)
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		if errors.Is(err, bufio.ErrTooLong) {
+			return ErrResponseTooLarge
+		}
+		return ErrReadResponse
+	}
 	return errIncompleteStream
 }
 
 func (r *Responses) Stream(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
-	payload, allowed, err := r.request(ctx, msgs, true, opts...)
+	payload, allowed, err := r.request(ctx, msgs, opts...)
 	if err != nil {
 		return nil, err
 	}
 	decode := func(ctx context.Context, data []byte) (*schema.Message, error) { return r.decode(ctx, data, allowed) }
 	return openSSE(ctx, r.client, r.config, "Responses", payload, decode, func(ctx context.Context, body io.Reader, send func(*schema.Message) bool) error {
 		var text strings.Builder
-		return visitSSE(body, func(data []byte) (bool, error) {
-			var item struct {
-				Type     string
-				Delta    string
-				Code     string
-				Response json.RawMessage
+		return visitResponsesStream(body, func(frame responsesStreamFrame) (bool, error) {
+			if frame.Type == "response.output_text.delta" && frame.Delta != "" {
+				text.WriteString(frame.Delta)
+				return !send(schema.AssistantMessage(frame.Delta, nil)), nil
 			}
-			if json.Unmarshal(data, &item) != nil {
-				return false, errors.New("Responses 流式事件格式无效")
+			if frame.Type == "error" {
+				return true, streamAPIError("Responses", frame.Code)
 			}
-			switch item.Type {
-			case "response.output_text.delta":
-				if item.Delta != "" {
-					text.WriteString(item.Delta)
-					return !send(schema.AssistantMessage(item.Delta, nil)), nil
-				}
-			case "response.completed":
-				out, err := decode(ctx, item.Response)
-				if err != nil {
-					return true, err
-				}
-				remaining, matches := strings.CutPrefix(out.Content, text.String())
-				if !matches {
-					return true, errors.New("Responses 增量输出与最终结果不一致")
-				}
-				out.Content = remaining
-				send(out)
-				return true, nil
-			case "response.failed":
-				var failed struct{ Error struct{ Code string } }
-				_ = json.Unmarshal(item.Response, &failed)
-				return true, streamAPIError("Responses", failed.Error.Code)
-			case "error":
-				return true, streamAPIError("Responses", item.Code)
-			case "response.incomplete":
-				return true, errors.New("Responses 输出未完成")
+			response, err := frame.terminalResponse()
+			if len(response) == 0 {
+				return false, err
 			}
-			return false, nil
+			out, decodeErr := decode(ctx, response)
+			if err != nil {
+				var status HTTPError
+				if errors.As(decodeErr, &status) {
+					return true, status
+				}
+				return true, err
+			}
+			if decodeErr != nil {
+				return true, decodeErr
+			}
+			remaining, matches := strings.CutPrefix(out.Content, text.String())
+			if !matches {
+				return true, ErrInvalidResponse
+			}
+			out.Content = remaining
+			send(out)
+			return true, nil
 		})
 	})
 }
@@ -169,7 +184,7 @@ func (c *ChatCompletions) Stream(ctx context.Context, msgs []*schema.Message, op
 			if bytes.Equal(data, []byte("[DONE]")) {
 				c.config.recordUsage(ctx, usage)
 				if finish != "stop" && finish != "tool_calls" {
-					return true, errors.New("Chat Completions 输出未完成")
+					return true, ErrIncompleteResponse
 				}
 				indices := make([]int, 0, len(calls))
 				for index := range calls {
@@ -183,13 +198,13 @@ func (c *ChatCompletions) Stream(ctx context.Context, msgs []*schema.Message, op
 					call := calls[index]
 					var args map[string]json.RawMessage
 					if call.kind != "function" || call.id == "" || seen[call.id] || !allowed[call.name] || json.Unmarshal([]byte(call.args.String()), &args) != nil || args == nil {
-						return true, errors.New("Chat Completions 函数调用非法，未执行")
+						return true, ErrInvalidToolCall
 					}
 					seen[call.id] = true
 					out.ToolCalls = append(out.ToolCalls, schema.ToolCall{ID: call.id, Type: call.kind, Function: schema.FunctionCall{Name: call.name, Arguments: call.args.String()}})
 				}
 				if !hasText && len(out.ToolCalls) == 0 {
-					return true, errors.New("模型没有有效的文本或工具调用")
+					return true, ErrEmptyResponse
 				}
 				send(out)
 				return true, nil
@@ -211,7 +226,7 @@ func (c *ChatCompletions) Stream(ctx context.Context, msgs []*schema.Message, op
 				Error *struct{ Code any }
 			}
 			if json.Unmarshal(data, &chunk) != nil || len(chunk.Choices) > 1 {
-				return false, errors.New("Chat Completions 流式事件格式无效")
+				return false, ErrInvalidResponse
 			}
 			if chunk.Error != nil {
 				code, _ := chunk.Error.Code.(string)
@@ -225,7 +240,7 @@ func (c *ChatCompletions) Stream(ctx context.Context, msgs []*schema.Message, op
 			}
 			choice := chunk.Choices[0]
 			if choice.Index != 0 || (choice.Delta.Role != "" && choice.Delta.Role != "assistant") {
-				return false, errors.New("Chat Completions 流式回复角色或索引无效")
+				return false, ErrInvalidResponse
 			}
 			if choice.Finish != "" {
 				finish = choice.Finish
@@ -259,6 +274,6 @@ func streamAPIError(protocol, code string) error {
 	case "server_error", "internal_error", "service_unavailable", "overloaded_error":
 		return HTTPError{Status: http.StatusServiceUnavailable, Protocol: protocol}
 	default:
-		return errors.New("模型服务结束了当前输出")
+		return ErrIncompleteResponse
 	}
 }

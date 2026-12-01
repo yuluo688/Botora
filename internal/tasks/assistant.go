@@ -78,7 +78,7 @@ type assistantRun struct {
 	hostControl                   string
 	chatModel                     model.ToolCallingChatModel
 	lastStepNotice                string
-	lastEventUnix                 atomic.Int64
+	lastProgressUnixNano          atomic.Int64
 	restoredActions               map[string]store.AssistantActionReceipt
 	mcpPending                    map[string]bool // guarded by the action gate
 	mcpConns                      []mcpSession
@@ -245,6 +245,7 @@ func (a *assistantRun) tools(gen uint64) []tool.BaseTool {
 				return "", ctx.Err()
 			}
 			if err != nil {
+				a.reportToolFailure(name, raw, err)
 				failure := map[string]any{"error": err.Error()}
 				var navigation *browser.WorkspaceNavigationError
 				if errors.As(err, &navigation) {
@@ -431,7 +432,7 @@ func (a *assistantRun) event(kind, message string) {
 	defer a.s.mu.Unlock()
 	if (a.r.t.State == "running" || (a.r.t.State == "waiting_user" && a.r.t.PendingInput != nil)) && a.r.ctx.Err() == nil {
 		_ = a.s.record(a.r, kind, message)
-		a.lastEventUnix.Store(time.Now().Unix())
+		a.lastProgressUnixNano.Store(time.Now().UnixNano())
 	}
 }
 

@@ -146,9 +146,9 @@ type anthropicTransport struct{ base http.RoundTripper }
 
 func (t anthropicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	res, err := t.base.RoundTrip(req)
-	if err == nil && res.StatusCode >= 400 && req.Context().Value(managedRetriesKey{}) != nil {
-		// The upstream SDK otherwise retries HTTP statuses before Botora can
-		// apply provider cooldown or switch a long Retry-After to the backup.
+	if err == nil && (res.StatusCode == modelGatewayTimeoutStatus || (res.StatusCode >= 400 && req.Context().Value(managedRetriesKey{}) != nil)) {
+		// Botora handles cooldown and failover, including gateway timeouts that
+		// have already waited for the upstream model.
 		res.Header.Set("x-should-retry", "false")
 	}
 	return res, err

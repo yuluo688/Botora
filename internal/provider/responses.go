@@ -24,6 +24,7 @@ type Config struct {
 	ProviderID                string        `json:"-"`
 	ProviderName              string        `json:"-"`
 	Timeout                   time.Duration `json:"-"`
+	StreamTimeout             time.Duration `json:"-"`
 	IncludeEncryptedReasoning bool          `json:"include_encrypted_reasoning"`
 	ContextTokens             int           `json:"context_tokens,omitempty"`
 	ReasoningEffort           string        `json:"reasoning_effort,omitempty"`
@@ -49,7 +50,7 @@ func (e HTTPError) Error() string {
 	return fmt.Sprintf("%s API 返回 HTTP %d", protocol, e.Status)
 }
 
-var ErrConnection = errors.New("Responses API 连接失败")
+var ErrConnection = errors.New("无法连接模型接口")
 var ErrContextBudget = errors.New("模型请求超过已配置的上下文预算")
 
 const DefaultContextTokens = 65536
@@ -164,15 +165,12 @@ func history(msgs []*schema.Message) ([]any, error) {
 	return input, nil
 }
 
-func (r *Responses) request(ctx context.Context, msgs []*schema.Message, stream bool, opts ...model.Option) ([]byte, map[string]bool, error) {
+func (r *Responses) request(ctx context.Context, msgs []*schema.Message, opts ...model.Option) ([]byte, map[string]bool, error) {
 	input, err := history(msgs)
 	if err != nil {
 		return nil, nil, err
 	}
-	body := map[string]any{"model": r.config.Model, "input": input, "store": false}
-	if stream {
-		body["stream"] = true
-	}
+	body := map[string]any{"model": r.config.Model, "input": input, "store": false, "stream": true}
 	if r.config.ReasoningEffort != "" {
 		body["reasoning"] = map[string]string{"effort": r.config.ReasoningEffort}
 	}
@@ -205,7 +203,7 @@ func (r *Responses) request(ctx context.Context, msgs []*schema.Message, stream 
 	// UTF-8 bytes conservatively for messages while weighting dense JSON tool schemas.
 	if budgeted && max(0, multimodalTextBudget(len(payload), msgs)-toolBudgetDiscount(tools)) > r.ContextWindow()-OutputReserve(r.ContextWindow()) {
 		if compacted, ok := compactToolHistory(msgs); ok {
-			return r.request(ctx, compacted, stream, opts...)
+			return r.request(ctx, compacted, opts...)
 		}
 		return nil, nil, ErrContextBudget
 	}
@@ -213,15 +211,23 @@ func (r *Responses) request(ctx context.Context, msgs []*schema.Message, stream 
 }
 
 func (r *Responses) Generate(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.Message, error) {
-	payload, allowed, err := r.request(ctx, msgs, false, opts...)
+	payload, allowed, err := r.request(ctx, msgs, opts...)
 	if err != nil {
 		return nil, err
 	}
-	data, err := doJSONPost(ctx, r.client, r.config.Endpoint, r.config.APIKey, "", r.config.Timeout, payload)
+	data, err := doModelPost(ctx, r.client, r.config.Endpoint, r.config.APIKey, "Responses", r.config.Timeout, payload, modelResponseReader{
+		accept:        "text/event-stream, application/json",
+		streamTimeout: r.config.StreamTimeout,
+		read:          readResponsesResponse,
+	})
+	if err != nil && len(data) == 0 {
+		return nil, err
+	}
+	message, decodeErr := r.decode(ctx, data, allowed)
 	if err != nil {
 		return nil, err
 	}
-	return r.decode(ctx, data, allowed)
+	return message, decodeErr
 }
 
 func (r *Responses) decode(ctx context.Context, data []byte, allowed map[string]bool) (*schema.Message, error) {
@@ -229,16 +235,25 @@ func (r *Responses) decode(ctx context.Context, data []byte, allowed map[string]
 		Status string
 		Output []json.RawMessage
 		Usage  json.RawMessage
-		Error  *struct{ Code string }
+		Error  json.RawMessage
 	}
 	decodeErr := json.Unmarshal(data, &response)
 	usage := decodeOpenAIUsage(response.Usage)
 	r.config.recordUsage(ctx, usage)
-	if decodeErr == nil && response.Error != nil {
-		return nil, streamAPIError("Responses", response.Error.Code)
+	if decodeErr == nil && len(response.Error) != 0 && string(response.Error) != "null" {
+		var apiError struct{ Code string }
+		if json.Unmarshal(response.Error, &apiError) == nil && apiError.Code != "" {
+			return nil, streamAPIError("Responses", apiError.Code)
+		}
 	}
-	if decodeErr != nil || response.Status != "completed" || len(response.Output) == 0 {
-		return nil, errors.New("Responses 输出非法或未完成")
+	if decodeErr != nil || response.Status == "" {
+		return nil, ErrInvalidResponse
+	}
+	if response.Status != "completed" {
+		return nil, ErrIncompleteResponse
+	}
+	if len(response.Output) == 0 {
+		return nil, ErrEmptyResponse
 	}
 	out := schema.AssistantMessage("", nil)
 	if usage != nil {
@@ -252,34 +267,34 @@ func (r *Responses) decode(ctx context.Context, data []byte, allowed map[string]
 			Content                     []struct{ Type, Text string }
 		}
 		if json.Unmarshal(raw, &item) != nil {
-			return nil, errors.New("Responses 输出项非法")
+			return nil, ErrInvalidResponse
 		}
 		switch item.Type {
 		case "reasoning": // Keep exact raw item for the next stateless request.
 		case "message":
 			if item.Role != "assistant" {
-				return nil, errors.New("Responses 消息角色非法")
+				return nil, ErrInvalidResponse
 			}
 			for _, p := range item.Content {
 				if p.Type == "output_text" {
 					out.Content += p.Text
 				} else {
-					return nil, errors.New("仅支持文本输出")
+					return nil, ErrInvalidResponse
 				}
 			}
 		case "function_call":
 			var args map[string]json.RawMessage
 			if !allowed[item.Name] || item.CallID == "" || seen[item.CallID] || json.Unmarshal([]byte(item.Arguments), &args) != nil || args == nil {
-				return nil, errors.New("Responses 函数调用非法，未执行")
+				return nil, ErrInvalidToolCall
 			}
 			seen[item.CallID] = true
 			out.ToolCalls = append(out.ToolCalls, schema.ToolCall{ID: item.CallID, Type: "function", Function: schema.FunctionCall{Name: item.Name, Arguments: item.Arguments}})
 		default:
-			return nil, errors.New("Responses 输出项超出支持范围")
+			return nil, ErrInvalidResponse
 		}
 	}
 	if out.Content == "" && len(out.ToolCalls) == 0 {
-		return nil, errors.New("Responses 没有有效的文本或工具调用")
+		return nil, ErrEmptyResponse
 	}
 	raw, err := json.Marshal(response.Output)
 	if err != nil {
