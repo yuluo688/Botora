@@ -58,10 +58,10 @@ func (m takeoverTrace) Generate(ctx context.Context, msgs []*schema.Message, opt
 	correctionInRuntime := false
 	decisionInRuntime := false
 	for _, msg := range msgs {
-		if msg.Role == schema.System && strings.Contains(msg.Content, "执行期间用户补充了以下消息") && strings.Contains(msg.Content, fixtureUserDecision) {
+		if msg.Role == schema.User && strings.Contains(msg.Content, "<runtime>") && strings.Contains(msg.Content, "执行期间用户补充了以下消息") && strings.Contains(msg.Content, fixtureUserDecision) {
 			decisionInRuntime = true
 		}
-		if msg.Role == schema.System && strings.Contains(msg.Content, "执行期间用户补充了以下消息") && strings.Contains(msg.Content, "我刚在页面上看到的结果是 violet-cactus-7392。请核对当前页面并按原任务回复和截图；不要假设登录或验证已完成。") {
+		if msg.Role == schema.User && strings.Contains(msg.Content, "<runtime>") && strings.Contains(msg.Content, "执行期间用户补充了以下消息") && strings.Contains(msg.Content, "我刚在页面上看到的结果是 violet-cactus-7392。请核对当前页面并按原任务回复和截图；不要假设登录或验证已完成。") {
 			correctionInRuntime = true
 		}
 		if strings.Contains(msg.Content, "我已完成两次确认，页面已显示最终标记") {

@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { cancelTask, deleteChatMessage, getConversation } from '@/api'
 import BotAvatar from '@/components/bot/BotAvatar.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import ContextMenu from '@/components/common/ContextMenu.vue'
 import Icon from '@/components/common/Icon.vue'
-import ImageLightbox, { type LightboxImageItem } from '@/components/common/ImageLightbox.vue'
+import ImageLightbox from '@/components/common/ImageLightbox.vue'
 import ToastNotification from '@/components/common/ToastNotification.vue'
+import { copyMessageToClipboard, useChatThread } from '@/composables/useChatThread'
 import { useComposerImages } from '@/composables/useComposerImages'
 import { useContextMenu } from '@/composables/useContextMenu'
 import { useMediaQuery } from '@/composables/useMediaQuery'
@@ -19,14 +20,13 @@ import {
   shouldShowMessageTime,
 } from '@/utils/format'
 import { isHttpUrl, isHttpsUrl } from '@/utils/url'
-import { formatFileSize, getFileBadgeInfo } from '@/utils/fileTypes'
 import {
   buildDisplayNotices,
   isActiveTaskState,
   isTerminalErrorState,
-  syncChatLogScrollbarVar,
 } from '@/utils/chatTurn'
 import BotTurnBody from './BotTurnBody.vue'
+import ChatArtifactList from './ChatArtifactList.vue'
 import ComposerAttachmentBar from './ComposerAttachmentBar.vue'
 import EditMessageDialog from './EditMessageDialog.vue'
 import ScreenshotAttachment from './ScreenshotAttachment.vue'
@@ -100,7 +100,6 @@ const { toast: menuNotice, showToast } = useToast(2000)
 
 const composerImages = useComposerImages(4, showToast)
 const imageInput = ref<HTMLInputElement | null>(null)
-const lightbox = ref<{ images: LightboxImageItem[]; index: number } | null>(null)
 
 const quote = ref<{ text: string; role: MessageRole } | null>(null)
 const deleted = ref<Set<string>>(new Set())
@@ -113,13 +112,32 @@ const stoppingTask = ref(false)
 const composer = ref<HTMLTextAreaElement | null>(null)
 const content = ref<HTMLDivElement | null>(null)
 const log = ref<HTMLDivElement | null>(null)
-const older = ref<ChatTurn[]>([])
-const cursor = ref<number | null>(null)
-const loadingOlder = ref(false)
-const historyError = ref('')
-const following = ref(true)
-
-let scrollObserver: ResizeObserver | undefined
+const {
+  lightbox,
+  openImageLightbox,
+  cursor,
+  loadingOlder,
+  historyError,
+  following,
+  items: turns,
+  showLatest,
+  onScroll,
+  loadOlder,
+} = useChatThread<ChatTurn>({
+  content,
+  log,
+  visible: () => props.visible,
+  currentItems: () => props.conversation?.turns,
+  nextBefore: () => props.conversation?.next_before,
+  submission: () => props.submission,
+  fetchOlder: async (before) => {
+    const page = await getConversation(props.bot.id, before)
+    return { items: page.turns, nextBefore: page.next_before }
+  },
+  onAccepted: (preserveDraft) => {
+    if (!preserveDraft) composerImages.clearAll()
+  },
+})
 
 const botBusy = computed(
   () =>
@@ -138,24 +156,13 @@ const canResend = computed(() =>
 )
 const urlOnly = computed(() => !props.session.chat && Boolean(props.session.chat_open))
 
-const hasUploadingImage = computed(() =>
-  composerImages.items.value.some((i) => i.uploading),
-)
-const hasFailedImage = computed(() =>
-  composerImages.items.value.some((i) => Boolean(i.error)),
-)
-const uploadedImageIds = computed(() =>
-  composerImages.items.value
-    .filter((i) => i.kind === 'image')
-    .map((i) => i.uploaded?.id)
-    .filter((id): id is string => Boolean(id)),
-)
-const uploadedFileIds = computed(() =>
-  composerImages.items.value
-    .filter((i) => i.kind === 'file')
-    .map((i) => i.uploadedFile?.id)
-    .filter((id): id is string => Boolean(id)),
-)
+const {
+  hasUploading: hasUploadingImage,
+  hasFailed: hasFailedImage,
+  uploadedImageIds,
+  uploadedFileIds,
+  handleFileSelect,
+} = composerImages
 
 const hasDraftInput = computed(() =>
   Boolean(text.value.trim() || composerImages.items.value.length > 0),
@@ -216,12 +223,6 @@ const pendingSync = computed(
     Boolean(props.submission?.accepted) &&
     !props.conversation?.turns?.some((turn) => turn.task_id === props.submission?.accepted),
 )
-
-const turns = computed<ChatTurn[]>(() => {
-  const merged = new Map<number, ChatTurn>(older.value.map((turn) => [turn.id, turn]))
-  for (const turn of props.conversation?.turns ?? []) merged.set(turn.id, turn)
-  return Array.from(merged.values()).sort((a, b) => a.id - b.id)
-})
 
 function buildActions(turn: ChatTurn, role: MessageRole): ContextMenuItem[] {
   return [
@@ -298,12 +299,7 @@ async function runMessageAction(id: string, data: MessageContextData): Promise<v
     emit('skillDraft', turn.task_id)
     return
   }
-  try {
-    await navigator.clipboard.writeText(value)
-    showToast('已复制到剪贴板')
-  } catch {
-    showToast('无法访问剪贴板，请选择消息文本复制。')
-  }
+  await copyMessageToClipboard(value, showToast)
 }
 
 function resendEditedMessage(value: string): void {
@@ -349,81 +345,9 @@ async function stopActiveTask(targetTask?: Task | null): Promise<void> {
   }
 }
 
-function openImageLightbox(images: ChatImageInfo[], index: number): void {
-  lightbox.value = {
-    index,
-    images: images.map((img) => ({
-      src: `/api/chat-images/${img.id}`,
-      name: img.name,
-      caption: `${img.width} × ${img.height} · ${Math.max(1, Math.ceil(img.size / 1024))} KB`,
-      downloadUrl: `/api/chat-images/${img.id}?download=1`,
-      chatImage: img,
-    })),
-  }
-}
-
 function isDeleted(turn: ChatTurn, role: MessageRole): boolean {
   return deleted.value.has(`${turn.task_id}/${role}`)
 }
-
-function pinToLatest(): void {
-  if (props.visible && following.value && log.value) {
-    log.value.scrollTop = log.value.scrollHeight
-  }
-}
-
-function syncLogLayout(): void {
-  if (!props.visible) return
-  syncChatLogScrollbarVar(log.value)
-  pinToLatest()
-}
-
-function showLatest(): void {
-  following.value = true
-  void nextTick(pinToLatest)
-}
-
-function onScroll(): void {
-  if (!props.visible || !log.value) return
-  const { scrollHeight, scrollTop, clientHeight } = log.value
-  following.value = scrollHeight - scrollTop - clientHeight < 72
-}
-
-onMounted(() => {
-  if (typeof ResizeObserver === 'function' && content.value && log.value) {
-    scrollObserver = new ResizeObserver(syncLogLayout)
-    scrollObserver.observe(content.value)
-    scrollObserver.observe(log.value)
-  }
-  syncLogLayout()
-})
-
-onBeforeUnmount(() => {
-  scrollObserver?.disconnect()
-})
-
-watch(() => props.visible, syncLogLayout, { flush: 'post' })
-
-watch(
-  () => props.submission?.accepted,
-  (id) => {
-    if (id) {
-      if (!props.submission?.preserveDraft) composerImages.clearAll()
-      showLatest()
-    }
-  },
-)
-
-// Retain turns pushed out of the latest page by new messages while this chat is open.
-watch(
-  () => props.conversation?.turns,
-  (current, previous) => {
-    if (!current?.length || !previous?.length) return
-    const firstId = current[0].id
-    const evicted = previous.filter((turn) => turn.id < firstId)
-    if (evicted.length) older.value = [...older.value, ...evicted]
-  },
-)
 
 const canSubmitDraft = computed(() =>
   Boolean(text.value.trim() || uploadedImageIds.value.length || uploadedFileIds.value.length) &&
@@ -449,14 +373,6 @@ function send(newTask = false): void {
   })
 }
 
-function handleFileSelect(event: Event): void {
-  const input = event.target as HTMLInputElement | null
-  if (input?.files?.length) {
-    void composerImages.addFiles(input.files)
-    input.value = ''
-  }
-}
-
 function onEnter(event: KeyboardEvent): void {
   if (event.isComposing || event.keyCode === 229 || event.shiftKey || event.altKey) {
     return
@@ -464,30 +380,6 @@ function onEnter(event: KeyboardEvent): void {
   if (!event.ctrlKey && !event.metaKey && isCoarsePointer.value) return
   event.preventDefault()
   send()
-}
-
-async function loadOlder(): Promise<void> {
-  const before = cursor.value ?? props.conversation?.next_before
-  if (!before || loadingOlder.value) return
-  loadingOlder.value = true
-  historyError.value = ''
-  try {
-    const page = await getConversation(props.bot.id, before)
-    const oldHeight = log.value?.scrollHeight ?? 0
-    const oldTop = log.value?.scrollTop ?? 0
-    following.value = false
-    older.value = [...page.turns, ...older.value]
-    cursor.value = page.next_before ?? 0
-    await nextTick()
-    if (props.visible && log.value) {
-      log.value.scrollTop = oldTop + log.value.scrollHeight - oldHeight
-      onScroll()
-    }
-  } catch (err) {
-    historyError.value = formatErrorMessage(err, '加载失败，请重试。')
-  } finally {
-    loadingOlder.value = false
-  }
 }
 </script>
 
@@ -785,31 +677,12 @@ async function loadOlder(): Promise<void> {
             :task-id="turn.task_id"
           />
 
-          <template v-if="!turn.reply_deleted && !isDeleted(turn, 'assistant')">
-            <div
-              v-for="(file, index) in normalizeAttachments(turn)"
-              :key="index"
-              class="chat-artifact"
-            >
-              <a
-                :href="
-                  index === 0
-                    ? `/api/bots/${bot.id}/tasks/${turn.task_id}/attachment`
-                    : `/api/bots/${bot.id}/tasks/${turn.task_id}/attachments/${index}`
-                "
-                download
-              >
-                <span class="file-chip-badge">
-                  <Icon name="file" :size="14" />
-                </span>
-                <span>
-                  <strong>{{ file.name }}</strong>
-                  <small>{{ getFileBadgeInfo(file).label }} · {{ formatFileSize(file.size) }}</small>
-                </span>
-                <Icon name="download" :size="16" />
-              </a>
-            </div>
-          </template>
+          <ChatArtifactList
+            v-if="!turn.reply_deleted && !isDeleted(turn, 'assistant')"
+            :attachments="normalizeAttachments(turn)"
+            :bot-id="bot.id"
+            :task-id="turn.task_id"
+          />
         </article>
       </div>
     </div>

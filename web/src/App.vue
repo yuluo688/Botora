@@ -12,20 +12,14 @@ import {
 import {
   archiveBot,
   archiveGroup,
-  applySystemUpdate,
   continueGroupRun,
   createBot,
   createGroup,
-  getAppSettings,
   getSession,
   getSetupStatus,
-  getSystemUpdateStatus,
-  listSkills,
   loginSession,
   logoutSession,
   restoreWorkspacePages,
-  sendChatMessage,
-  sendGroupMessage,
   setCsrfProvider,
   setupAdmin,
   startBrowserLogin,
@@ -68,9 +62,11 @@ import { useConfirmation } from '@/composables/useConfirmation'
 import { useContextMenu } from '@/composables/useContextMenu'
 import { useEventSync } from '@/composables/useEventSync'
 import { useMediaQuery } from '@/composables/useMediaQuery'
+import { useMessageSubmissions } from '@/composables/useMessageSubmissions'
+import { useModelCatalog } from '@/composables/useModelCatalog'
+import { useSystemUpdate } from '@/composables/useSystemUpdate'
 import { useToast } from '@/composables/useToast'
 import { normalizeAppearance, randomAppearance } from '@/utils/avatarSvg'
-import { buildModelSelectOptions, extractProvidersFromSettings } from '@/utils/settings'
 import {
   formatErrorMessage,
   formatTaskState,
@@ -80,20 +76,13 @@ import {
   ApiError,
   type Bot,
   type ChatGroup,
-  type ChatImageInfo,
   type ContextMenuItem,
   type CreateBotPayload,
   type CreateGroupPayload,
-  type GroupMessageSubmissionRequest,
   type HostControlLevel,
-  type MessageSubmissionState,
-  type MCPServer,
-  type ModelProvider,
   type NormalizedBotAppearance,
   type SessionInfo,
   type SetupStatus,
-  type SkillItem,
-  type SystemUpdateStatus,
   type Task,
   type WorkspaceDraft,
   type WorkspaceRestore,
@@ -119,10 +108,6 @@ const message = ref('')
 const setup = ref<SetupStatus | null>(null)
 const appSettings = ref<'general' | 'first-model' | null>(null)
 const settingsInitialTab = ref<'model' | 'mcp' | 'skills' | 'password' | 'vault' | 'system' | 'update'>('model')
-const systemUpdate = ref<SystemUpdateStatus | null>(null)
-const updateBannerDismissed = ref('')
-const restartingUpdate = reactive({ active: false, version: '' })
-const updateApplying = ref(false)
 const appSettingsRef = ref<InstanceType<typeof ApplicationSettings> | null>(null)
 const skillDraft = ref<{ taskId: string; create: boolean } | null>(null)
 const skillDraftRefresh = ref(0)
@@ -136,10 +121,6 @@ let setupToken =
     : ''
 if (setupToken && typeof history !== 'undefined') {
   history.replaceState(history.state, '', location.pathname + location.search)
-}
-
-type GroupSubmissionState = Omit<MessageSubmissionState, 'request'> & {
-  request?: GroupMessageSubmissionRequest
 }
 
 const activeBotStorageKey = 'botora.activeBot'
@@ -156,11 +137,6 @@ const fullWorkspace = ref(false)
 const globalPage = ref<GlobalPage>('chat')
 const manageSection = ref<'profile' | 'preferences' | 'routines'>('profile')
 
-const drafts = ref<Record<string, string>>({})
-const groupDrafts = ref<Record<string, string>>({})
-const forwardedGroupImages = ref<Record<string, ChatImageInfo[]>>({})
-const submissions = ref<Record<string, MessageSubmissionState>>({})
-const groupSubmissions = ref<Record<string, GroupSubmissionState>>({})
 const fileDrafts = ref<Record<string, WorkspaceDraft>>({})
 
 const search = ref('')
@@ -185,44 +161,6 @@ const appearance = ref<NormalizedBotAppearance>(normalizeAppearance())
 const botError = ref('')
 const botSaving = ref(false)
 const returnGroupId = ref('')
-const modelProviders = ref<ModelProvider[]>([])
-const availableMCPServers = ref<MCPServer[]>([])
-const availableSkills = ref<SkillItem[]>([])
-const defaultProviderId = ref('')
-const defaultModelId = ref('')
-
-const defaultModelLabel = computed(() => {
-  if (!defaultModelId.value) return ''
-  const prov = modelProviders.value.find((p) => p.id === defaultProviderId.value)
-  return prov ? `${prov.name} · ${defaultModelId.value}` : defaultModelId.value
-})
-
-const headerModelOptions = computed(() =>
-  buildModelSelectOptions(
-    modelProviders.value,
-    '',
-    '使用全局默认模型',
-    defaultModelId.value || '默认',
-  ).map((option) => option.value ? option : { ...option, icon: 'sparkle' as const }),
-)
-
-async function loadModelProviders(): Promise<void> {
-  if (!auth.value?.settings) return
-  try {
-    const [res, skillRes] = await Promise.all([
-      getAppSettings(),
-      listSkills().catch(() => ({ skills: [] as SkillItem[] })),
-    ])
-    const extracted = extractProvidersFromSettings(res.settings)
-    modelProviders.value = extracted
-    availableMCPServers.value = res.settings.mcp_servers ?? []
-    availableSkills.value = skillRes.skills ?? []
-    defaultProviderId.value = res.settings.default_provider_id ?? ''
-    defaultModelId.value = res.settings.default_model_id ?? ''
-  } catch {
-    // ignore transient settings lookup failure
-  }
-}
 
 const groupEditing = ref(false)
 const groupFormName = ref('')
@@ -251,6 +189,35 @@ let sessionCycle = 0
 let botRequest: CreateBotPayload | null = null
 let groupRequest: CreateGroupPayload | null = null
 const loginRequests = new Map<string, string>()
+
+const {
+  modelProviders,
+  availableMCPServers,
+  availableSkills,
+  defaultModelLabel,
+  headerModelOptions,
+  loadModelProviders,
+  resetModelCatalog,
+} = useModelCatalog(auth)
+
+const {
+  systemUpdate,
+  updateBannerDismissed,
+  updateApplying,
+  restartingUpdate,
+  showUpdateBanner,
+  loadSystemUpdateStatus,
+  handleRestartForUpdate,
+  triggerBannerUpdate,
+  resetSystemUpdateState,
+} = useSystemUpdate({
+  auth,
+  stopEvents: () => stopEvents(),
+  onSignedOut: () => signedOut(),
+  onBeforeRestart: () => { appSettings.value = null },
+  notify,
+  openUpdateSettings: () => openSettings('general', 'chat', 'update'),
+})
 
 const syncState = useEventSync({
   auth,
@@ -296,6 +263,32 @@ const {
   stopEvents,
   resetSyncState,
 } = syncState
+
+const {
+  drafts,
+  groupDrafts,
+  forwardedGroupImages,
+  submissions,
+  groupSubmissions,
+  hasPendingSend,
+  sendMessage,
+  abandonSend,
+  sendGroupChatMessage,
+  abandonGroupSend,
+  forwardImageToGroup,
+  consumeForwardedImages,
+  resetSubmissions,
+} = useMessageSubmissions({
+  auth,
+  groups,
+  isNarrow,
+  sessionCycle: () => sessionCycle,
+  onSignedOut: () => signedOut(),
+  sync,
+  requestConfirmation,
+  notify,
+  selectGroup: (id) => selectGroup(id),
+})
 
 const needsModelSetup = computed(() =>
   Boolean(auth.value?.settings && !auth.value.chat && !bots.value.length),
@@ -422,13 +415,6 @@ const isBusyBot = (bot?: Bot): boolean =>
 const unsavedFileDrafts = computed(() =>
   Object.values(fileDrafts.value).filter((draft) => draft.text !== draft.original || Boolean(draft.name)),
 )
-
-function hasPendingSend(): boolean {
-  return (
-    Object.values(submissions.value).some((item) => item.busy || Boolean(item.error)) ||
-    Object.values(groupSubmissions.value).some((item) => item.busy || Boolean(item.error))
-  )
-}
 
 function fileDraftBeforeUnload(event: BeforeUnloadEvent): void {
   if (unsavedFileDrafts.value.length || hasPendingSend()) {
@@ -768,72 +754,6 @@ function updateSession(session: SessionInfo): void {
   else scheduleSync()
 }
 
-async function loadSystemUpdateStatus(): Promise<void> {
-  if (!auth.value?.settings) return
-  try {
-    systemUpdate.value = await getSystemUpdateStatus()
-  } catch {
-    // Ignore transient errors during startup or minimal test mocks.
-  }
-}
-
-const showUpdateBanner = computed(() =>
-  Boolean(
-    systemUpdate.value?.ready_to_install &&
-    systemUpdate.value?.schema_compatible &&
-    systemUpdate.value?.staged_version &&
-    updateBannerDismissed.value !== systemUpdate.value.staged_version &&
-    !restartingUpdate.active,
-  ),
-)
-
-let restartPollTimer: ReturnType<typeof setInterval> | undefined
-
-function handleRestartForUpdate(version: string): void {
-  restartingUpdate.active = true
-  restartingUpdate.version = version
-  appSettings.value = null
-  stopEvents()
-  clearInterval(restartPollTimer)
-  const startedAt = Date.now()
-  restartPollTimer = setInterval(async () => {
-    if (Date.now() - startedAt > 90_000) {
-      clearInterval(restartPollTimer)
-      return
-    }
-    try {
-      await getSetupStatus()
-      clearInterval(restartPollTimer)
-      window.location.reload()
-    } catch {
-      // Server still restarting; wait for next poll.
-    }
-  }, 1200)
-}
-
-async function triggerBannerUpdate(): Promise<void> {
-  if (updateApplying.value) return
-  updateApplying.value = true
-  try {
-    const res = await applySystemUpdate()
-    systemUpdate.value = res
-    if (res.wait_idle_pending) {
-      notify('已设置当前任务空闲后自动备份并更新重启')
-    } else {
-      handleRestartForUpdate(res.staged_version || res.latest?.version || '')
-    }
-  } catch (err) {
-    if (err instanceof ApiError && err.status === 401) {
-      signedOut()
-    } else {
-      openSettings('general', 'chat', 'update')
-      notify(formatErrorMessage(err))
-    }
-  } finally {
-    updateApplying.value = false
-  }
-}
-
 function openSettings(
   mode: 'general' | 'first-model' = 'general',
   returnPane: 'list' | 'chat' = 'chat',
@@ -899,20 +819,12 @@ function signedOut(): void {
   activeBot.value = ''
   activeGroup.value = ''
   returnGroupId.value = ''
-  modelProviders.value = []
-  availableMCPServers.value = []
-  availableSkills.value = []
-  defaultProviderId.value = ''
-  defaultModelId.value = ''
+  resetModelCatalog()
   groupInspectorView.value = 'overview'
   groupInspectorMemberId.value = ''
   workspaceError.value = ''
-  drafts.value = {}
-  groupDrafts.value = {}
-  forwardedGroupImages.value = {}
+  resetSubmissions()
   fileDrafts.value = {}
-  submissions.value = {}
-  groupSubmissions.value = {}
   message.value = ''
   botDialog.value?.close()
   groupDialog.value?.close()
@@ -931,11 +843,7 @@ function signedOut(): void {
   appSettings.value = null
   skillDraft.value = null
   settingsInitialTab.value = 'model'
-  systemUpdate.value = null
-  updateBannerDismissed.value = ''
-  clearInterval(restartPollTimer)
-  restartingUpdate.active = false
-  restartingUpdate.version = ''
+  resetSystemUpdateState()
   globalPage.value = 'chat'
   settingsReturnPane.value = 'chat'
 }
@@ -989,179 +897,6 @@ function updateDraft(bot: string, value: string): void {
 
 function handleGroupDraftChange(value: string): void {
   if (activeGroup.value) groupDrafts.value[activeGroup.value] = value
-}
-
-async function sendMessage(
-  bot: string,
-  retry = false,
-  media: string[] | { imageIds?: string[]; fileIds?: string[]; newTask?: boolean } = [],
-  resendText?: string,
-): Promise<void> {
-  const previous = submissions.value[bot]
-  const draft = retry ? previous?.sentDraft : (resendText ?? drafts.value[bot] ?? '')
-  const preserveDraft = retry ? Boolean(previous?.preserveDraft) : resendText !== undefined
-  const trimmed = draft?.trim() ?? ''
-  const passedImages = Array.isArray(media) ? media : (media.imageIds ?? [])
-  const passedFiles = Array.isArray(media) ? [] : (media.fileIds ?? [])
-  const effectiveImages = retry ? (previous?.request?.image_ids ?? []) : passedImages
-  const effectiveFiles = retry ? (previous?.request?.file_ids ?? []) : passedFiles
-  const cycle = sessionCycle
-
-  if (
-    (!trimmed && effectiveImages.length === 0 && effectiveFiles.length === 0) ||
-    previous?.busy ||
-    !auth.value ||
-    !(auth.value.chat || auth.value.chat_open) ||
-    (retry ? !previous?.error : Boolean(previous?.error))
-  ) {
-    return
-  }
-
-  const request =
-    retry && previous?.request
-      ? previous.request
-      : {
-          text: trimmed,
-          client_request_id: crypto.randomUUID(),
-          ...(effectiveImages.length ? { image_ids: effectiveImages } : {}),
-          ...(effectiveFiles.length ? { file_ids: effectiveFiles } : {}),
-          ...(resendText !== undefined || (!Array.isArray(media) && media.newTask) ? { new_task: true } : {}),
-        }
-
-  submissions.value[bot] = {
-    request,
-    sentDraft: draft,
-    preserveDraft,
-    busy: true,
-    error: '',
-    accepted: previous?.accepted || '',
-  }
-
-  try {
-    const sent = await sendChatMessage(bot, request)
-    if (cycle !== sessionCycle) return
-    if (!preserveDraft && drafts.value[bot] === draft) drafts.value[bot] = ''
-    submissions.value[bot] = { accepted: sent.id, preserveDraft }
-    void sync()
-  } catch (err) {
-    if (cycle !== sessionCycle) return
-    if (err instanceof ApiError && err.status === 401) {
-      signedOut()
-      return
-    }
-    submissions.value[bot].error = formatErrorMessage(err, '网络或服务暂时不可用。')
-  } finally {
-    if (cycle === sessionCycle && submissions.value[bot]) {
-      submissions.value[bot].busy = false
-    }
-  }
-}
-
-async function abandonSend(bot: string): Promise<void> {
-  const entry = submissions.value[bot]
-  if (!entry?.error || entry.busy) return
-  const confirmed = await requestConfirmation({
-    title: isNarrow.value ? '放弃确认发送结果' : '放弃确认原消息？',
-    text: isNarrow.value
-      ? '消息可能已经提交。\n再次发送可能让 Bot 重复执行。'
-      : '原消息可能已提交。再次发送可能重复执行。',
-    confirm: '放弃确认',
-    icon: 'info',
-  })
-  if (!confirmed || submissions.value[bot] !== entry || !entry.error || entry.busy) return
-  submissions.value[bot] = { accepted: entry.accepted || '' }
-}
-
-async function sendGroupChatMessage(
-  groupId: string,
-  retry = false,
-  payload?: { mentions: string[]; imageIds: string[]; fileIds?: string[] },
-): Promise<void> {
-  const previous = groupSubmissions.value[groupId]
-  const draft = retry ? previous?.sentDraft : (groupDrafts.value[groupId] ?? '')
-  const trimmed = draft?.trim() ?? ''
-  const mentions = retry ? (previous?.request?.mentions ?? []) : (payload?.mentions ?? [])
-  const imageIds = retry ? (previous?.request?.image_ids ?? []) : (payload?.imageIds ?? [])
-  const fileIds = retry ? (previous?.request?.file_ids ?? []) : (payload?.fileIds ?? [])
-  const cycle = sessionCycle
-
-  if (
-    (!trimmed && imageIds.length === 0 && fileIds.length === 0) ||
-    previous?.busy ||
-    !auth.value ||
-    !(auth.value.chat || auth.value.chat_open) ||
-    (retry ? !previous?.error : Boolean(previous?.error))
-  ) {
-    return
-  }
-
-  const request: GroupMessageSubmissionRequest =
-    retry && previous?.request
-      ? previous.request
-      : {
-          text: trimmed,
-          client_request_id: crypto.randomUUID(),
-          ...(mentions.length ? { mentions } : {}),
-          ...(imageIds.length ? { image_ids: imageIds } : {}),
-          ...(fileIds.length ? { file_ids: fileIds } : {}),
-        }
-
-  groupSubmissions.value[groupId] = {
-    request,
-    sentDraft: draft,
-    busy: true,
-    error: '',
-    accepted: previous?.accepted || '',
-  }
-
-  try {
-    const sent = await sendGroupMessage(groupId, request)
-    if (cycle !== sessionCycle) return
-    if (groupDrafts.value[groupId] === draft) groupDrafts.value[groupId] = ''
-    groupSubmissions.value[groupId] = { accepted: String(sent.message.id) }
-    void sync()
-  } catch (err) {
-    if (cycle !== sessionCycle) return
-    if (err instanceof ApiError && err.status === 401) {
-      signedOut()
-      return
-    }
-    groupSubmissions.value[groupId].error = formatErrorMessage(err, '网络或服务暂时不可用。')
-  } finally {
-    if (cycle === sessionCycle && groupSubmissions.value[groupId]) {
-      groupSubmissions.value[groupId].busy = false
-    }
-  }
-}
-
-async function abandonGroupSend(groupId: string): Promise<void> {
-  const entry = groupSubmissions.value[groupId]
-  if (!entry?.error || entry.busy) return
-  const confirmed = await requestConfirmation({
-    title: isNarrow.value ? '放弃确认群聊发送' : '放弃确认群聊消息？',
-    text: isNarrow.value
-      ? '群聊消息可能已经提交。\n再次发送可能重复触发讨论。'
-      : '原消息可能已提交。再次发送可能重复触发。',
-    confirm: '放弃确认',
-    icon: 'info',
-  })
-  if (!confirmed || groupSubmissions.value[groupId] !== entry || !entry.error || entry.busy) return
-  groupSubmissions.value[groupId] = { accepted: entry.accepted || '' }
-}
-
-function forwardImageToGroup(image: ChatImageInfo, groupId: string): void {
-  if (!groups.value.some((g) => g.id === groupId)) return
-  const existing = forwardedGroupImages.value[groupId] ?? []
-  forwardedGroupImages.value[groupId] = [...existing, image]
-  selectGroup(groupId)
-  const target = groups.value.find((g) => g.id === groupId)
-  if (target) notify(`已将图片带入群聊「${target.name}」输入栏`)
-}
-
-function consumeForwardedImages(groupId: string): void {
-  if (forwardedGroupImages.value[groupId]?.length) {
-    delete forwardedGroupImages.value[groupId]
-  }
 }
 
 function openTask(entry: Partial<Task> & { id: string }): void {
@@ -1662,7 +1397,6 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   signedOut()
   clearInterval(workspaceTimer)
-  clearInterval(restartPollTimer)
   window.removeEventListener('keydown', globalShortcut)
   window.removeEventListener('beforeunload', fileDraftBeforeUnload)
 })

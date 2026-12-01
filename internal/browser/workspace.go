@@ -23,11 +23,52 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
+func (p *Page) handleNavigationOrDialogEvent(ev any, main *cdp.FrameID, validate func(string) (string, bool)) bool {
+	switch v := ev.(type) {
+	case *page.EventFrameNavigated:
+		if v.Frame.ParentID == "" {
+			*main = v.Frame.ID
+			address, _ := validate(v.Frame.URL)
+			p.manual.Store(&ManualState{URL: address})
+		}
+		return true
+	case *page.EventNavigatedWithinDocument:
+		if v.FrameID == *main {
+			address, _ := validate(v.URL)
+			p.manual.Store(&ManualState{URL: address})
+		}
+		return true
+	case *page.EventJavascriptDialogOpening:
+		state := p.ManualState()
+		message := []rune(v.Message)
+		state.Dialog, state.Message = string(v.Type), string(message[:min(len(message), 400)])
+		p.manual.Store(&state)
+		return true
+	case *page.EventJavascriptDialogClosed:
+		p.manual.Store(&ManualState{URL: p.ManualState().URL})
+		return true
+	default:
+		return false
+	}
+}
+
 func (p *Page) trackWorkspaceNavigation() {
 	var main cdp.FrameID
 	pending := make(map[cdp.FrameID]int64)
 	_ = chromedp.Listen(p.ctx, func(ev any) {
 		p.trackWorkspaceResponseError(ev)
+		if nav, ok := ev.(*page.EventFrameNavigated); ok && nav.Frame.ParentID == "" {
+			p.clearWorkspaceResponseErrors()
+			if status, ok := pending[nav.Frame.ID]; ok {
+				p.httpStatus.Store(status)
+			} else if main != nav.Frame.ID {
+				p.httpStatus.Store(0)
+			}
+			clear(pending)
+		}
+		if p.handleNavigationOrDialogEvent(ev, &main, workspaceAddress) {
+			return
+		}
 		switch v := ev.(type) {
 		case *network.EventRequestWillBeSent:
 			if v.Type == network.ResourceTypeDocument && v.FrameID == main {
@@ -41,31 +82,6 @@ func (p *Page) trackWorkspaceNavigation() {
 					pending[v.FrameID] = v.Response.Status
 				}
 			}
-		case *page.EventFrameNavigated:
-			if v.Frame.ParentID == "" {
-				p.clearWorkspaceResponseErrors()
-				if status, ok := pending[v.Frame.ID]; ok {
-					p.httpStatus.Store(status)
-				} else if main != v.Frame.ID {
-					p.httpStatus.Store(0)
-				}
-				clear(pending)
-				main = v.Frame.ID
-				address, _ := workspaceAddress(v.Frame.URL)
-				p.manual.Store(&ManualState{URL: address})
-			}
-		case *page.EventNavigatedWithinDocument:
-			if v.FrameID == main {
-				address, _ := workspaceAddress(v.URL)
-				p.manual.Store(&ManualState{URL: address})
-			}
-		case *page.EventJavascriptDialogOpening:
-			state := p.ManualState()
-			message := []rune(v.Message)
-			state.Dialog, state.Message = string(v.Type), string(message[:min(len(message), 400)])
-			p.manual.Store(&state)
-		case *page.EventJavascriptDialogClosed:
-			p.manual.Store(&ManualState{URL: p.ManualState().URL})
 		}
 	})
 }

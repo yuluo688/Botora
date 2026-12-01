@@ -344,6 +344,9 @@ func (a *assistantRun) seeWorkspace(ctx context.Context, args map[string]string)
 	if err != nil {
 		return nil, err
 	}
+	if ctx.Err() == nil {
+		a.event("tool_step", "已视觉观察当前浏览器画面")
+	}
 	return map[string]any{"untrusted_visual_observation": answer, "width": browser.PublicWidth, "height": browser.PublicHeight}, nil
 }
 

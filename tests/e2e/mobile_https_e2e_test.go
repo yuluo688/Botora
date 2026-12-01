@@ -130,7 +130,7 @@ document.body.style.background = '#26be5e';
 					t.Error("manual browser state reached the model")
 				}
 				_ = json.Unmarshal(raw, &last)
-				handback = handback || (last.Role == "system" && strings.Contains(last.Content, "人工已交还"))
+				handback = handback || (last.Role == "user" && strings.Contains(last.Content, "<runtime>") && strings.Contains(last.Content, "人工已交还"))
 			}
 			if !handback || last.Role != "user" || last.Content != goal {
 				t.Error("handback must be reported separately from the unchanged user message", last)

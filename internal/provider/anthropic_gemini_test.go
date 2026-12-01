@@ -379,3 +379,165 @@ func TestGeminiToolLoopBudgetAndProbe(t *testing.T) {
 		t.Fatalf("expected 401 HTTPError for gemini, got %v", err)
 	}
 }
+
+func TestConversationSingleSystemMessageAnthropicAndGemini(t *testing.T) {
+	conv := agent.Conversation{
+		Role:              "数据分析师",
+		Memory:            "用列表回复",
+		GroupSystemPrompt: "群聊「数据组」",
+		OlderHistory:      true,
+		Runtime:           "服务恢复继续",
+		RuntimeAfterGoal:  true,
+	}
+	scheduleTool := agent.Tool{
+		Name:        "create_botora_schedule",
+		Description: "schedule",
+		Run:         func(context.Context, string) (string, error) { return `{}`, nil },
+	}
+
+	t.Run("anthropic", func(t *testing.T) {
+		var sawSystem, sawMessages int
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				System []struct {
+					Text string `json:"text"`
+				} `json:"system"`
+				Messages []struct {
+					Role    string `json:"role"`
+					Content []struct {
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"messages"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			sawSystem = len(body.System)
+			sawMessages = len(body.Messages)
+			var sysText strings.Builder
+			for _, s := range body.System {
+				sysText.WriteString(s.Text)
+			}
+			for _, want := range []string{"数据分析师", "用列表回复", "群聊「数据组」", "read_older_conversation"} {
+				if !strings.Contains(sysText.String(), want) {
+					t.Errorf("anthropic system missing %q", want)
+				}
+			}
+			if strings.Contains(sysText.String(), "服务恢复继续") || strings.Contains(sysText.String(), "当前服务时间：") {
+				t.Errorf("anthropic system leaked dynamic runtime: %s", sysText.String())
+			}
+			var userText strings.Builder
+			for _, msg := range body.Messages {
+				if msg.Role != "user" && msg.Role != "assistant" {
+					t.Errorf("anthropic messages[] contained invalid role %q", msg.Role)
+				}
+				for _, part := range msg.Content {
+					userText.WriteString(part.Text)
+				}
+			}
+			if !strings.Contains(userText.String(), "服务恢复继续") || !strings.Contains(userText.String(), "当前服务时间：") {
+				t.Errorf("anthropic messages[] missing runtime context: %s", userText.String())
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":          "msg_1",
+				"type":        "message",
+				"role":        "assistant",
+				"model":       "claude-sonnet-4-5",
+				"stop_reason": "end_turn",
+				"content":     []map[string]any{{"type": "text", "text": "ANTHROPIC_OK"}},
+				"usage":       map[string]int{"input_tokens": 10, "output_tokens": 4},
+			})
+		}))
+		defer srv.Close()
+
+		cm, err := NewAnthropic(Config{
+			Endpoint: srv.URL + "/v1/messages",
+			Protocol: "anthropic",
+			Model:    "claude-sonnet-4-5",
+			APIKey:   "anth-key",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := agent.RunAssistant(t.Context(), cm, conv, "分析本季度数据", []tool.BaseTool{scheduleTool})
+		if err != nil || reply != "ANTHROPIC_OK" || sawSystem != 1 || sawMessages < 2 {
+			t.Fatalf("reply=%q err=%v sawSystem=%d sawMessages=%d", reply, err, sawSystem, sawMessages)
+		}
+	})
+
+	t.Run("gemini", func(t *testing.T) {
+		var sawContents int
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				SystemInstruction struct {
+					Parts []struct {
+						Text string `json:"text"`
+					} `json:"parts"`
+				} `json:"systemInstruction"`
+				Contents []struct {
+					Role  string `json:"role"`
+					Parts []struct {
+						Text string `json:"text"`
+					} `json:"parts"`
+				} `json:"contents"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			sawContents = len(body.Contents)
+			var sysText strings.Builder
+			for _, p := range body.SystemInstruction.Parts {
+				sysText.WriteString(p.Text)
+			}
+			for _, want := range []string{"数据分析师", "用列表回复", "群聊「数据组」", "read_older_conversation"} {
+				if !strings.Contains(sysText.String(), want) {
+					t.Errorf("gemini systemInstruction missing %q", want)
+				}
+			}
+			if strings.Contains(sysText.String(), "服务恢复继续") || strings.Contains(sysText.String(), "当前服务时间：") {
+				t.Errorf("gemini systemInstruction leaked dynamic runtime: %s", sysText.String())
+			}
+			var userText strings.Builder
+			for _, content := range body.Contents {
+				if content.Role != "user" && content.Role != "model" {
+					t.Errorf("gemini contents[] contained invalid role %q", content.Role)
+				}
+				for _, part := range content.Parts {
+					userText.WriteString(part.Text)
+				}
+			}
+			if !strings.Contains(userText.String(), "服务恢复继续") || !strings.Contains(userText.String(), "当前服务时间：") {
+				t.Errorf("gemini contents[] missing runtime context: %s", userText.String())
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"candidates": []map[string]any{{
+					"finishReason": "STOP",
+					"content": map[string]any{
+						"role":  "model",
+						"parts": []map[string]any{{"text": "GEMINI_OK"}},
+					},
+				}},
+				"usageMetadata": map[string]int{"promptTokenCount": 10, "candidatesTokenCount": 4, "totalTokenCount": 14},
+			})
+		}))
+		defer srv.Close()
+
+		cm, err := NewGemini(Config{
+			Endpoint: srv.URL + "/v1beta",
+			Protocol: "gemini",
+			Model:    "gemini-2.5-flash",
+			APIKey:   "gem-key",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := agent.RunAssistant(t.Context(), cm, conv, "分析本季度数据", []tool.BaseTool{scheduleTool})
+		if err != nil || reply != "GEMINI_OK" || sawContents < 2 {
+			t.Fatalf("reply=%q err=%v sawContents=%d", reply, err, sawContents)
+		}
+	})
+}

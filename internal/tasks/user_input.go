@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"botora/internal/agent"
 	"botora/internal/store"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
@@ -127,103 +126,101 @@ func asBool(v any) bool {
 }
 
 func (a *assistantRun) userInputTool(gen uint64) tool.BaseTool {
-	return agent.Tool{
-		Name:        "request_user_input",
-		Description: "Send an interactive choice and/or credential input card to the user and pause until they submit or skip. Use when offering selectable choices (A/B options) or requesting credentials/secrets (use type='password' for masked inputs) or missing parameters.",
-		Params: map[string]*schema.ParameterInfo{
-			"title":        {Type: schema.String, Desc: "Concise Chinese question or form title, up to 200 chars.", Required: true},
-			"description":  {Type: schema.String, Desc: "Optional brief helper sentence explaining why this is needed.", Required: false},
-			"options_json": {Type: schema.String, Desc: "Optional JSON array of selectable options: [{\"id\":\"A\",\"label\":\"Option text\",\"description\":\"Optional detail\"}]", Required: false},
-			"multi_select": {Type: schema.Boolean, Desc: "Whether multiple options can be selected simultaneously.", Required: false},
-			"allow_custom": {Type: schema.Boolean, Desc: "Whether to include a custom free-text option/input.", Required: false},
-			"custom_label": {Type: schema.String, Desc: "Optional label for the custom option, default 其他。", Required: false},
-			"fields_json":  {Type: schema.String, Desc: "Optional JSON array of input fields: [{\"name\":\"username\",\"label\":\"账号\",\"type\":\"text\",\"required\":true},{\"name\":\"password\",\"label\":\"密码\",\"type\":\"password\",\"required\":true}]", Required: false},
-		},
-		Run: func(ctx context.Context, raw string) (string, error) {
-			a.r.gate.Lock()
-			defer a.r.gate.Unlock()
-			if err := a.toolReady(ctx, gen, "request_user_input"); err != nil {
-				return toolWaitResult(err)
-			}
-			var payload map[string]any
-			if len(raw) > 64<<10 || json.Unmarshal([]byte(raw), &payload) != nil || payload == nil {
-				return `{"error":"请求参数无效"}`, nil
-			}
-			optionsVal := payload["options_json"]
-			if optionsVal == nil {
-				optionsVal = payload["options"]
-			}
-			opts, err := parseOptionsRaw(optionsVal)
-			if err != nil {
-				b, _ := json.Marshal(map[string]string{"error": err.Error()})
-				return string(b), nil
-			}
-			fieldsVal := payload["fields_json"]
-			if fieldsVal == nil {
-				fieldsVal = payload["fields"]
-			}
-			fields, err := parseFieldsRaw(fieldsVal)
-			if err != nil {
-				b, _ := json.Marshal(map[string]string{"error": err.Error()})
-				return string(b), nil
-			}
-			prompt := store.UserInputPrompt{
-				PromptID:    store.ID(),
-				Title:       strings.TrimSpace(asString(payload["title"])),
-				Description: strings.TrimSpace(asString(payload["description"])),
-				MultiSelect: asBool(payload["multi_select"]),
-				AllowCustom: asBool(payload["allow_custom"]),
-				CustomLabel: strings.TrimSpace(asString(payload["custom_label"])),
-				Options:     opts,
-				Fields:      fields,
-			}
-			prompt.Description = a.redactOutput(prompt.Description)
-			prompt.CustomLabel = a.redactOutput(prompt.CustomLabel)
-			for i, option := range prompt.Options {
-				if a.redactOutput(option.ID) != option.ID {
-					return `{"error":"选项 ID 含有已提交的敏感值"}`, nil
+	const name = "request_user_input"
+	params := map[string]*schema.ParameterInfo{
+		"title":        {Type: schema.String, Desc: "Concise Chinese question or form title, up to 200 chars.", Required: true},
+		"description":  {Type: schema.String, Desc: "Optional brief helper sentence explaining why this is needed.", Required: false},
+		"options_json": {Type: schema.String, Desc: "Optional JSON array of selectable options: [{\"id\":\"A\",\"label\":\"Option text\",\"description\":\"Optional detail\"}]", Required: false},
+		"multi_select": {Type: schema.Boolean, Desc: "Whether multiple options can be selected simultaneously.", Required: false},
+		"allow_custom": {Type: schema.Boolean, Desc: "Whether to include a custom free-text option/input.", Required: false},
+		"custom_label": {Type: schema.String, Desc: "Optional label for the custom option, default 其他。", Required: false},
+		"fields_json":  {Type: schema.String, Desc: "Optional JSON array of input fields: [{\"name\":\"username\",\"label\":\"账号\",\"type\":\"text\",\"required\":true},{\"name\":\"password\",\"label\":\"密码\",\"type\":\"password\",\"required\":true}]", Required: false},
+	}
+	info := newGatedParamsInfo(name,
+		"Send an interactive choice and/or credential input card to the user and pause until they submit or skip. Use when offering selectable choices (A/B options) or requesting credentials/secrets (use type='password' for masked inputs) or missing parameters.",
+		params)
+	return &gatedTool{
+		info: info,
+		run: func(ctx context.Context, raw string) (string, error) {
+			var prompt store.UserInputPrompt
+			return a.invokeGated(ctx, gen, name, raw, func() error {
+				var payload map[string]any
+				if len(raw) > 64<<10 || json.Unmarshal([]byte(raw), &payload) != nil || payload == nil {
+					return &toolInputError{"请求参数无效"}
 				}
-				prompt.Options[i].Label = a.redactOutput(option.Label)
-				prompt.Options[i].Description = a.redactOutput(option.Description)
-			}
-			for i, field := range prompt.Fields {
-				if a.redactOutput(field.Name) != field.Name {
-					return `{"error":"字段名称含有已提交的敏感值"}`, nil
+				optionsVal := payload["options_json"]
+				if optionsVal == nil {
+					optionsVal = payload["options"]
 				}
-				prompt.Fields[i].Label = a.redactOutput(field.Label)
-				prompt.Fields[i].Placeholder = a.redactOutput(field.Placeholder)
-			}
-			if !store.NormalizeAndValidateUserInputPrompt(&prompt) {
-				return `{"error":"交互卡片标题、选项或字段格式无效"}`, nil
-			}
-			if err := a.validateNotice(prompt.Title); err != nil {
-				b, _ := json.Marshal(map[string]string{"error": err.Error()})
-				return string(b), nil
-			}
-			a.s.mu.Lock()
-			if ctx.Err() != nil || a.r.ctx.Err() != nil || a.r.t.State != "running" {
+				opts, err := parseOptionsRaw(optionsVal)
+				if err != nil {
+					return &toolInputError{err.Error()}
+				}
+				fieldsVal := payload["fields_json"]
+				if fieldsVal == nil {
+					fieldsVal = payload["fields"]
+				}
+				fields, err := parseFieldsRaw(fieldsVal)
+				if err != nil {
+					return &toolInputError{err.Error()}
+				}
+				prompt = store.UserInputPrompt{
+					PromptID:    store.ID(),
+					Title:       strings.TrimSpace(asString(payload["title"])),
+					Description: strings.TrimSpace(asString(payload["description"])),
+					MultiSelect: asBool(payload["multi_select"]),
+					AllowCustom: asBool(payload["allow_custom"]),
+					CustomLabel: strings.TrimSpace(asString(payload["custom_label"])),
+					Options:     opts,
+					Fields:      fields,
+				}
+				prompt.Description = a.redactOutput(prompt.Description)
+				prompt.CustomLabel = a.redactOutput(prompt.CustomLabel)
+				for i, option := range prompt.Options {
+					if a.redactOutput(option.ID) != option.ID {
+						return &toolInputError{"选项 ID 含有已提交的敏感值"}
+					}
+					prompt.Options[i].Label = a.redactOutput(option.Label)
+					prompt.Options[i].Description = a.redactOutput(option.Description)
+				}
+				for i, field := range prompt.Fields {
+					if a.redactOutput(field.Name) != field.Name {
+						return &toolInputError{"字段名称含有已提交的敏感值"}
+					}
+					prompt.Fields[i].Label = a.redactOutput(field.Label)
+					prompt.Fields[i].Placeholder = a.redactOutput(field.Placeholder)
+				}
+				if !store.NormalizeAndValidateUserInputPrompt(&prompt) {
+					return &toolInputError{"交互卡片标题、选项或字段格式无效"}
+				}
+				if err := a.validateNotice(prompt.Title); err != nil {
+					return &toolInputError{err.Error()}
+				}
+				return nil
+			}, func() (any, error) {
+				a.s.mu.Lock()
+				if ctx.Err() != nil || a.r.ctx.Err() != nil || a.r.t.State != "running" {
+					a.s.mu.Unlock()
+					return nil, errFenced
+				}
+				updated, err := a.s.db.RequestAssistantInput(a.r.t.ID, a.r.t.Version, prompt, store.AssistantCheckpoint{})
+				if err != nil {
+					a.s.mu.Unlock()
+					return nil, &toolInputError{err.Error()}
+				}
+				a.r.t = updated
+				a.r.checkpointSaved = true
+				select {
+				case a.r.wake <- struct{}{}:
+				default:
+				}
 				a.s.mu.Unlock()
-				return "", errFenced
-			}
-			updated, err := a.s.db.RequestAssistantInput(a.r.t.ID, a.r.t.Version, prompt, store.AssistantCheckpoint{})
-			if err != nil {
-				a.s.mu.Unlock()
-				b, _ := json.Marshal(map[string]string{"error": err.Error()})
-				return string(b), nil
-			}
-			a.r.t = updated
-			a.r.checkpointSaved = true
-			select {
-			case a.r.wake <- struct{}{}:
-			default:
-			}
-			a.s.mu.Unlock()
-			b, _ := json.Marshal(map[string]any{
-				"waiting_for_user_input": true,
-				"prompt_id":              prompt.PromptID,
-				"title":                  prompt.Title,
+				return map[string]any{
+					"waiting_for_user_input": true,
+					"prompt_id":              prompt.PromptID,
+					"title":                  prompt.Title,
+				}, nil
 			})
-			return string(b), nil
 		},
 	}
 }

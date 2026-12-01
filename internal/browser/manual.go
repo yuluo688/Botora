@@ -101,26 +101,7 @@ func (b *ManualBrowser) Tab(ctx context.Context, id, address string) (*Page, err
 		return nil, fmt.Errorf("manual page configuration: %w", err)
 	}
 	_ = chromedp.Listen(p.ctx, func(ev any) {
-		switch event := ev.(type) {
-		case *page.EventFrameNavigated:
-			if event.Frame.ParentID == "" {
-				main = event.Frame.ID
-				address, _ := manualAddress(event.Frame.URL)
-				p.manual.Store(&ManualState{URL: address})
-			}
-		case *page.EventNavigatedWithinDocument:
-			if event.FrameID == main {
-				address, _ := manualAddress(event.URL)
-				p.manual.Store(&ManualState{URL: address})
-			}
-		case *page.EventJavascriptDialogOpening:
-			state := p.ManualState()
-			message := []rune(event.Message)
-			state.Dialog, state.Message = string(event.Type), string(message[:min(len(message), 400)])
-			p.manual.Store(&state)
-		case *page.EventJavascriptDialogClosed:
-			p.manual.Store(&ManualState{URL: p.ManualState().URL})
-		}
+		p.handleNavigationOrDialogEvent(ev, &main, manualAddress)
 	})
 	if err := p.ManualNavigate(ctx, address); err != nil {
 		p.Close()

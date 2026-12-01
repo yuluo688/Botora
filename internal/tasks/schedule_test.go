@@ -54,8 +54,7 @@ func (m scheduledReportModel) Generate(_ context.Context, messages []*schema.Mes
 		switch message.Role {
 		case schema.User:
 			hasGoal = hasGoal || message.Content == scheduledReportGoal
-		case schema.System:
-			hasScheduleContext = hasScheduleContext || strings.Contains(message.Content, "当前是 Botora 定时任务")
+			hasScheduleContext = hasScheduleContext || (strings.Contains(message.Content, "<runtime>") && strings.Contains(message.Content, "当前是 Botora 定时任务"))
 		case schema.Tool:
 			receipts = append(receipts, message)
 		}

@@ -306,6 +306,28 @@ func (s *Store) TaskInputImages(taskID string) ([]ChatImage, error) {
 	return out, rows.Err()
 }
 
+func (s *Store) groupMessageImageInfosBatch(msgIDs []int64) (map[int64][]ChatImageInfo, error) {
+	placeholders, args := inPlaceholders(msgIDs)
+	if placeholders == "" {
+		return nil, nil
+	}
+	rows, err := s.db.Query(`SELECT group_message_id,id,name,mime_type,width,height,length(data) FROM group_message_images WHERE group_message_id IN (`+placeholders+`) ORDER BY group_message_id, position`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[int64][]ChatImageInfo)
+	for rows.Next() {
+		var msgID int64
+		var info ChatImageInfo
+		if err := rows.Scan(&msgID, &info.ID, &info.Name, &info.MIMEType, &info.Width, &info.Height, &info.Size); err != nil {
+			return nil, err
+		}
+		out[msgID] = append(out[msgID], info)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) GroupMessageImages(groupMessageID int64) ([]ChatImage, error) {
 	rows, err := s.db.Query(`SELECT id,name,mime_type,width,height,length(data),data FROM group_message_images WHERE group_message_id=? ORDER BY position`, groupMessageID)
 	if err != nil {

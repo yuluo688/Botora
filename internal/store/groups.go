@@ -479,16 +479,9 @@ func (s *Store) queryGroupMessages(groupID string, before int64, limit int, asce
 		if shot.URL != "" {
 			m.Screenshot = &shot
 		}
-		if attachment.Name != "" {
-			m.Attachment = &attachment
-			var extras []AttachmentInfo
-			if err := json.Unmarshal([]byte(extraJSON), &extras); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			if len(extras) > 0 {
-				m.Attachments = append([]AttachmentInfo{attachment}, extras...)
-			}
+		if err := applyAttachmentInfo(&m.Attachment, &m.Attachments, attachment, extraJSON); err != nil {
+			rows.Close()
+			return nil, err
 		}
 		out = append(out, m)
 	}
@@ -497,48 +490,43 @@ func (s *Store) queryGroupMessages(groupID string, before int64, limit int, asce
 		return nil, err
 	}
 	rows.Close()
-	for left, right := 0, len(out)-1; left < right; left, right = left+1, right-1 {
-		out[left], out[right] = out[right], out[left]
+	slices.Reverse(out)
+
+	msgIDs := make([]int64, len(out))
+	taskIDs := make([]string, 0, len(out))
+	for i := range out {
+		msgIDs[i] = out[i].ID
+		if out[i].TaskID != "" {
+			taskIDs = append(taskIDs, out[i].TaskID)
+		}
+	}
+	images, err := s.groupMessageImageInfosBatch(msgIDs)
+	if err != nil {
+		return nil, err
+	}
+	files, err := s.groupMessageFileInfosBatch(msgIDs)
+	if err != nil {
+		return nil, err
+	}
+	notices, steps, exchanges, err := s.hydrateTaskChatDetails(taskIDs)
+	if err != nil {
+		return nil, err
+	}
+	prompts, receipts, err := s.latestTaskInputEventsBatch(taskIDs)
+	if err != nil {
+		return nil, err
 	}
 	for i := range out {
-		imgs, err := s.GroupMessageImages(out[i].ID)
-		if err != nil {
-			return nil, err
-		}
-		if len(imgs) > 0 {
-			infos := make([]ChatImageInfo, len(imgs))
-			for j := range imgs {
-				infos[j] = imgs[j].ChatImageInfo
-			}
-			out[i].InputImages = infos
-		}
-		files, err := s.GroupMessageFileInfos(out[i].ID)
-		if err != nil {
-			return nil, err
-		}
-		if len(files) > 0 {
-			out[i].InputFiles = files
-		}
-		if out[i].TaskID != "" {
-			notices, err := s.taskNotices(out[i].TaskID)
-			if err != nil {
-				return nil, err
-			}
-			out[i].Notices = notices
-			steps, err := s.taskSteps(out[i].TaskID)
-			if err != nil {
-				return nil, err
-			}
-			out[i].Steps = steps
+		out[i].InputImages = images[out[i].ID]
+		out[i].InputFiles = files[out[i].ID]
+		if tid := out[i].TaskID; tid != "" {
+			out[i].Notices = notices[tid]
+			out[i].Steps = steps[tid]
 			if out[i].State == "waiting_user" {
-				out[i].PendingInput = s.activeTaskPrompt(out[i].TaskID)
+				out[i].PendingInput = prompts[tid]
 			}
-			out[i].InputReceipt = s.latestTaskReceipt(out[i].TaskID)
-			exchanges, err := s.BotExchanges(out[i].TaskID)
-			if err != nil {
-				return nil, err
-			}
-			out[i].Exchanges = exchanges
+			out[i].InputReceipt = receipts[tid]
+			out[i].Exchanges = exchanges[tid]
 		}
 	}
 	return out, nil

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -603,15 +604,8 @@ WHERE u.conversation_id=? AND u.role='user' AND (u.deleted=0 OR (a.id IS NOT NUL
 		if shot.URL != "" {
 			t.Screenshot = &shot
 		}
-		if attachment.Name != "" {
-			t.Attachment = &attachment
-			var extras []AttachmentInfo
-			if err := json.Unmarshal([]byte(extraJSON), &extras); err != nil {
-				return nil, 0, err
-			}
-			if len(extras) > 0 {
-				t.Attachments = append([]AttachmentInfo{attachment}, extras...)
-			}
+		if err := applyAttachmentInfo(&t.Attachment, &t.Attachments, attachment, extraJSON); err != nil {
+			return nil, 0, err
 		}
 		if t.ReplyDeleted {
 			t.Notice = ""
@@ -649,71 +643,127 @@ WHERE u.conversation_id=? AND u.role='user' AND (u.deleted=0 OR (a.id IS NOT NUL
 	}
 	rows.Close()
 	if !compact {
-		for left, right := 0, len(turns)-1; left < right; left, right = left+1, right-1 {
-			turns[left], turns[right] = turns[right], turns[left]
-		}
+		slices.Reverse(turns)
 	}
 	if ui {
+		taskIDs := make([]string, 0, len(turns))
 		for i := range turns {
 			if !turns[i].ReplyDeleted {
-				exchanges, exErr := s.BotExchanges(turns[i].TaskID)
-				if exErr != nil {
-					return nil, 0, exErr
-				}
-				turns[i].Exchanges = exchanges
-				notices, noticeErr := s.taskNotices(turns[i].TaskID)
-				if noticeErr != nil {
-					return nil, 0, noticeErr
-				}
-				turns[i].Notices = notices
-				steps, stepErr := s.taskSteps(turns[i].TaskID)
-				if stepErr != nil {
-					return nil, 0, stepErr
-				}
-				turns[i].Steps = steps
+				taskIDs = append(taskIDs, turns[i].TaskID)
+			}
+		}
+		notices, steps, exchanges, err := s.hydrateTaskChatDetails(taskIDs)
+		if err != nil {
+			return nil, 0, err
+		}
+		for i := range turns {
+			if !turns[i].ReplyDeleted {
+				turns[i].Exchanges = exchanges[turns[i].TaskID]
+				turns[i].Notices = notices[turns[i].TaskID]
+				turns[i].Steps = steps[turns[i].TaskID]
 			}
 		}
 	}
 	return turns, olderBefore, nil
 }
 
-func (s *Store) taskNotices(taskID string) ([]string, error) {
-	rows, err := s.db.Query(`SELECT message FROM task_events WHERE task_id=? AND type=? AND message<>'' ORDER BY id ASC`, taskID, assistantNoticeEvent)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var notices []string
-	for rows.Next() {
-		var msg string
-		if err := rows.Scan(&msg); err != nil {
-			return nil, err
-		}
-		if len(notices) > 0 && notices[len(notices)-1] == msg {
+func inPlaceholders[T comparable](vals []T) (string, []any) {
+	var zero T
+	seen := make(map[T]struct{}, len(vals))
+	args := make([]any, 0, len(vals))
+	for _, v := range vals {
+		if v == zero {
 			continue
 		}
-		notices = append(notices, msg)
+		if _, ok := seen[v]; ok {
+			continue
+		}
+		seen[v] = struct{}{}
+		args = append(args, v)
 	}
-	return notices, rows.Err()
+	if len(args) == 0 {
+		return "", nil
+	}
+	return strings.Repeat(",?", len(args))[1:], args
 }
 
-func (s *Store) taskSteps(taskID string) ([]Event, error) {
-	rows, err := s.db.Query(`SELECT id,task_id,type,message,time FROM (
-		SELECT id,task_id,type,message,time FROM task_events
-		WHERE task_id=? AND message<>'' AND type NOT IN ('queued','running','succeeded','user_input_prompt','user_input_reply','assistant_notice','routine_reminder')
-		ORDER BY id DESC LIMIT 64
-	) ORDER BY id ASC`, taskID)
+func applyAttachmentInfo(target **AttachmentInfo, all *[]AttachmentInfo, att AttachmentInfo, extraJSON string) error {
+	if att.Name == "" {
+		return nil
+	}
+	*target = &att
+	var extras []AttachmentInfo
+	if err := json.Unmarshal([]byte(extraJSON), &extras); err != nil {
+		return err
+	}
+	if len(extras) > 0 {
+		*all = append([]AttachmentInfo{att}, extras...)
+	}
+	return nil
+}
+
+func (s *Store) hydrateTaskChatDetails(taskIDs []string) (map[string][]string, map[string][]Event, map[string][]BotExchange, error) {
+	notices, err := s.taskNoticesBatch(taskIDs)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	steps, err := s.taskStepsBatch(taskIDs)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	exchanges, err := s.botExchangesBatch(taskIDs)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return notices, steps, exchanges, nil
+}
+
+func (s *Store) taskNoticesBatch(taskIDs []string) (map[string][]string, error) {
+	placeholders, inArgs := inPlaceholders(taskIDs)
+	if placeholders == "" {
+		return nil, nil
+	}
+	args := append([]any{assistantNoticeEvent}, inArgs...)
+	rows, err := s.db.Query(`SELECT task_id,message FROM task_events WHERE type=? AND message<>'' AND task_id IN (`+placeholders+`) ORDER BY task_id, id ASC`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var steps []Event
+	out := make(map[string][]string)
+	for rows.Next() {
+		var taskID, msg string
+		if err := rows.Scan(&taskID, &msg); err != nil {
+			return nil, err
+		}
+		if cur := out[taskID]; len(cur) > 0 && cur[len(cur)-1] == msg {
+			continue
+		}
+		out[taskID] = append(out[taskID], msg)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) taskStepsBatch(taskIDs []string) (map[string][]Event, error) {
+	placeholders, args := inPlaceholders(taskIDs)
+	if placeholders == "" {
+		return nil, nil
+	}
+	rows, err := s.db.Query(`SELECT id,task_id,type,message,time FROM (
+		SELECT id,task_id,type,message,time,ROW_NUMBER() OVER (PARTITION BY task_id ORDER BY id DESC) AS rn
+		FROM task_events
+		WHERE message<>'' AND type NOT IN ('queued','running','succeeded','user_input_prompt','user_input_reply','assistant_notice','routine_reminder') AND task_id IN (`+placeholders+`)
+	) WHERE rn<=64 ORDER BY task_id ASC, id ASC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string][]Event)
 	for rows.Next() {
 		var e Event
 		if err := rows.Scan(&e.ID, &e.TaskID, &e.Type, &e.Message, &e.Time); err != nil {
 			return nil, err
 		}
-		steps = append(steps, e)
+		out[e.TaskID] = append(out[e.TaskID], e)
 	}
-	return steps, rows.Err()
+	return out, rows.Err()
 }

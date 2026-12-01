@@ -108,7 +108,6 @@ func (s *Service) replyInterjection(r *run, t store.Task, parentID, parentGoal s
 	var reply string
 	if err == nil {
 		conversation.Runtime = s.interjectionRuntime(t.BotID, parentID, parentGoal)
-		conversation.RuntimeAfterGoal = true
 		reply, err = agent.RunChat(provider.WithContextBudget(r.ctx), m, conversation, t.Goal)
 	}
 	s.mu.Lock()

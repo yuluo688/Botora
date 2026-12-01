@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"mime"
 	"net/http"
 	"path"
 	"strings"
@@ -91,17 +90,11 @@ func (a *API) uploadWorkspaceFile(w http.ResponseWriter, r *http.Request, _ auth
 		a.problem(w, r, 415, "invalid_type", "请上传原始文件内容", nil)
 		return
 	}
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, workspace.MaxFileDownload))
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			a.problem(w, r, 413, "file_too_large", "文件超过 8 MiB", nil)
-		} else {
-			a.problem(w, r, 400, "invalid_upload", "读取上传内容失败", nil)
-		}
+	data, ok := a.readBoundedBody(w, r, workspace.MaxFileDownload, "文件超过 8 MiB", "invalid_upload", "读取上传内容失败")
+	if !ok {
 		return
 	}
-	err = a.db.UploadWorkspaceFile(bot, r.URL.Query().Get("path"), data)
+	err := a.db.UploadWorkspaceFile(bot, r.URL.Query().Get("path"), data)
 	if errors.Is(err, workspace.ErrFileExists) {
 		a.problem(w, r, 409, "file_exists", "文件已存在，不会覆盖", nil)
 		return
@@ -174,19 +167,5 @@ func (a *API) workspaceFileDownload(w http.ResponseWriter, r *http.Request, _ au
 		a.problem(w, r, 404, "file_unavailable", "文件不可用、已变化或超过 8 MiB", nil)
 		return
 	}
-	fileName := workspace.FileName(filePath)
-	if r.URL.Query().Get("inline") == "1" {
-		if imgType := inlineImageContentType(fileName); imgType != "" {
-			w.Header().Set("Content-Type", imgType)
-			w.Header().Set("X-Content-Type-Options", "nosniff")
-			w.Header().Set("Cache-Control", "private, no-store")
-			_, _ = w.Write(data)
-			return
-		}
-	}
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": fileName}))
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "private, no-store")
-	_, _ = w.Write(data)
+	serveInlineOrDownloadFile(w, r, workspace.FileName(filePath), "private, no-store", data)
 }

@@ -45,7 +45,7 @@ func (m delegateTestModel) Generate(_ context.Context, messages []*schema.Messag
 	var result string
 	for _, msg := range messages {
 		delegated = delegated || (msg.Role == schema.User && strings.Contains(msg.Content, "的委派任务"))
-		approved = approved || (msg.Role == schema.System && strings.Contains(msg.Content, "用户已批准"))
+		approved = approved || (msg.Role == schema.User && strings.Contains(msg.Content, "<runtime>") && strings.Contains(msg.Content, "用户已批准"))
 		if msg.Role == schema.Tool {
 			result = msg.Content
 		}

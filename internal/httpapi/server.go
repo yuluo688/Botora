@@ -64,12 +64,47 @@ func newAPI(a *API, hook *GitHubHook) http.Handler {
 	a.loginAttempts = make(map[netip.Addr]time.Time)
 	a.loginSlots = make(chan struct{}, 2)
 	m := http.NewServeMux()
+	a.authRoutes(m)
+	a.botChatRoutes(m)
+	a.workspaceRoutes(m)
+	a.groupAndTaskRoutes(m)
+	a.workflowRoutes(m)
+	a.settingsRoutes(m, hook)
+	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		a.problem(w, r, 404, "not_found", "接口不存在", nil)
+	})
+	if _, err := fs.Stat(assets, "ui/dist/index.html"); err != nil {
+		m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "Vue 面板尚未构建：请在 web 目录运行 npm ci 和 npm run build，再重新编译 Go。", 503)
+		})
+	} else {
+		ui, _ := fs.Sub(assets, "ui/dist")
+		m.Handle("/", http.FileServerFS(ui))
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob: data:; connect-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/" {
+			w.Header().Set("Cache-Control", "no-store")
+		} else if strings.HasPrefix(r.URL.Path, "/assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		m.ServeHTTP(w, r)
+	})
+}
+
+func (a *API) authRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/session", a.login)
 	m.HandleFunc("GET /api/session", a.auth(a.session))
 	m.HandleFunc("DELETE /api/session", a.auth(a.logout))
 	m.HandleFunc("GET /api/setup", a.setupStatus)
 	m.HandleFunc("POST /api/setup", a.setup)
 	m.HandleFunc("PUT /api/password", a.auth(a.changePassword))
+}
+
+func (a *API) botChatRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/bots", a.auth(a.bots))
 	m.HandleFunc("POST /api/bots", a.auth(a.createBot))
 	m.HandleFunc("PATCH /api/bots/{bot}", a.auth(a.updateBot))
@@ -80,6 +115,13 @@ func newAPI(a *API, hook *GitHubHook) http.Handler {
 	m.HandleFunc("GET /api/bots/{bot}/tasks", a.auth(a.botHistory))
 	m.HandleFunc("POST /api/bots/{bot}/messages", a.auth(a.submitMessage))
 	m.HandleFunc("POST /api/bots/{bot}/tasks", a.auth(a.submit))
+	m.HandleFunc("POST /api/chat-images", a.auth(a.uploadChatImage))
+	m.HandleFunc("GET /api/chat-images/{id}", a.auth(a.getChatImage))
+	m.HandleFunc("POST /api/chat-files", a.auth(a.uploadChatFile))
+	m.HandleFunc("GET /api/chat-files/{id}", a.auth(a.getChatFile))
+}
+
+func (a *API) workspaceRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/bots/{bot}/workspace", a.auth(a.workspace))
 	m.HandleFunc("POST /api/bots/{bot}/workspace/login", a.auth(a.browserLogin))
 	m.HandleFunc("POST /api/bots/{bot}/workspace/takeover", a.auth(a.action("takeover")))
@@ -95,15 +137,14 @@ func newAPI(a *API, hook *GitHubHook) http.Handler {
 	m.HandleFunc("GET /api/bots/{bot}/files/text", a.auth(a.readWorkspaceText))
 	m.HandleFunc("POST /api/bots/{bot}/files/text-copy", a.auth(a.saveWorkspaceTextCopy))
 	m.HandleFunc("GET /api/bots/{bot}/files/download", a.auth(a.workspaceFileDownload))
+}
+
+func (a *API) groupAndTaskRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/tasks/{id}", a.auth(a.task))
 	m.HandleFunc("GET /api/tasks/{id}/screen", a.auth(a.screen))
 	m.HandleFunc("GET /api/bots/{bot}/tasks/{id}/screenshot", a.auth(a.publicScreenshot))
 	m.HandleFunc("GET /api/bots/{bot}/tasks/{id}/attachment", a.auth(a.chatAttachment))
 	m.HandleFunc("GET /api/bots/{bot}/tasks/{id}/attachments/{index}", a.auth(a.chatAttachmentIndexed))
-	m.HandleFunc("POST /api/chat-images", a.auth(a.uploadChatImage))
-	m.HandleFunc("GET /api/chat-images/{id}", a.auth(a.getChatImage))
-	m.HandleFunc("POST /api/chat-files", a.auth(a.uploadChatFile))
-	m.HandleFunc("GET /api/chat-files/{id}", a.auth(a.getChatFile))
 	m.HandleFunc("GET /api/groups", a.auth(a.groups))
 	m.HandleFunc("POST /api/groups", a.auth(a.createGroup))
 	m.HandleFunc("PATCH /api/groups/{group}", a.auth(a.updateGroup))
@@ -127,7 +168,9 @@ func newAPI(a *API, hook *GitHubHook) http.Handler {
 	m.HandleFunc("POST /api/system/update/download", a.auth(a.systemUpdateDownload))
 	m.HandleFunc("POST /api/system/update/apply", a.auth(a.systemUpdateApply))
 	m.HandleFunc("DELETE /api/system/update/apply", a.auth(a.systemUpdateCancelWait))
-	a.workflowRoutes(m)
+}
+
+func (a *API) settingsRoutes(m *http.ServeMux, hook *GitHubHook) {
 	if a.settings != nil {
 		m.HandleFunc("GET /api/settings", a.auth(a.appSettings))
 		m.HandleFunc("PUT /api/settings", a.auth(a.appSettings))
@@ -159,27 +202,4 @@ func newAPI(a *API, hook *GitHubHook) http.Handler {
 	} else if hook != nil {
 		m.HandleFunc("POST /api/hooks/github", a.github(hook))
 	}
-	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
-		a.problem(w, r, 404, "not_found", "接口不存在", nil)
-	})
-	if _, err := fs.Stat(assets, "ui/dist/index.html"); err != nil {
-		m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-			http.Error(w, "Vue 面板尚未构建：请在 web 目录运行 npm ci 和 npm run build，再重新编译 Go。", 503)
-		})
-	} else {
-		ui, _ := fs.Sub(assets, "ui/dist")
-		m.Handle("/", http.FileServerFS(ui))
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob: data:; connect-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
-		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/" {
-			w.Header().Set("Cache-Control", "no-store")
-		} else if strings.HasPrefix(r.URL.Path, "/assets/") {
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		}
-		m.ServeHTTP(w, r)
-	})
 }

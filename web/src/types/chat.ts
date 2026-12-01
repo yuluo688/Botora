@@ -172,6 +172,10 @@ export interface GroupMessageSubmissionRequest {
   file_ids?: string[]
 }
 
+export type GroupSubmissionState = Omit<MessageSubmissionState, 'request'> & {
+  request?: GroupMessageSubmissionRequest
+}
+
 export interface CreateGroupPayload {
   name: string
   topic: string

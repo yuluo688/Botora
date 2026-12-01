@@ -47,29 +47,19 @@ func (a *assistantRun) prepareVerificationInput() {
 	}
 }
 
-func verificationInput(name string) bool {
-	switch name {
-	case "click_browser_workspace", "pointer_browser_workspace", "type_browser_workspace", "key_browser_workspace":
-		return true
-	}
-	return false
-}
-
 func (v *workspaceVerification) blockedAction(name string) string {
 	if !v.active && !v.failed {
 		return ""
 	}
-	if verificationInput(name) {
+	switch policyForTool(name).verificationRole {
+	case verifyRoleInput:
 		if v.failed {
 			return "验证已尝试两轮仍未通过，请说明限制并请求协助；不要继续重复提交。"
 		}
 		if v.inputs >= verificationInputLimit {
 			return "本轮验证已达到输入上限，请调用 try_browser_verification 核对结果后再继续。"
 		}
-		return ""
-	}
-	switch name {
-	case "evaluate_browser_workspace", "open_browser_workspace", "select_browser_tab", "close_browser_tab", "navigate_browser_history", "handle_browser_dialog":
+	case verifyRoleBlocked:
 		return "验证期间请使用正常页面控件，不要执行脚本、导航或更换页面；请先调用 try_browser_verification 核对结果。"
 	}
 	return ""

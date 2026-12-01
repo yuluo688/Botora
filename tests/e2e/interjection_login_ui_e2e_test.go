@@ -181,7 +181,7 @@ func testWaitingLoginThroughChat(t *testing.T, challenge string) {
 		for _, item := range payload.Input {
 			// Earlier complete tool exchanges are carried ahead of this
 			// generation's interjection. Resume by inspecting the live page.
-			if item.Role == "system" && bytes.Contains(item.Content, []byte("执行期间用户补充了以下消息")) {
+			if item.Role == "user" && bytes.Contains(item.Content, []byte("<runtime>")) && bytes.Contains(item.Content, []byte("执行期间用户补充了以下消息")) {
 				step, output = "", ""
 			}
 			if item.Type == "function_call_output" {

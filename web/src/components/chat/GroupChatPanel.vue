@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { computed, nextTick, ref, useId, watch } from 'vue'
 import {
   deleteGroupMessage,
   getGroupConversation,
@@ -9,17 +9,17 @@ import BotAvatar from '@/components/bot/BotAvatar.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import ContextMenu from '@/components/common/ContextMenu.vue'
 import Icon from '@/components/common/Icon.vue'
-import ImageLightbox, { type LightboxImageItem } from '@/components/common/ImageLightbox.vue'
+import ImageLightbox from '@/components/common/ImageLightbox.vue'
 import ToastNotification from '@/components/common/ToastNotification.vue'
+import { copyMessageToClipboard, useChatThread } from '@/composables/useChatThread'
 import { useComposerImages } from '@/composables/useComposerImages'
 import { useContextMenu } from '@/composables/useContextMenu'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import { useToast } from '@/composables/useToast'
-import { formatFileSize, getFileBadgeInfo } from '@/utils/fileTypes'
 import { formatErrorMessage, formatMessageClock, formatMessageDividerTime, shouldShowMessageTime } from '@/utils/format'
-import { syncChatLogScrollbarVar } from '@/utils/chatTurn'
 import { isHttpsUrl } from '@/utils/url'
 import BotTurnBody from './BotTurnBody.vue'
+import ChatArtifactList from './ChatArtifactList.vue'
 import ComposerAttachmentBar from './ComposerAttachmentBar.vue'
 import ScreenshotAttachment from './ScreenshotAttachment.vue'
 import SubmissionWarning from './SubmissionWarning.vue'
@@ -83,7 +83,6 @@ const { toast: notice, showToast } = useToast(2000)
 
 const composerImages = useComposerImages(4, showToast)
 const imageInput = ref<HTMLInputElement | null>(null)
-const lightbox = ref<{ images: LightboxImageItem[]; index: number } | null>(null)
 
 const quote = ref<string | null>(null)
 const deleteTarget = ref<GroupMessage | null>(null)
@@ -94,11 +93,30 @@ const controlBusy = ref(false)
 const composer = ref<HTMLTextAreaElement | null>(null)
 const content = ref<HTMLDivElement | null>(null)
 const log = ref<HTMLDivElement | null>(null)
-const older = ref<GroupMessage[]>([])
-const cursor = ref<number | null>(null)
-const loadingOlder = ref(false)
-const historyError = ref('')
-const following = ref(true)
+const {
+  lightbox,
+  openImageLightbox,
+  cursor,
+  loadingOlder,
+  historyError,
+  following,
+  items: messages,
+  showLatest,
+  onScroll,
+  loadOlder,
+} = useChatThread<GroupMessage>({
+  content,
+  log,
+  visible: () => props.visible,
+  currentItems: () => props.conversation?.messages,
+  nextBefore: () => props.conversation?.next_before,
+  submission: () => props.submission,
+  fetchOlder: async (before) => {
+    const page = await getGroupConversation(props.group.id, before)
+    return { items: page.messages, nextBefore: page.next_before }
+  },
+  onAccepted: () => composerImages.clearAll(),
+})
 
 // @ mention autocomplete state
 const mentionOpen = ref(false)
@@ -109,8 +127,6 @@ const mentionListId = useId()
 const selectedMentionIDs = new Map<string, string>()
 watch(() => props.group.id, () => selectedMentionIDs.clear())
 
-let scrollObserver: ResizeObserver | undefined
-
 const members = computed(() => props.group.members ?? [])
 const activeRun = computed(() => props.conversation?.group?.active_run ?? props.group.active_run)
 const isDiscussing = computed(() => activeRun.value?.state === 'running')
@@ -120,24 +136,13 @@ const text = computed({
   set: (value: string) => emit('update:draft', value),
 })
 
-const hasUploadingImage = computed(() =>
-  composerImages.items.value.some((i) => i.uploading),
-)
-const hasFailedImage = computed(() =>
-  composerImages.items.value.some((i) => Boolean(i.error)),
-)
-const uploadedImageIds = computed(() =>
-  composerImages.items.value
-    .filter((i) => i.kind === 'image')
-    .map((i) => i.uploaded?.id)
-    .filter((id): id is string => Boolean(id)),
-)
-const uploadedFileIds = computed(() =>
-  composerImages.items.value
-    .filter((i) => i.kind === 'file')
-    .map((i) => i.uploadedFile?.id)
-    .filter((id): id is string => Boolean(id)),
-)
+const {
+  hasUploading: hasUploadingImage,
+  hasFailed: hasFailedImage,
+  uploadedImageIds,
+  uploadedFileIds,
+  handleFileSelect,
+} = composerImages
 
 const hasDraftInput = computed(() =>
   Boolean(text.value.trim() || composerImages.items.value.length > 0),
@@ -162,12 +167,6 @@ const filteredMentionBots = computed(() => {
       b.name.toLowerCase().includes(q) ||
       b.role.toLowerCase().includes(q),
   )
-})
-
-const messages = computed<GroupMessage[]>(() => {
-  const merged = new Map<number, GroupMessage>(older.value.map((m) => [m.id, m]))
-  for (const m of props.conversation?.messages ?? []) merged.set(m.id, m)
-  return Array.from(merged.values()).sort((a, b) => a.id - b.id)
 })
 
 function findBot(botId?: string): Bot | undefined {
@@ -226,12 +225,7 @@ async function runMessageAction(id: string, msg: GroupMessage): Promise<void> {
     if (bot) insertMention(bot.name)
     return
   }
-  try {
-    await navigator.clipboard.writeText(msg.body || '')
-    showToast('已复制到剪贴板')
-  } catch {
-    showToast('无法访问剪贴板，请选择文本复制。')
-  }
+  await copyMessageToClipboard(msg.body || '', showToast, '无法访问剪贴板，请选择文本复制。')
 }
 
 async function handleMenuAction(id: string): Promise<void> {
@@ -265,19 +259,6 @@ async function handleStop(): Promise<void> {
     showToast(formatErrorMessage(err))
   } finally {
     controlBusy.value = false
-  }
-}
-
-function openImageLightbox(images: ChatImageInfo[], index: number): void {
-  lightbox.value = {
-    index,
-    images: images.map((img) => ({
-      src: `/api/chat-images/${img.id}`,
-      name: img.name,
-      caption: `${img.width} × ${img.height} · ${Math.max(1, Math.ceil(img.size / 1024))} KB`,
-      downloadUrl: `/api/chat-images/${img.id}?download=1`,
-      chatImage: img,
-    })),
   }
 }
 
@@ -430,95 +411,10 @@ function mentionTargets(body: string): string[] {
   return [...new Set(Array.from(body.toLowerCase().matchAll(pattern), (match) => ids.get(match[1]!)!))]
 }
 
-function handleFileSelect(event: Event): void {
-  const input = event.target as HTMLInputElement | null
-  if (input?.files?.length) {
-    void composerImages.addFiles(input.files)
-    input.value = ''
-  }
-}
-
 function suggest(prompt: string): void {
   text.value = prompt
   void nextTick(() => composer.value?.focus())
 }
-
-function pinToLatest(): void {
-  if (props.visible && following.value && log.value) {
-    log.value.scrollTop = log.value.scrollHeight
-  }
-}
-
-function syncLogLayout(): void {
-  if (!props.visible) return
-  syncChatLogScrollbarVar(log.value)
-  pinToLatest()
-}
-
-function showLatest(): void {
-  following.value = true
-  void nextTick(pinToLatest)
-}
-
-function onScroll(): void {
-  if (!props.visible || !log.value) return
-  const { scrollHeight, scrollTop, clientHeight } = log.value
-  following.value = scrollHeight - scrollTop - clientHeight < 72
-}
-
-async function loadOlder(): Promise<void> {
-  const before = cursor.value ?? props.conversation?.next_before
-  if (!before || loadingOlder.value) return
-  loadingOlder.value = true
-  historyError.value = ''
-  try {
-    const page = await getGroupConversation(props.group.id, before)
-    const oldHeight = log.value?.scrollHeight ?? 0
-    const oldTop = log.value?.scrollTop ?? 0
-    following.value = false
-    older.value = [...page.messages, ...older.value]
-    cursor.value = page.next_before ?? 0
-    await nextTick()
-    if (props.visible && log.value) {
-      log.value.scrollTop = oldTop + log.value.scrollHeight - oldHeight
-      onScroll()
-    }
-  } catch (err) {
-    historyError.value = formatErrorMessage(err, '加载失败，请重试。')
-  } finally {
-    loadingOlder.value = false
-  }
-}
-
-onMounted(() => {
-  if (typeof ResizeObserver === 'function' && content.value && log.value) {
-    scrollObserver = new ResizeObserver(syncLogLayout)
-    scrollObserver.observe(content.value)
-    scrollObserver.observe(log.value)
-  }
-  syncLogLayout()
-})
-
-onBeforeUnmount(() => scrollObserver?.disconnect())
-watch(() => props.visible, syncLogLayout, { flush: 'post' })
-watch(
-  () => props.submission?.accepted,
-  (id) => {
-    if (id) {
-      composerImages.clearAll()
-      showLatest()
-    }
-  },
-)
-watch(
-  () => props.conversation?.messages,
-  (current, previous) => {
-    if (!current?.length || !previous?.length) return
-    const firstId = current[0].id
-    const evicted = previous.filter((m) => m.id < firstId)
-    if (evicted.length) older.value = [...older.value, ...evicted]
-  },
-)
 
 watch(
   () => props.forwardedImages,
@@ -772,30 +668,12 @@ watch(
               :task-id="msg.task_id"
             />
 
-            <div
-              v-for="(file, index) in msg.attachments ?? (msg.attachment ? [msg.attachment] : [])"
-              :key="index"
-              class="chat-artifact"
-            >
-              <a
-                v-if="msg.sender_bot_id && msg.task_id"
-                :href="
-                  index === 0
-                    ? `/api/bots/${msg.sender_bot_id}/tasks/${msg.task_id}/attachment`
-                    : `/api/bots/${msg.sender_bot_id}/tasks/${msg.task_id}/attachments/${index}`
-                "
-                download
-              >
-                <span class="file-chip-badge">
-                  <Icon name="file" :size="14" />
-                </span>
-                <span>
-                  <strong>{{ file.name }}</strong>
-                  <small>{{ getFileBadgeInfo(file).label }} · {{ formatFileSize(file.size) }}</small>
-                </span>
-                <Icon name="download" :size="16" />
-              </a>
-            </div>
+            <ChatArtifactList
+              v-if="msg.sender_bot_id && msg.task_id"
+              :attachments="msg.attachments ?? (msg.attachment ? [msg.attachment] : [])"
+              :bot-id="msg.sender_bot_id"
+              :task-id="msg.task_id"
+            />
           </template>
         </article>
       </div>

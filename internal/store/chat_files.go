@@ -240,19 +240,24 @@ func (s *Store) taskInputFiles(taskID string, maxBytes int) ([]ChatInputFile, er
 	return out, rows.Err()
 }
 
-func (s *Store) GroupMessageFileInfos(groupMessageID int64) ([]ChatInputFileInfo, error) {
-	rows, err := s.db.Query(`SELECT id,name,mime_type,length(data) FROM group_message_files WHERE group_message_id=? ORDER BY position`, groupMessageID)
+func (s *Store) groupMessageFileInfosBatch(msgIDs []int64) (map[int64][]ChatInputFileInfo, error) {
+	placeholders, args := inPlaceholders(msgIDs)
+	if placeholders == "" {
+		return nil, nil
+	}
+	rows, err := s.db.Query(`SELECT group_message_id,id,name,mime_type,length(data) FROM group_message_files WHERE group_message_id IN (`+placeholders+`) ORDER BY group_message_id, position`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ChatInputFileInfo
+	out := make(map[int64][]ChatInputFileInfo)
 	for rows.Next() {
+		var msgID int64
 		var f ChatInputFileInfo
-		if err := rows.Scan(&f.ID, &f.Name, &f.MIMEType, &f.Size); err != nil {
+		if err := rows.Scan(&msgID, &f.ID, &f.Name, &f.MIMEType, &f.Size); err != nil {
 			return nil, err
 		}
-		out = append(out, f)
+		out[msgID] = append(out[msgID], f)
 	}
 	return out, rows.Err()
 }

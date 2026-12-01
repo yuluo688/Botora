@@ -472,25 +472,19 @@ func (a *assistantRun) requestConfirmation(ctx context.Context, key, allowCatego
 }
 
 func clipHostNotice(s string, maxRunes int) string {
-	s = strings.Map(func(r rune) rune {
-		if r == '\r' || r == '\n' || r == '\t' {
-			return ' '
-		}
-		if r < 0x20 || r == 0x7f {
-			return -1
-		}
-		return r
-	}, strings.TrimSpace(s))
-	runes := []rune(s)
-	if len(runes) > maxRunes {
-		return string(runes[:maxRunes-1]) + "…"
-	}
-	return s
+	return clipHostText(s, maxRunes, true)
 }
 
 func clipHostDescription(s string, maxRunes int) string {
+	return clipHostText(s, maxRunes, false)
+}
+
+func clipHostText(s string, maxRunes int, flattenWhitespace bool) string {
 	s = strings.Map(func(r rune) rune {
 		if r == '\r' || r == '\n' || r == '\t' {
+			if flattenWhitespace {
+				return ' '
+			}
 			return r
 		}
 		if r < 0x20 || r == 0x7f {

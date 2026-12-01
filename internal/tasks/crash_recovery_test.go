@@ -37,7 +37,7 @@ func (m crashRecoveryModel) Stream(ctx context.Context, msgs []*schema.Message, 
 func (m crashRecoveryModel) Generate(ctx context.Context, msgs []*schema.Message, _ ...model.Option) (*schema.Message, error) {
 	var resumed bool
 	for _, msg := range msgs {
-		if msg.Role == schema.System && strings.Contains(msg.Content, "已记录完成的修改：host_write") {
+		if msg.Role == schema.User && strings.Contains(msg.Content, "<runtime>") && strings.Contains(msg.Content, "已记录完成的修改：host_write") {
 			resumed = true
 		}
 	}

@@ -168,6 +168,35 @@ func (s *Store) BotExchanges(parentTaskID string) ([]BotExchange, error) {
 	return queryBotExchanges(s.db, parentTaskID)
 }
 
+func scanBotExchange(rows *sql.Rows) (BotExchange, error) {
+	var ex BotExchange
+	err := rows.Scan(&ex.ID, &ex.ParentTaskID, &ex.Seq, &ex.FromBotID, &ex.ToBotID, &ex.ToBotName, &ex.Prompt, &ex.Reply, &ex.State, &ex.CreatedAt, &ex.ChildTaskID)
+	return ex, err
+}
+
+func (s *Store) botExchangesBatch(taskIDs []string) (map[string][]BotExchange, error) {
+	placeholders, args := inPlaceholders(taskIDs)
+	if placeholders == "" {
+		return nil, nil
+	}
+	rows, err := s.db.Query(`SELECT e.id,e.parent_task_id,e.seq,e.from_bot_id,e.to_bot_id,COALESCE(b.name,''),e.prompt,e.reply,e.state,e.created_at,COALESCE(e.delegated_task_id,'')
+		FROM bot_exchanges e LEFT JOIN bots b ON b.id=e.to_bot_id
+		WHERE e.parent_task_id IN (`+placeholders+`) ORDER BY e.parent_task_id, e.seq ASC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string][]BotExchange)
+	for rows.Next() {
+		ex, err := scanBotExchange(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[ex.ParentTaskID] = append(out[ex.ParentTaskID], ex)
+	}
+	return out, rows.Err()
+}
+
 func queryBotExchanges(q interface {
 	Query(string, ...any) (*sql.Rows, error)
 }, parentTaskID string) ([]BotExchange, error) {
@@ -180,8 +209,8 @@ func queryBotExchanges(q interface {
 	defer rows.Close()
 	var out []BotExchange
 	for rows.Next() {
-		var ex BotExchange
-		if err := rows.Scan(&ex.ID, &ex.ParentTaskID, &ex.Seq, &ex.FromBotID, &ex.ToBotID, &ex.ToBotName, &ex.Prompt, &ex.Reply, &ex.State, &ex.CreatedAt, &ex.ChildTaskID); err != nil {
+		ex, err := scanBotExchange(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, ex)

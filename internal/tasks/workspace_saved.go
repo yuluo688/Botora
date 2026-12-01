@@ -30,7 +30,7 @@ func (s *Service) TakeoverSavedWorkspace(ctx context.Context, bot, revision, own
 			s.mu.Unlock()
 			return "", store.ErrUpdateInProgress
 		}
-		if s.closing || s.browser == nil || ctx.Err() != nil || revision != liveWorkspaceRevision {
+		if s.closing || (s.browser == nil && s.opt.Load().WorkspaceProfiles == nil) || ctx.Err() != nil || revision != liveWorkspaceRevision {
 			s.mu.Unlock()
 			return "", ErrControl
 		}

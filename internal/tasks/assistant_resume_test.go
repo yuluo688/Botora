@@ -35,7 +35,7 @@ func (m resumeTestModel) Generate(_ context.Context, messages []*schema.Message,
 		if message.Role == schema.Tool {
 			results = append(results, message.Content)
 		}
-		if message.Role == schema.System && strings.Contains(message.Content, "服务已重启") {
+		if message.Role == schema.User && strings.Contains(message.Content, "<runtime>") && strings.Contains(message.Content, "服务已重启") {
 			resumed = strings.Contains(message.Content, "继续写报告")
 		}
 	}

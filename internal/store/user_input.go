@@ -334,20 +334,38 @@ func (s *Store) submitUserInput(id string, version int, sub UserInputSubmission,
 	return t, prompt, receipt, s.commitTaskAndEvents(tx)
 }
 
-func (s *Store) latestTaskReceipt(taskID string) *UserInputReceipt {
-	var raw string
-	err := s.db.QueryRow(`SELECT message FROM task_events WHERE task_id=? AND type=? ORDER BY id DESC LIMIT 1`, taskID, userInputReplyEvent).Scan(&raw)
-	if err != nil {
-		return nil
+func (s *Store) latestTaskInputEventsBatch(taskIDs []string) (map[string]*UserInputPrompt, map[string]*UserInputReceipt, error) {
+	placeholders, inArgs := inPlaceholders(taskIDs)
+	if placeholders == "" {
+		return nil, nil, nil
 	}
-	return parseUserInputReceipt(raw)
-}
-
-func (s *Store) activeTaskPrompt(taskID string) *UserInputPrompt {
-	var raw string
-	err := s.db.QueryRow(`SELECT message FROM task_events WHERE task_id=? AND type=? ORDER BY id DESC LIMIT 1`, taskID, userInputPromptEvent).Scan(&raw)
+	args := append([]any{userInputPromptEvent, userInputReplyEvent}, inArgs...)
+	rows, err := s.db.Query(`SELECT task_id,type,message FROM (
+		SELECT task_id,type,message,ROW_NUMBER() OVER (PARTITION BY task_id, type ORDER BY id DESC) AS rn
+		FROM task_events
+		WHERE type IN (?,?) AND task_id IN (`+placeholders+`)
+	) WHERE rn=1`, args...)
 	if err != nil {
-		return nil
+		return nil, nil, err
 	}
-	return parseUserInputPrompt(raw)
+	defer rows.Close()
+	prompts := make(map[string]*UserInputPrompt)
+	receipts := make(map[string]*UserInputReceipt)
+	for rows.Next() {
+		var taskID, typ, raw string
+		if err := rows.Scan(&taskID, &typ, &raw); err != nil {
+			return nil, nil, err
+		}
+		switch typ {
+		case userInputPromptEvent:
+			if p := parseUserInputPrompt(raw); p != nil {
+				prompts[taskID] = p
+			}
+		case userInputReplyEvent:
+			if r := parseUserInputReceipt(raw); r != nil {
+				receipts[taskID] = r
+			}
+		}
+	}
+	return prompts, receipts, rows.Err()
 }

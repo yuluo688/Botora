@@ -92,39 +92,15 @@ func actionCounts(counts map[string]int) string {
 }
 
 func tracksAction(name string) bool {
-	switch name {
-	case "host_write", "host_edit", "host_exec", "host_mouse", "host_keyboard", "host_windows", "host_launch",
-		"host_clipboard", "host_file_manage", "host_process", "host_background",
-		"click_browser_workspace", "pointer_browser_workspace", "type_browser_workspace", "key_browser_workspace",
-		"evaluate_browser_workspace", "handle_browser_dialog", savedLoginTool, scheduleToolName,
-		createBotToolName, updateBotToolName, deleteBotToolName, createGroupToolName, installMCPTool, installSkillTool:
-		return true
-	}
-	return false
+	return policyForTool(name).trackScope != trackNone
 }
 
 func actionMayChangeState(name, arguments string) bool {
-	var selector struct {
-		Action string `json:"action"`
-	}
-	_ = json.Unmarshal([]byte(arguments), &selector)
-	action := strings.ToLower(strings.TrimSpace(selector.Action))
-	switch name {
-	case "host_clipboard":
-		return action != "get"
-	case "host_mouse":
-		return action != "position"
-	case "host_windows", "host_process":
-		return action != "" && action != "list"
-	case "host_file_manage":
-		return action != "stat"
-	case "host_background":
-		return action == "start" || action == "stop"
-	case "pointer_browser_workspace":
-		return action != "move"
-	default:
+	p := policyForTool(name)
+	if p.mayChangeState == nil {
 		return true
 	}
+	return p.mayChangeState(parseToolAction(arguments))
 }
 
 func (a *assistantRun) trackActions(gen uint64, tools []tool.BaseTool) []tool.BaseTool {
@@ -171,12 +147,15 @@ func (t *trackedAction) InvokableRun(ctx context.Context, arguments string, opts
 	}
 	legacyKey := approvalFingerprint(t.name + "\x00" + canonicalArgs)
 	fingerprint := legacyKey
-	if strings.HasSuffix(t.name, "_browser_workspace") || t.name == "handle_browser_dialog" || t.name == savedLoginTool {
+	switch policyForTool(t.name).trackScope {
+	case trackBrowser:
 		a.r.gate.Lock()
 		fingerprint = a.browserActionFingerprint(t.name, canonicalArgs)
 		a.r.gate.Unlock()
-	} else if args, ok := value.(map[string]any); ok {
-		fingerprint = a.hostActionFingerprint(t.name, args, legacyKey)
+	case trackHost:
+		if args, ok := value.(map[string]any); ok {
+			fingerprint = a.hostActionFingerprint(t.name, args, legacyKey)
+		}
 	}
 	previous, seen := a.restoredActions[fingerprint]
 	if !seen {

@@ -408,7 +408,7 @@ func (m deleteBotMockModel) Generate(_ context.Context, input []*schema.Message,
 	var approved, denied bool
 	var lastTool string
 	for _, msg := range input {
-		if msg.Role == schema.System {
+		if msg.Role == schema.User && strings.Contains(msg.Content, "<runtime>") {
 			if strings.Contains(msg.Content, "用户已批准执行这一次操作") {
 				approved = true
 			}
@@ -553,7 +553,7 @@ func (m updateBotE2EModel) Generate(_ context.Context, input []*schema.Message, 
 	var approved bool
 	var lastTool string
 	for _, msg := range input {
-		if msg.Role == schema.System && strings.Contains(msg.Content, "用户已批准执行这一次操作") {
+		if msg.Role == schema.User && strings.Contains(msg.Content, "<runtime>") && strings.Contains(msg.Content, "用户已批准执行这一次操作") {
 			approved = true
 		}
 		if msg.Role == schema.Tool {

@@ -1,4 +1,4 @@
-import { onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { uploadChatFile, uploadChatImage } from '@/api'
 import type { ChatImageInfo, ChatInputFileInfo } from '@/types'
 import { formatErrorMessage } from '@/utils/format'
@@ -256,11 +256,39 @@ export function useComposerImages(
     }
   }
 
+  const hasUploading = computed(() => items.value.some((i) => i.uploading))
+  const hasFailed = computed(() => items.value.some((i) => Boolean(i.error)))
+  const uploadedImageIds = computed(() =>
+    items.value
+      .filter((i) => i.kind === 'image')
+      .map((i) => i.uploaded?.id)
+      .filter((id): id is string => Boolean(id)),
+  )
+  const uploadedFileIds = computed(() =>
+    items.value
+      .filter((i) => i.kind === 'file')
+      .map((i) => i.uploadedFile?.id)
+      .filter((id): id is string => Boolean(id)),
+  )
+
+  function handleFileSelect(event: Event): void {
+    const input = event.target as HTMLInputElement | null
+    if (input?.files?.length) {
+      void addFiles(input.files)
+      input.value = ''
+    }
+  }
+
   onBeforeUnmount(() => clearAll())
 
   return {
     items,
     dragging,
+    hasUploading,
+    hasFailed,
+    uploadedImageIds,
+    uploadedFileIds,
+    handleFileSelect,
     addFiles,
     addExistingImage,
     removeAt,
