@@ -120,6 +120,9 @@ func TestChatThroughHTTPQueueAndResponses(t *testing.T) {
 			"create_group":           true,
 			"get_delegated_task":     true,
 			"report_blocked":         true,
+			"memory_search":          true,
+			"memory_save":            true,
+			"memory_manage":          true,
 		}
 		validTools := len(in.Tools) == len(expectedTools)
 		for _, tool := range in.Tools {

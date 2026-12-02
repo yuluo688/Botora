@@ -4,6 +4,9 @@ import type {
   SkillDraftSummary,
   SkillDraftView,
   SkillExampleResult,
+  SkillScanReport,
+  SkillTelemetryItem,
+  SkillVerifyReport,
   SkillVersion,
 } from '@/types'
 import { apiRequest } from './client'
@@ -42,4 +45,24 @@ export function getSkillVersion(id: string, version: number): Promise<SkillVersi
 
 export function bindSkillVersion(id: string, botId: string, current: number, version: number): Promise<SkillDraftView> {
   return apiRequest(`${draftPath(id)}/bindings/${encodeURIComponent(botId)}`, 'PUT', { current, version })
+}
+
+export function listEvolutionTelemetry(): Promise<{ items: SkillTelemetryItem[] }> {
+  return apiRequest('/evolution/telemetry')
+}
+
+export function scanSkill(id: string): Promise<SkillScanReport> {
+  return apiRequest(`/skills/${encodeURIComponent(id)}/scan`, 'POST', {})
+}
+
+export function verifySkill(id: string, botId = '', sampleInput = ''): Promise<SkillVerifyReport> {
+  return apiRequest(`/skills/${encodeURIComponent(id)}/verify`, 'POST', { bot_id: botId, sample_input: sampleInput })
+}
+
+export function lockSkill(id: string, locked: boolean): Promise<{ skill_id: string; user_locked: boolean }> {
+  return apiRequest(`/skills/${encodeURIComponent(id)}/lock`, 'POST', { locked })
+}
+
+export function triggerEvolution(botId: string, minCases = 2): Promise<{ evolved: boolean; reason?: string; scan?: SkillScanReport }> {
+  return apiRequest('/evolution/evolve', 'POST', { bot_id: botId, min_cases: minCases })
 }

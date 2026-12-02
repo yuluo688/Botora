@@ -225,7 +225,7 @@ func (a *assistantRun) tools(gen uint64) []tool.BaseTool {
 		if a.hasOtherBots() || !a.isDelegated {
 			add("list_collaborator_bots", "List active Bots (self_bot_id, bot configs, and available models/MCP/skills in direct chat).", nil, a.listCollaboratorBots)
 			add("ask_other_bot", "Ask another Bot in this workspace for read-only advice and receive its reply directly. Use delegate_to_bot for a concrete task requiring actions. Never forward passwords, tokens or private pages.", map[string]string{
-				"bot_id":  "Target Bot ID (e.g. b2)",
+				"bot_id":  "Target Bot ID (e.g. b2, or comma-separated IDs like b2,b3 for parallel advice)",
 				"message": "Clear question or request for that Bot, up to 2000 characters",
 			}, a.askOtherBot)
 			out = append(out, newGatedTool(a, gen, "delegate_to_bot", "Delegate a concrete part of the user's goal to another Bot as a regular queued task. Confirm the delegation with the user first. The target Bot uses its configured tools. Use ask_other_bot for advice. Use get_delegated_task to collect the result. Never forward credentials.", a.delegateToBot))

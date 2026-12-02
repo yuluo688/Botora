@@ -1,9 +1,14 @@
 import type {
   Bot,
+  BotMemoryHistoryItem,
+  BotMemoryItem,
+  CreateBotMemoryPayload,
   CreateBotPayload,
+  EventRuleItem,
   HostControlLevel,
   Routine,
   RoutineRun,
+  RuleAuditItem,
   SavedLesson,
   UpdateBotPayload,
   UpdateBotUIPayload,
@@ -84,4 +89,65 @@ export function toggleBotRoutine(
 
 export function deleteBotRoutine(botId: string, routineId: string): Promise<null> {
   return apiRequest<null>(`/bots/${botId}/routines/${routineId}`, 'DELETE')
+}
+
+export function listBotMemories(
+  botId: string,
+  params?: { q?: string; kind?: string; archived?: boolean },
+): Promise<{ items: BotMemoryItem[] }> {
+  const sp = new URLSearchParams()
+  if (params?.q) sp.set('q', params.q)
+  if (params?.kind) sp.set('kind', params.kind)
+  if (params?.archived) sp.set('archived', '1')
+  const qs = sp.toString()
+  return apiRequest<{ items: BotMemoryItem[] }>(`/bots/${botId}/memories${qs ? `?${qs}` : ''}`)
+}
+
+export function createBotMemory(botId: string, payload: CreateBotMemoryPayload): Promise<BotMemoryItem> {
+  return apiRequest<BotMemoryItem>(`/bots/${botId}/memories`, 'POST', payload)
+}
+
+export function updateBotMemory(
+  memoryId: string,
+  payload: { content?: string; kind?: string; pinned?: boolean; action?: 'archive' | 'restore' },
+): Promise<BotMemoryItem> {
+  return apiRequest<BotMemoryItem>(`/memories/${memoryId}`, 'PATCH', payload)
+}
+
+export function deleteBotMemoryItem(memoryId: string): Promise<void> {
+  return apiRequest<void>(`/memories/${memoryId}`, 'DELETE')
+}
+
+export function sweepBotMemories(botId: string): Promise<{ archived: number }> {
+  return apiRequest<{ archived: number }>(`/bots/${botId}/memories/sweep`, 'POST', {})
+}
+
+export function listMemoryHistory(memoryId: string): Promise<{ items: BotMemoryHistoryItem[] }> {
+  return apiRequest<{ items: BotMemoryHistoryItem[] }>(`/memories/${memoryId}/history`)
+}
+
+export function listGroupMemories(groupId: string, q?: string): Promise<{ items: BotMemoryItem[] }> {
+  const qs = q ? `?q=${encodeURIComponent(q)}` : ''
+  return apiRequest<{ items: BotMemoryItem[] }>(`/groups/${groupId}/memories${qs}`)
+}
+
+export function createGroupMemory(groupId: string, payload: CreateBotMemoryPayload): Promise<BotMemoryItem> {
+  return apiRequest<BotMemoryItem>(`/groups/${groupId}/memories`, 'POST', payload)
+}
+
+export function listEventRules(botId?: string): Promise<{ items: EventRuleItem[] }> {
+  const qs = botId ? `?bot_id=${encodeURIComponent(botId)}` : ''
+  return apiRequest<{ items: EventRuleItem[] }>(`/rules${qs}`)
+}
+
+export function saveEventRule(rule: EventRuleItem): Promise<EventRuleItem> {
+  return apiRequest<EventRuleItem>('/rules', 'POST', rule)
+}
+
+export function deleteEventRule(ruleId: string): Promise<void> {
+  return apiRequest<void>(`/rules/${encodeURIComponent(ruleId)}`, 'DELETE')
+}
+
+export function auditEventRules(): Promise<{ items: RuleAuditItem[] }> {
+  return apiRequest<{ items: RuleAuditItem[] }>('/rules/audit')
 }

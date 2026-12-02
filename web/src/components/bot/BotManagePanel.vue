@@ -9,6 +9,7 @@ import BotAvatar from './BotAvatar.vue'
 import BotExtensionsPicker from './BotExtensionsPicker.vue'
 import BotPreferences from './BotPreferences.vue'
 import BotRoutines from './BotRoutines.vue'
+import BotEventRules from './BotEventRules.vue'
 import type { Bot, HostControlLevel, MCPServer, ModelProvider, SkillItem, TaskState } from '@/types'
 
 const props = withDefaults(
@@ -212,13 +213,18 @@ async function saveProfile(): Promise<void> {
           </footer>
         </form>
       </section>
-      <BotRoutines
-        v-if="section === 'routines'"
-        :key="`routines-${bot.id}`"
-        :bot="bot"
-        :revision="routineRevision"
-        @task="emit('task', $event)"
-      />
+      <template v-if="section === 'routines'">
+        <BotRoutines
+          :key="`routines-${bot.id}`"
+          :bot="bot"
+          :revision="routineRevision"
+          @task="emit('task', $event)"
+        />
+        <BotEventRules
+          :key="`rules-${bot.id}`"
+          :bot-id="bot.id"
+        />
+      </template>
       <BotPreferences
         v-if="section === 'preferences'"
         :key="`prefs-${bot.id}`"

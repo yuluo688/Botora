@@ -15,9 +15,15 @@ import (
 	"botora/internal/agent"
 	"botora/internal/appsettings"
 	"botora/internal/browser"
+	"botora/internal/bus"
 	"botora/internal/desktop"
+	"botora/internal/evolution"
+	"botora/internal/extensions"
+	"botora/internal/hooks"
 	"botora/internal/host"
 	"botora/internal/mcp"
+	"botora/internal/memory"
+	"botora/internal/rules"
 	"botora/internal/skill"
 	"botora/internal/store"
 	"botora/internal/xpost"
@@ -74,6 +80,8 @@ type Options struct {
 	WorkspaceIdleTTL        time.Duration
 	WorkspaceIdleMax        int
 	Resources               *Resources
+	AutoMemoryExtract       bool
+	AutoEvolution           bool
 }
 
 type MCPCatalog interface {
@@ -143,6 +151,18 @@ type Service struct {
 	wakeDispatch    chan struct{}
 	wakePublish     chan struct{}
 	wakeReclaim     chan struct{}
+	eventBus        *bus.Bus
+	hookReg         *hooks.Registry
+	ruleEngine      *rules.Engine
+	extReg          *extensions.Registry
+	memStore        *memory.Store
+	memExt          *memory.Extractor
+	evoEng          *evolution.Engine
+	evoVerify       *evolution.Verifier
+	playbooks       *browser.PlaybookStore
+	traceMu         sync.Mutex
+	taskToolTrace   map[string][]string
+	taskSkillUsed   map[string]string
 }
 
 type hostApproval struct {
@@ -218,6 +238,7 @@ func New(ctx context.Context, db *store.Store, b *browser.Manager, opt Options) 
 		wakePublish:     make(chan struct{}, 1),
 	}
 	s.opt.Store(s.prepare(opt))
+	s.initCoreSubsystems()
 	s.wg.Add(3)
 	go s.dispatch()
 	go s.schedule()
@@ -259,6 +280,14 @@ func (s *Service) prepare(opt Options) *Options {
 	}
 	if opt.Grace <= 0 {
 		opt.Grace = 15 * time.Second
+	}
+	if prev := s.opt.Load(); prev != nil {
+		if !opt.AutoMemoryExtract {
+			opt.AutoMemoryExtract = prev.AutoMemoryExtract
+		}
+		if !opt.AutoEvolution {
+			opt.AutoEvolution = prev.AutoEvolution
+		}
 	}
 	if opt.FixtureModel != nil {
 		opt.FixtureModel = countedModel{opt.FixtureModel, &s.modelActive}

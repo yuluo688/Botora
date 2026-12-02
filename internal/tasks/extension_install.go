@@ -15,7 +15,6 @@ import (
 	"botora/internal/mcp"
 	"botora/internal/skill"
 	"botora/internal/store"
-	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/components/tool"
 )
 
@@ -294,18 +293,4 @@ func (a *assistantRun) confirmExtensionInstall(ctx context.Context, key, descrip
 		return nil, errors.New("用户已取消此次安装")
 	}
 	return a.requestActionConfirmation(ctx, key, "确认"+summary, description, summary)
-}
-
-var errExtensionsChanged = errors.New("Bot 扩展已更新")
-
-type refreshExtensions struct {
-	adk.BaseChatModelAgentMiddleware
-	run *assistantRun
-}
-
-func (h *refreshExtensions) BeforeModelRewriteState(ctx context.Context, state *adk.ChatModelAgentState, _ *adk.ModelContext) (context.Context, *adk.ChatModelAgentState, error) {
-	if h.run.extensionsChanged.Load() {
-		return ctx, state, errExtensionsChanged
-	}
-	return ctx, state, nil
 }

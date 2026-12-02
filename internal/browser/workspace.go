@@ -301,15 +301,17 @@ type WorkspaceView struct {
 }
 
 type WorkspaceElement struct {
-	ID    string  `json:"id"`
-	Role  string  `json:"role"`
-	Label string  `json:"label"`
-	X     float64 `json:"x"`
-	Y     float64 `json:"y"`
+	ID            string  `json:"id"`
+	Role          string  `json:"role"`
+	Label         string  `json:"label"`
+	X             float64 `json:"x"`
+	Y             float64 `json:"y"`
+	BackendNodeID int64   `json:"backend_node_id,omitempty"`
+	FrameID       string  `json:"frame_id,omitempty"`
 }
 
-// ObserveWorkspace observes the actual page including controls, without
-// copying credentials, hidden content, or form values into the model context.
+// ObserveWorkspace observes the actual page including Shadow DOM controls and
+// CDP accessibility semantics, without copying credentials or form values.
 func (p *Page) ObserveWorkspace(ctx context.Context) (WorkspaceView, error) {
 	if state := p.ManualState(); state.Dialog != "" {
 		view := WorkspaceView{
@@ -322,12 +324,30 @@ func (p *Page) ObserveWorkspace(ctx context.Context) (WorkspaceView, error) {
 		return view, nil
 	}
 	view, err := pageRun(ctx, p, 5*time.Second, evaluateIsolated[WorkspaceView]("botora-workspace-observation", nil, `(() => {
-		 const visible = e => {const r=e.getBoundingClientRect(); return r.width>0 && r.height>0 && r.bottom>0 && r.top<innerHeight && r.right>0 && r.left<innerWidth && e.checkVisibility({visibilityProperty:true,opacityProperty:true})};
-		 const state=globalThis.__botoraWorkspace ||= {nodes:new WeakMap(), next:0};
-		 const controls = Array.from(document.querySelectorAll('a,button,input,textarea,select,[role="button"],[contenteditable="true"]')).filter(visible).slice(0,100).map(e => {
+		 const visible = e => {const r=e.getBoundingClientRect(); return r.width>0 && r.height>0 && r.bottom>0 && r.top<innerHeight && r.right>0 && r.left<innerWidth && (!e.checkVisibility || e.checkVisibility({visibilityProperty:true,opacityProperty:true}))};
+		 const state=globalThis.__botoraWorkspace ||= {nodes:new WeakMap(), byId:new Map(), next:0};
+		 const interactiveSel = 'a,button,input,textarea,select,[role="button"],[role="tab"],[role="menuitem"],[role="switch"],[role="checkbox"],[role="link"],[contenteditable="true"]';
+		 const collected = [];
+		 const seenEls = new Set();
+		 const collectRoot = (root) => {
+		  if (!root || collected.length >= 100) return;
+		  for (const e of root.querySelectorAll(interactiveSel)) {
+		   if (collected.length >= 100) break;
+		   if (!seenEls.has(e) && visible(e)) { seenEls.add(e); collected.push(e); }
+		  }
+		  for (const el of root.querySelectorAll('*')) {
+		   if (collected.length >= 100) break;
+		   if (el.shadowRoot) collectRoot(el.shadowRoot);
+		  }
+		 };
+		 collectRoot(document);
+		 const controls = collected.map(e => {
 		  const r=e.getBoundingClientRect(), x=Math.floor((Math.max(0,r.left)+Math.min(innerWidth,r.right))/2), y=Math.floor((Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2);
-		  const hit=document.elementFromPoint(x,y); if(!hit || !(hit===e || e.contains(hit))) return null;
+		  const rootNode = e.getRootNode();
+		  const hit = (rootNode && rootNode.elementFromPoint) ? rootNode.elementFromPoint(x,y) : document.elementFromPoint(x,y);
+		  if (!hit || !(hit===e || e.contains(hit) || (hit.contains && hit.contains(e) && e.getRootNode()!==document))) return null;
 		  let id=state.nodes.get(e); if(!id) {id=String(++state.next);state.nodes.set(e,id)}
+		  state.byId.set(id, e);
 		  const label=e.getAttribute('aria-label') || Array.from(e.labels || []).map(l=>l.innerText).join(' ') || e.getAttribute('placeholder') || (e.tagName==='INPUT' ? '' : e.innerText) || e.getAttribute('title') || '';
 		  return {id,role:(e.getAttribute('role') || e.tagName.toLowerCase()) + (e.tagName==='INPUT' ? ':'+e.type : ''),label:label.trim().slice(0,120),x,y};
 		 }).filter(Boolean);
@@ -336,9 +356,66 @@ func (p *Page) ObserveWorkspace(ctx context.Context) (WorkspaceView, error) {
 		 const u=new URL(location.href); u.search=''; u.hash=''; u.username=''; u.password='';
 		 return {url:u.href,title:document.title.slice(0,200),text:lines.join(' ').slice(0,8000),elements:controls};
 		})()`))
+	if err == nil && view.Dialog == nil {
+		// Enrich with semantic AX nodes not caught by CSS selectors (best effort, bounded).
+		if axCtrls, _, axErr := p.ObserveAXControls(ctx, 40); axErr == nil && len(axCtrls) > 0 {
+			for i := range view.Elements {
+				el := &view.Elements[i]
+				for _, ax := range axCtrls {
+					if ax.Name != "" && strings.EqualFold(el.Label, ax.Name) {
+						el.BackendNodeID = ax.BackendNodeID.Int64()
+						el.FrameID = ax.FrameID
+						break
+					}
+				}
+			}
+		}
+	}
 	view.HTTPStatus = p.httpStatus.Load()
 	view.ResponseErrors = p.WorkspaceResponseErrors(ctx)
 	return view, err
+}
+
+// VerifyWorkspaceElement validates a single observed target element in-place (avoiding a full 5000-node DOM rescan)
+// and resolves fresh center coordinates if the node shifted slightly.
+func (p *Page) VerifyWorkspaceElement(ctx context.Context, expectedURL string, el WorkspaceElement) (float64, float64, bool, error) {
+	if state := p.ManualState(); state.Dialog != "" || (expectedURL != "" && workspaceDisplayURL(state.URL) != expectedURL) {
+		return 0, 0, false, nil
+	}
+	if el.BackendNodeID > 0 {
+		if x, y, err := p.ResolveBackendNodeCenter(ctx, cdp.BackendNodeID(el.BackendNodeID)); err == nil && x > 0 && y > 0 {
+			return x, y, true, nil
+		}
+	}
+	type probeResult struct {
+		OK bool    `json:"ok"`
+		X  float64 `json:"x"`
+		Y  float64 `json:"y"`
+	}
+	targetJSON, _ := json.Marshal(el)
+	verifyScript := fmt.Sprintf(`((target) => {
+		const state = globalThis.__botoraWorkspace;
+		if (!state || !state.byId) return {ok:false,x:0,y:0};
+		const e = state.byId.get(target.id);
+		if (!e || !e.isConnected) return {ok:false,x:0,y:0};
+		const r = e.getBoundingClientRect();
+		if (r.width <= 0 || r.height <= 0) return {ok:false,x:0,y:0};
+		const x = Math.floor((Math.max(0, r.left) + Math.min(innerWidth, r.right)) / 2);
+		const y = Math.floor((Math.max(0, r.top) + Math.min(innerHeight, r.bottom)) / 2);
+		if (Math.abs(x - target.x) > 4 || Math.abs(y - target.y) > 4) {
+			e.scrollIntoView({block:'center', inline:'center', behavior:'instant'});
+			const r2 = e.getBoundingClientRect();
+			const x2 = Math.floor((Math.max(0, r2.left) + Math.min(innerWidth, r2.right)) / 2);
+			const y2 = Math.floor((Math.max(0, r2.top) + Math.min(innerHeight, r2.bottom)) / 2);
+			return {ok: r2.width > 0 && r2.height > 0, x: x2, y: y2};
+		}
+		return {ok: true, x, y};
+	})(%s)`, string(targetJSON))
+	res, err := pageRun(ctx, p, 2*time.Second, evaluateIsolated[probeResult]("botora-verify-el", nil, verifyScript))
+	if err != nil {
+		return 0, 0, false, err
+	}
+	return res.X, res.Y, res.OK, nil
 }
 
 func workspaceDisplayURL(raw string) string {

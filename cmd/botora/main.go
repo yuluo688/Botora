@@ -321,6 +321,8 @@ func serveInstance(cfg config.Config, cfgPath, key, xToken, updGitHubToken strin
 	options.WorkspaceIdleTTL = envDuration(defaultServeIdleTTL(memory), "BOTORA_WORKSPACE_IDLE")
 	options.WorkspaceIdleMax = envInt(0, "BOTORA_WORKSPACE_IDLE_MAX")
 	options.Resources = resources
+	options.AutoMemoryExtract = true
+	options.AutoEvolution = true
 	svc := tasks.New(ctx, db, b, options)
 	defer svc.Close()
 

@@ -4,6 +4,7 @@ import Icon from '@/components/common/Icon.vue'
 import { onMounted, ref } from 'vue'
 import { deleteBotMemory, getBotMemory, listBotLessons, saveBotMemory } from '@/api'
 import { formatErrorMessage } from '@/utils/format'
+import BotMemoryInspector from './BotMemoryInspector.vue'
 import type { Bot, SavedLesson } from '@/types'
 
 const props = defineProps<{
@@ -115,6 +116,7 @@ onMounted(() => {
       </footer>
     </form>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
+    <BotMemoryInspector :bot-id="bot.id" />
     <section v-if="lessons.length" class="preference-lessons">
       <h3>已保存的示教</h3>
       <div class="preference-lesson-list">

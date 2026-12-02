@@ -5,9 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	einoskill "github.com/cloudwego/eino/adk/middlewares/skill"
-	"github.com/cloudwego/eino/components/tool"
 )
 
 func TestStoreCRUDAndBotScoping(t *testing.T) {
@@ -80,17 +77,7 @@ func TestStoreCRUDAndBotScoping(t *testing.T) {
 		t.Fatal("expected disabled-skill Get to fail")
 	}
 
-	// Verify real eino/adk/middlewares/skill middleware wires and invokes cleanly.
-	mw, err := einoskill.NewMiddleware(t.Context(), &einoskill.Config{
-		Backend:    scoped,
-		UseChinese: true,
-	})
-	if err != nil {
-		t.Fatalf("eino skill.NewMiddleware failed: %v", err)
-	}
-	_ = mw
-
-	// Also verify New handler compatibility when retrieving skill content via direct Backend.Get.
+	// Retrieve skill content via direct Backend.Get.
 	got, err := scoped.Get(t.Context(), "weekly-digest")
 	if err != nil || !strings.Contains(got.Content, "周报指南") {
 		t.Fatalf("unexpected Get output: %+v err=%v", got, err)
@@ -104,6 +91,4 @@ func TestStoreCRUDAndBotScoping(t *testing.T) {
 	if err != nil || len(remaining) != 1 {
 		t.Fatalf("expected 1 remaining skill, got %d err=%v", len(remaining), err)
 	}
-
-	var _ tool.BaseTool // keep package usage explicit if expanded later
 }

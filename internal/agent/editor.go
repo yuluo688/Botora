@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"botora/internal/desktop"
-	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
@@ -70,7 +69,7 @@ func RunEditor(ctx context.Context, m model.ToolCallingChatModel, goal string, e
 			"text": {Type: schema.String, Desc: "Complete nonempty UTF-8 note, no more than 8 KiB", Required: true},
 		}),
 	}
-	_, err := execute(ctx, m, tools, []adk.Message{schema.UserMessage(goal)}, limit+2, editorPrompt)
+	_, err := execute(ctx, m, tools, []*schema.Message{schema.UserMessage(goal)}, limit+2, editorPrompt)
 	if err != nil {
 		return "", err
 	}

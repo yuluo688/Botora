@@ -1,10 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { deleteSkill, listSkillDrafts, listSkills, saveSkill } from '@/api'
+import {
+  deleteSkill,
+  listEvolutionTelemetry,
+  listSkillDrafts,
+  listSkills,
+  lockSkill,
+  saveSkill,
+  scanSkill,
+  verifySkill,
+} from '@/api'
 import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
 import { formatErrorMessage } from '@/utils/format'
-import type { SkillDraftSummary, SkillItem } from '@/types'
+import type { SkillDraftSummary, SkillItem, SkillTelemetryItem } from '@/types'
 
 const props = defineProps<{ page?: boolean; draftRefresh?: number }>()
 
@@ -100,6 +109,61 @@ function openEdit(item: SkillItem): void {
   page.value = 'edit'
   emit('dirtyChange', true)
 }
+
+const telemetryMap = ref<Record<string, SkillTelemetryItem>>({})
+const evoNotice = ref('')
+
+async function refreshTelemetry(): Promise<void> {
+  try {
+    const res = await listEvolutionTelemetry()
+    const next: Record<string, SkillTelemetryItem> = {}
+    for (const item of res.items ?? []) {
+      next[item.skill_id] = item
+    }
+    telemetryMap.value = next
+  } catch {
+    // Ignore optional telemetry fetch errors cleanly.
+  }
+}
+
+async function runSecurityScan(id: string): Promise<void> {
+  evoNotice.value = ''
+  try {
+    const rep = await scanSkill(id)
+    evoNotice.value = rep.safe
+      ? `安全扫描通过（风险分 ${rep.risk_score}）`
+      : `安全告警：${rep.findings?.[0]?.detail ?? '存在高风险片段'}`
+  } catch (err) {
+    evoNotice.value = formatErrorMessage(err)
+  }
+}
+
+async function runSandboxVerify(id: string): Promise<void> {
+  evoNotice.value = ''
+  try {
+    const rep = await verifySkill(id)
+    evoNotice.value = rep.ok
+      ? `验证通过（${rep.checks_passed}/${rep.checks_total}，耗时 ${rep.duration_ms}ms）`
+      : `验证未通过（${rep.checks_passed}/${rep.checks_total}）：${rep.output}`
+    await refreshTelemetry()
+  } catch (err) {
+    evoNotice.value = formatErrorMessage(err)
+  }
+}
+
+async function toggleSkillLock(id: string): Promise<void> {
+  const cur = telemetryMap.value[id]?.user_locked ?? false
+  try {
+    await lockSkill(id, !cur)
+    await refreshTelemetry()
+  } catch (err) {
+    evoNotice.value = formatErrorMessage(err)
+  }
+}
+
+onMounted(() => {
+  void refreshTelemetry()
+})
 
 function cancelEdit(): void {
   error.value = ''
@@ -258,16 +322,26 @@ defineExpose({ cancelEdit })
         <thead><tr><th>技能名称</th><th>简介</th><th>状态</th><th>操作</th></tr></thead>
         <tbody>
           <tr v-for="item in skills" :key="item.id">
-            <th scope="row" :title="item.id">{{ item.name || item.id }}</th>
+            <th scope="row" :title="item.id">
+              {{ item.name || item.id }}
+              <small v-if="telemetryMap[item.id]" class="muted">
+                · 置信度 {{ Math.round(telemetryMap[item.id].confidence * 100) }}%
+                <template v-if="telemetryMap[item.id].user_locked"> · 已锁定</template>
+              </small>
+            </th>
             <td><span class="settings-cell-text" :title="item.description">{{ item.description }}</span></td>
             <td><span class="provider-default-badge" :class="{ 'is-muted': !item.enabled }">{{ item.enabled ? '已启用' : '已停用' }}</span></td>
             <td class="settings-table-controls">
+              <button type="button" class="text-button" :disabled="anyBusy" @click="runSecurityScan(item.id)">扫描</button>
+              <button type="button" class="text-button" :disabled="anyBusy" @click="runSandboxVerify(item.id)">验证</button>
+              <button type="button" class="text-button" :disabled="anyBusy" @click="toggleSkillLock(item.id)">{{ telemetryMap[item.id]?.user_locked ? '解锁' : '锁定' }}</button>
               <button type="button" class="text-button" :disabled="anyBusy" @click="toggleSkill(item)">{{ item.enabled ? '停用' : '启用' }}</button>
               <button type="button" :disabled="anyBusy" @click="openEdit(item)">编辑</button>
             </td>
           </tr>
         </tbody>
       </table>
+      <p v-if="evoNotice" class="hint small" style="margin-top:8px">{{ evoNotice }}</p>
     </div>
     <section v-if="taskSkills.length || draftError" class="skill-draft-library">
       <h3>从任务保存的 Skill</h3>

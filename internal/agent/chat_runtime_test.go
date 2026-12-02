@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
@@ -153,34 +152,19 @@ func TestSingleSystemPromptAndCacheablePrefix(t *testing.T) {
 	}
 }
 
-func TestPlainGenModelInputIgnoresLiteralBracesWithSessionValues(t *testing.T) {
+func TestNativeLoopPreservesLiteralBracesInSystemInstruction(t *testing.T) {
 	var recorded [][]*schema.Message
 	instruction := `包含字面量 JSON {"key": "value"} 和未闭合 {brace`
-	a, err := adk.NewChatModelAgent(t.Context(), &adk.ChatModelAgentConfig{
-		Name:          "plain-test",
-		Description:   "test",
-		Model:         recordMessagesModel{seen: &recorded},
-		Instruction:   instruction,
-		GenModelInput: PlainGenModelInput,
-	})
-	if err != nil {
-		t.Fatalf("NewChatModelAgent failed: %v", err)
-	}
-	it := adk.NewRunner(t.Context(), adk.RunnerConfig{Agent: a}).Run(
+	reply, err := execute(
 		t.Context(),
-		[]adk.Message{schema.UserMessage("你好")},
-		adk.WithSessionValues(map[string]any{"user": "alice"}),
+		recordMessagesModel{seen: &recorded},
+		nil,
+		[]*schema.Message{schema.UserMessage("你好")},
+		2,
+		instruction,
 	)
-	var reply string
-	for event, ok := it.Next(); ok; event, ok = it.Next() {
-		if event.Err != nil {
-			t.Fatalf("runner failed with literal braces and session values: %v", event.Err)
-		}
-		if event.Output != nil && event.Output.MessageOutput != nil {
-			if msg, err := event.Output.MessageOutput.GetMessage(); err == nil && msg.Role == schema.Assistant {
-				reply = msg.Content
-			}
-		}
+	if err != nil {
+		t.Fatalf("native loop failed with literal braces: %v", err)
 	}
 	if reply != "ok" || len(recorded) != 1 || recorded[0][0].Content != instruction {
 		t.Fatalf("literal braces instruction altered or missing: reply=%q recorded=%+v", reply, recorded)

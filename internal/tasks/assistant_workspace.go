@@ -5,10 +5,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"time"
 
 	"botora/internal/browser"
 	"botora/internal/provider"
@@ -267,27 +268,30 @@ func (a *assistantRun) clickWorkspace(ctx context.Context, args map[string]strin
 	if observed == nil {
 		return nil, errors.New("只能点击最近观察到的控件坐标")
 	}
-	current, err := a.workspaceSession.ObserveWorkspace(ctx)
+	liveX, liveY, valid, err := a.workspaceSession.VerifyWorkspaceElement(ctx, a.workspaceView.URL, *observed)
 	if err != nil {
 		a.workspaceObservation = ""
 		return nil, err
-	}
-	valid := false
-	if current.URL == a.workspaceView.URL && current.Dialog == nil {
-		for _, e := range current.Elements {
-			if e.ID == observed.ID && e.Role == observed.Role && e.Label == observed.Label && math.Abs(e.X-x) <= 2 && math.Abs(e.Y-y) <= 2 {
-				valid = true
-				break
-			}
-		}
 	}
 	a.workspaceObservation = ""
 	if !valid {
 		return nil, errors.New("页面或控件已变化，请重新观察后再操作")
 	}
 	a.prepareVerificationInput()
-	if err := a.workspaceSession.ClickWorkspace(ctx, x, y); err != nil {
+	if err := a.workspaceSession.ClickWorkspace(ctx, liveX, liveY); err != nil {
 		return nil, err
+	}
+	_ = a.workspaceSession.WaitDOMAndNetworkQuiet(ctx, 800*time.Millisecond)
+	if a.s != nil && a.s.Playbooks() != nil && strings.TrimSpace(observed.Label) != "" {
+		botID, _ := a.botAndTaskID()
+		_ = a.s.Playbooks().UpsertActionCache(ctx, browser.ActionCacheEntry{
+			BotID:      botID,
+			URLPattern: a.workspaceView.URL,
+			IntentKey:  strings.ToLower(strings.TrimSpace(observed.Role + ":" + observed.Label)),
+			Method:     "click",
+			Role:       observed.Role,
+			Name:       observed.Label,
+		})
 	}
 	a.verification.recordInput()
 	a.event("browser_action", "Bot 已点击浏览器页面")

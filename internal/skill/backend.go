@@ -14,9 +14,34 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	einoskill "github.com/cloudwego/eino/adk/middlewares/skill"
 	"gopkg.in/yaml.v3"
 )
+
+type ContextMode string
+
+const (
+	ContextModeFork            ContextMode = "fork"
+	ContextModeForkWithContext ContextMode = "fork_with_context"
+)
+
+type FrontMatter struct {
+	Name        string      `yaml:"name"`
+	Description string      `yaml:"description"`
+	Context     ContextMode `yaml:"context"`
+	Agent       string      `yaml:"agent"`
+	Model       string      `yaml:"model"`
+}
+
+type Skill struct {
+	FrontMatter
+	Content       string
+	BaseDirectory string
+}
+
+type Backend interface {
+	List(ctx context.Context) ([]FrontMatter, error)
+	Get(ctx context.Context, name string) (Skill, error)
+}
 
 var validSkillIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
@@ -82,19 +107,19 @@ type frontMatterDoc struct {
 	Enabled     *bool  `yaml:"enabled,omitempty"`
 }
 
-// List implements eino/adk/middlewares/skill.Backend (globally enabled skills only).
-func (s *Store) List(_ context.Context) ([]einoskill.FrontMatter, error) {
+// List implements Backend (globally enabled skills only).
+func (s *Store) List(_ context.Context) ([]FrontMatter, error) {
 	return s.listFrontMatters(nil, false)
 }
 
-// Get implements eino/adk/middlewares/skill.Backend (globally enabled skills only).
-func (s *Store) Get(_ context.Context, name string) (einoskill.Skill, error) {
+// Get implements Backend (globally enabled skills only).
+func (s *Store) Get(_ context.Context, name string) (Skill, error) {
 	return s.getEnabledSkill(nil, false, name)
 }
 
 // ForBot returns a skill.Backend scoped strictly to the Bot's allowed skill IDs
 // (and still respecting global enabled status).
-func (s *Store) ForBot(allowedIDs []string, published ...Item) einoskill.Backend {
+func (s *Store) ForBot(allowedIDs []string, published ...Item) Backend {
 	return &filteredBackend{
 		store:     s,
 		allowed:   slices.Clone(allowedIDs),
@@ -108,27 +133,27 @@ type filteredBackend struct {
 	published []Item
 }
 
-func (f *filteredBackend) List(_ context.Context) ([]einoskill.FrontMatter, error) {
+func (f *filteredBackend) List(_ context.Context) ([]FrontMatter, error) {
 	items, err := f.store.listFrontMatters(f.allowed, true)
 	if err != nil {
 		return nil, err
 	}
 	for _, published := range f.published {
-		items = append(items, toEinoFrontMatter(published))
+		items = append(items, toFrontMatter(published))
 	}
 	return items, nil
 }
 
-func (f *filteredBackend) Get(_ context.Context, name string) (einoskill.Skill, error) {
+func (f *filteredBackend) Get(_ context.Context, name string) (Skill, error) {
 	for _, item := range f.published {
 		if item.Name == name {
-			return einoskill.Skill{FrontMatter: toEinoFrontMatter(item), Content: item.Content}, nil
+			return Skill{FrontMatter: toFrontMatter(item), Content: item.Content}, nil
 		}
 	}
 	return f.store.getEnabledSkill(f.allowed, true, name)
 }
 
-func (s *Store) listFrontMatters(allowed []string, filterAllowed bool) ([]einoskill.FrontMatter, error) {
+func (s *Store) listFrontMatters(allowed []string, filterAllowed bool) ([]FrontMatter, error) {
 	if filterAllowed && len(allowed) == 0 {
 		return nil, nil
 	}
@@ -136,44 +161,44 @@ func (s *Store) listFrontMatters(allowed []string, filterAllowed bool) ([]einosk
 	if err != nil {
 		return nil, err
 	}
-	out := make([]einoskill.FrontMatter, 0, len(items))
+	out := make([]FrontMatter, 0, len(items))
 	for _, it := range items {
 		if !it.Enabled || (filterAllowed && !slices.Contains(allowed, it.ID)) {
 			continue
 		}
-		out = append(out, toEinoFrontMatter(it))
+		out = append(out, toFrontMatter(it))
 	}
 	return out, nil
 }
 
-func (s *Store) getEnabledSkill(allowed []string, filterAllowed bool, name string) (einoskill.Skill, error) {
+func (s *Store) getEnabledSkill(allowed []string, filterAllowed bool, name string) (Skill, error) {
 	if filterAllowed && len(allowed) == 0 {
-		return einoskill.Skill{}, fmt.Errorf("skill %q 未启用", name)
+		return Skill{}, fmt.Errorf("skill %q 未启用", name)
 	}
 	items, err := s.ListItems()
 	if err != nil {
-		return einoskill.Skill{}, err
+		return Skill{}, err
 	}
 	for _, it := range items {
 		if !it.Enabled || (filterAllowed && !slices.Contains(allowed, it.ID)) {
 			continue
 		}
 		if it.Name == name || it.ID == name {
-			return einoskill.Skill{
-				FrontMatter:   toEinoFrontMatter(it),
+			return Skill{
+				FrontMatter:   toFrontMatter(it),
 				Content:       it.Content,
 				BaseDirectory: it.BaseDirectory,
 			}, nil
 		}
 	}
-	return einoskill.Skill{}, fmt.Errorf("skill %q 不存在或未启用", name)
+	return Skill{}, fmt.Errorf("skill %q 不存在或未启用", name)
 }
 
-func toEinoFrontMatter(it Item) einoskill.FrontMatter {
-	return einoskill.FrontMatter{
+func toFrontMatter(it Item) FrontMatter {
+	return FrontMatter{
 		Name:        it.Name,
 		Description: it.Description,
-		Context:     einoskill.ContextMode(it.Context),
+		Context:     ContextMode(it.Context),
 		Agent:       it.Agent,
 		Model:       it.Model,
 	}
@@ -309,7 +334,7 @@ func normalizeItem(in Item) (Item, error) {
 	}
 	in.Context = strings.TrimSpace(in.Context)
 	switch in.Context {
-	case "", "inline", string(einoskill.ContextModeFork), string(einoskill.ContextModeForkWithContext):
+	case "", "inline", string(ContextModeFork), string(ContextModeForkWithContext):
 	default:
 		return Item{}, errors.New("Skill context 仅支持留空（inline）、fork 或 fork_with_context")
 	}

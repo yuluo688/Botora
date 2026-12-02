@@ -9,10 +9,10 @@ import (
 	"net/http"
 	"time"
 
+	"botora/internal/agent"
 	"botora/internal/browser"
 	"botora/internal/provider"
 	"botora/internal/workspace"
-	"github.com/cloudwego/eino/adk"
 	mcpproto "github.com/mark3labs/mcp-go/mcp"
 )
 
@@ -20,7 +20,7 @@ func modelFailure(err error, fallback string) string {
 	var status provider.HTTPError
 	var timeout provider.RequestTimeoutError
 	switch {
-	case errors.Is(err, adk.ErrExceedMaxIterations):
+	case errors.Is(err, agent.ErrExceedMaxIterations):
 		return "已达到本次任务的模型调用次数上限。请查看已有进度后继续。"
 	case errors.As(err, &status):
 		return modelHTTPFailure(status.Status)

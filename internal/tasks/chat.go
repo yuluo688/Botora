@@ -15,6 +15,7 @@ import (
 
 	"botora/internal/agent"
 	"botora/internal/browser"
+	"botora/internal/bus"
 	"botora/internal/provider"
 	"botora/internal/sites"
 	"botora/internal/store"
@@ -905,6 +906,43 @@ func (s *Service) finishAssistantGeneration(a *assistantRun, gen uint64, reply s
 	} else {
 		r.t = updated
 		s.clearLiveLocked(r)
+		var groupID string
+		if a.isGroup && s.db != nil {
+			if info, gerr := s.db.GroupTaskContext(updated, 0); gerr == nil {
+				groupID = info.Group.ID
+			}
+		}
+		if s.eventBus != nil {
+			topic := bus.TopicTaskCompleted
+			if updated.State != "succeeded" {
+				topic = bus.TopicTaskFailed
+			}
+			s.eventBus.Publish(bus.Event{
+				Topic:   topic,
+				BotID:   updated.BotID,
+				GroupID: groupID,
+				TaskID:  updated.ID,
+				Source:  "assistant",
+				Payload: map[string]any{
+					"state":   updated.State,
+					"goal":    updated.Goal,
+					"message": updated.Message,
+					"blocked": blocked,
+				},
+			})
+		}
+		if r.opt.AutoMemoryExtract && updated.State == "succeeded" && r.login == nil && s.memExt != nil && strings.TrimSpace(reply) != "" {
+			if m := a.botModel(); m != nil {
+				s.memExt.ScheduleAsync(s.ctx, m, updated.BotID, groupID, updated.ID, updated.Goal, a.redactOutput(reply))
+			}
+		}
+		if r.login == nil {
+			botModelProv, botModelID := "", ""
+			if b, berr := s.db.Bot(updated.BotID); berr == nil {
+				botModelProv, botModelID = b.ModelProviderID, b.ModelID
+			}
+			s.RecordTaskEvolution(updated, blocked, r.workspaceHandbacks > 0, modelErr, r.opt.AutoEvolution, botModelProv, botModelID)
+		}
 	}
 	return true
 }

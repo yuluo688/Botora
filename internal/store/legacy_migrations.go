@@ -259,6 +259,7 @@ CREATE TABLE IF NOT EXISTS assistant_checkpoints(
 );`,
 	30: `CREATE INDEX IF NOT EXISTS website_logins_page ON website_logins(login_url);
 CREATE INDEX IF NOT EXISTS website_logins_origin ON website_logins(origin);`,
+	33: v33UpgradeSchema,
 }
 
 // The v30 migration handles both Bot-scoped and early shared vaults.

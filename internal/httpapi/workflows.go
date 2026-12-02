@@ -34,6 +34,10 @@ func (a *API) workflowRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/bots/{bot}/lessons", a.auth(a.startLesson))
 	m.HandleFunc("GET /api/bots/{bot}/lessons", a.auth(a.savedLessons))
 	m.HandleFunc("POST /api/tasks/{id}/lesson-test", a.auth(a.testLesson))
+	a.memoryRoutes(m)
+	a.evolutionRoutes(m)
+	a.playbookRoutes(m)
+	a.ruleAndExtensionRoutes(m)
 	m.HandleFunc("GET /api/tasks/{id}/publications", a.auth(a.publications))
 	m.HandleFunc("POST /api/tasks/{id}/publications", a.auth(a.publications))
 	m.HandleFunc("PATCH /api/publications/{id}", a.auth(a.publication("edit")))
@@ -146,6 +150,7 @@ func (a *API) memory(w http.ResponseWriter, r *http.Request, _ authInfo) {
 			a.chatError(w, r, err)
 			return
 		}
+		a.tasks.SyncLegacyBotMemory(r.Context(), bot, "")
 		w.WriteHeader(204)
 		return
 	}
@@ -165,6 +170,9 @@ func (a *API) memory(w http.ResponseWriter, r *http.Request, _ authInfo) {
 			return
 		}
 		text, err = a.db.SaveMemory(bot, text)
+		if err == nil {
+			a.tasks.SyncLegacyBotMemory(r.Context(), bot, text)
+		}
 	} else {
 		text, err = a.db.Memory(bot)
 	}

@@ -9,8 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cloudwego/eino/adk"
-	"github.com/cloudwego/eino/components/tool"
+	"botora/internal/agent"
 )
 
 const waitNoticeInterval = 15 * time.Second
@@ -103,22 +102,18 @@ func (a *assistantRun) startWaitHeartbeat(ctx context.Context) (context.Context,
 	})
 }
 
-type toolWaitMiddleware struct {
-	adk.BaseChatModelAgentMiddleware
-}
-
-func (*toolWaitMiddleware) WrapInvokableToolCall(_ context.Context, next adk.InvokableToolCallEndpoint, meta *adk.ToolContext) (adk.InvokableToolCallEndpoint, error) {
-	return func(ctx context.Context, arguments string, opts ...tool.Option) (string, error) {
-		label := taskToolLabel(meta.Name, arguments)
+func toolWaitMiddlewareFn() agent.ToolMiddleware {
+	return func(ctx context.Context, name, arguments string, next agent.ToolEndpoint) (string, error) {
+		label := taskToolLabel(name, arguments)
 		defer beginTaskWait(ctx, "正在"+label)()
-		switch meta.Name {
+		switch name {
 		case "host_screen", "see_browser_workspace":
 			ctx = context.WithValue(ctx, modelWaitLabelKey{}, "正在等待视觉模型分析截图")
 		case "ask_other_bot":
 			ctx = context.WithValue(ctx, modelWaitLabelKey{}, "正在等待协作 Bot 的模型回复")
 		}
-		return next(ctx, arguments, opts...)
-	}, nil
+		return next(ctx, arguments)
+	}
 }
 
 var taskToolLabels = map[string]string{

@@ -1,14 +1,8 @@
 package agent
 
-import (
-	"context"
+import "context"
 
-	"github.com/cloudwego/eino/adk"
-	"github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-)
-
+// LiveOutput represents streamed or finalized text and tool activity sent to UI listeners.
 type LiveOutput struct {
 	Reset bool
 	Text  string
@@ -17,53 +11,38 @@ type LiveOutput struct {
 
 type liveOutputKey struct{}
 
+// WithLiveOutput attaches a listener that receives incremental model output and tool start events.
 func WithLiveOutput(ctx context.Context, fn func(LiveOutput)) context.Context {
+	if ctx == nil || fn == nil {
+		return ctx
+	}
 	return context.WithValue(ctx, liveOutputKey{}, fn)
 }
 
-type liveModel struct {
-	model.ToolCallingChatModel
-	emit func(LiveOutput)
+// WithoutLiveCallbacks detaches inherited UI streaming/step-text callbacks from child contexts
+// (such as nested cross-Bot consultations).
+func WithoutLiveCallbacks(ctx context.Context) context.Context {
+	if ctx == nil {
+		return nil
+	}
+	ctx = context.WithValue(ctx, liveOutputKey{}, (func(LiveOutput))(nil))
+	return context.WithValue(ctx, stepTextKey{}, (func(string))(nil))
 }
 
-func (m liveModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
-	bound, err := m.ToolCallingChatModel.WithTools(tools)
-	if err != nil {
-		return nil, err
+func liveOutputCallbackFromContext(ctx context.Context) func(LiveOutput) {
+	if ctx == nil {
+		return nil
 	}
-	m.ToolCallingChatModel = bound
-	return m, nil
+	fn, _ := ctx.Value(liveOutputKey{}).(func(LiveOutput))
+	return fn
 }
 
-func (m liveModel) Stream(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
-	m.emit(LiveOutput{Reset: true})
-	stream, err := m.ToolCallingChatModel.Stream(ctx, msgs, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return schema.StreamReaderWithConvert(stream, func(msg *schema.Message) (*schema.Message, error) {
-		if msg != nil && msg.Content != "" && ctx.Err() == nil {
-			m.emit(LiveOutput{Text: msg.Content})
+// LiveToolMiddleware emits LiveOutput{Tool: toolName} before tool execution.
+func LiveToolMiddleware(emit func(LiveOutput)) ToolMiddleware {
+	return func(ctx context.Context, toolName, arguments string, next ToolEndpoint) (string, error) {
+		if emit != nil && ctx.Err() == nil {
+			emit(LiveOutput{Tool: toolName})
 		}
-		return msg, nil
-	}), nil
-}
-
-type liveToolMiddleware struct {
-	adk.BaseChatModelAgentMiddleware
-	emit func(LiveOutput)
-}
-
-func (m *liveToolMiddleware) WrapInvokableToolCall(_ context.Context, next adk.InvokableToolCallEndpoint, toolCtx *adk.ToolContext) (adk.InvokableToolCallEndpoint, error) {
-	return func(ctx context.Context, args string, opts ...tool.Option) (string, error) {
-		m.emit(LiveOutput{Tool: toolCtx.Name})
-		return next(ctx, args, opts...)
-	}, nil
-}
-
-func (m *liveToolMiddleware) WrapStreamableToolCall(_ context.Context, next adk.StreamableToolCallEndpoint, toolCtx *adk.ToolContext) (adk.StreamableToolCallEndpoint, error) {
-	return func(ctx context.Context, args string, opts ...tool.Option) (*schema.StreamReader[string], error) {
-		m.emit(LiveOutput{Tool: toolCtx.Name})
-		return next(ctx, args, opts...)
-	}, nil
+		return next(ctx, arguments)
+	}
 }

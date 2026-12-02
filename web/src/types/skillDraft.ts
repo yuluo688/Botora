@@ -47,3 +47,38 @@ export interface SkillExampleResult {
   output: string
   expected: string
 }
+
+export interface SkillTelemetryItem {
+  skill_id: string
+  bot_id?: string
+  uses: number
+  successes: number
+  failures: number
+  corrections: number
+  confidence: number
+  lifecycle_state: 'draft' | 'probation' | 'active' | 'cold' | 'archived'
+  user_locked: boolean
+  provenance: string
+  last_scan_status: string
+  last_verified_at: number
+  last_verify_ok: boolean
+  last_used_at: number
+  updated_at: number
+}
+
+export interface SkillScanReport {
+  safe: boolean
+  risk_score: number
+  findings?: Array<{ severity: string; rule: string; detail: string }>
+}
+
+export interface SkillVerifyReport {
+  skill_id: string
+  ok: boolean
+  output: string
+  tool_calls: number
+  checks_passed: number
+  checks_total: number
+  scan: SkillScanReport
+  duration_ms: number
+}

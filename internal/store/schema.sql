@@ -1,4 +1,4 @@
--- SQLite schema 32. The routine run history is declared in routine_schema.go.
+-- SQLite schema 33. The routine run history is declared in routine_schema.go.
 
 CREATE TABLE assistant_checkpoints (
   task_id TEXT PRIMARY KEY REFERENCES tasks(id),
@@ -451,3 +451,264 @@ CREATE INDEX uploaded_images_created ON uploaded_images(bound_at, created_at);
 CREATE INDEX website_logins_origin ON website_logins(origin);
 
 CREATE INDEX website_logins_page ON website_logins(login_url);
+
+-- v33: Long-term structured & associative memory (SQLite FTS5 trigram for CJK + ASCII)
+CREATE TABLE memories (
+ id TEXT PRIMARY KEY,
+ bot_id TEXT REFERENCES bots(id) ON DELETE CASCADE,
+ group_id TEXT REFERENCES chat_groups(id) ON DELETE CASCADE,
+ scope TEXT NOT NULL DEFAULT 'bot' CHECK(scope IN ('bot','group','user','global')),
+ kind TEXT NOT NULL DEFAULT 'fact' CHECK(kind IN ('fact','preference','episodic','procedural','lesson')),
+ content TEXT NOT NULL,
+ summary TEXT NOT NULL DEFAULT '',
+ keywords TEXT NOT NULL DEFAULT '',
+ entities_json TEXT NOT NULL DEFAULT '[]',
+ embedding BLOB,
+ importance REAL NOT NULL DEFAULT 0.5 CHECK(importance BETWEEN 0.0 AND 1.0),
+ confidence REAL NOT NULL DEFAULT 0.8 CHECK(confidence BETWEEN 0.0 AND 1.0),
+ access_count INTEGER NOT NULL DEFAULT 0 CHECK(access_count >= 0),
+ source_type TEXT NOT NULL DEFAULT 'auto' CHECK(source_type IN ('auto','manual','takeover','compaction','tool','legacy')),
+ source_task_id TEXT NOT NULL DEFAULT '',
+ trust_level TEXT NOT NULL DEFAULT 'trusted' CHECK(trust_level IN ('trusted','untrusted')),
+ content_hash TEXT NOT NULL,
+ pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+ expires_at INTEGER NOT NULL DEFAULT 0,
+ archived_at INTEGER NOT NULL DEFAULT 0,
+ created_at INTEGER NOT NULL,
+ updated_at INTEGER NOT NULL,
+ last_accessed_at INTEGER NOT NULL
+);
+
+CREATE INDEX memories_scope ON memories(scope, bot_id, group_id, archived_at, expires_at);
+
+CREATE INDEX memories_hash ON memories(scope, COALESCE(bot_id,''), COALESCE(group_id,''), content_hash) WHERE archived_at = 0;
+
+CREATE VIRTUAL TABLE memories_fts USING fts5(
+ id UNINDEXED,
+ content,
+ keywords,
+ summary,
+ content='memories',
+ content_rowid='rowid',
+ tokenize='trigram'
+);
+
+CREATE TRIGGER memories_ai AFTER INSERT ON memories BEGIN
+ INSERT INTO memories_fts(rowid, id, content, keywords, summary)
+ VALUES (new.rowid, new.id, new.content, new.keywords, new.summary);
+END;
+
+CREATE TRIGGER memories_ad AFTER DELETE ON memories BEGIN
+ INSERT INTO memories_fts(memories_fts, rowid, id, content, keywords, summary)
+ VALUES ('delete', old.rowid, old.id, old.content, old.keywords, old.summary);
+END;
+
+CREATE TRIGGER memories_au AFTER UPDATE OF content, keywords, summary ON memories BEGIN
+ INSERT INTO memories_fts(memories_fts, rowid, id, content, keywords, summary)
+ VALUES ('delete', old.rowid, old.id, old.content, old.keywords, old.summary);
+ INSERT INTO memories_fts(rowid, id, content, keywords, summary)
+ VALUES (new.rowid, new.id, new.content, new.keywords, new.summary);
+END;
+
+CREATE TABLE memory_links (
+ src_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+ dst_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+ relation TEXT NOT NULL DEFAULT 'related',
+ weight REAL NOT NULL DEFAULT 1.0,
+ created_at INTEGER NOT NULL,
+ PRIMARY KEY(src_id, dst_id, relation)
+);
+
+CREATE INDEX memory_links_dst ON memory_links(dst_id);
+
+CREATE TABLE memory_history (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ memory_id TEXT NOT NULL,
+ event TEXT NOT NULL CHECK(event IN ('ADD','UPDATE','DELETE','ARCHIVE','RESTORE')),
+ old_content TEXT NOT NULL DEFAULT '',
+ new_content TEXT NOT NULL DEFAULT '',
+ actor TEXT NOT NULL DEFAULT 'system',
+ reason TEXT NOT NULL DEFAULT '',
+ created_at INTEGER NOT NULL
+);
+
+CREATE INDEX memory_history_mem ON memory_history(memory_id, id DESC);
+
+-- v33: Lossless context summaries & tool output archives
+CREATE TABLE context_summaries (
+ id TEXT PRIMARY KEY,
+ conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+ kind TEXT NOT NULL CHECK(kind IN ('leaf','condensed')),
+ depth INTEGER NOT NULL DEFAULT 0 CHECK(depth >= 0),
+ start_msg_id INTEGER NOT NULL DEFAULT 0,
+ end_msg_id INTEGER NOT NULL DEFAULT 0,
+ parent_ids_json TEXT NOT NULL DEFAULT '[]',
+ content TEXT NOT NULL,
+ token_estimate INTEGER NOT NULL DEFAULT 0,
+ created_at INTEGER NOT NULL
+);
+
+CREATE INDEX context_summaries_conv ON context_summaries(conversation_id, depth, end_msg_id DESC);
+
+CREATE VIRTUAL TABLE context_summaries_fts USING fts5(
+ id UNINDEXED,
+ conversation_id UNINDEXED,
+ content,
+ content='context_summaries',
+ content_rowid='rowid',
+ tokenize='trigram'
+);
+
+CREATE TRIGGER context_summaries_ai AFTER INSERT ON context_summaries BEGIN
+ INSERT INTO context_summaries_fts(rowid, id, conversation_id, content)
+ VALUES (new.rowid, new.id, new.conversation_id, new.content);
+END;
+
+CREATE TRIGGER context_summaries_ad AFTER DELETE ON context_summaries BEGIN
+ INSERT INTO context_summaries_fts(context_summaries_fts, rowid, id, conversation_id, content)
+ VALUES ('delete', old.rowid, old.id, old.conversation_id, old.content);
+END;
+
+CREATE TABLE tool_output_archives (
+ id TEXT PRIMARY KEY,
+ task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+ conversation_id TEXT NOT NULL DEFAULT '',
+ tool_name TEXT NOT NULL,
+ summary TEXT NOT NULL DEFAULT '',
+ content TEXT NOT NULL,
+ byte_size INTEGER NOT NULL,
+ created_at INTEGER NOT NULL
+);
+
+CREATE INDEX tool_output_archives_task ON tool_output_archives(task_id, created_at DESC);
+
+-- v33: Event-driven rules engine & execution telemetry
+CREATE TABLE event_rules (
+ id TEXT PRIMARY KEY,
+ name TEXT NOT NULL,
+ bot_id TEXT REFERENCES bots(id) ON DELETE CASCADE,
+ group_id TEXT REFERENCES chat_groups(id) ON DELETE CASCADE,
+ enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+ logic_type TEXT NOT NULL DEFAULT 'single' CHECK(logic_type IN ('single','and','or','chain')),
+ triggers_json TEXT NOT NULL DEFAULT '[]',
+ condition_expr TEXT NOT NULL DEFAULT 'true',
+ guard_expr TEXT NOT NULL DEFAULT '',
+ window_seconds INTEGER NOT NULL DEFAULT 0 CHECK(window_seconds >= 0),
+ cooldown_seconds INTEGER NOT NULL DEFAULT 60 CHECK(cooldown_seconds >= 0),
+ max_per_hour INTEGER NOT NULL DEFAULT 30 CHECK(max_per_hour >= 0),
+ action_type TEXT NOT NULL CHECK(action_type IN ('enqueue_task','send_group_message','emit_event','save_memory','run_skill')),
+ action_config_json TEXT NOT NULL DEFAULT '{}',
+ chain_state_json TEXT NOT NULL DEFAULT '{}',
+ hit_count INTEGER NOT NULL DEFAULT 0,
+ pass_count INTEGER NOT NULL DEFAULT 0,
+ inhibited_count INTEGER NOT NULL DEFAULT 0,
+ consecutive_errors INTEGER NOT NULL DEFAULT 0,
+ circuit_open_until INTEGER NOT NULL DEFAULT 0,
+ last_fired_at INTEGER NOT NULL DEFAULT 0,
+ last_error TEXT NOT NULL DEFAULT '',
+ created_at INTEGER NOT NULL,
+ updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX event_rules_enabled ON event_rules(enabled, bot_id);
+
+CREATE TABLE event_rule_logs (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ rule_id TEXT NOT NULL REFERENCES event_rules(id) ON DELETE CASCADE,
+ event_topic TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('fired','inhibited','guard_false','error','step_advanced')),
+ detail TEXT NOT NULL DEFAULT '',
+ created_at INTEGER NOT NULL
+);
+
+CREATE INDEX event_rule_logs_rule ON event_rule_logs(rule_id, id DESC);
+
+-- v33: Autonomous evolution & skill lifecycle telemetry
+CREATE TABLE evolution_cases (
+ id TEXT PRIMARY KEY,
+ bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+ task_id TEXT NOT NULL DEFAULT '',
+ outcome TEXT NOT NULL CHECK(outcome IN ('success','failure','corrected','takeover')),
+ category TEXT NOT NULL DEFAULT '',
+ goal_summary TEXT NOT NULL DEFAULT '',
+ tool_chain_json TEXT NOT NULL DEFAULT '[]',
+ error_summary TEXT NOT NULL DEFAULT '',
+ correction_summary TEXT NOT NULL DEFAULT '',
+ skill_used TEXT NOT NULL DEFAULT '',
+ duration_ms INTEGER NOT NULL DEFAULT 0,
+ token_cost INTEGER NOT NULL DEFAULT 0,
+ cluster_key TEXT NOT NULL DEFAULT '',
+ processed INTEGER NOT NULL DEFAULT 0 CHECK(processed IN (0,1)),
+ created_at INTEGER NOT NULL
+);
+
+CREATE INDEX evolution_cases_bot ON evolution_cases(bot_id, processed, created_at DESC);
+
+CREATE INDEX evolution_cases_cluster ON evolution_cases(cluster_key, processed);
+
+CREATE TABLE skill_telemetry (
+ skill_id TEXT PRIMARY KEY,
+ bot_id TEXT REFERENCES bots(id) ON DELETE CASCADE,
+ uses INTEGER NOT NULL DEFAULT 0,
+ successes INTEGER NOT NULL DEFAULT 0,
+ failures INTEGER NOT NULL DEFAULT 0,
+ corrections INTEGER NOT NULL DEFAULT 0,
+ confidence REAL NOT NULL DEFAULT 0.6 CHECK(confidence BETWEEN 0.0 AND 1.0),
+ lifecycle_state TEXT NOT NULL DEFAULT 'active' CHECK(lifecycle_state IN ('draft','probation','active','cold','archived')),
+ user_locked INTEGER NOT NULL DEFAULT 0 CHECK(user_locked IN (0,1)),
+ provenance TEXT NOT NULL DEFAULT 'manual',
+ last_scan_status TEXT NOT NULL DEFAULT 'unscanned',
+ last_verified_at INTEGER NOT NULL DEFAULT 0,
+ last_verify_ok INTEGER NOT NULL DEFAULT 0 CHECK(last_verify_ok IN (0,1)),
+ last_used_at INTEGER NOT NULL DEFAULT 0,
+ updated_at INTEGER NOT NULL
+);
+
+-- v33: Browser path memory & self-healing cache
+CREATE TABLE browser_action_cache (
+ id TEXT PRIMARY KEY,
+ bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+ url_pattern TEXT NOT NULL,
+ intent_key TEXT NOT NULL,
+ method TEXT NOT NULL,
+ role TEXT NOT NULL DEFAULT '',
+ name TEXT NOT NULL DEFAULT '',
+ xpath TEXT NOT NULL DEFAULT '',
+ css_selector TEXT NOT NULL DEFAULT '',
+ frame_path_json TEXT NOT NULL DEFAULT '[]',
+ hit_count INTEGER NOT NULL DEFAULT 0,
+ heal_count INTEGER NOT NULL DEFAULT 0,
+ fail_count INTEGER NOT NULL DEFAULT 0,
+ last_used_at INTEGER NOT NULL,
+ updated_at INTEGER NOT NULL,
+ UNIQUE(bot_id, url_pattern, intent_key)
+);
+
+CREATE TABLE browser_playbooks (
+ id TEXT PRIMARY KEY,
+ bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+ name TEXT NOT NULL,
+ start_url TEXT NOT NULL DEFAULT '',
+ steps_json TEXT NOT NULL DEFAULT '[]',
+ source TEXT NOT NULL DEFAULT 'takeover' CHECK(source IN ('takeover','learned','manual')),
+ runs INTEGER NOT NULL DEFAULT 0,
+ successes INTEGER NOT NULL DEFAULT 0,
+ last_run_at INTEGER NOT NULL DEFAULT 0,
+ created_at INTEGER NOT NULL,
+ updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX browser_playbooks_bot ON browser_playbooks(bot_id, updated_at DESC);
+
+-- v33: Unified extension & hook manifest registry
+CREATE TABLE extensions (
+ id TEXT PRIMARY KEY,
+ name TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('builtin','hook_webhook','hook_process','skill_bundle')),
+ enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+ config_json TEXT NOT NULL DEFAULT '{}',
+ permissions_json TEXT NOT NULL DEFAULT '[]',
+ version TEXT NOT NULL DEFAULT '1.0.0',
+ created_at INTEGER NOT NULL,
+ updated_at INTEGER NOT NULL
+);

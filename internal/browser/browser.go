@@ -113,6 +113,7 @@ func (m *Manager) rootContext(ctx context.Context) (context.Context, error) {
 			chromedp.Flag("disable-extensions", true), chromedp.Flag("disable-background-networking", true),
 			chromedp.Flag("disable-background-timer-throttling", true), chromedp.Flag("disable-renderer-backgrounding", true),
 			chromedp.WSURLReadTimeout(12 * time.Second)}
+		opts = appendLowMemBrowserFlags(opts)
 		if !m.config.DirectWorkspace {
 			opts = append(opts, chromedp.Flag("proxy-server", m.proxy), chromedp.Flag("proxy-bypass-list", "<-loopback>"), chromedp.Flag("host-resolver-rules", "EXCLUDE 127.0.0.1, MAP * ~NOTFOUND"), chromedp.Flag("disable-quic", true))
 		}
@@ -139,6 +140,7 @@ func (m *Manager) rootContext(ctx context.Context) (context.Context, error) {
 				chromedp.Flag("window-position", "-32000,-32000"), chromedp.Flag("window-size", fmt.Sprintf("%d,%d", PublicWidth, PublicHeight+90)),
 				chromedp.Flag("force-device-scale-factor", "1"), chromedp.Flag("disable-features", "CalculateNativeWinOcclusion"),
 				chromedp.Flag("disable-backgrounding-occluded-windows", true), chromedp.Flag("disable-background-timer-throttling", true), chromedp.Flag("disable-renderer-backgrounding", true)}
+			opts = appendLowMemBrowserFlags(opts)
 			if m.profile != "" {
 				opts = append(opts, chromedp.UserDataDir(m.profile))
 			}

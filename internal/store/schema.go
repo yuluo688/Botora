@@ -12,7 +12,7 @@ import (
 	"botora/internal/appsecret"
 )
 
-const schemaVersion = 32
+const schemaVersion = 33
 
 // MinSchemaVersion is the oldest schema that can be upgraded directly.
 const MinSchemaVersion = 1

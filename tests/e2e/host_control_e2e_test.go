@@ -76,7 +76,7 @@ func TestHostControlWaitHeartbeatAndImageResizeE2E(t *testing.T) {
 			}
 			_ = json.Unmarshal(itemRaw, &item)
 			if item.Type == "function_call_output" {
-				results[item.CallID] = item.Output
+				results[strings.TrimSuffix(item.CallID, "-approved")] = item.Output
 			}
 			fullText.WriteString(string(itemRaw))
 			fullText.WriteByte('\n')
@@ -455,7 +455,7 @@ func TestHostControlFullCapabilitiesE2E(t *testing.T) {
 			}
 			_ = json.Unmarshal(itemRaw, &item)
 			if item.Type == "function_call_output" {
-				results[item.CallID] = item.Output
+				results[strings.TrimSuffix(item.CallID, "-approved")] = item.Output
 			}
 		}
 
@@ -535,12 +535,24 @@ func TestHostControlFullCapabilitiesE2E(t *testing.T) {
 				sendCall("fm_mk", "host_file_manage", map[string]any{"action": "mkdir", "path": "e2e_dir"})
 				return
 			}
-			if _, ok := results["bg_start"]; !ok {
+			waiting := func(id string) bool {
+				return strings.Contains(results[id], `"waiting_for_user_confirmation":true`) ||
+					strings.Contains(results[id], "任务正在等待用户")
+			}
+			if _, ok := results["bg_start"]; !ok || waiting("bg_start") {
 				bgCmd := `sh -c "echo BG_HELLO && sleep 5"`
 				if runtime.GOOS == "windows" {
 					bgCmd = "echo BG_HELLO && ping -n 6 127.0.0.1 >nul"
 				}
-				sendCall("bg_start", "host_background", map[string]any{"action": "start", "command": bgCmd})
+				callID := "bg_start"
+				if waiting("bg_start") {
+					if !strings.Contains(string(raw), "用户已批准执行这一次高危宿主机操作（后台运行宿主机命令") {
+						sendText("等待用户确认后台命令。")
+						return
+					}
+					callID = "bg_start-approved"
+				}
+				sendCall(callID, "host_background", map[string]any{"action": "start", "command": bgCmd})
 				return
 			}
 			if _, ok := results["bg_out"]; !ok {
@@ -661,12 +673,18 @@ func TestHostControlFullCapabilitiesE2E(t *testing.T) {
 		chromedp.WaitVisible(`#chat-message`),
 	)
 
-	// Phase 1: Standard mode tool calls + confirmation card ("本任务内同类放行") + real OS deletion.
+	// Phase 1: Standard mode tool calls + bg_exec confirmation + category confirmation ("本任务内同类放行") + real OS deletion.
 	step("phase 1 send prompt",
 		pollJS(`document.querySelector('form.chat-compose .send-button') !== null && document.querySelector('#chat-message') !== null`),
 		chromedp.SendKeys(`#chat-message`, "检查电脑状态、窗口、进程、后台任务并删除临时文件"),
 		pollJS(`document.querySelector('form.chat-compose .send-button')?.disabled === false`),
 		chromedp.Click(`form.chat-compose .send-button`),
+		pollJS(`document.querySelector('.user-input-card') !== null && document.querySelector('.user-input-card').textContent.includes('允许这一次')`, chromedp.WithPollingTimeout(20*time.Second)),
+	)
+	step("phase 1 approve bg_exec on confirmation card",
+		evalVoid(`Array.from(document.querySelectorAll('.user-input-options button')).find(el => el.textContent.includes('允许这一次')).click()`),
+		pollJS(`document.querySelector('.user-input-actions button.accent')?.disabled === false`),
+		chromedp.Click(`.user-input-actions button.accent`),
 		pollJS(`document.querySelector('.user-input-card') !== null && document.querySelector('.user-input-card').textContent.includes('本任务内同类放行')`, chromedp.WithPollingTimeout(20*time.Second)),
 	)
 	step("phase 1 approve category on confirmation card",
