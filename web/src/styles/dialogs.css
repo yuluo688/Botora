@@ -1780,16 +1780,18 @@ dialog.bot-dialog.app-settings {
 
 @media (max-width: 850px) {
   .action-dialog {
-    min-height: 237px;
+    min-height: 220px;
   }
 
   .action-dialog-actions {
-    gap: 12px;
-    padding-block: 10px;
+    gap: 10px;
+    padding-block: 8px;
   }
 
   .action-dialog-actions button {
-    height: 44px;
+    height: 38px;
+    min-height: 38px;
+    border-radius: 9px;
   }
 }
 
@@ -2288,8 +2290,8 @@ button.danger-button:hover:not(:disabled) {
 
   .bot-dialog .section-header.modal-header {
     position: relative;
-    height: 70px;
-    padding: 13px 12px 0 16px;
+    height: 60px;
+    padding: 12px 12px 0 16px;
   }
 
   .bot-dialog .section-header.modal-header::before {
@@ -2308,23 +2310,31 @@ button.danger-button:hover:not(:disabled) {
   }
 
   .bot-dialog .create-actions.modal-actions {
-    min-height: 64px;
-    padding: 11px 16px max(11px, env(safe-area-inset-bottom));
+    min-height: 58px;
+    padding: 10px 16px max(10px, env(safe-area-inset-bottom));
     background: var(--surface-elevated);
   }
 
   .create-actions.modal-actions > button {
-    height: 44px;
-    min-width: 104px;
+    height: 38px;
+    min-height: 38px;
+    min-width: 82px;
+    border-radius: 9px;
+  }
+
+  .create-actions.modal-actions > :is(button.quiet, button.text-button) {
+    border: 1px solid var(--line-strong);
+    background: var(--tile);
+    color: var(--muted);
   }
 
   .create-actions.modal-actions > button.accent {
-    min-width: 144px;
+    min-width: 112px;
   }
 
   .group-dialog .create-actions.modal-actions {
     display: grid;
-    grid-template-columns: 106px minmax(0, 1fr);
+    grid-template-columns: 96px minmax(0, 1fr);
   }
 
   .group-dialog .modal-actions .error {
@@ -2447,7 +2457,7 @@ button.danger-button:hover:not(:disabled) {
   }
 
   .bot-permissions-grid .provider-check-grid.modal-card-content .provider-check-pill {
-    min-height: 48px;
+    min-height: 42px;
     padding: 0 12px;
     border-color: var(--line);
     background: var(--surface);
@@ -2560,8 +2570,10 @@ button.danger-button:hover:not(:disabled) {
   }
 
   .appearance-editor .random-eyes {
-    min-height: 40px;
-    padding-inline: 8px;
+    min-height: 36px;
+    height: 36px;
+    padding-inline: 10px;
+    border-radius: 8px;
   }
 
   .appearance-editor .shape-options,
@@ -2612,14 +2624,14 @@ button.danger-button:hover:not(:disabled) {
   flex: 1 0 auto;
   width: auto;
   justify-content: center;
-  height: 40px;
-  min-height: 40px;
-  padding: 0 4px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 5px;
   background: var(--surface);
   border-color: var(--line);
-  border-radius: 7px;
+  border-radius: 8px;
   text-align: center;
-  font-size: 12px;
+  font-size: 11.5px;
   white-space: nowrap;
 }
 
@@ -2703,7 +2715,7 @@ button.danger-button:hover:not(:disabled) {
 }
 
 .app-settings-page.app-settings-editing .settings-form-columns :is(.settings-field, .modal-field) :is(input:not([type="checkbox"]), .dark-select-trigger) {
-  min-height: 44px;
+  min-height: 40px;
 }
 
 .app-settings-page .vault-personal-field {
@@ -2779,8 +2791,10 @@ button.danger-button:hover:not(:disabled) {
 }
 
 .app-settings-page .mobile-settings-discard button {
-  min-height: 44px;
-  min-width: 104px;
+  min-height: 36px;
+  height: 36px;
+  min-width: 88px;
+  border-radius: 8px;
 }
 
 .app-settings-page .mobile-settings-discard .warn-button {
@@ -2799,7 +2813,7 @@ button.danger-button:hover:not(:disabled) {
   position: static;
   flex-direction: row;
   align-items: center;
-  min-height: 64px;
+  min-height: 58px;
   background: var(--main);
 }
 
@@ -2814,16 +2828,18 @@ button.danger-button:hover:not(:disabled) {
 
 .app-settings-page .settings-footer .settings-footer-actions button {
   min-width: 0;
-  min-height: 44px;
+  min-height: 36px;
+  height: 36px;
   padding-inline: 12px;
+  border-radius: 8px;
 }
 
 .app-settings-page #add-provider-btn {
-  min-width: 126px;
+  min-width: 108px;
 }
 
 .app-settings-page .settings-footer .settings-footer-actions > .accent {
-  min-width: 136px;
+  min-width: 108px;
 }
 
 .app-settings-page .provider-card,
@@ -2863,8 +2879,10 @@ button.danger-button:hover:not(:disabled) {
 }
 
 .app-settings-page .provider-card-head .provider-card-actions button {
-  min-width: 86px;
-  height: 36px;
+  min-width: 76px;
+  height: 34px;
+  min-height: 34px;
+  border-radius: 8px;
 }
 
 .app-settings-page .provider-model-row {
