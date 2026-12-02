@@ -1,5 +1,6 @@
 <script lang="ts">
 import { computed, defineComponent, h, onBeforeUnmount, ref, type PropType, type VNodeChild } from 'vue'
+import { copyTextToClipboard } from '@/composables/useChatThread'
 import Icon from './Icon.vue'
 import {
   parseMarkdown,
@@ -66,15 +67,12 @@ export default defineComponent({
     onBeforeUnmount(() => clearTimeout(timer))
 
     async function copyCode(code: string, index: number): Promise<void> {
-      try {
-        await navigator.clipboard.writeText(code)
+      if (await copyTextToClipboard(code)) {
         copiedIndex.value = index
         clearTimeout(timer)
         timer = setTimeout(() => {
           if (copiedIndex.value === index) copiedIndex.value = null
         }, 1600)
-      } catch {
-        // Ignore clipboard denial; selection remains available.
       }
     }
 

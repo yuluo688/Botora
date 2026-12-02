@@ -27,14 +27,15 @@ type UserInputField struct {
 }
 
 type UserInputPrompt struct {
-	PromptID    string            `json:"prompt_id"`
-	Title       string            `json:"title"`
-	Description string            `json:"description,omitempty"`
-	MultiSelect bool              `json:"multi_select,omitempty"`
-	AllowCustom bool              `json:"allow_custom,omitempty"`
-	CustomLabel string            `json:"custom_label,omitempty"`
-	Options     []UserInputOption `json:"options,omitempty"`
-	Fields      []UserInputField  `json:"fields,omitempty"`
+	PromptID     string            `json:"prompt_id"`
+	Title        string            `json:"title"`
+	Description  string            `json:"description,omitempty"`
+	MultiSelect  bool              `json:"multi_select,omitempty"`
+	AllowCustom  bool              `json:"allow_custom,omitempty"`
+	CustomLabel  string            `json:"custom_label,omitempty"`
+	Confirmation bool              `json:"confirmation,omitempty"`
+	Options      []UserInputOption `json:"options,omitempty"`
+	Fields       []UserInputField  `json:"fields,omitempty"`
 }
 
 type UserInputSubmission struct {

@@ -106,7 +106,7 @@ func TestTextFileDeliveredThroughChatUI(t *testing.T) {
 	panel, closePanel := chromedp.NewContext(alloc)
 	defer closePanel()
 	downloads := t.TempDir()
-	if err := chromedp.Do(panel, allowDownloads(downloads), chromedp.Navigate(origin)); err != nil {
+	if err := chromedp.Do(panel, setDeviceMetrics(1280, 800, false), allowDownloads(downloads), chromedp.Navigate(origin)); err != nil {
 		t.Fatal(err)
 	}
 	step := func(name string, actions ...chromedp.Action[chromedp.Void]) {

@@ -76,6 +76,7 @@ func TestStandaloneURLUsesBotWorkspaceWithoutModel(t *testing.T) {
 	if err := chromedp.Do(panel, setDeviceMetrics(390, 844, true), chromedp.Navigate(origin),
 		chromedp.WaitVisible("#setup-password"), chromedp.SendKeys("#setup-password", password),
 		chromedp.SendKeys("#confirm-password", password), chromedp.Click(`.login form button[type="submit"]`),
+		chromedp.WaitVisible(".bot-sidebar .bot-row"), chromedp.Click(".bot-sidebar .bot-row"),
 		chromedp.WaitVisible("#chat-message"), chromedp.SendKeys("#chat-message", url),
 		chromedp.WaitEnabled("form.chat-compose .send-button"), chromedp.Click("form.chat-compose .send-button"),
 		pollJS(`document.querySelector('.chat-bubble.reply')?.textContent.includes('独立工作区验收')`)); err != nil {

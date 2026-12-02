@@ -633,6 +633,7 @@ dialog.bot-dialog.group-dialog {
   background: transparent;
   color: var(--muted);
   font-size: 13px;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -738,6 +739,7 @@ dialog.bot-dialog.group-dialog {
   border-radius: 8px;
   color: var(--muted);
   font-size: 13px;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -991,6 +993,9 @@ dialog.bot-dialog.app-settings {
 
 .settings-panel-head button,
 .settings-subpage-head .settings-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   height: 40px;
   min-height: 40px;
 }
@@ -2798,6 +2803,10 @@ button.danger-button:hover:not(:disabled) {
   background: var(--main);
 }
 
+.app-settings-page.app-settings-editing .settings-footer {
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+}
+
 .app-settings-page .settings-footer .settings-footer-actions {
   justify-content: flex-end;
   gap: 8px;
@@ -2977,8 +2986,12 @@ button.danger-button:hover:not(:disabled) {
 }
 
 .profile-heading button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-height: 36px;
   padding-inline: 10px;
+  white-space: nowrap;
 }
 
 .manage-panels .bot-profile form {
@@ -3249,6 +3262,10 @@ button.danger-button:hover:not(:disabled) {
 }
 
 @media (max-width: 420px) {
+  .group-dialog .group-member-picker {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .bot-dialog .create-actions.modal-actions,
   .app-settings .settings-footer {
     flex-wrap: wrap;
@@ -3300,10 +3317,12 @@ button.danger-button:hover:not(:disabled) {
 
 .update-status-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 10px;
+  min-height: 47px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
 }
 
 .update-status-head h4,

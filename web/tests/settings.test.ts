@@ -480,7 +480,7 @@ describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
     expect(wrapper.find('dialog.app-settings').exists()).toBe(false)
     const pageEl = wrapper.get('section.app-settings-page')
     expect(pageEl.classes()).toContain('global-hub')
-    expect(wrapper.find('.app-settings-page-head [aria-label="返回对话"]').exists()).toBe(true)
+    expect(wrapper.find('.app-settings-page-head button').exists()).toBe(false)
     expect(wrapper.find('[aria-label="关闭应用设置"]').exists()).toBe(false)
     expect(wrapper.find('.settings-footer-actions').text()).not.toContain('关闭')
 
@@ -488,8 +488,10 @@ describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
     await wrapper.find('#add-provider-btn').trigger('click')
     expect(wrapper.get('#app-settings-title').text()).toBe('添加提供商与模型')
     expect(wrapper.find('.app-settings-nav').exists()).toBe(false)
+    expect((wrapper.vm as unknown as { isSubpage: boolean }).isSubpage).toBe(true)
     await wrapper.get('.app-settings-page-head [aria-label="返回设置列表"]').trigger('click')
     expect(wrapper.get('#app-settings-title').text()).toBe('应用设置')
+    expect((wrapper.vm as unknown as { isSubpage: boolean }).isSubpage).toBe(false)
     expect(wrapper.emitted('close')).toBeUndefined()
 
     // MCP list hides redundant "完成" footer in page mode
@@ -515,5 +517,14 @@ describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
     expect(wrapper.emitted('close')).toBeUndefined()
 
     wrapper.unmount()
+
+    const chatReturnWrapper = mount(ApplicationSettings, {
+      props: { session: sampleSession, page: true, canReturn: true },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    await chatReturnWrapper.get('.app-settings-page-head [aria-label="返回对话"]').trigger('click')
+    expect(chatReturnWrapper.emitted('close')).toHaveLength(1)
+    chatReturnWrapper.unmount()
   })
 })

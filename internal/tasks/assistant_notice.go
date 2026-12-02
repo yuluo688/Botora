@@ -93,6 +93,9 @@ func (a *assistantRun) publishNotice(ctx context.Context, message string, waitin
 		return err
 	}
 	a.r.t = t
+	if t.State != "running" {
+		a.s.clearLiveLocked(a.r)
+	}
 	if waiting && a.r.workspaceWeb {
 		a.r.browserCheckpoint = true
 	}

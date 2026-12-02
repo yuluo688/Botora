@@ -429,10 +429,11 @@ func (a *assistantRun) requestConfirmation(ctx context.Context, key, allowCatego
 		Description: denyDesc,
 	})
 	prompt := store.UserInputPrompt{
-		PromptID:    store.ID(),
-		Title:       clipHostNotice(a.redactOutput(title), 180),
-		Description: clipHostDescription(a.redactOutput(description), 580),
-		Options:     options,
+		PromptID:     store.ID(),
+		Title:        clipHostNotice(a.redactOutput(title), 180),
+		Description:  clipHostDescription(a.redactOutput(description), 580),
+		Confirmation: true,
+		Options:      options,
 	}
 	if !store.NormalizeAndValidateUserInputPrompt(&prompt) {
 		return nil, errors.New("无法生成操作确认卡片")
@@ -450,6 +451,7 @@ func (a *assistantRun) requestConfirmation(ctx context.Context, key, allowCatego
 		return nil, err
 	}
 	a.r.t = updated
+	a.s.clearLiveLocked(a.r)
 	a.r.checkpointSaved = true
 	summary = a.redactOutput(summary)
 	a.r.pendingHostApproval = &hostApproval{

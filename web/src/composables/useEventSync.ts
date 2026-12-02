@@ -65,6 +65,46 @@ export function useEventSync(options: UseEventSyncOptions) {
   let syncTimer: ReturnType<typeof setTimeout> | undefined
   let syncing = false
   const pending = new Set<RefreshTarget>()
+  let liveStreamIds = new Set<string>()
+
+  function shouldRetainFinishedLiveTurn(taskId: string, turn: LiveChatTurn): boolean {
+    if (!turn.text?.trim() && !turn.tool) return false
+    if (options.activeMode?.value === 'group') {
+      const groupMsg = groupConversation.value?.messages.find((item) => item.task_id === taskId)
+      return Boolean(groupMsg && groupMsg.state === 'running' && !groupMsg.body?.trim())
+    }
+    const chatTurn = conversation.value?.turns.find((item) => item.task_id === taskId)
+    return Boolean(chatTurn && chatTurn.state === 'running' && !chatTurn.reply?.trim() && !chatTurn.reply_deleted)
+  }
+
+  function applyLiveChatTurns(turns: LiveChatTurn[]): void {
+    liveStreamIds = new Set(turns.map((turn) => turn.task_id))
+    const next: Record<string, LiveChatTurn> = {}
+    for (const turn of turns) {
+      next[turn.task_id] = turn
+    }
+    for (const [taskId, prev] of Object.entries(liveChat.value)) {
+      if (!liveStreamIds.has(taskId) && shouldRetainFinishedLiveTurn(taskId, prev)) {
+        next[taskId] = prev
+      }
+    }
+    liveChat.value = next
+  }
+
+  function pruneLiveChat(): void {
+    let changed = false
+    const next: Record<string, LiveChatTurn> = {}
+    for (const [taskId, turn] of Object.entries(liveChat.value)) {
+      if (liveStreamIds.has(taskId) || shouldRetainFinishedLiveTurn(taskId, turn)) {
+        next[taskId] = turn
+      } else {
+        changed = true
+      }
+    }
+    if (changed) {
+      liveChat.value = next
+    }
+  }
 
   function bumpSelection(): number {
     selection.value += 1
@@ -98,6 +138,7 @@ export function useEventSync(options: UseEventSyncOptions) {
     task.value = null
     conversation.value = null
     groupConversation.value = null
+    liveStreamIds.clear()
     liveChat.value = {}
     workspace.value = null
     syncError.value = ''
@@ -172,6 +213,7 @@ export function useEventSync(options: UseEventSyncOptions) {
       updated.value = new Date().toLocaleTimeString('zh-CN')
       if (thread) conversation.value = thread
       if (groupThread) groupConversation.value = groupThread
+      pruneLiveChat()
 
       if (computer) {
         workspace.value = computer
@@ -249,7 +291,7 @@ export function useEventSync(options: UseEventSyncOptions) {
       if (source !== stream) return
       try {
         const turns = JSON.parse(event.data) as LiveChatTurn[]
-        liveChat.value = Object.fromEntries(turns.map((turn) => [turn.task_id, turn]))
+        applyLiveChatTurns(turns)
       } catch {
         // The next snapshot replaces transient output after a reconnect.
       }
@@ -266,7 +308,8 @@ export function useEventSync(options: UseEventSyncOptions) {
     stream.onopen = () => {
       if (source !== stream) return
       status.value = '已连接'
-      liveChat.value = {}
+      liveStreamIds.clear()
+      pruneLiveChat()
     }
     stream.onmessage = (message: MessageEvent<string>) => {
       if (source !== stream) return

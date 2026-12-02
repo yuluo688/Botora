@@ -22,6 +22,7 @@ const props = withDefaults(
     canManageSettings: boolean
     tokenUsageEnabled?: boolean
     needsModelSetup?: boolean
+    showOnboarding?: boolean
     view: 'dashboard' | 'detail' | 'control'
     locking: boolean
     status: string
@@ -132,7 +133,7 @@ function handleSearchInput(event: Event): void {
       <strong id="sidebar-title" tabindex="-1">Botora</strong>
       <button
         v-if="canManageSettings"
-        class="icon-button sidebar-settings-btn"
+        class="icon-button sidebar-settings-btn desktop-only"
         type="button"
         aria-label="应用设置"
         :title="updateReady ? '应用设置（新版本已就绪）' : updateAvailable ? '应用设置（发现新版本）' : '应用设置'"
@@ -144,6 +145,9 @@ function handleSearchInput(event: Event): void {
       </button>
     </header>
 
+    <slot v-if="showOnboarding" name="onboarding" />
+
+    <template v-else>
     <div class="sidebar-tools">
       <div class="bot-search">
         <Icon name="search" :size="14" />
@@ -276,6 +280,7 @@ function handleSearchInput(event: Event): void {
         </button>
       </div>
     </nav>
+    </template>
 
     <footer class="sidebar-foot desktop-only" :title="syncError || (updated ? `${status} · ${updated}` : status)">
       <span class="sidebar-account-icon" aria-hidden="true">F</span>

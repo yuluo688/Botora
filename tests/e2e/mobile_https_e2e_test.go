@@ -251,7 +251,8 @@ document.body.style.background = '#26be5e';
 	}
 	run(setDeviceMetrics(390, 844, true), chromedp.Navigate(origin+"/#setup="+setupToken),
 		chromedp.WaitVisible(`#setup-password`), chromedp.SendKeys(`#setup-password`, password), chromedp.SendKeys(`#confirm-password`, password),
-		chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`#chat-message`))
+		chromedp.Click(`.login form button[type="submit"]`),
+		chromedp.WaitVisible(`.bot-sidebar .bot-row`), chromedp.Click(`.bot-sidebar .bot-row`), chromedp.WaitVisible(`#chat-message`))
 	cookies, err := chromedp.Run(panel, func(c context.Context, t *chromedp.Target) ([]*network.Cookie, error) {
 		res, err := cdp.Call(c, t, network.GetCookies, network.GetCookiesParams{URLs: []string{origin}})
 		return res.Cookies, err

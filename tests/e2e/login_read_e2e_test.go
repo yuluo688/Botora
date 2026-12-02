@@ -450,7 +450,8 @@ func testAuthorizedLoginRead(t *testing.T, dynamic bool, stop string) {
 	clickPage := func(x, y float64) chromedp.Action[chromedp.Void] {
 		return clickCanvas(".viewer canvas", 520, 760, x, y)
 	}
-	runPanel(chromedp.WaitVisible(`.chat-login`), chromedp.Click(`.chat-login`), chromedp.WaitVisible(`.viewer canvas`), chromedp.WaitNotPresent(`.save-frame`))
+	runPanel(chromedp.WaitVisible(`.bot-sidebar .bot-row`), chromedp.Click(`.bot-sidebar .bot-row`),
+		chromedp.WaitVisible(`.chat-login`), chromedp.Click(`.chat-login`), chromedp.WaitVisible(`.viewer canvas`), chromedp.WaitNotPresent(`.save-frame`))
 	manual := await(job, "manual")
 	current := map[string]any{"task_id": job.ID, "version": manual.Version}
 	altCookie := &http.Cookie{Name: adminCookie.Name, Value: store.ID()}

@@ -39,9 +39,11 @@ func (s *Service) SubmitMessageWithMedia(bot, owner, key, text string, imageIDs,
 				s.mu.Unlock()
 				return store.Task{}, err
 			}
-			if !canInterject || (r.t.State != "running" && ((!r.workspaceWeb && !r.hostScreenActive) || r.login != nil || r.pendingHostApproval != nil || r.t.PendingInput != nil)) {
+			allowPausedSteer := r.workspaceWeb || r.hostScreenActive || (r.t.PendingInput != nil && !r.t.PendingInput.Confirmation)
+			if !canInterject || (r.t.State != "running" && (!allowPausedSteer || r.login != nil || r.pendingHostApproval != nil)) {
 				continue
 			}
+			prevPrompt := r.t.PendingInput
 			humanControlled := r.t.State == "manual" || (s.lease != nil && s.lease.r == r)
 			if r.internalTask {
 				resume := r.t.State == "waiting_user" && !humanControlled
@@ -59,9 +61,14 @@ func (s *Service) SubmitMessageWithMedia(bot, owner, key, text string, imageIDs,
 				if created {
 					if resume {
 						r.t = updated
+						r.checkpointSaved = false
+						if prevPrompt != nil {
+							r.pendingSteerNote = supersededInputNotice(prevPrompt.Title)
+						}
 					}
 					if r.t.State == "running" {
 						r.gen++
+						s.clearLiveLocked(r)
 						if r.stepCancel != nil {
 							r.stepCancel()
 						}
@@ -86,6 +93,9 @@ func (s *Service) SubmitMessageWithMedia(bot, owner, key, text string, imageIDs,
 			}
 			if created {
 				s.adoptSteerTaskLocked(r, t)
+				if prevPrompt != nil {
+					r.pendingSteerNote = supersededInputNotice(prevPrompt.Title)
+				}
 				// Fence the old generation before cancelling it. A tool already
 				// dispatched may have taken effect, so the next run reobserves.
 				r.gen++
@@ -108,6 +118,19 @@ func (s *Service) SubmitMessageWithMedia(bot, owner, key, text string, imageIDs,
 			}
 			if created {
 				s.startInterjection(t, r.opt, "", "")
+			}
+			s.mu.Unlock()
+			return t, nil
+		}
+		if t, resumedID, supersededTitle, handled, created, err := s.db.SubmitPersistedWaitingSteer(bot, key, text); err != nil {
+			s.mu.Unlock()
+			return t, err
+		} else if handled {
+			if created && resumedID != "" && supersededTitle != "" {
+				if s.resumedInputs == nil {
+					s.resumedInputs = make(map[string]resumedInput)
+				}
+				s.resumedInputs[resumedID] = resumedInput{text: supersededInputNotice(supersededTitle)}
 			}
 			s.mu.Unlock()
 			return t, nil
@@ -144,6 +167,10 @@ func (s *Service) replyInterjection(r *run, t store.Task, parentID, parentGoal s
 		return
 	}
 	_ = s.change(r, "failed", modelFailure(err, "回复未能生成；浏览器会话不受影响"))
+}
+
+func supersededInputNotice(title string) string {
+	return "先前的交互输入卡片「" + title + "」已由用户后续消息替代，无需等待原卡片，请直接根据后续消息继续处理。"
 }
 
 // Read current ownership immediately before generating the reply, rather than

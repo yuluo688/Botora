@@ -214,7 +214,7 @@ func (a *assistantRun) tools(gen uint64) []tool.BaseTool {
 	}
 	if a.loginView.URL == "" {
 		out = append(out, a.userInputTool(gen))
-		out = append(out, a.scheduleTool(gen))
+		out = append(out, a.scheduleTool(gen), a.listScheduleTool(gen))
 		out = a.appendVaultTools(gen, out)
 		out = a.appendInstallTools(gen, out)
 		out = a.appendHostTools(gen, out)

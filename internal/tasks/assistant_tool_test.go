@@ -124,4 +124,7 @@ func TestGatedToolUnifiedWaitingObservationAndStepNotice(t *testing.T) {
 	if out, err := tools["list_workspace_files"].InvokableRun(t.Context(), `{"path":""}`); err != nil || !strings.Contains(out, "readme.txt") {
 		t.Fatalf("list_workspace_files should remain allowed while waiting: out=%s err=%v", out, err)
 	}
+	if out, err := tools[listScheduleToolName].InvokableRun(t.Context(), `{}`); err != nil || !strings.Contains(out, `"schedules":[]`) {
+		t.Fatalf("%s should remain allowed while waiting: out=%s err=%v", listScheduleToolName, out, err)
+	}
 }

@@ -31,7 +31,7 @@ func (m scheduledReportModel) WithTools(tools []*schema.ToolInfo) (model.ToolCal
 	for _, info := range tools {
 		available[info.Name] = true
 	}
-	for _, name := range []string{"read_workspace_text", "attach_text_file", "host_exec", "request_user_input", scheduleToolName} {
+	for _, name := range []string{"read_workspace_text", "attach_text_file", "host_exec", "request_user_input", scheduleToolName, listScheduleToolName} {
 		if !available[name] {
 			return nil, fmt.Errorf("scheduled task is missing %s", name)
 		}
@@ -147,7 +147,7 @@ func TestScheduledToolsUseWorkspaceBrowser(t *testing.T) {
 	a.r.opt.LoginReadURL = "https://example.org/public"
 	a.r.opt.LoginReadSelector = "main"
 	tools := testToolsMap(t, a)
-	for _, name := range []string{"search_public_web", "open_browser_workspace", "inspect_browser_workspace", "scroll_browser_workspace", "capture_browser_workspace", "request_browser_takeover", "request_user_input", "evaluate_browser_workspace", "type_browser_workspace", "host_exec", scheduleToolName} {
+	for _, name := range []string{"search_public_web", "open_browser_workspace", "inspect_browser_workspace", "scroll_browser_workspace", "capture_browser_workspace", "request_browser_takeover", "request_user_input", "evaluate_browser_workspace", "type_browser_workspace", "host_exec", scheduleToolName, listScheduleToolName} {
 		if tools[name] == nil {
 			t.Fatalf("scheduled task missing %s", name)
 		}

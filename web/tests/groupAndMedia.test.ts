@@ -11,6 +11,7 @@ import MarkdownText from '@/components/common/MarkdownText.vue'
 import GroupFormDialog from '@/components/group/GroupFormDialog.vue'
 import GroupInspector from '@/components/group/GroupInspector.vue'
 import BotSidebar from '@/components/layout/BotSidebar.vue'
+import { copyMessageToClipboard, copyTextToClipboard } from '@/composables/useChatThread'
 import { parseMarkdown } from '@/utils/markdown'
 import type { Bot, ChatGroup, GroupConversation, SessionInfo } from '@/types'
 
@@ -902,5 +903,273 @@ describe('Group chat components and BotSidebar integration', () => {
     expect(groupWithFiles.find('.user-file-chip').text()).toContain('roadmap.csv')
     expect(groupWithFiles.find('.chat-bubble.prompt').exists()).toBe(false)
     groupWithFiles.unmount()
+  })
+
+  it('preserves native touch text selection and toggles mobile message actions on tap without long-press hijacking', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal(
+        'matchMedia',
+        vi.fn((query: string) => ({
+          matches:
+            query.includes('max-width: 850px') ||
+            query.includes('hover: none') ||
+            query.includes('pointer: coarse'),
+          media: query,
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        })),
+      )
+
+      const chat = mount(ChatPanel, {
+        props: {
+          bot: sampleBots[0]!,
+          bots: sampleBots,
+          draft: '',
+          session: activeSession,
+          taskState: () => '已完成',
+          conversation: {
+            id: 'b1',
+            turns: [
+              {
+                id: 1,
+                task_id: 't1',
+                kind: 'chat',
+                prompt: '请总结今天的工作进展',
+                reply: '已完成接口重构与前端构建验证。',
+                state: 'succeeded',
+                message: '已完成',
+                created_at: '2026-11-24T12:00:00Z',
+              },
+            ],
+          },
+        },
+        global: { stubs: { Teleport: true } },
+      })
+
+      const userStack = chat.get('.user-message-stack')
+      await userStack.trigger('pointerdown', { pointerType: 'touch', clientX: 100, clientY: 120 })
+      vi.advanceTimersByTime(650)
+      await flushPromises()
+      expect(chat.find('.context-menu').exists()).toBe(false)
+      // Releasing a long-press does not toggle the tap action bar
+      await userStack.trigger('click', { clientX: 100, clientY: 120 })
+      expect(chat.find('.message-hover-wrap.user').classes()).not.toContain('mobile-actions-open')
+
+      const touchCtx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+      Object.defineProperty(touchCtx, 'pointerType', { value: 'touch' })
+      userStack.element.dispatchEvent(touchCtx)
+      await flushPromises()
+      expect(touchCtx.defaultPrevented).toBe(false)
+      expect(chat.find('.context-menu').exists()).toBe(false)
+
+      // Tapping user message toggles quick actions bar (while active text selection suppresses toggling)
+      const getSelectionSpy = vi.spyOn(window, 'getSelection').mockReturnValue({
+        isCollapsed: false,
+        toString: () => '工作进展',
+        rangeCount: 0,
+        removeAllRanges: vi.fn(),
+        addRange: vi.fn(),
+      } as unknown as Selection)
+      await userStack.trigger('pointerdown', { pointerType: 'touch', clientX: 100, clientY: 120 })
+      await userStack.trigger('click', { clientX: 100, clientY: 120 })
+      expect(chat.find('.message-hover-wrap.user').classes()).not.toContain('mobile-actions-open')
+      getSelectionSpy.mockRestore()
+
+      await userStack.trigger('pointerdown', { pointerType: 'touch', clientX: 100, clientY: 120 })
+      await userStack.trigger('click', { clientX: 100, clientY: 120 })
+      expect(chat.find('.message-hover-wrap.user').classes()).toContain('mobile-actions-open')
+      await chat.get('.assistant-message').trigger('click')
+      expect(chat.find('.message-hover-wrap.user').classes()).not.toContain('mobile-actions-open')
+
+      await userStack.trigger('pointerdown', { pointerType: 'touch', clientX: 100, clientY: 120 })
+      await userStack.trigger('click', { clientX: 100, clientY: 120 })
+      expect(chat.find('.message-hover-wrap.user').classes()).toContain('mobile-actions-open')
+      await userStack.trigger('pointerdown', { pointerType: 'touch', clientX: 100, clientY: 120 })
+      await userStack.trigger('click', { clientX: 100, clientY: 120 })
+      expect(chat.find('.message-hover-wrap.user').classes()).not.toContain('mobile-actions-open')
+
+      // More actions button on assistant reply opens full ContextMenu on mobile
+      await chat.get('.assistant-actions .mobile-action-more').trigger('click')
+      expect(chat.find('.context-menu').exists()).toBe(true)
+      expect(chat.find('.context-menu').text()).toContain('复制 Markdown')
+      chat.unmount()
+
+      const groupChat = mount(GroupChatPanel, {
+        props: {
+          group: sampleGroup,
+          bots: sampleBots,
+          draft: '',
+          session: activeSession,
+          taskState: () => '已完成',
+          conversation: {
+            id: 'g1',
+            group: sampleGroup,
+            messages: [
+              {
+                id: 1,
+                group_id: 'g1',
+                sender_type: 'user',
+                body: '群内同步一下结论',
+                state: 'succeeded',
+                created_at: '2026-11-24T12:00:00Z',
+              },
+              {
+                id: 2,
+                group_id: 'g1',
+                sender_type: 'bot',
+                sender_bot_id: 'b1',
+                round: 1,
+                body: '收到，已经整理好要点。',
+                state: 'succeeded',
+                created_at: '2026-11-24T12:01:00Z',
+              },
+            ],
+          },
+        },
+        global: { stubs: { Teleport: true } },
+      })
+
+      await groupChat.get('.group-actions-toggle').trigger('click')
+      expect(groupChat.find('.assistant-message').classes()).toContain('mobile-actions-open')
+      await groupChat.get('.chat-log').trigger('click')
+      expect(groupChat.find('.assistant-message').classes()).not.toContain('mobile-actions-open')
+      groupChat.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps desktop right-click contextmenu and falls back to execCommand copy when navigator.clipboard is unavailable', async () => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((query: string) => ({
+        matches: false,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    )
+
+    const chat = mount(ChatPanel, {
+      props: {
+        bot: sampleBots[0]!,
+        bots: sampleBots,
+        draft: '',
+        session: activeSession,
+        taskState: () => '已完成',
+        conversation: {
+          id: 'b1',
+          turns: [
+            {
+              id: 2,
+              task_id: 't2',
+              kind: 'chat',
+              prompt: '桌面端右键测试',
+              reply: '桌面端回复内容',
+              state: 'succeeded',
+              message: '已完成',
+              created_at: '2026-11-24T12:00:00Z',
+            },
+          ],
+        },
+      },
+      global: { stubs: { Teleport: true } },
+    })
+
+    const mouseCtx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 50 })
+    Object.defineProperty(mouseCtx, 'pointerType', { value: 'mouse' })
+    chat.get('.user-message-stack').element.dispatchEvent(mouseCtx)
+    await flushPromises()
+    expect(mouseCtx.defaultPrevented).toBe(true)
+    expect(chat.find('.context-menu').exists()).toBe(true)
+    chat.unmount()
+
+    const originalClipboard = navigator.clipboard
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+    const execMock = vi.fn(() => true)
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: execMock })
+    try {
+      const ok = await copyTextToClipboard('局域网 HTTP 复制测试')
+      expect(ok).toBe(true)
+      expect(execMock).toHaveBeenCalledWith('copy')
+
+      const toasts: string[] = []
+      await copyMessageToClipboard('局域网 HTTP 复制测试', (msg) => toasts.push(msg))
+      expect(toasts).toEqual(['已复制到剪贴板'])
+    } finally {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: originalClipboard })
+      Reflect.deleteProperty(document as unknown as Record<string, unknown>, 'execCommand')
+    }
+  })
+
+  it('distinguishes normal input prompts from confirmation cards in composer hints', () => {
+    const waitingPromptBot: Bot = {
+      ...sampleBots[0]!,
+      task: {
+        id: 't-wait-input',
+        bot_id: 'b1',
+        goal: '登录华为云',
+        state: 'waiting_user',
+        version: 2,
+        message: '提供华为云登录手机号',
+        created_at: '2026-11-24T11:00:00Z',
+        updated_at: '2026-11-24T11:00:05Z',
+        kind: 'chat',
+        pending_input: {
+          prompt_id: 'p-phone',
+          title: '提供华为云登录手机号',
+          fields: [{ name: 'phone', label: '手机号', type: 'text', required: true }],
+        },
+      },
+    }
+    const promptChat = mount(ChatPanel, {
+      props: {
+        bot: waitingPromptBot,
+        bots: sampleBots,
+        draft: '改为手机号加密码',
+        session: activeSession,
+        taskState: () => '等待人工',
+        conversation: { id: 'b1', turns: [] },
+      },
+      global: { stubs: { Teleport: true } },
+    })
+    expect(promptChat.get('textarea#chat-message').attributes('placeholder')).toBe('补充要求…')
+    expect(promptChat.get('button.send-button').attributes('aria-label')).toBe('发送插话')
+    promptChat.unmount()
+
+    const approvalBot: Bot = {
+      ...sampleBots[0]!,
+      task: {
+        ...waitingPromptBot.task!,
+        pending_input: {
+          prompt_id: 'p-confirm',
+          title: '确认执行操作',
+          confirmation: true,
+          options: [
+            { id: 'approve', label: '允许这一次' },
+            { id: 'deny', label: '拒绝执行' },
+          ],
+        },
+      },
+    }
+    const approvalChat = mount(ChatPanel, {
+      props: {
+        bot: approvalBot,
+        bots: sampleBots,
+        draft: '继续',
+        session: activeSession,
+        taskState: () => '等待人工',
+        conversation: { id: 'b1', turns: [] },
+      },
+      global: { stubs: { Teleport: true } },
+    })
+    expect(approvalChat.get('textarea#chat-message').attributes('placeholder')).toBe(
+      '请先在上方卡片确认或拒绝；此处发送将排队等待…',
+    )
+    expect(approvalChat.get('button.send-button').attributes('aria-label')).toBe(
+      '发送消息（将在上方卡片确认后执行）',
+    )
+    approvalChat.unmount()
   })
 })

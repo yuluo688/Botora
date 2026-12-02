@@ -136,10 +136,8 @@ func TestFirstRunConfiguresModelBeforeCreatingBot(t *testing.T) {
 			settingsSelector := `.app-settings[open]`
 			closeSelector := `[aria-label="关闭应用设置"]`
 			if viewport.mobile {
-				run(chromedp.Click(`[aria-label="返回 Bot 列表"]`))
-				configure = chromedp.Click(`.new-bot[aria-label="配置 API"]`)
 				settingsSelector = `.app-settings-page`
-				closeSelector = `.app-settings-page-head [aria-label="返回对话"]`
+				closeSelector = `.app-settings-page-head [aria-label="返回列表"]`
 			}
 			run(configure, chromedp.WaitVisible(settingsSelector+` #model-endpoint`),
 				checkLayout(settingsSelector), checkLayout(".app-settings-main"),
@@ -173,7 +171,6 @@ func TestFirstRunConfiguresModelBeforeCreatingBot(t *testing.T) {
 			run(chromedp.Click(`#save-provider-btn`),
 				pollJS(`!document.querySelector('.app-settings') &&
 					document.querySelector('#first-bot-title')?.textContent === '创建第一个 Bot' &&
-					document.querySelector('.new-bot')?.getAttribute('aria-label') === '新建 Bot' &&
 					document.activeElement?.matches('.no-bots button')`),
 				checkLayout(".no-bots"))
 			saved, _, err := appsettings.NewVault(db, dir).Load()

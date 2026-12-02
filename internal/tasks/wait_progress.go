@@ -153,6 +153,8 @@ var taskToolLabels = map[string]string{
 	"request_browser_takeover":       "准备浏览器接管",
 	"ask_other_bot":                  "等待协作 Bot 回复",
 	"get_delegated_task":             "等待委派任务返回结果",
+	scheduleToolName:                 "创建 Botora 定时任务",
+	listScheduleToolName:             "查询当前 Bot 定时任务列表",
 	"list_vault_entries":             "查看保管库目录",
 	"read_vault_entry":               "读取保管库条目",
 	"write_vault_entry":              "写入保管库资料",

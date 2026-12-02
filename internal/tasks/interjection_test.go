@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"botora/internal/store"
+	"botora/internal/teststore"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
@@ -668,5 +669,162 @@ func TestHostTakeoverWaitingResumesOnSteerMessage(t *testing.T) {
 	queued, err := a2.s.SubmitMessage("b1", "host-manual-steer", "点完再继续", true, "")
 	if err != nil || queued.State != "queued" {
 		t.Fatalf("expected queued steer during manual host control, got %+v %v", queued, err)
+	}
+}
+
+type waitingInputThenSteerModel struct {
+	promptRequested atomic.Bool
+	seen            chan string
+}
+
+func (m *waitingInputThenSteerModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	return m, nil
+}
+
+func (m *waitingInputThenSteerModel) Generate(_ context.Context, msgs []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+	var all strings.Builder
+	for _, msg := range msgs {
+		all.WriteString(msg.Content)
+		all.WriteByte('\n')
+	}
+	text := all.String()
+	if strings.Contains(text, "改为手机号加密码") {
+		m.seen <- text
+		return schema.AssistantMessage("已改用手机号加密码登录", nil), nil
+	}
+	if !m.promptRequested.Swap(true) {
+		return schema.AssistantMessage("", []schema.ToolCall{{
+			ID:       "ask-phone",
+			Type:     "function",
+			Function: schema.FunctionCall{Name: "request_user_input", Arguments: `{"title":"提供华为云登录手机号","fields_json":"[{\"name\":\"phone\",\"label\":\"手机号\",\"type\":\"text\",\"required\":true}]"}`},
+		}}), nil
+	}
+	return schema.AssistantMessage("请填写手机号", nil), nil
+}
+
+func (m *waitingInputThenSteerModel) Stream(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	out, err := m.Generate(ctx, msgs, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{out}), nil
+}
+
+func TestWaitingUserInputCardResumesOnSteerWithoutStopping(t *testing.T) {
+	for _, withWorkspace := range []bool{true, false} {
+		name := "no_browser"
+		if withWorkspace {
+			name = "workspace_browser"
+		}
+		t.Run(name, func(t *testing.T) {
+			a := newTestAssistant(t)
+			m := &waitingInputThenSteerModel{seen: make(chan string, 1)}
+			a.s.ctx = t.Context()
+			a.s.active = map[string]*run{a.r.t.ID: a.r}
+			a.r.opt.ProductionModel = m
+			a.r.workspaceWeb = withWorkspace
+			a.r.wake = make(chan struct{}, 1)
+			a.r.ctx, a.r.cancel = context.WithCancel(t.Context())
+			defer a.r.cancel()
+
+			parentID := a.r.t.ID
+			done := make(chan struct{})
+			go func() { defer close(done); a.s.chat(a.r, a.r.t) }()
+
+			deadline := time.Now().Add(5 * time.Second)
+			for time.Now().Before(deadline) {
+				cur, err := a.s.db.Task(parentID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if cur.State == "waiting_user" && cur.PendingInput != nil {
+					break
+				}
+				time.Sleep(15 * time.Millisecond)
+			}
+			waiting, err := a.s.db.Task(parentID)
+			if err != nil || waiting.State != "waiting_user" || waiting.PendingInput == nil {
+				t.Fatalf("task did not pause on request_user_input: %+v %v", waiting, err)
+			}
+
+			steered, err := a.s.SubmitMessage("b1", "steer-"+name, "改为手机号加密码", true, "")
+			if err != nil || steered.State != "running" {
+				t.Fatalf("follow-up message stayed queued instead of steering: %+v %v", steered, err)
+			}
+			select {
+			case seen := <-m.seen:
+				if !strings.Contains(seen, "改为手机号加密码") || !strings.Contains(seen, "先前的交互输入卡片「提供华为云登录手机号」已由用户后续消息替代") {
+					t.Fatalf("resumed prompt missing steer context: %s", seen)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("steered task did not invoke model")
+			}
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("steered run did not finish")
+			}
+			a.s.wg.Wait()
+
+			settledParent, err := a.s.db.Task(parentID)
+			if err != nil || settledParent.State != "succeeded" || settledParent.PendingInput != nil || settledParent.InputReceipt == nil {
+				t.Fatalf("parent task not settled cleanly: %+v %v", settledParent, err)
+			}
+			finishedSteer, err := a.s.db.Task(steered.ID)
+			if err != nil || finishedSteer.State != "succeeded" {
+				t.Fatalf("steered turn did not succeed: %+v %v", finishedSteer, err)
+			}
+		})
+	}
+}
+
+func TestPersistedWaitingUserInputResumesAcrossRestart(t *testing.T) {
+	dir := t.TempDir()
+	db, err := teststore.OpenWithBot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstModel := &waitingInputThenSteerModel{seen: make(chan string, 1)}
+	svc := New(t.Context(), db, nil, Options{ProductionModel: firstModel})
+	task, err := svc.SubmitMessage("b1", "restart-login", "登录华为云", true, "")
+	if err != nil {
+		svc.Close()
+		db.Close()
+		t.Fatal(err)
+	}
+	waitAssistantState(t, db, task.ID, "waiting_user")
+	svc.Close()
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err = store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	resumedModel := &waitingInputThenSteerModel{seen: make(chan string, 1)}
+	svc = New(t.Context(), db, nil, Options{ProductionModel: resumedModel})
+	defer svc.Close()
+
+	nextTurn, err := svc.SubmitMessage("b1", "restart-steer", "改为手机号加密码", true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case seen := <-resumedModel.seen:
+		if !strings.Contains(seen, "改为手机号加密码") || !strings.Contains(seen, "先前的交互输入卡片「提供华为云登录手机号」已由用户后续消息替代") {
+			t.Fatalf("persisted steer missing context: %s", seen)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("persisted waiting task did not resume on new message")
+	}
+	waitAssistantState(t, db, nextTurn.ID, "succeeded")
+	settledOld, err := db.Task(task.ID)
+	if err != nil || settledOld.State != "succeeded" || settledOld.PendingInput != nil || settledOld.InputReceipt == nil {
+		t.Fatalf("persisted parent not settled: %+v %v", settledOld, err)
 	}
 }

@@ -226,8 +226,8 @@ func toolBudgetDiscount(tools any) int {
 		return 0
 	}
 	// JSON tool schemas are heavy on structural punctuation and terse metadata
-	// (~3-5 bytes/token); count them at 1/3 weight so full toolsets fit 16K windows.
-	return len(raw) - (len(raw)+2)/3
+	// (~3-5 bytes/token); count them at 1/4 weight so full toolsets fit 16K windows.
+	return len(raw) - (len(raw)+3)/4
 }
 
 func (w *budgetModel) fitInput(ctx context.Context, msgs []*schema.Message, opts ...model.Option) ([]*schema.Message, error) {

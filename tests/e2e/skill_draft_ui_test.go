@@ -134,8 +134,11 @@ func TestSkillDraftDesktopAndMobile(t *testing.T) {
 			const password = "Synthetic-Test1!"
 			run(setDeviceMetrics(viewport.width, viewport.height, viewport.mobile), chromedp.Navigate(origin),
 				chromedp.WaitVisible(`#setup-password`), chromedp.SendKeys(`#setup-password`, password),
-				chromedp.SendKeys(`#confirm-password`, password), chromedp.Click(`.login form button[type="submit"]`),
-				chromedp.WaitVisible(`.chat-bubble.reply`),
+				chromedp.SendKeys(`#confirm-password`, password), chromedp.Click(`.login form button[type="submit"]`))
+			if viewport.mobile {
+				run(chromedp.WaitVisible(`.bot-sidebar .bot-row`), chromedp.Click(`.bot-sidebar .bot-row`))
+			}
+			run(chromedp.WaitVisible(`.chat-bubble.reply`),
 				evalVoid(`document.querySelector('.assistant-message').dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true, cancelable: true }))`),
 				chromedp.Click(chromedp.Search(`//button[@role='menuitem' and contains(.,'保存为 Skill')]`)),
 				chromedp.WaitVisible(`#skill-draft-markdown`),
@@ -170,6 +173,7 @@ func TestSkillDraftDesktopAndMobile(t *testing.T) {
 			}
 			settingsButton := `.sidebar-head button[aria-label="应用设置"]`
 			if viewport.mobile {
+				run(chromedp.Click(`[aria-label="返回 Bot 列表"]`), chromedp.WaitVisible(`.mobile-nav button[aria-label="应用设置"]`))
 				settingsButton = `.mobile-nav button[aria-label="应用设置"]`
 			}
 			run(chromedp.Click(settingsButton), chromedp.Click(chromedp.Search(`//nav[contains(@class,'app-settings-nav')]//button[contains(.,'Skill')]`)),

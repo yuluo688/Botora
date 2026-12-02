@@ -60,10 +60,11 @@ var toolPolicies = map[string]toolPolicy{
 	"report_blocked":          {},
 
 	// Extension & schedule management
-	scheduleToolName: {trackScope: trackAdmin},
-	installMCPTool:   {trackScope: trackAdmin},
-	installSkillTool: {trackScope: trackAdmin},
-	"skill":          {taint: toolTaintLocal},
+	scheduleToolName:     {trackScope: trackAdmin},
+	listScheduleToolName: {allowWhileWaiting: true},
+	installMCPTool:       {trackScope: trackAdmin},
+	installSkillTool:     {trackScope: trackAdmin},
+	"skill":              {taint: toolTaintLocal},
 
 	// Vault
 	"list_vault_entries": {allowWhileWaiting: true},

@@ -209,6 +209,7 @@ func (a *assistantRun) userInputTool(gen uint64) tool.BaseTool {
 					return nil, &toolInputError{err.Error()}
 				}
 				a.r.t = updated
+				a.s.clearLiveLocked(a.r)
 				a.r.checkpointSaved = true
 				select {
 				case a.r.wake <- struct{}{}:

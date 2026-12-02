@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { cancelTask, deleteChatMessage, getConversation } from '@/api'
 import BotAvatar from '@/components/bot/BotAvatar.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
@@ -7,7 +7,12 @@ import ContextMenu from '@/components/common/ContextMenu.vue'
 import Icon from '@/components/common/Icon.vue'
 import ImageLightbox from '@/components/common/ImageLightbox.vue'
 import ToastNotification from '@/components/common/ToastNotification.vue'
-import { copyMessageToClipboard, useChatThread } from '@/composables/useChatThread'
+import {
+  copyMessageToClipboard,
+  isTouchContextMenu,
+  useChatThread,
+  useMessageActionBar,
+} from '@/composables/useChatThread'
 import { useComposerImages } from '@/composables/useComposerImages'
 import { useContextMenu } from '@/composables/useContextMenu'
 import { useMediaQuery } from '@/composables/useMediaQuery'
@@ -96,7 +101,11 @@ const emit = defineEmits<{
 
 const messageMenu = useContextMenu<MessageContextData>()
 const isCoarsePointer = useMediaQuery('(pointer: coarse)')
+const isTouchActions = useMediaQuery('(max-width: 850px), (hover: none), (pointer: coarse)')
+const actionBar = useMessageActionBar()
 const { toast: menuNotice, showToast } = useToast(2000)
+
+watch(() => props.bot.id, () => actionBar.close())
 
 const composerImages = useComposerImages(4, showToast)
 const imageInput = ref<HTMLInputElement | null>(null)
@@ -178,6 +187,13 @@ const activeTaskForStop = computed<Task | null>(() => {
   return null
 })
 
+const isApprovalPending = computed(() =>
+  Boolean(
+    activeTaskForStop.value?.state === 'waiting_user' &&
+      activeTaskForStop.value?.pending_input?.confirmation,
+  ),
+)
+
 const isStopMode = computed(() =>
   Boolean(
     !hasDraftInput.value &&
@@ -257,6 +273,7 @@ function buildActions(turn: ChatTurn, role: MessageRole): ContextMenuItem[] {
 }
 
 function openContext(e: MouseEvent, turn: ChatTurn, role: MessageRole): void {
+  if (isTouchContextMenu(e)) return
   messageMenu.open(e, buildActions(turn, role), messageMenuTitle(role), { turn, role })
 }
 
@@ -264,15 +281,12 @@ function handleMessageKey(e: KeyboardEvent, turn: ChatTurn, role: MessageRole): 
   messageMenu.keyboard(e, buildActions(turn, role), messageMenuTitle(role), { turn, role })
 }
 
-function handleMessagePress(e: PointerEvent, turn: ChatTurn, role: MessageRole): void {
-  messageMenu.start(e, buildActions(turn, role), messageMenuTitle(role), { turn, role })
-}
-
 function messageMenuTitle(role: MessageRole): string {
   return role === 'user' ? '你的消息' : `${props.bot.name} · 回复`
 }
 
 async function runMessageAction(id: string, data: MessageContextData): Promise<void> {
+  actionBar.close()
   const { turn, role } = data
   const value = (role === 'user' ? turn.prompt : turn.reply) ?? ''
 
@@ -387,6 +401,7 @@ function onEnter(event: KeyboardEvent): void {
   <section
     class="chat"
     aria-labelledby="chat-title"
+    @click="actionBar.onLogClick"
     @dragenter="composerImages.onDragEnter"
     @dragover.prevent
     @dragleave="composerImages.onDragLeave"
@@ -439,6 +454,8 @@ function onEnter(event: KeyboardEvent): void {
           <div
             v-if="(turn.prompt || turn.input_images?.length || turn.input_files?.length) && !isDeleted(turn, 'user')"
             class="message-hover-wrap user"
+            :class="{ 'mobile-actions-open': actionBar.activeKey.value === `user:${turn.id}` }"
+            :data-action-key="`user:${turn.id}`"
           >
             <div class="message-hover-actions" aria-label="快捷消息操作">
               <button
@@ -446,7 +463,7 @@ function onEnter(event: KeyboardEvent): void {
                 type="button"
                 title="复制"
                 aria-label="复制"
-                @click="runMessageAction('copy', { turn, role: 'user' })"
+                @click.stop="runMessageAction('copy', { turn, role: 'user' })"
               >
                 <Icon name="copy" :size="13" />
               </button>
@@ -455,7 +472,7 @@ function onEnter(event: KeyboardEvent): void {
                 type="button"
                 title="引用"
                 aria-label="引用"
-                @click="runMessageAction('quote', { turn, role: 'user' })"
+                @click.stop="runMessageAction('quote', { turn, role: 'user' })"
               >
                 <Icon name="quote" :size="13" />
               </button>
@@ -464,7 +481,7 @@ function onEnter(event: KeyboardEvent): void {
                 type="button"
                 title="编辑并重发"
                 aria-label="编辑并重发"
-                @click="runMessageAction('edit', { turn, role: 'user' })"
+                @click.stop="runMessageAction('edit', { turn, role: 'user' })"
               >
                 <Icon name="rename" :size="13" />
               </button>
@@ -473,7 +490,7 @@ function onEnter(event: KeyboardEvent): void {
                 title="删除"
                 aria-label="删除"
                 :disabled="botBusy"
-                @click="runMessageAction('delete', { turn, role: 'user' })"
+                @click.stop="runMessageAction('delete', { turn, role: 'user' })"
               >
                 <Icon name="delete" :size="13" />
               </button>
@@ -486,10 +503,9 @@ function onEnter(event: KeyboardEvent): void {
               aria-haspopup="menu"
               @contextmenu="openContext($event, turn, 'user')"
               @keydown="handleMessageKey($event, turn, 'user')"
-              @pointerdown="handleMessagePress($event, turn, 'user')"
-              @pointermove="messageMenu.move"
-              @pointerup="messageMenu.cancel"
-              @pointercancel="messageMenu.cancel"
+              @pointerdown="actionBar.onPointerDown"
+              @pointercancel="actionBar.onPointerCancel"
+              @click="actionBar.toggle($event, `user:${turn.id}`, isTouchActions)"
             >
               <span class="sr-only">你</span>
               <div
@@ -526,10 +542,6 @@ function onEnter(event: KeyboardEvent): void {
             :aria-haspopup="turn.reply && !turn.reply_deleted ? 'menu' : undefined"
             @contextmenu="turn.reply && !turn.reply_deleted && openContext($event, turn, 'assistant')"
             @keydown="turn.reply && !turn.reply_deleted && handleMessageKey($event, turn, 'assistant')"
-            @pointerdown="turn.reply && !turn.reply_deleted && handleMessagePress($event, turn, 'assistant')"
-            @pointermove="messageMenu.move"
-            @pointerup="messageMenu.cancel"
-            @pointercancel="messageMenu.cancel"
           >
             <BotTurnBody
               :state="turn.state"
@@ -592,6 +604,15 @@ function onEnter(event: KeyboardEvent): void {
                 @click.stop="runMessageAction('delete', { turn, role: 'assistant' })"
               >
                 <Icon name="delete" :size="13" />
+              </button>
+              <button
+                type="button"
+                class="mobile-action-more"
+                title="更多操作"
+                aria-label="更多操作"
+                @click.stop="openContext($event, turn, 'assistant')"
+              >
+                <Icon name="more" :size="13" />
               </button>
             </div>
           </div>
@@ -745,7 +766,15 @@ function onEnter(event: KeyboardEvent): void {
               v-model="text"
               rows="1"
               :disabled="!canSend"
-              :placeholder="urlOnly ? '粘贴 HTTP 或 HTTPS 网址…' : botBusy ? '补充要求…' : '发送消息…'"
+              :placeholder="
+                urlOnly
+                  ? '粘贴 HTTP 或 HTTPS 网址…'
+                  : isApprovalPending
+                    ? '请先在上方卡片确认或拒绝；此处发送将排队等待…'
+                    : botBusy
+                      ? '补充要求…'
+                      : '发送消息…'
+              "
               aria-describedby="composer-help"
               @keydown.enter="onEnter"
               @paste="composerImages.onPaste"
@@ -789,18 +818,22 @@ function onEnter(event: KeyboardEvent): void {
               :title="
                 isStopMode
                   ? '停止当前任务（输入文字或附件可插话）'
-                  : botBusy
-                    ? '发送插话'
-                    : '发送消息'
+                  : isApprovalPending
+                    ? '发送消息（将在上方卡片确认后执行）'
+                    : botBusy
+                      ? '发送插话'
+                      : '发送消息'
               "
               :aria-label="
                 isStopMode
                   ? stoppingTask
                     ? '停止中'
                     : '停止任务'
-                  : botBusy
-                    ? '发送插话'
-                    : '发送消息'
+                  : isApprovalPending
+                    ? '发送消息（将在上方卡片确认后执行）'
+                    : botBusy
+                      ? '发送插话'
+                      : '发送消息'
               "
               :disabled="
                 isStopMode

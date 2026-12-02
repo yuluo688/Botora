@@ -142,7 +142,7 @@ func TestWorkspaceFileDeliveredThroughChatUI(t *testing.T) {
 	defer closePanel()
 	downloads := t.TempDir()
 	if err = chromedp.Do(panel,
-		allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`),
+		setDeviceMetrics(1440, 900, false), allowDownloads(downloads), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`),
 		chromedp.SendKeys(`#password`, "Fixture-Password1!"), chromedp.Click(`.login form button[type="submit"]`),
 		chromedp.WaitVisible(`#chat-message`), chromedp.SendKeys(`#chat-message`, "把工作区 docs/report.bin 和 docs/second.txt 附给我"),
 		chromedp.WaitEnabled(`form.chat-compose .send-button`), chromedp.Click(`form.chat-compose .send-button`),

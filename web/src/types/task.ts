@@ -47,6 +47,7 @@ export interface UserInputPrompt {
   multi_select?: boolean
   allow_custom?: boolean
   custom_label?: string
+  confirmation?: boolean
   options?: UserInputOption[]
   fields?: UserInputField[]
 }

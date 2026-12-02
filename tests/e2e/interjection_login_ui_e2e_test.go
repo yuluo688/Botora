@@ -416,7 +416,7 @@ func testWaitingLoginThroughChat(t *testing.T, challenge string) {
 	if challenge == "progress" {
 		goal = "请核对这项任务并告诉我进展。"
 	}
-	if err := chromedp.Do(panel, chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "Fixture-Panel1!"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitEnabled(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.WaitEnabled(`.send-button`), chromedp.Click(`.send-button`)); err != nil {
+	if err := chromedp.Do(panel, setDeviceMetrics(1280, 800, false), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "Fixture-Panel1!"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitEnabled(`#chat-message`), chromedp.SendKeys(`#chat-message`, goal), chromedp.WaitEnabled(`.send-button`), chromedp.Click(`.send-button`)); err != nil {
 		t.Fatal("waiting login UI", err)
 	}
 	if challenge == "progress" {

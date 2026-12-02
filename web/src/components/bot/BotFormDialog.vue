@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
 import { useMediaQuery } from '@/composables/useMediaQuery'
@@ -98,8 +98,12 @@ const controlDescription = computed(() => {
 const dialog = ref<HTMLDialogElement | null>(null)
 const nameField = ref<HTMLInputElement | null>(null)
 
+watch(mobile, (isMob) => {
+  if (!isMob) originalAppearance.value = null
+})
+
 function handleCancel(event: Event): void {
-  if (props.saving || originalAppearance.value) {
+  if (props.saving || (showMobileAppearance.value && originalAppearance.value)) {
     event.preventDefault()
     if (!props.saving) cancelEdit()
   }
@@ -133,10 +137,11 @@ function applyAppearance(): void {
 }
 
 function cancelEdit(): void {
-  if (originalAppearance.value) {
+  if (showMobileAppearance.value && originalAppearance.value) {
     appearance.value = originalAppearance.value
     applyAppearance()
   } else {
+    originalAppearance.value = null
     close()
   }
 }

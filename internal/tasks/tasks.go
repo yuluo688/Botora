@@ -185,6 +185,7 @@ type run struct {
 	savedRevision           string            // nonempty only for an idle workspace; no task row
 	pendingInputResult      string            // in-memory user-input submission delivered only to active run
 	pendingInputCredentials map[string]string // scoped to the task; never persisted
+	pendingSteerNote        string
 	pendingHostApproval     *hostApproval
 	checkpointSaved         bool
 	browserCheckpoint       bool
@@ -666,11 +667,9 @@ func (s *Service) adoptSteerTaskLocked(r *run, t store.Task) {
 	delete(s.active, r.t.ID)
 	s.active[t.ID] = r
 	r.t = t
+	r.checkpointSaved = false
 	r.tokenTaskID.Store(t.ID)
-	if r.live != nil {
-		r.live = nil
-		s.notifyLiveLocked()
-	}
+	s.clearLiveLocked(r)
 }
 
 // Caller holds s.mu.
@@ -683,6 +682,7 @@ func (s *Service) cancelPendingSteersLocked(r *run, state, message string) {
 
 func (s *Service) releaseRun(r *run) {
 	s.mu.Lock()
+	s.clearLiveLocked(r)
 	delete(s.active, r.t.ID)
 	close(r.closed)
 	s.mu.Unlock()
@@ -695,6 +695,9 @@ func (s *Service) change(r *run, state, message string) error {
 		return err
 	}
 	r.t = t
+	if state != "running" {
+		s.clearLiveLocked(r)
+	}
 	switch state {
 	case "cancelled":
 		s.cancelPendingSteersLocked(r, "cancelled", "所属任务已取消，未继续执行")

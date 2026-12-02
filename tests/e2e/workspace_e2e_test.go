@@ -314,7 +314,8 @@ func TestBotWorkspaceSwitchesVerifiedPages(t *testing.T) {
 	if err := chromedp.Do(panel, setDeviceMetrics(390, 844, true), setHTTPOnlyCookie(cookies[0].Name, cookies[0].Value, origin), chromedp.Navigate(origin)); err != nil {
 		t.Fatal(err)
 	}
-	run("takeover", chromedp.WaitVisible(`.header-inspector`), chromedp.Click(`.header-inspector`),
+	run("takeover", chromedp.WaitVisible(`.bot-sidebar .bot-row`), chromedp.Click(`.bot-sidebar .bot-row`),
+		chromedp.WaitVisible(`.header-inspector`), chromedp.Click(`.header-inspector`),
 		chromedp.WaitVisible(`.bot-screen .workspace-actions .accent:not([disabled])`),
 		chromedp.Click(`.bot-screen .workspace-actions .accent`), chromedp.WaitVisible(`.viewer canvas`))
 	run("tab selection", chromedp.Click(`.workspace-tabs > span:nth-child(2) > button:first-child`),

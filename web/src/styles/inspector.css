@@ -3050,6 +3050,10 @@ pre.document-content {
     padding: 16px 16px 24px;
   }
 
+  .workspace:not(.has-mobile-nav) .global-hub-body {
+    padding-bottom: calc(24px + env(safe-area-inset-bottom));
+  }
+
   .workspace .global-files-head {
     position: relative;
     display: grid;

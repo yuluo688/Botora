@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"botora/internal/agent"
 	"botora/internal/browser"
 	"botora/internal/sites"
 	"botora/internal/store"
@@ -305,5 +306,40 @@ func TestAssistantEditorRequiresReadAndMatchingReadback(t *testing.T) {
 	}
 	if c, err := a.s.db.Conversation("b1", 0); err != nil || len(c.Turns) != 1 || c.Turns[0].Kind != store.KindDesktop || c.Turns[0].Reply != reply {
 		t.Fatal(c, err)
+	}
+}
+
+func TestAssistantClearsLiveAtomicallyWithCompletionAndTransition(t *testing.T) {
+	a := newTestAssistant(t)
+	a.s.active = map[string]*run{a.r.t.ID: a.r}
+	a.publishLive(t.Context(), 1, agent.LiveOutput{Reset: true, Text: "流式输出文本"})
+	turns, rev := a.s.LiveChatFeed(0)
+	if len(turns) != 1 || turns[0].TaskID != a.r.t.ID || turns[0].Text != "流式输出文本" || rev == 0 {
+		t.Fatalf("unexpected live feed while running: turns=%+v rev=%d", turns, rev)
+	}
+
+	const reply = "流式输出文本"
+	if !a.s.finishAssistantGeneration(a, 1, reply, nil) || a.r.t.State != "succeeded" {
+		t.Fatalf("finishAssistantGeneration did not succeed: %+v", a.r.t)
+	}
+	if a.r.live != nil {
+		t.Fatalf("expected live output cleared after completion: %+v", a.r.live)
+	}
+	turns, nextRev := a.s.LiveChatFeed(rev)
+	if len(turns) != 0 || nextRev == rev {
+		t.Fatalf("expected empty live feed after completion: turns=%+v rev=%d->%d", turns, rev, nextRev)
+	}
+
+	a2 := newTestAssistant(t)
+	a2.s.active = map[string]*run{a2.r.t.ID: a2.r}
+	a2.publishLive(t.Context(), 1, agent.LiveOutput{Reset: true, Text: "暂停前的文本"})
+	a2.s.mu.Lock()
+	err := a2.s.change(a2.r, "pausing", "正在暂停")
+	a2.s.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a2.r.live != nil {
+		t.Fatalf("expected live output cleared when leaving running state: %+v", a2.r.live)
 	}
 }

@@ -198,7 +198,8 @@ func TestBrowserLoginThroughWorkspace(t *testing.T) {
 		setHTTPOnlyCookie(adminCookies[0].Name, adminCookies[0].Value, a.origin), chromedp.Navigate(a.origin)); err != nil {
 		t.Fatal("starting the panel:", err)
 	}
-	if err := runPanel(chromedp.WaitVisible(`.header-inspector`), chromedp.Click(`.header-inspector`),
+	if err := runPanel(chromedp.WaitVisible(`.bot-sidebar .bot-row`), chromedp.Click(`.bot-sidebar .bot-row`),
+		chromedp.WaitVisible(`.header-inspector`), chromedp.Click(`.header-inspector`),
 		chromedp.WaitVisible(`.workspace-login`), chromedp.Click(`.workspace-login`),
 		chromedp.WaitVisible(`.task-inspector .detail`)); err != nil {
 		t.Fatal("starting login from the 390 px workspace:", err)

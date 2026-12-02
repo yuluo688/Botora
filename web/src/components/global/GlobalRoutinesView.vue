@@ -141,7 +141,7 @@ watch(() => props.revision, () => void load())
         <button
           class="icon-button mobile-only"
           type="button"
-          aria-label="返回对话"
+          aria-label="返回列表"
           @click="emit('back')"
         >
           <Icon name="back" />

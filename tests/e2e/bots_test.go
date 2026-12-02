@@ -73,7 +73,10 @@ func TestBotSelectionSurvivesPageReload(t *testing.T) {
 		chatIsSelected("Second"), chromedp.Click(`.header-inspector`), chromedp.WaitVisible(`#bot-inspector`),
 		chromedp.Reload(), chatIsSelected("Second"), chromedp.WaitNotVisible(`#bot-inspector`))
 	run(setDeviceMetrics(390, 844, true), chromedp.Click(`.header-inspector`), chromedp.WaitVisible(`#bot-inspector`),
-		chromedp.Reload(), chatIsSelected("Second"), chromedp.WaitVisible(`#chat-message`), chromedp.WaitNotVisible(`#bot-inspector`))
+		chromedp.Reload(), chromedp.WaitVisible(`.bot-sidebar .bot-row`),
+		pollJS(`document.querySelector('.bot-row[aria-current="true"] strong')?.textContent.trim() === 'Second'`),
+		chromedp.Click(`.bot-row[aria-current="true"]`),
+		chatIsSelected("Second"), chromedp.WaitVisible(`#chat-message`), chromedp.WaitNotVisible(`#bot-inspector`))
 
 	if _, err := db.ArchiveBot("b2", true); err != nil {
 		t.Fatal(err)

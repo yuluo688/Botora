@@ -176,6 +176,7 @@ func TestAppSettingsDialogDesktopAndMobile(t *testing.T) {
 		chromedp.Click(`.confirm-dialog[open] .danger-button`),
 		pollJS(`!document.querySelector('.app-settings')`),
 		setDeviceMetrics(390, 844, true),
+		chromedp.WaitVisible(`.mobile-nav button[aria-label="应用设置"]`),
 		chromedp.Click(`.mobile-nav button[aria-label="应用设置"]`),
 		chromedp.WaitVisible(`.app-settings-page #add-provider-btn`),
 		backupModelFits,

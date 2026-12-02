@@ -50,6 +50,7 @@ const props = defineProps<{
   session: SessionInfo
   setupModel?: boolean
   page?: boolean
+  canReturn?: boolean
   updateStatus?: SystemUpdateStatus | null
   initialTab?: SettingsTab
   skillDraftRefresh?: number
@@ -898,7 +899,9 @@ onBeforeUnmount(() => {
   closeDialogSilently()
 })
 
-defineExpose({ requestLeave, hasUnsavedChanges })
+const isSubpage = computed(() => Boolean(props.setupModel || mobileSubpage.value))
+
+defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
 </script>
 
 <template>
@@ -928,9 +931,10 @@ defineExpose({ requestLeave, hasUnsavedChanges })
         <header v-if="page" class="global-hub-head app-settings-page-head">
           <div class="global-hub-title">
             <button
+              v-if="setupModel || mobileSubpage || canReturn"
               type="button"
               class="icon-button"
-              :aria-label="mobileSubpage && !setupModel ? '返回设置列表' : '返回对话'"
+              :aria-label="mobileSubpage && !setupModel ? '返回设置列表' : canReturn && !setupModel ? '返回对话' : '返回列表'"
               :disabled="anyBusy"
               @click="handlePageBack"
             >

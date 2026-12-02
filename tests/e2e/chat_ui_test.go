@@ -116,14 +116,20 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 	})()`
 	run(setDeviceMetrics(390, 844, true), chromedp.Navigate(origin),
 		chromedp.WaitVisible(`#setup-password`), chromedp.SendKeys(`#setup-password`, password), chromedp.SendKeys(`#confirm-password`, password), chromedp.Click(`.login form button[type="submit"]`))
-	run(chromedp.WaitVisible(`#chat-message`),
-		pollJS(`!document.querySelector('#chat-message').disabled && document.querySelector('.model-offline').textContent.includes('在 Bot 浏览器中打开')`))
+	run(chromedp.WaitVisible(`.bot-sidebar .bot-row`),
+		pollJS(`Array.from(document.querySelectorAll('.mobile-nav button')).map(b => b.textContent.trim()).join(',') === '列表,用量,设置'`),
+		chromedp.Click(`.bot-sidebar .bot-row`),
+		chromedp.WaitVisible(`#chat-message`),
+		pollJS(`!document.querySelector('.mobile-nav') && !document.querySelector('#chat-message').disabled && document.querySelector('.model-offline').textContent.includes('在 Bot 浏览器中打开')`),
+		chromedp.Click(`[aria-label="返回 Bot 列表"]`),
+		chromedp.WaitVisible(`.mobile-nav button[aria-label="应用设置"]`))
 	run(chromedp.Click(`.mobile-nav button[aria-label="应用设置"]`),
 		chromedp.WaitVisible(`.app-settings-page #add-provider-btn`),
-		pollJS(`document.title === 'Botora' && !/诊断|预设公开网站|X 发布|GitHub|工作区工具|隔离编辑器/.test(document.querySelector('.app-settings-nav').textContent)`))
+		pollJS(`document.title === 'Botora' && !document.querySelector('.app-settings-page-head [aria-label="返回对话"]') && !/诊断|预设公开网站|X 发布|GitHub|工作区工具|隔离编辑器/.test(document.querySelector('.app-settings-nav').textContent)`))
 	run(
 		chromedp.Click(`#add-provider-btn`),
 		chromedp.WaitVisible(`#provider-name`),
+		pollJS(`!document.querySelector('.mobile-nav')`),
 		chromedp.SendKeys(`#provider-name`, "合成测试站"),
 		chromedp.SendKeys(`#model-endpoint`, upstream.URL+"/v1"),
 		chromedp.SendKeys(`#model-name`, "ui-test"),
@@ -135,8 +141,11 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 		pollJS(`document.querySelector('#model-key').value === '' && document.querySelector('#model-endpoint').value.endsWith('/v1/responses')`),
 		chromedp.Click(chromedp.Search(`//form[contains(@class,'settings-model')]//button[@type='button' and normalize-space(.)='取消']`)),
 		chromedp.WaitVisible(`#add-provider-btn`),
+		chromedp.WaitVisible(`.mobile-nav`),
 	)
-	run(chromedp.Click(`.app-settings-page-head [aria-label="返回对话"]`),
+	run(chromedp.Click(`.mobile-nav button:first-child`),
+		chromedp.WaitVisible(`.bot-sidebar .bot-row`),
+		chromedp.Click(`.bot-sidebar .bot-row`),
 		chromedp.WaitVisible(`#chat-message`), pollJS(`document.querySelectorAll('.bot-row').length === 1`),
 		pollJS(`!document.querySelector('#chat-site') && !document.querySelector('button[aria-label="选择公开浏览站点"]')`),
 		chromedp.SendKeys(`#chat-message`, "通用助手未发送的草稿"),
@@ -238,11 +247,11 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 		}
 	}
 	const modelReply = `.chat-turn:has(.user-message-stack) .chat-bubble.reply p`
-	run(chromedp.Navigate(origin), chromedp.WaitVisible(`[aria-label="返回 Bot 列表"]`),
-		chromedp.Click(`[aria-label="返回 Bot 列表"]`), chromedp.SendKeys(`[aria-label="搜索 Bot 或群聊"]`, "写作"),
+	run(chromedp.Navigate(origin), chromedp.WaitVisible(`[aria-label="搜索 Bot 或群聊"]`),
+		chromedp.SendKeys(`[aria-label="搜索 Bot 或群聊"]`, "写作"),
 		pollJS(`document.querySelectorAll('.bot-row').length === 1 && document.querySelector('.bot-row').textContent.includes('写作 Bot')`),
 		chromedp.Click(`.bot-row`), chromedp.WaitVisible(modelReply),
-		pollJS(`!document.querySelector('.chat-turn .browse-evidence')`))
+		pollJS(`!document.querySelector('.chat-turn .browse-evidence') && !document.querySelector('.mobile-nav')`))
 	reply, err := chromedp.Run(panel, chromedp.Text(modelReply))
 	if err != nil {
 		t.Fatal(err)
@@ -256,10 +265,13 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 	}
 	run(pollJS(bubblesAlignWithComposer))
 	capture("botora-chat-mobile.png")
-	run(chromedp.Click(`.mobile-nav [aria-label="Token 用量"]`), chromedp.WaitVisible(`.token-usage-totals`),
+	run(chromedp.Click(`[aria-label="返回 Bot 列表"]`),
+		chromedp.WaitVisible(`.mobile-nav [aria-label="Token 用量"]`),
+		chromedp.Click(`.mobile-nav [aria-label="Token 用量"]`), chromedp.WaitVisible(`.token-usage-totals`),
 		pollJS(`document.querySelector('.token-usage-totals').textContent.includes('12,666') && document.querySelector('.token-usage-name')?.textContent.includes('写作 Bot')`),
 		chromedp.Click(chromedp.Search(`//section[contains(@class,'token-usage-breakdown')]//button[contains(.,'按模型')]`)),
 		pollJS(`document.querySelector('.token-usage-name')?.textContent.includes('ui-test') &&
+			!document.querySelector('.token-usage [aria-label="返回对话"]') &&
 			document.querySelector('.mobile-nav [aria-label="Token 用量"]').getAttribute('aria-current') === 'page' &&
 			document.querySelector('.token-usage-body').scrollWidth <= document.querySelector('.token-usage-body').clientWidth &&
 			document.querySelector('.mobile-nav').scrollWidth <= document.querySelector('.mobile-nav').clientWidth`))
@@ -268,7 +280,7 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 			document.querySelector('.token-usage-totals')?.textContent.includes('12,666') &&
 			!document.querySelector('.token-usage').getAnimations({subtree:true}).some(a => a.playState === 'running')`))
 	capture("botora-token-usage-mobile.png")
-	run(chromedp.Click(`.token-usage [aria-label="返回对话"]`), chromedp.WaitVisible(`.chat-bubble.reply p`),
+	run(chromedp.Click(`.mobile-nav button:first-child`), chromedp.WaitVisible(`.bot-sidebar .bot-row`),
 		setDeviceMetrics(1280, 800, false), chromedp.Click(`.global-rail [aria-label="Token 用量"]`),
 		pollJS(`document.querySelector('.token-usage-totals')?.textContent.includes('12,666') &&
 			document.querySelector('.global-rail [aria-current="page"]')?.getAttribute('aria-label') === 'Token 用量' &&
@@ -279,6 +291,7 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 	run(setDeviceMetrics(390, 844, true),
 		chromedp.WaitVisible(`.chat-bubble.reply p`))
 	run(chromedp.Click(`.header-inspector`), chromedp.WaitVisible(`.bot-screen`),
+		pollJS(`!document.querySelector('.mobile-nav')`),
 		chromedp.Click(`[data-tab="files"]`), chromedp.WaitVisible(`.workspace-files`),
 		pollJS(`document.querySelector('[data-tab="files"]').getAttribute('aria-pressed') === 'true' && document.querySelector('.bot-screen').getClientRects().length === 0`),
 		chromedp.Click(`[aria-label="返回对话"]`), chromedp.WaitVisible(`.chat-bubble.reply p`))

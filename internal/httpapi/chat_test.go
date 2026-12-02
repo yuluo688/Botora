@@ -87,6 +87,7 @@ func TestChatThroughHTTPQueueAndResponses(t *testing.T) {
 			"report_task_progress":   true,
 			"request_user_input":     true,
 			"create_botora_schedule": true,
+			"list_botora_schedules":  true,
 			"get_host_status":        true,
 			"host_list":              true,
 			"host_glob":              true,

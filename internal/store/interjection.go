@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 )
@@ -103,7 +104,15 @@ func (s *Store) IsInternalTask(id string) (bool, error) {
 func findExistingChatTurnTx(tx *sql.Tx, bot, key, text string) (Task, bool, error) {
 	existing, err := scan(tx.QueryRow(`SELECT `+columns+` FROM tasks WHERE client_request_id=?`, key))
 	if err == nil {
-		if existing.BotID != bot || existing.Goal != text || existing.Kind != KindChat {
+		sameImages, imgErr := taskInputImagesEqualTx(tx, existing.ID, nil)
+		if imgErr != nil {
+			return Task{}, false, imgErr
+		}
+		sameFiles, fileErr := taskInputFilesEqualTx(tx, existing.ID, nil)
+		if fileErr != nil {
+			return Task{}, false, fileErr
+		}
+		if existing.BotID != bot || existing.Goal != text || existing.Kind != KindChat || !sameImages || !sameFiles {
 			return Task{}, false, ErrConflict
 		}
 		return existing, true, nil
@@ -153,15 +162,57 @@ func queuedSteersTx(tx *sql.Tx, bot, rootID string) ([]Task, error) {
 	return queued, rows.Err()
 }
 
-func migrateAssistantCheckpointTx(tx *sql.Tx, fromID, toID string) error {
+func supersedePendingInputTx(tx *sql.Tx, parent Task) (*UserInputReceipt, error) {
+	if parent.PendingInput == nil {
+		return nil, nil
+	}
+	if parent.PendingInput.Confirmation {
+		return nil, ErrConflict
+	}
+	checkpoint, resume, err := loadAssistantCheckpoint(tx, parent.ID)
+	if err != nil {
+		return nil, err
+	}
+	if checkpoint.ApprovalHash != "" {
+		return nil, ErrConflict
+	}
+	receipt := UserInputReceipt{
+		PromptID:   parent.PendingInput.PromptID,
+		Title:      parent.PendingInput.Title,
+		CustomText: "已改由后续消息继续",
+	}
+	encodedReceipt, err := json.Marshal(receipt)
+	if err != nil {
+		return nil, err
+	}
+	if err := event(tx, parent.ID, userInputPromptEvent, ""); err != nil {
+		return nil, err
+	}
+	if err := event(tx, parent.ID, userInputReplyEvent, string(encodedReceipt)); err != nil {
+		return nil, err
+	}
+	if checkpoint.PromptID != "" {
+		checkpoint.PromptID = ""
+		if err := saveAssistantCheckpoint(tx, parent.ID, checkpoint, resume); err != nil {
+			return nil, err
+		}
+	}
+	return &receipt, nil
+}
+
+func migrateAssistantCheckpointTx(tx *sql.Tx, fromID, toID string, forceResume bool) error {
 	checkpoint, resume, err := loadAssistantCheckpoint(tx, fromID)
 	if err != nil {
 		return err
 	}
-	if !checkpoint.JournalStarted && len(checkpoint.Receipts) == 0 && len(checkpoint.Actions) == 0 && checkpoint.ApprovalHash == "" && !checkpoint.AwaitBrowser {
+	if !checkpoint.JournalStarted && len(checkpoint.Receipts) == 0 && len(checkpoint.Actions) == 0 && checkpoint.ApprovalHash == "" && !checkpoint.AwaitBrowser && checkpoint.PromptID == "" {
 		return nil
 	}
 	checkpoint.AwaitBrowser = false
+	checkpoint.PromptID = ""
+	if forceResume {
+		resume = true
+	}
 	return saveAssistantCheckpoint(tx, toID, checkpoint, resume)
 }
 
@@ -190,6 +241,13 @@ func (s *Store) SubmitRecordedInterjection(bot, key, text string, parent Task, r
 	if resumeWaiting && (parentTask.State != "waiting_user" || parentTask.Version != parent.Version) {
 		return Task{}, Task{}, false, ErrConflict
 	}
+	var supersededReceipt *UserInputReceipt
+	if resumeWaiting {
+		supersededReceipt, err = supersedePendingInputTx(tx, parentTask)
+		if err != nil {
+			return Task{}, Task{}, false, err
+		}
+	}
 	t, err := s.submitTx(tx, key, newChatTask(bot, text, ""))
 	if err != nil {
 		return Task{}, Task{}, false, err
@@ -205,6 +263,10 @@ func (s *Store) SubmitRecordedInterjection(bot, key, text string, parent Task, r
 		parentTask, err = transition(tx, parentTask, "running", "已收到补充消息，正在重新观察页面并继续")
 		if err != nil {
 			return Task{}, Task{}, false, err
+		}
+		if supersededReceipt != nil {
+			parentTask.PendingInput = nil
+			parentTask.InputReceipt = supersededReceipt
 		}
 	}
 	if err := s.commitEvents(tx); err != nil {
@@ -234,6 +296,13 @@ func (s *Store) SubmitActiveSteer(bot, key, text string, active Task, rootID str
 	if parentTask.Version != active.Version || parentTask.State != active.State || (parentTask.State != "running" && parentTask.State != "waiting_user") {
 		return Task{}, Task{}, false, ErrConflict
 	}
+	var supersededReceipt *UserInputReceipt
+	if parentTask.State == "waiting_user" {
+		supersededReceipt, err = supersedePendingInputTx(tx, parentTask)
+		if err != nil {
+			return Task{}, Task{}, false, err
+		}
+	}
 	resolvedRoot, err := resolveSteerRootTx(tx, parentTask.ID, bot, rootID)
 	if err != nil {
 		return Task{}, Task{}, false, err
@@ -254,17 +323,107 @@ func (s *Store) SubmitActiveSteer(bot, key, text string, active Task, rootID str
 	if err != nil {
 		return Task{}, Task{}, false, err
 	}
-	if err = migrateAssistantCheckpointTx(tx, parentTask.ID, t.ID); err != nil {
+	if err = migrateAssistantCheckpointTx(tx, parentTask.ID, t.ID, false); err != nil {
 		return Task{}, Task{}, false, err
 	}
 	parentTask, err = transition(tx, parentTask, "succeeded", "已根据后续消息继续")
 	if err != nil {
 		return Task{}, Task{}, false, err
 	}
+	if supersededReceipt != nil {
+		parentTask.PendingInput = nil
+		parentTask.InputReceipt = supersededReceipt
+	}
 	if err := s.commitEvents(tx); err != nil {
 		return Task{}, Task{}, false, err
 	}
 	return t, parentTask, true, nil
+}
+
+// SubmitPersistedWaitingSteer resumes a bot whose chat task remained paused in
+// waiting_user on a non-approval input card across a service restart.
+func (s *Store) SubmitPersistedWaitingSteer(bot, key, text string) (submitted Task, resumedID, supersededTitle string, handled, created bool, err error) {
+	if strings.HasPrefix(key, "internal:") {
+		return Task{}, "", "", false, false, ErrConflict
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Task{}, "", "", false, false, err
+	}
+	defer tx.Rollback()
+	if existing, found, err := findExistingChatTurnTx(tx, bot, key, text); err != nil || found {
+		return existing, "", "", found, false, err
+	}
+	parentTask, err := scan(tx.QueryRow(`SELECT `+columns+` FROM tasks
+		WHERE bot_id=? AND state='waiting_user' AND kind='chat'
+		AND (client_request_id NOT LIKE 'internal:%' OR client_request_id LIKE 'internal:routine:%' OR client_request_id LIKE 'internal:delegate:%')
+		ORDER BY updated_at DESC, rowid DESC LIMIT 1`, bot))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Task{}, "", "", false, false, nil
+	}
+	if err != nil {
+		return Task{}, "", "", false, false, err
+	}
+	if parentTask.PendingInput == nil || parentTask.PendingInput.Confirmation {
+		return Task{}, "", "", false, false, nil
+	}
+	supersededReceipt, err := supersedePendingInputTx(tx, parentTask)
+	if errors.Is(err, ErrConflict) {
+		return Task{}, "", "", false, false, nil
+	}
+	if err != nil {
+		return Task{}, "", "", false, false, err
+	}
+	if supersededReceipt != nil {
+		supersededTitle = supersededReceipt.Title
+	}
+	var internal bool
+	if err := tx.QueryRow(`SELECT client_request_id LIKE 'internal:%' FROM tasks WHERE id=?`, parentTask.ID).Scan(&internal); err != nil {
+		return Task{}, "", "", false, false, err
+	}
+	if internal {
+		t, err := s.submitTx(tx, key, newChatTask(bot, text, ""))
+		if err != nil {
+			return Task{}, "", "", false, false, err
+		}
+		if _, err = tx.Exec(`INSERT INTO chat_interjections(task_id,parent_task_id) VALUES(?,?)`, t.ID, parentTask.ID); err != nil {
+			return Task{}, "", "", false, false, err
+		}
+		t, err = transition(tx, t, "succeeded", "已补充到当前执行的任务")
+		if err != nil {
+			return Task{}, "", "", false, false, err
+		}
+		checkpoint, _, err := loadAssistantCheckpoint(tx, parentTask.ID)
+		if err != nil {
+			return Task{}, "", "", false, false, err
+		}
+		checkpoint.PromptID = ""
+		if err := saveAssistantCheckpoint(tx, parentTask.ID, checkpoint, true); err != nil {
+			return Task{}, "", "", false, false, err
+		}
+		parentTask.RunID = ""
+		if _, err := transition(tx, parentTask, "queued", "已收到补充消息，排队继续"); err != nil {
+			return Task{}, "", "", false, false, err
+		}
+		if err := s.commitTaskAndEvents(tx); err != nil {
+			return Task{}, "", "", false, false, err
+		}
+		return t, parentTask.ID, supersededTitle, true, true, nil
+	}
+	t, err := s.submitTx(tx, key, newChatTask(bot, text, ""))
+	if err != nil {
+		return Task{}, "", "", false, false, err
+	}
+	if err := migrateAssistantCheckpointTx(tx, parentTask.ID, t.ID, true); err != nil {
+		return Task{}, "", "", false, false, err
+	}
+	if _, err := transition(tx, parentTask, "succeeded", "已根据后续消息继续"); err != nil {
+		return Task{}, "", "", false, false, err
+	}
+	if err := s.commitTaskAndEvents(tx); err != nil {
+		return Task{}, "", "", false, false, err
+	}
+	return t, t.ID, supersededTitle, true, true, nil
 }
 
 // SubmitQueuedSteer records a follow-up message while human control holds the
@@ -347,7 +506,7 @@ func (s *Store) PromotePendingSteers(active Task, rootID string) (Task, bool, er
 	if err != nil {
 		return Task{}, false, err
 	}
-	if err = migrateAssistantCheckpointTx(tx, parentTask.ID, latest.ID); err != nil {
+	if err = migrateAssistantCheckpointTx(tx, parentTask.ID, latest.ID, false); err != nil {
 		return Task{}, false, err
 	}
 	if _, err := transition(tx, parentTask, "succeeded", "已根据后续消息继续"); err != nil {

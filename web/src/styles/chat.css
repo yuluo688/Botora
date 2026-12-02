@@ -604,6 +604,18 @@
   border: 0;
 }
 
+.chat-bubble,
+.chat-bubble p,
+.markdown-text,
+.bot-exchange-prompt,
+.bot-exchange-reply,
+.bot-terminal-note,
+.browse-evidence {
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
+}
+
 .chat-bubble p {
   margin: 0;
   white-space: pre-wrap;
@@ -1016,6 +1028,9 @@
 }
 
 .composer-wrap {
+  position: relative;
+  z-index: 2;
+  background: var(--main);
   padding: 12px var(--thread-gutter) 28px;
   flex: none;
 }
@@ -1528,6 +1543,29 @@ button.send-button.is-stop:hover:not(:disabled) {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.message-hover-actions .mobile-action-more,
+.group-actions-toggle {
+  display: none;
+}
+
+.group-actions-toggle {
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--faint);
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .message-hover-actions button:hover:not(:disabled) {
@@ -1688,6 +1726,8 @@ button.send-button.is-stop:hover:not(:disabled) {
   color: var(--muted);
   font-size: 12px;
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .markdown-text .code-copy-btn:hover {

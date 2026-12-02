@@ -541,6 +541,14 @@ func (s *Service) chat(r *run, task store.Task) {
 					conversation.Runtime += "\n" + a.inputRuntime
 					conversation.RuntimeAfterGoal = true
 				}
+				if r.pendingSteerNote != "" {
+					if conversation.Runtime != "" {
+						conversation.Runtime += "\n"
+					}
+					conversation.Runtime += r.pendingSteerNote
+					conversation.RuntimeAfterGoal = true
+					r.pendingSteerNote = ""
+				}
 			}
 			if r.workspaceWeb && r.workspaceHandbacks > lastWorkspaceHandbacks {
 				a.workspaceResumeHandback = true
@@ -637,7 +645,6 @@ func (s *Service) chat(r *run, task store.Task) {
 		}
 		stopHeartbeat()
 		cancel()
-		s.clearLive(r)
 		r.gate.Lock()
 		if a.loginRequested && a.loginView.URL == "" && r.ctx.Err() == nil {
 			s.mu.Lock()
@@ -897,6 +904,7 @@ func (s *Service) finishAssistantGeneration(a *assistantRun, gen uint64, reply s
 		_ = s.change(r, "interrupted", "未能保存结果；未自动重试")
 	} else {
 		r.t = updated
+		s.clearLiveLocked(r)
 	}
 	return true
 }

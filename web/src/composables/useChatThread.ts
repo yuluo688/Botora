@@ -22,16 +22,155 @@ export function buildLightboxItems(images: ChatImageInfo[]): LightboxImageItem[]
   }))
 }
 
+export async function copyTextToClipboard(value: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(value)
+      return true
+    } catch {
+      // Fall back to execCommand for non-HTTPS LAN origins or restricted mobile browsers.
+    }
+  }
+  if (typeof document === 'undefined' || !document.body) return false
+  const textarea = document.createElement('textarea')
+  textarea.value = value
+  textarea.setAttribute('readonly', '')
+  textarea.style.position = 'fixed'
+  textarea.style.top = '0'
+  textarea.style.left = '-9999px'
+  textarea.style.fontSize = '16px'
+  textarea.style.opacity = '0'
+  const activeElement = document.activeElement as HTMLElement | null
+  const selection = typeof window !== 'undefined' ? window.getSelection() : null
+  const savedRanges: Range[] = []
+  if (selection) {
+    for (let i = 0; i < selection.rangeCount; i += 1) {
+      savedRanges.push(selection.getRangeAt(i).cloneRange())
+    }
+  }
+  document.body.appendChild(textarea)
+  try {
+    textarea.focus({ preventScroll: true })
+    textarea.select()
+    textarea.setSelectionRange(0, value.length)
+    return typeof document.execCommand === 'function' && document.execCommand('copy')
+  } catch {
+    return false
+  } finally {
+    textarea.remove()
+    if (selection) {
+      selection.removeAllRanges()
+      for (const range of savedRanges) selection.addRange(range)
+    }
+    activeElement?.focus?.({ preventScroll: true })
+  }
+}
+
 export async function copyMessageToClipboard(
   value: string,
   showToast: (msg: string) => void,
-  errorText = '无法访问剪贴板，请选择文本复制。',
+  errorText = '无法访问剪贴板，请长按文本选择复制。',
 ): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(value)
+  if (await copyTextToClipboard(value)) {
     showToast('已复制到剪贴板')
-  } catch {
+  } else {
     showToast(errorText)
+  }
+}
+
+export function isTouchContextMenu(event: Event): boolean {
+  if (event.type !== 'contextmenu') return false
+  const pointer = event as MouseEvent & {
+    pointerType?: string
+    sourceCapabilities?: { firesTouchEvents?: boolean }
+  }
+  if (pointer.pointerType === 'touch' || pointer.sourceCapabilities?.firesTouchEvents) {
+    return true
+  }
+  if (
+    pointer.pointerType !== 'mouse' &&
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(hover: none) and (pointer: coarse)').matches
+  ) {
+    return true
+  }
+  return false
+}
+
+export function useMessageActionBar() {
+  const activeKey = ref<string | null>(null)
+  let downState: { x: number; y: number; at: number; hadSelection: boolean } | null = null
+
+  function hasActiveSelection(): boolean {
+    if (typeof window === 'undefined') return false
+    const selection = window.getSelection()
+    return Boolean(selection && !selection.isCollapsed && selection.toString().trim())
+  }
+
+  function onPointerDown(event: PointerEvent): void {
+    if (event.pointerType === 'mouse') {
+      downState = null
+      return
+    }
+    downState = {
+      x: event.clientX,
+      y: event.clientY,
+      at: Date.now(),
+      hadSelection: hasActiveSelection(),
+    }
+  }
+
+  function onPointerCancel(): void {
+    downState = null
+  }
+
+  function toggle(event: MouseEvent, key: string, enabled: boolean): void {
+    const down = downState
+    downState = null
+    if (!enabled) return
+    const target = event.target as HTMLElement | null
+    if (
+      target?.closest(
+        'a, button, input, textarea, select, summary, [role="button"], .message-hover-actions',
+      )
+    ) {
+      return
+    }
+    if (hasActiveSelection()) return
+    if (down) {
+      const elapsed = Date.now() - down.at
+      const moved = Math.hypot(event.clientX - down.x, event.clientY - down.y)
+      if (down.hadSelection || elapsed >= 300 || moved > 12) return
+    }
+    activeKey.value = activeKey.value === key ? null : key
+  }
+
+  function toggleDirect(key: string): void {
+    activeKey.value = activeKey.value === key ? null : key
+  }
+
+  function close(): void {
+    activeKey.value = null
+  }
+
+  function onLogClick(event: MouseEvent): void {
+    if (!activeKey.value) return
+    const target = event.target as HTMLElement | null
+    if (target?.closest('.message-hover-actions')) return
+    const owner = target?.closest<HTMLElement>('[data-action-key]')
+    if (owner?.dataset.actionKey === activeKey.value) return
+    activeKey.value = null
+  }
+
+  return {
+    activeKey,
+    onPointerDown,
+    onPointerCancel,
+    toggle,
+    toggleDirect,
+    close,
+    onLogClick,
   }
 }
 

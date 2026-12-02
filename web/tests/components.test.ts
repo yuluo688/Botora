@@ -161,23 +161,31 @@ describe('Vue components', () => {
     expect(wrapper.find('.global-rail [aria-current="page"]').text()).toBe('对话')
   })
 
-  it('highlights the active page tab in MobileNav including settings', async () => {
+  it('renders only root tabs (列表/用量/设置) in MobileNav and highlights the active page tab', async () => {
     const wrapper = mount(MobileNav, {
       props: {
-        mobilePane: 'chat',
+        mobilePane: 'list',
         view: 'dashboard',
-        currentBot: sampleBot,
         session: sampleSession,
         globalPage: 'settings',
       },
     })
 
+    const labels = wrapper.findAll('button').map((b) => b.text().trim())
+    expect(labels).toEqual(['列表', '用量', '设置'])
     expect(wrapper.get('button[aria-label="应用设置"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.findAll('button[aria-current="page"]')).toHaveLength(1)
+
+    await wrapper.setProps({ globalPage: 'usage' })
+    expect(wrapper.get('button[aria-label="Token 用量"]').attributes('aria-current')).toBe('page')
     expect(wrapper.findAll('button[aria-current="page"]')).toHaveLength(1)
 
     await wrapper.setProps({ globalPage: 'chat', mobilePane: 'list' })
     expect(wrapper.get('button:first-child').attributes('aria-current')).toBe('page')
     expect(wrapper.get('button[aria-label="应用设置"]').attributes('aria-current')).toBeUndefined()
+
+    await wrapper.setProps({ globalPage: 'chat', mobilePane: 'chat' })
+    expect(wrapper.findAll('button[aria-current="page"]')).toHaveLength(0)
   })
 
   it('keeps activity visible for pinned Bots and updates it with task and queue changes', async () => {

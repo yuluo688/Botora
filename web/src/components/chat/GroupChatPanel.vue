@@ -11,7 +11,12 @@ import ContextMenu from '@/components/common/ContextMenu.vue'
 import Icon from '@/components/common/Icon.vue'
 import ImageLightbox from '@/components/common/ImageLightbox.vue'
 import ToastNotification from '@/components/common/ToastNotification.vue'
-import { copyMessageToClipboard, useChatThread } from '@/composables/useChatThread'
+import {
+  copyMessageToClipboard,
+  isTouchContextMenu,
+  useChatThread,
+  useMessageActionBar,
+} from '@/composables/useChatThread'
 import { useComposerImages } from '@/composables/useComposerImages'
 import { useContextMenu } from '@/composables/useContextMenu'
 import { useMediaQuery } from '@/composables/useMediaQuery'
@@ -79,6 +84,8 @@ const emit = defineEmits<{
 const messageMenu = useContextMenu<GroupMessage>()
 const isCoarsePointer = useMediaQuery('(pointer: coarse)')
 const isNarrow = useMediaQuery('(max-width: 850px)')
+const isTouchActions = useMediaQuery('(max-width: 850px), (hover: none), (pointer: coarse)')
+const actionBar = useMessageActionBar()
 const { toast: notice, showToast } = useToast(2000)
 
 const composerImages = useComposerImages(4, showToast)
@@ -125,7 +132,10 @@ const mentionStart = ref(-1)
 const mentionIndex = ref(0)
 const mentionListId = useId()
 const selectedMentionIDs = new Map<string, string>()
-watch(() => props.group.id, () => selectedMentionIDs.clear())
+watch(() => props.group.id, () => {
+  selectedMentionIDs.clear()
+  actionBar.close()
+})
 
 const members = computed(() => props.group.members ?? [])
 const activeRun = computed(() => props.conversation?.group?.active_run ?? props.group.active_run)
@@ -208,7 +218,13 @@ function messageMenuTitle(msg: GroupMessage): string {
   return msg.sender_type === 'user' ? '你的消息' : `${findBot(msg.sender_bot_id)?.name || '成员'} · 回复`
 }
 
+function openContext(e: MouseEvent, msg: GroupMessage): void {
+  if (isTouchContextMenu(e)) return
+  messageMenu.open(e, buildActions(msg), messageMenuTitle(msg), msg)
+}
+
 async function runMessageAction(id: string, msg: GroupMessage): Promise<void> {
+  actionBar.close()
   if (id === 'delete') {
     deleteTarget.value = msg
     deleteError.value = ''
@@ -225,7 +241,7 @@ async function runMessageAction(id: string, msg: GroupMessage): Promise<void> {
     if (bot) insertMention(bot.name)
     return
   }
-  await copyMessageToClipboard(msg.body || '', showToast, '无法访问剪贴板，请选择文本复制。')
+  await copyMessageToClipboard(msg.body || '', showToast)
 }
 
 async function handleMenuAction(id: string): Promise<void> {
@@ -434,6 +450,7 @@ watch(
   <section
     class="chat group-chat"
     aria-labelledby="chat-title"
+    @click="actionBar.onLogClick"
     @dragenter="composerImages.onDragEnter"
     @dragover.prevent
     @dragleave="composerImages.onDragLeave"
@@ -510,13 +527,18 @@ watch(
             {{ formatMessageDividerTime(msg.created_at) }}
           </time>
 
-          <div v-if="msg.sender_type === 'user'" class="message-hover-wrap user">
+          <div
+            v-if="msg.sender_type === 'user'"
+            class="message-hover-wrap user"
+            :class="{ 'mobile-actions-open': actionBar.activeKey.value === `user:${msg.id}` }"
+            :data-action-key="`user:${msg.id}`"
+          >
             <div class="message-hover-actions" aria-label="快捷消息操作">
               <button
                 v-if="msg.body"
                 type="button"
                 title="复制"
-                @click="runMessageAction('copy', msg)"
+                @click.stop="runMessageAction('copy', msg)"
               >
                 <Icon name="copy" :size="13" />
               </button>
@@ -524,7 +546,7 @@ watch(
                 v-if="msg.body"
                 type="button"
                 title="引用"
-                @click="runMessageAction('quote', msg)"
+                @click.stop="runMessageAction('quote', msg)"
               >
                 <Icon name="quote" :size="13" />
               </button>
@@ -532,7 +554,7 @@ watch(
                 type="button"
                 title="删除"
                 :disabled="isDiscussing"
-                @click="runMessageAction('delete', msg)"
+                @click.stop="runMessageAction('delete', msg)"
               >
                 <Icon name="delete" :size="13" />
               </button>
@@ -543,12 +565,11 @@ watch(
               tabindex="0"
               :title="formatMessageDividerTime(msg.created_at)"
               aria-haspopup="menu"
-              @contextmenu="messageMenu.open($event, buildActions(msg), messageMenuTitle(msg), msg)"
+              @contextmenu="openContext($event, msg)"
               @keydown="messageMenu.keyboard($event, buildActions(msg), messageMenuTitle(msg), msg)"
-              @pointerdown="messageMenu.start($event, buildActions(msg), messageMenuTitle(msg), msg)"
-              @pointermove="messageMenu.move"
-              @pointerup="messageMenu.cancel"
-              @pointercancel="messageMenu.cancel"
+              @pointerdown="actionBar.onPointerDown"
+              @pointercancel="actionBar.onPointerCancel"
+              @click="actionBar.toggle($event, `user:${msg.id}`, isTouchActions)"
             >
               <div
                 v-if="msg.input_images?.length"
@@ -575,15 +596,16 @@ watch(
           <template v-else>
             <div
               class="assistant-message message-hover-wrap assistant"
+              :class="{ 'mobile-actions-open': actionBar.activeKey.value === `bot:${msg.id}` }"
+              :data-action-key="`bot:${msg.id}`"
               role="group"
               tabindex="0"
               aria-haspopup="menu"
-              @contextmenu="messageMenu.open($event, buildActions(msg), messageMenuTitle(msg), msg)"
+              @contextmenu="openContext($event, msg)"
               @keydown="messageMenu.keyboard($event, buildActions(msg), messageMenuTitle(msg), msg)"
-              @pointerdown="messageMenu.start($event, buildActions(msg), messageMenuTitle(msg), msg)"
-              @pointermove="messageMenu.move"
-              @pointerup="messageMenu.cancel"
-              @pointercancel="messageMenu.cancel"
+              @pointerdown="actionBar.onPointerDown"
+              @pointercancel="actionBar.onPointerCancel"
+              @click="actionBar.toggle($event, `bot:${msg.id}`, isTouchActions)"
             >
               <header :title="formatMessageDividerTime(msg.created_at)">
                 <BotAvatar
@@ -595,6 +617,16 @@ watch(
                 />
                 <strong>{{ findBot(msg.sender_bot_id)?.name || msg.sender_bot_id || 'Bot' }}</strong>
                 <time class="group-message-clock" :datetime="msg.created_at">{{ formatMessageClock(msg.created_at) }}</time>
+                <button
+                  v-if="msg.body"
+                  type="button"
+                  class="group-actions-toggle"
+                  :aria-expanded="actionBar.activeKey.value === `bot:${msg.id}`"
+                  aria-label="消息操作"
+                  @click.stop="actionBar.toggleDirect(`bot:${msg.id}`)"
+                >
+                  <Icon name="more" :size="14" />
+                </button>
                 <div v-if="msg.body" class="message-hover-actions inline">
                   <button type="button" title="复制" @click.stop="runMessageAction('copy', msg)">
                     <Icon name="copy" :size="13" />

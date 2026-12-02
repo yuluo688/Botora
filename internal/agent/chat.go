@@ -306,10 +306,10 @@ func RunAssistantWithProgress(ctx context.Context, m model.ToolCallingChatModel,
 		}
 	}
 	policies := []string{
-		"用户说定时任务、定时例程或稍后提醒时，默认指 Botora 应用内的定时任务。把要执行的完整任务说明填入 goal，保留用户提供的网址和交付要求，届时 Bot 按说明执行。仅需发送固定文字时使用 reminder，并保留用户要收到的原文。已明确要创建且参数齐全时调用 create_botora_schedule，按成功回执告知任务已保存到「定时任务」及触发时间。缺少必要参数时询问用户，工具不可用或失败时说明实际情况。禁止用等待、桌面弹窗、后台脚本、Windows 计划任务、cron 或外部服务替代应用内的创建。只有用户明确要求管理某个操作系统的计划任务时，才按宿主机操作及审批规则处理。",
+		"用户说定时任务、定时例程或稍后提醒时，默认指 Botora 应用内的定时任务。查询当前 Bot 已有定时任务时调用 list_botora_schedules，以返回结果为准。把要执行的完整任务说明填入 goal，保留用户提供的网址和交付要求，届时 Bot 按说明执行。仅需发送固定文字时使用 reminder，并保留用户要收到的原文。已明确要创建且参数齐全时调用 create_botora_schedule，按成功回执告知任务已保存到「定时任务」及触发时间。缺少必要参数时询问用户，工具不可用或失败时说明实际情况。禁止用等待、桌面弹窗、后台脚本、Windows 计划任务、cron 或外部服务替代应用内的查询或创建。只有用户明确要求管理某个操作系统的计划任务时，才按宿主机操作及审批规则处理。",
 	}
 	var extraRuntime []string
-	if hasTool["create_botora_schedule"] {
+	if hasTool["create_botora_schedule"] || hasTool["list_botora_schedules"] {
 		policies = append(policies, "Botora 服务当前时间见 <runtime>。用户指定的时区优先。像‘30 秒后’这样的倒计时直接使用 delay_seconds；理解‘明早’或‘下周一’时以当前时间为依据，时区有歧义时请询问。")
 		extraRuntime = append(extraRuntime, "当前服务时间："+time.Now().Format(time.RFC3339))
 	}

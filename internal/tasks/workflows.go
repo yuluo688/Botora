@@ -53,6 +53,7 @@ func (s *Service) retryRoutine(r *run, cause error, message string) bool {
 	}
 	if queued {
 		r.t = updated
+		s.clearLiveLocked(r)
 	}
 	return queued
 }

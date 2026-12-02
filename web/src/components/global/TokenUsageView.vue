@@ -8,7 +8,6 @@ import { formatCount, formatErrorMessage } from '@/utils/format'
 import { formatProtocolLabel } from '@/utils/settings'
 
 const props = defineProps<{ bots?: Bot[] }>()
-const emit = defineEmits<{ back: [] }>()
 
 const periods = [
   { days: 1, label: '今日' },
@@ -87,9 +86,6 @@ watch(days, () => {
   <section class="global-hub token-usage" aria-labelledby="token-usage-title">
     <header class="global-hub-head">
       <div class="global-hub-title">
-        <button class="icon-button mobile-only" type="button" aria-label="返回对话" @click="emit('back')">
-          <Icon name="back" />
-        </button>
         <h2 id="token-usage-title">Token 用量</h2>
       </div>
       <button class="usage-refresh" type="button" aria-label="刷新 Token 用量" :disabled="loading" @click="load">

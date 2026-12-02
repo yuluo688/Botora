@@ -57,9 +57,7 @@ func (a *assistantRun) publishLive(ctx context.Context, gen uint64, output agent
 	a.s.notifyLiveLocked()
 }
 
-func (s *Service) clearLive(r *run) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *Service) clearLiveLocked(r *run) {
 	if r.live != nil {
 		r.live = nil
 		s.notifyLiveLocked()

@@ -170,7 +170,7 @@ func TestWorkspaceRestoreAfterServiceRestart(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	run(chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "Fixture-Password1!"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`.header-inspector`), chromedp.Click(`.header-inspector`), chromedp.WaitVisible(`.bot-screen`), chromedp.WaitVisible(chromedp.Search(`//button[contains(.,'重新打开这些标签')]`)))
+	run(setDeviceMetrics(1280, 800, false), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "Fixture-Password1!"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`.header-inspector`), chromedp.Click(`.header-inspector`), chromedp.WaitVisible(`.bot-screen`), chromedp.WaitVisible(chromedp.Search(`//button[contains(.,'重新打开这些标签')]`)))
 	panelText, err := chromedp.Run(panel, chromedp.Text(`.bot-screen`))
 	if err != nil {
 		t.Fatal(err)

@@ -48,6 +48,7 @@ import GlobalRoutinesView from '@/components/global/GlobalRoutinesView.vue'
 import TokenUsageView from '@/components/global/TokenUsageView.vue'
 import BotSidebar from '@/components/layout/BotSidebar.vue'
 import MobileNav from '@/components/layout/MobileNav.vue'
+import OnboardingCard from '@/components/layout/OnboardingCard.vue'
 import ApplicationSettings from '@/components/settings/ApplicationSettings.vue'
 import TaskDetailView from '@/components/task/TaskDetail.vue'
 import RemoteViewer from '@/components/workspace/RemoteViewer.vue'
@@ -113,8 +114,8 @@ const settingsInitialTab = ref<'model' | 'mcp' | 'skills' | 'password' | 'vault'
 const appSettingsRef = ref<InstanceType<typeof ApplicationSettings> | null>(null)
 const skillDraft = ref<{ taskId: string; create: boolean } | null>(null)
 const skillDraftRefresh = ref(0)
-const settingsReturnPane = ref<'list' | 'chat'>('chat')
-const createFirstBotButton = ref<HTMLButtonElement | null>(null)
+const settingsReturnPane = ref<'list' | 'chat'>('list')
+const onboardingCard = ref<InstanceType<typeof OnboardingCard> | null>(null)
 const authScreen = ref<InstanceType<typeof AuthScreen> | null>(null)
 
 let setupToken =
@@ -142,10 +143,20 @@ const manageSection = ref<'profile' | 'preferences' | 'routines'>('profile')
 const fileDrafts = ref<Record<string, WorkspaceDraft>>({})
 
 const search = ref('')
-const mobilePane = ref<'list' | 'chat' | 'inspector'>('chat')
-const sidebarOpen = ref(false)
 const isNarrow = useMediaQuery('(max-width: 850px)')
+const mobilePane = ref<'list' | 'chat' | 'inspector'>(isNarrow.value ? 'list' : 'chat')
+const sidebarOpen = ref(false)
 const settingsPageActive = computed(() => Boolean(isNarrow.value && appSettings.value && globalPage.value === 'settings'))
+const settingsSubpageActive = computed(() =>
+  Boolean(settingsPageActive.value && (appSettings.value === 'first-model' || appSettingsRef.value?.isSubpage)),
+)
+const showMobileNav = computed(() => {
+  if (!isNarrow.value || view.value === 'control') return false
+  if (globalPage.value === 'chat') return mobilePane.value === 'list'
+  if (globalPage.value === 'usage') return true
+  if (globalPage.value === 'settings') return Boolean(appSettings.value && !settingsSubpageActive.value)
+  return false
+})
 const mobileModelOpen = ref(false)
 const inspectorContent = ref<HTMLDivElement | null>(null)
 
@@ -507,6 +518,7 @@ async function removeBot(): Promise<void> {
       selected.value = ''
       task.value = null
       view.value = 'dashboard'
+      if (isNarrow.value) mobilePane.value = 'list'
       bumpSelection()
     }
     deleteTarget.value = null
@@ -592,6 +604,7 @@ async function removeGroup(): Promise<void> {
         selected.value = ''
         task.value = null
         view.value = 'dashboard'
+        if (isNarrow.value) mobilePane.value = 'list'
         bumpSelection()
       }
     }
@@ -613,7 +626,7 @@ function navigateGlobal(page: GlobalPage): void {
   if (page === 'usage' && auth.value?.token_usage_enabled === false) return
   globalPage.value = page
   fullWorkspace.value = false
-  mobilePane.value = 'chat'
+  mobilePane.value = page === 'chat' && isNarrow.value ? 'list' : 'chat'
 }
 
 function openAccountMenu(event: MouseEvent): void {
@@ -679,7 +692,7 @@ watch([view, inspectorTab, activeBot, selected], () => {
 }, { flush: 'post' })
 
 watch(mobilePane, (pane) => {
-  if (!isNarrow.value || settingsPageActive.value) return
+  if (!isNarrow.value || settingsPageActive.value || globalPage.value !== 'chat') return
   const targetId = {
     list: 'sidebar-title',
     chat: 'chat-title',
@@ -688,12 +701,17 @@ watch(mobilePane, (pane) => {
   document.getElementById(targetId)?.focus({ preventScroll: true })
 }, { flush: 'post' })
 
+watch([isNarrow, () => bots.value.length, updated, syncError, globalPage], ([narrow, count, isUpdated, hasError, page]) => {
+  if (narrow && isUpdated && !hasError && count === 0 && page === 'chat' && mobilePane.value !== 'list') {
+    mobilePane.value = 'list'
+  }
+})
+
 watch(isNarrow, (narrow) => {
+  if (narrow) fullWorkspace.value = false
   if (!appSettings.value) return
   if (narrow) {
     globalPage.value = 'settings'
-    mobilePane.value = 'chat'
-    fullWorkspace.value = false
   } else if (globalPage.value === 'settings') {
     globalPage.value = 'chat'
   }
@@ -758,7 +776,7 @@ function updateSession(session: SessionInfo): void {
 
 function openSettings(
   mode: 'general' | 'first-model' = 'general',
-  returnPane: 'list' | 'chat' = 'chat',
+  returnPane: 'list' | 'chat' = isNarrow.value ? 'list' : 'chat',
   tab: typeof settingsInitialTab.value = 'model',
 ): void {
   if (!auth.value?.settings) return
@@ -769,7 +787,6 @@ function openSettings(
   }
   if (isNarrow.value) {
     globalPage.value = 'settings'
-    mobilePane.value = 'chat'
     fullWorkspace.value = false
   }
 }
@@ -787,7 +804,7 @@ function leaveSettingsIfNeeded(action: () => void): void {
 }
 
 function startModelSetup(): void {
-  openSettings('first-model', 'chat')
+  openSettings('first-model', isNarrow.value ? 'list' : 'chat')
 }
 
 function closeSettings(): void {
@@ -795,10 +812,10 @@ function closeSettings(): void {
   appSettings.value = null
   if (globalPage.value === 'settings') {
     globalPage.value = 'chat'
-    if (isNarrow.value) mobilePane.value = advanceToBot ? 'chat' : settingsReturnPane.value
+    if (isNarrow.value) mobilePane.value = advanceToBot ? 'list' : settingsReturnPane.value
   }
   void loadModelProviders()
-  if (advanceToBot) void nextTick(() => createFirstBotButton.value?.focus())
+  if (advanceToBot) void nextTick(() => onboardingCard.value?.focusAction())
 }
 
 function openSkillDraft(taskId: string, create = true): void {
@@ -837,7 +854,7 @@ function signedOut(): void {
   groupRequest = null
   groupDeleteTarget.value = null
   search.value = ''
-  mobilePane.value = 'chat'
+  mobilePane.value = isNarrow.value ? 'list' : 'chat'
   sidebarOpen.value = false
   inspectorTab.value = 'screen'
   manageMounted.value = false
@@ -847,7 +864,7 @@ function signedOut(): void {
   settingsInitialTab.value = 'model'
   resetSystemUpdateState()
   globalPage.value = 'chat'
-  settingsReturnPane.value = 'chat'
+  settingsReturnPane.value = isNarrow.value ? 'list' : 'chat'
 }
 
 async function logout(): Promise<void> {
@@ -1438,6 +1455,7 @@ onBeforeUnmount(() => {
     class="workspace"
     :data-mobile="mobilePane"
     :class="{
+      'has-mobile-nav': showMobileNav,
       'workspace-hub-mode': globalPage !== 'chat' && view !== 'control',
       'workspace-settings-page': settingsPageActive,
       'workspace-group': activeMode === 'group',
@@ -1463,6 +1481,7 @@ onBeforeUnmount(() => {
       :can-manage-settings="Boolean(auth.settings)"
       :token-usage-enabled="auth.token_usage_enabled"
       :needs-model-setup="needsModelSetup"
+      :show-onboarding="isNarrow && Boolean(updated && !syncError && !bots.length)"
       :view="view"
       :locking="control.locking"
       :status="status"
@@ -1489,7 +1508,17 @@ onBeforeUnmount(() => {
       @navigate="navigateGlobal"
       @settings="openSettings('general', isNarrow && mobilePane === 'list' ? 'list' : 'chat')"
       @account="openAccountMenu"
-    />
+    >
+      <template v-if="isNarrow && updated && !syncError && !bots.length" #onboarding>
+        <OnboardingCard
+          ref="onboardingCard"
+          :can-manage-settings="Boolean(auth.settings)"
+          :needs-model-setup="needsModelSetup"
+          @setup-model="startModelSetup"
+          @create-bot="showBotDialog(false, 'profile', true)"
+        />
+      </template>
+    </BotSidebar>
 
     <main class="chat-pane">
       <GlobalRoutinesView
@@ -1508,7 +1537,6 @@ onBeforeUnmount(() => {
       <TokenUsageView
         v-else-if="globalPage === 'usage'"
         :bots="bots"
-        @back="globalPage = 'chat'; mobilePane = 'chat'"
       />
       <template v-else>
       <header class="chat-head" :class="{ 'group-chat-head': activeMode === 'group' }">
@@ -1768,24 +1796,14 @@ onBeforeUnmount(() => {
         @forward-image-group="forwardImageToGroup"
         @settings="openSettings('general', 'chat')"
       />
-      <section v-else-if="updated && !syncError && !bots.length" class="no-bots" aria-labelledby="first-bot-title">
-        <span class="no-bots-icon">
-          <Icon :name="needsModelSetup ? 'sparkle' : 'bot'" :size="24" />
-        </span>
-        <p v-if="auth.settings" class="no-bots-step">第 {{ needsModelSetup ? 1 : 2 }} 步，共 2 步</p>
-        <h2 id="first-bot-title">{{ needsModelSetup ? '配置模型 API' : '创建第一个 Bot' }}</h2>
-        <p v-if="auth.settings">
-          {{ needsModelSetup
-            ? '填写 API 地址和密钥，然后选择模型。'
-            : '给 Bot 起个名字，就可以开始对话。' }}
-        </p>
-        <button v-if="needsModelSetup" type="button" class="accent" @click="startModelSetup">
-          <Icon name="arrowRight" :size="14" />配置 API
-        </button>
-        <button v-else ref="createFirstBotButton" type="button" class="accent" @click="showBotDialog(false, 'profile', true)">
-          <Icon name="plus" :size="14" />新建 Bot
-        </button>
-      </section>
+      <OnboardingCard
+        v-else-if="!isNarrow && updated && !syncError && !bots.length"
+        ref="onboardingCard"
+        :can-manage-settings="Boolean(auth.settings)"
+        :needs-model-setup="needsModelSetup"
+        @setup-model="startModelSetup"
+        @create-bot="showBotDialog(false, 'profile', true)"
+      />
       <p v-if="message && view === 'dashboard'" role="alert" class="error chat-error">
         {{ message }}
       </p>
@@ -2150,15 +2168,16 @@ onBeforeUnmount(() => {
     <ToastNotification :message="toast" />
 
     <MobileNav
+      v-if="showMobileNav"
       :mobile-pane="mobilePane"
       :view="view"
-      :current-bot="currentBot"
       :session="auth"
       :global-page="globalPage"
+      :update-ready="Boolean(systemUpdate?.ready_to_install)"
+      :update-available="Boolean(systemUpdate?.update_available)"
       @update:mobile-pane="leaveSettingsIfNeeded(() => { globalPage = 'chat'; mobilePane = $event })"
-      @inspector="leaveSettingsIfNeeded(() => { globalPage = 'chat'; sidebarOpen = true; mobilePane = 'inspector' })"
       @usage="leaveSettingsIfNeeded(() => openTokenUsage())"
-      @settings="openSettings('general', 'chat')"
+      @settings="openSettings('general', 'list')"
     />
 
     <ApplicationSettings
@@ -2167,6 +2186,7 @@ onBeforeUnmount(() => {
       :session="auth"
       :setup-model="appSettings === 'first-model'"
       :page="isNarrow"
+      :can-return="settingsReturnPane === 'chat'"
       :update-status="systemUpdate"
       :initial-tab="settingsInitialTab"
       :skill-draft-refresh="skillDraftRefresh"
