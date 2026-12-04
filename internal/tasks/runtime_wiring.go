@@ -1,0 +1,379 @@
+package tasks
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+	"time"
+
+	"botora/internal/bus"
+	"botora/internal/evolution"
+	"botora/internal/extensions"
+	"botora/internal/hooks"
+	"botora/internal/memory"
+	"botora/internal/rules"
+	"botora/internal/skill"
+	"botora/internal/store"
+	"github.com/cloudwego/eino/components/model"
+)
+
+func (s *Service) initCoreSubsystems() {
+	if s == nil {
+		return
+	}
+	s.eventBus = bus.New(256)
+	s.hookReg = hooks.NewRegistry()
+	s.taskToolTrace = make(map[string][]string)
+	s.taskSkillUsed = make(map[string]string)
+
+	// Capture deterministic per-task tool chains and used skills for autonomous evolution telemetry.
+	s.hookReg.RegisterTool("evolution-trace", hooks.StageObserver, false, hooks.ToolFuncs{
+		Before: func(_ context.Context, in *hooks.ToolBeforeInput) (hooks.Decision, error) {
+			if in != nil && in.TaskID != "" {
+				s.traceMu.Lock()
+				if len(s.taskToolTrace[in.TaskID]) < 32 {
+					s.taskToolTrace[in.TaskID] = append(s.taskToolTrace[in.TaskID], in.ToolName)
+				}
+				if in.ToolName == "skill" || in.ToolName == "skill_read" {
+					if skName, ok := in.Args["skill"].(string); ok && strings.TrimSpace(skName) != "" {
+						s.taskSkillUsed[in.TaskID] = strings.TrimSpace(skName)
+					}
+				}
+				s.traceMu.Unlock()
+			}
+			return hooks.Allow(), nil
+		},
+	})
+
+	var skStore *skill.Store
+	if opt := s.opt.Load(); opt != nil && opt.Skills != nil {
+		skStore = opt.Skills
+	} else if s.db != nil && s.db.DataDir() != "" {
+		var err error
+		if skStore, err = skill.NewStore(s.db.DataDir()); err != nil {
+			slog.Warn("init skill store failed", "error", err)
+		}
+	}
+
+	if s.db != nil && s.db.DB() != nil {
+		if ms, err := memory.NewStore(s.db.DB(), s.eventBus, nil); err != nil {
+			slog.Warn("init memory store failed", "error", err)
+		} else {
+			s.memStore = ms
+			s.memExt = memory.NewExtractor(ms)
+		}
+		if er, err := extensions.NewRegistry(s.db.DB(), s.hookReg); err != nil {
+			slog.Warn("init extensions registry failed", "error", err)
+		} else {
+			s.extReg = er
+		}
+		if re, err := rules.NewEngine(s.db.DB(), s.eventBus, s.executeRuleAction); err != nil {
+			slog.Warn("init rules engine failed", "error", err)
+		} else {
+			s.ruleEngine = re
+			re.Start(s.ctx)
+		}
+		if ee, err := evolution.NewEngine(s.db.DB(), skStore, s.eventBus); err != nil {
+			slog.Warn("init evolution engine failed", "error", err)
+		} else {
+			s.evoEng = ee
+		}
+		s.evoVerify = evolution.NewVerifier(s.db.DB())
+	}
+
+	// Automatically cancel background memory extraction whenever a foreground Bot task starts.
+	unsubscribe := s.eventBus.SubscribeHandler(bus.TopicTaskStarted, func(ev bus.Event) {
+		if s.memExt != nil && ev.BotID != "" {
+			s.memExt.CancelBotExtraction(ev.BotID)
+		}
+	})
+	context.AfterFunc(s.ctx, unsubscribe)
+
+	// Periodic soft memory decay sweep (once every 12h, low overhead).
+	if s.memStore != nil {
+		go func() {
+			ticker := time.NewTicker(12 * time.Hour)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-s.ctx.Done():
+					return
+				case <-ticker.C:
+					_, _ = s.memStore.SweepDecay(s.ctx, 45)
+				}
+			}
+		}()
+	}
+}
+
+func (s *Service) Bus() *bus.Bus                      { return s.eventBus }
+func (s *Service) Hooks() *hooks.Registry             { return s.hookReg }
+func (s *Service) Rules() *rules.Engine               { return s.ruleEngine }
+func (s *Service) Extensions() *extensions.Registry   { return s.extReg }
+func (s *Service) Memory() *memory.Store              { return s.memStore }
+func (s *Service) MemoryExtractor() *memory.Extractor { return s.memExt }
+func (s *Service) Evolution() *evolution.Engine       { return s.evoEng }
+func (s *Service) Verifier() *evolution.Verifier      { return s.evoVerify }
+
+// VerifyBotSkill validates a Skill via security scan and sandboxed read-only test execution.
+func (s *Service) VerifyBotSkill(ctx context.Context, botID, skillID, sampleInput string, expectContains []string) (evolution.VerifyReport, error) {
+	if s == nil || s.evoVerify == nil {
+		return evolution.VerifyReport{}, evolution.ErrVerifierUnavailable
+	}
+	opt := s.opt.Load()
+	if opt == nil || opt.Skills == nil {
+		return evolution.VerifyReport{}, evolution.ErrVerifierUnavailable
+	}
+	sk, err := opt.Skills.GetItem(skillID)
+	if err != nil {
+		return evolution.VerifyReport{}, err
+	}
+	var m model.ToolCallingChatModel
+	if strings.TrimSpace(sampleInput) != "" {
+		m = opt.ProductionModel
+		if botID != "" {
+			bot, err := s.db.Bot(botID)
+			if err != nil {
+				return evolution.VerifyReport{}, err
+			}
+			m = opt.ModelForBot(bot.ModelProviderID, bot.ModelID)
+		}
+	}
+	return s.evoVerify.VerifySkill(ctx, m, botID, sk.ID, sk.Name, sk.Description, sk.Content, sampleInput, expectContains, nil)
+}
+
+// EvolveBotSkills synthesizes a generalized Skill from recurring failure/correction clusters for botID.
+func (s *Service) EvolveBotSkills(ctx context.Context, botID string, minCases int) (skill.Item, evolution.ScanReport, bool, error) {
+	if s == nil || s.evoEng == nil {
+		return skill.Item{}, evolution.ScanReport{}, false, nil
+	}
+	clusters, err := s.evoEng.FindActionableClusters(ctx, botID, minCases)
+	if err != nil || len(clusters) == 0 {
+		return skill.Item{}, evolution.ScanReport{}, false, err
+	}
+	opt := s.opt.Load()
+	var m model.ToolCallingChatModel
+	if opt != nil {
+		if s.db != nil {
+			if bot, berr := s.db.Bot(botID); berr == nil {
+				m = opt.ModelForBot(bot.ModelProviderID, bot.ModelID)
+			}
+		}
+		if m == nil {
+			m = opt.ProductionModel
+		}
+	}
+	if m == nil {
+		return skill.Item{}, evolution.ScanReport{}, false, context.Canceled
+	}
+	for _, cluster := range clusters {
+		saved, scan, err := s.evoEng.EvolveSkillFromCluster(ctx, m, botID, cluster)
+		return saved, scan, true, err
+	}
+	return skill.Item{}, evolution.ScanReport{}, false, nil
+}
+
+func (s *Service) executeRuleAction(ctx context.Context, rule rules.Rule, ev bus.Event) error {
+	if s == nil {
+		return nil
+	}
+	switch rule.ActionType {
+	case rules.ActionEnqueueTask:
+		botID, _ := rule.ActionConfig["bot_id"].(string)
+		if botID == "" {
+			botID = rule.BotID
+		}
+		if botID == "" {
+			botID = ev.BotID
+		}
+		goal, _ := rule.ActionConfig["goal"].(string)
+		goal = strings.TrimSpace(goal)
+		if botID == "" || goal == "" {
+			return nil
+		}
+		reqKey := "rule:" + rule.ID + ":" + ev.ID
+		_, err := s.SubmitMessage(botID, "", reqKey, goal, nil, nil, true, "")
+		return err
+
+	case rules.ActionSaveMemory:
+		if s.memStore == nil {
+			return nil
+		}
+		content, _ := rule.ActionConfig["content"].(string)
+		if strings.TrimSpace(content) == "" {
+			return nil
+		}
+		botID, _ := rule.ActionConfig["bot_id"].(string)
+		if botID == "" {
+			botID = rule.BotID
+		}
+		groupID, _ := rule.ActionConfig["group_id"].(string)
+		if groupID == "" {
+			groupID = rule.GroupID
+		}
+		scope := memory.ScopeBot
+		if groupID != "" {
+			scope = memory.ScopeGroup
+		} else if botID == "" {
+			scope = memory.ScopeGlobal
+		}
+		_, err := s.memStore.Save(ctx, memory.Memory{
+			BotID:        botID,
+			GroupID:      groupID,
+			Scope:        scope,
+			Kind:         memory.KindEpisodic,
+			Content:      content,
+			SourceType:   memory.SourceAuto,
+			SourceTaskID: ev.TaskID,
+			TrustLevel:   memory.TrustTrusted,
+		})
+		return err
+
+	case rules.ActionEmitEvent:
+		if s.eventBus == nil {
+			return nil
+		}
+		topic, _ := rule.ActionConfig["topic"].(string)
+		if strings.TrimSpace(topic) == "" {
+			return nil
+		}
+		payload, _ := rule.ActionConfig["payload"].(map[string]any)
+		s.eventBus.Publish(bus.Event{
+			Topic:    topic,
+			BotID:    rule.BotID,
+			GroupID:  rule.GroupID,
+			TaskID:   ev.TaskID,
+			Source:   "rule:" + rule.ID,
+			HopDepth: ev.HopDepth + 1,
+			Payload:  payload,
+		})
+		return nil
+
+	case rules.ActionSendGroupMessage:
+		groupID, _ := rule.ActionConfig["group_id"].(string)
+		if groupID == "" {
+			groupID = rule.GroupID
+		}
+		content, _ := rule.ActionConfig["content"].(string)
+		if groupID == "" || strings.TrimSpace(content) == "" || s.db == nil {
+			return nil
+		}
+		_, _, _, err := s.db.SubmitGroupMessage(groupID, "", "rule:"+rule.ID+":"+ev.ID, content, nil, nil, true)
+		if err == nil && s.wakeDispatch != nil {
+			select {
+			case s.wakeDispatch <- struct{}{}:
+			default:
+			}
+		}
+		return err
+
+	case rules.ActionRunSkill:
+		botID, _ := rule.ActionConfig["bot_id"].(string)
+		if botID == "" {
+			botID = rule.BotID
+		}
+		if botID == "" {
+			botID = ev.BotID
+		}
+		skillID, _ := rule.ActionConfig["skill_id"].(string)
+		goal, _ := rule.ActionConfig["goal"].(string)
+		if botID == "" || strings.TrimSpace(skillID) == "" {
+			return nil
+		}
+		if strings.TrimSpace(goal) == "" {
+			goal = "请使用技能「" + skillID + "」完成此次事件触发任务。"
+		} else {
+			goal = "请调用技能「" + skillID + "」执行：" + goal
+		}
+		reqKey := "rule:" + rule.ID + ":" + ev.ID
+		_, err := s.SubmitMessage(botID, "", reqKey, goal, nil, nil, true, "")
+		return err
+	}
+	return nil
+}
+
+func (s *Service) popTaskTrace(taskID string) ([]string, string) {
+	if s == nil || taskID == "" {
+		return nil, ""
+	}
+	s.traceMu.Lock()
+	defer s.traceMu.Unlock()
+	tc := s.taskToolTrace[taskID]
+	sk := s.taskSkillUsed[taskID]
+	delete(s.taskToolTrace, taskID)
+	delete(s.taskSkillUsed, taskID)
+	return tc, sk
+}
+
+// RecordTaskEvolution records task outcome and triggers optional async skill evolution when enabled.
+func (s *Service) RecordTaskEvolution(t store.Task, blocked string, hadTakeover bool, err error, autoEvolve bool, botModelProviderID, botModelID string) {
+	if s == nil || s.evoEng == nil {
+		return
+	}
+	tc, sk := s.popTaskTrace(t.ID)
+	if len(tc) == 0 && sk == "" && t.State == "succeeded" && !hadTakeover {
+		return
+	}
+	outcome := evolution.OutcomeSuccess
+	errSum := ""
+	switch {
+	case hadTakeover:
+		outcome = evolution.OutcomeTakeover
+	case t.State != "succeeded" || err != nil || blocked != "":
+		outcome = evolution.OutcomeFailure
+		errSum = blocked
+		if errSum == "" && err != nil {
+			errSum = err.Error()
+		}
+	}
+	_, _ = s.evoEng.RecordCase(s.ctx, evolution.Case{
+		BotID:        t.BotID,
+		TaskID:       t.ID,
+		Outcome:      outcome,
+		Category:     "task",
+		GoalSummary:  t.Goal,
+		ToolChain:    tc,
+		ErrorSummary: errSum,
+		SkillUsed:    sk,
+	})
+	if autoEvolve {
+		opt := s.opt.Load()
+		m := opt.ModelForBot(botModelProviderID, botModelID)
+		if m == nil {
+			return
+		}
+		s.mu.Lock()
+		if s.closing || s.ctx == nil || s.ctx.Err() != nil {
+			s.mu.Unlock()
+			return
+		}
+		if s.evolvingBots == nil {
+			s.evolvingBots = make(map[string]bool)
+		}
+		if s.evolvingBots[t.BotID] {
+			s.mu.Unlock()
+			return
+		}
+		s.evolvingBots[t.BotID] = true
+		s.wg.Add(1)
+		s.mu.Unlock()
+		go func() {
+			defer s.wg.Done()
+			defer func() {
+				s.mu.Lock()
+				delete(s.evolvingBots, t.BotID)
+				s.mu.Unlock()
+			}()
+			evoCtx, cancel := context.WithTimeout(s.ctx, 90*time.Second)
+			defer cancel()
+			clusters, cerr := s.evoEng.FindActionableClusters(evoCtx, t.BotID, 3)
+			if cerr != nil || len(clusters) == 0 {
+				return
+			}
+			for _, cases := range clusters {
+				_, _, _ = s.evoEng.EvolveSkillFromCluster(evoCtx, m, t.BotID, cases)
+				break
+			}
+		}()
+	}
+}

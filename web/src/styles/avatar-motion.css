@@ -1,0 +1,315 @@
+.bot-creature {
+  display: block;
+  position: relative;
+  pointer-events: none;
+  overflow: visible !important;
+  background: none !important;
+  box-shadow: none !important;
+}
+
+.bot-creature > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.bot-creature [data-part="body"] {
+  transform-box: view-box;
+  transform-origin: 50px 54px;
+  transition:
+    rotate 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    translate 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bot-creature [data-part="shadow"] {
+  transform-box: view-box;
+  transition: translate 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bot-creature [data-part="gaze"] {
+  transform-box: view-box;
+  transition: translate 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bot-creature [data-part="eyes"] {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: bot-blink 7.1s ease-in-out infinite;
+  animation-delay: var(--blink-delay, 0s);
+}
+
+.bot-creature [data-part="pupils"] {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: translate 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bot-creature[data-state="idle"] [data-part="body"] {
+  animation: bot-idle 6.8s ease-in-out infinite;
+}
+
+.bot-creature[data-state="idle"] [data-part="pupils"] {
+  animation: bot-idle-look 12s ease-in-out infinite;
+  animation-delay: var(--blink-delay, 0s);
+}
+
+.bot-creature[data-state="working"] [data-part="body"] {
+  animation: bot-working 1.8s ease-in-out infinite;
+}
+
+.bot-creature[data-state="working"] [data-part="pupils"] {
+  animation: bot-scan 4.8s ease-in-out infinite;
+}
+
+.bot-creature[data-state="working"] [data-part="gaze"] {
+  animation: bot-gaze 4.8s ease-in-out infinite;
+}
+
+.bot-creature[data-state="working"] [data-part="shadow"] {
+  transform-origin: 50px 93px;
+  animation: bot-shadow 1.8s ease-in-out infinite;
+}
+
+.bot-creature[data-state="waiting"] [data-part="body"] {
+  animation: bot-attention 6.5s ease-in-out infinite;
+}
+
+.bot-creature[data-state="waiting"] [data-part="pupils"] {
+  transform: translateY(-1.4px);
+}
+
+.bot-creature[data-state="success"] [data-part="body"] {
+  animation: bot-done 0.65s ease-out 1;
+}
+
+.bot-creature[data-state="error"] [data-part="body"] {
+  animation: none;
+}
+
+.bot-creature[data-gaze-active="true"] [data-part="body"] {
+  rotate: calc(var(--look-tilt, 0) * 0.45deg);
+  translate: calc(var(--look-x, 0) * 0.35px) calc(var(--look-y, 0) * 0.32px);
+  transition:
+    rotate 130ms cubic-bezier(0.22, 1, 0.36, 1),
+    translate 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bot-creature[data-gaze-active="true"] [data-part="shadow"] {
+  translate: calc(var(--look-x, 0) * 0.25px) 0;
+  transition: translate 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bot-creature[data-gaze-active="true"] [data-part="gaze"] {
+  translate: calc(var(--look-x, 0) * 0.72px) calc(var(--look-y, 0) * 0.68px);
+  transition: translate 95ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bot-creature[data-gaze-active="true"]:is([data-expression="round"], [data-expression="focused"], [data-expression="surprised"], [data-expression="wink"]) [data-part="gaze"] {
+  translate: calc(var(--look-x, 0) * 0.52px) calc(var(--look-y, 0) * 0.48px);
+}
+
+.bot-creature[data-gaze-active="true"]:is([data-expression="concerned"], [data-expression="playful"]) [data-part="gaze"] {
+  translate: calc(var(--look-x, 0) * 0.55px) calc(var(--look-y, 0) * 0.5px);
+}
+
+.bot-creature[data-gaze-active="true"][data-expression="curious"] [data-part="gaze"] {
+  translate: calc(var(--look-x, 0) * 0.58px) calc(var(--look-y, 0) * 0.52px);
+}
+
+.bot-creature[data-gaze-active="true"]:is([data-expression="sleepy"], [data-expression="sideeye"]) [data-part="gaze"] {
+  translate: calc(var(--look-x, 0) * 0.62px) calc(var(--look-y, 0) * 0.55px);
+}
+
+.bot-creature[data-gaze-active="true"] [data-part="pupils"] {
+  animation: none;
+  translate: calc(var(--look-x, 0) * 0.42px) calc(var(--look-y, 0) * 0.42px);
+  transition: translate 85ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bot-creature[data-gaze-active="true"][data-expression="concerned"] [data-part="pupils"] {
+  translate: calc(var(--look-x, 0) * 0.32px) calc(var(--look-y, 0) * 0.36px);
+}
+
+.bot-creature[data-gaze-active="true"][data-expression="playful"] [data-part="pupils"] {
+  translate: calc(var(--look-x, 0) * 0.3px) calc(var(--look-y, 0) * 0.38px);
+}
+
+.bot-creature[data-gaze-active="true"][data-expression="curious"] [data-part="pupils"] {
+  translate: calc(var(--look-x, 0) * 0.22px) calc(var(--look-y, 0) * 0.34px);
+}
+
+.bot-creature[data-gaze-active="true"][data-expression="sleepy"] [data-part="pupils"] {
+  translate: calc(var(--look-x, 0) * 0.22px) 0;
+}
+
+.bot-creature[data-gaze-active="true"][data-expression="sideeye"] [data-part="pupils"] {
+  translate: calc(var(--look-x, 0) * 0.08px) calc(var(--look-y, 0) * 0.28px);
+}
+
+.bot-creature[data-gaze-active="true"][data-state="working"] [data-part="gaze"] {
+  animation: none;
+}
+
+/* Compact avatars (<= 44px): keep body upright and pupils sharp without subpixel blur */
+:is(.bot-row, .group-member-card, .chat-head, .manage-nav, .profile-heading)
+  .bot-creature[data-gaze-active="true"]
+  [data-part="body"] {
+  animation: none;
+  rotate: 0deg;
+  translate: calc(var(--look-x, 0) * 0.25px) calc(var(--look-y, 0) * 0.22px);
+}
+
+:is(.bot-row, .group-member-card, .chat-head, .manage-nav, .profile-heading)
+  .bot-creature[data-gaze-active="true"]
+  [data-part="shadow"] {
+  translate: calc(var(--look-x, 0) * 0.18px) 0;
+}
+
+:is(.bot-row, .group-member-card, .chat-head, .manage-nav, .profile-heading)
+  .bot-creature[data-gaze-active="true"]
+  [data-part="gaze"] {
+  translate: calc(var(--look-x, 0) * 0.95px) calc(var(--look-y, 0) * 0.88px);
+}
+
+:is(.bot-row, .group-member-card, .chat-head, .manage-nav, .profile-heading)
+  .bot-creature[data-gaze-active="true"]
+  [data-part="pupils"] {
+  animation: none;
+  translate: 0;
+}
+
+.bot-creature[data-state="paused"] * {
+  animation: none !important;
+}
+
+.bot-creature[data-static="true"] * {
+  animation: none !important;
+  transition: none !important;
+}
+
+.bot-creature[data-offscreen="true"] * {
+  animation-play-state: paused !important;
+}
+
+@keyframes bot-idle {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-0.7px) scale(1.006, 0.994);
+  }
+}
+
+@keyframes bot-working {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-1.3deg);
+  }
+  50% {
+    transform: translateY(-2px) rotate(1.3deg);
+  }
+}
+
+@keyframes bot-gaze {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20%,
+  42% {
+    transform: translateX(-0.6px);
+  }
+  65%,
+  85% {
+    transform: translateX(0.8px);
+  }
+}
+
+@keyframes bot-scan {
+  0%,
+  8%,
+  100% {
+    transform: translateX(0);
+  }
+  20%,
+  42% {
+    transform: translateX(-1.4px);
+  }
+  65%,
+  85% {
+    transform: translateX(1.4px);
+  }
+}
+
+@keyframes bot-idle-look {
+  0%,
+  35%,
+  65%,
+  100% {
+    transform: translate(0);
+  }
+  42%,
+  52% {
+    transform: translate(1px, -0.4px);
+  }
+}
+
+@keyframes bot-shadow {
+  0%,
+  100% {
+    transform: scaleX(1);
+    opacity: 0.2;
+  }
+  50% {
+    transform: scaleX(0.94);
+    opacity: 0.17;
+  }
+}
+
+@keyframes bot-blink {
+  0%,
+  42%,
+  46%,
+  74%,
+  78%,
+  100% {
+    transform: scaleY(1);
+  }
+  44%,
+  76% {
+    transform: scaleY(0.1);
+  }
+}
+
+@keyframes bot-attention {
+  0%,
+  18%,
+  100% {
+    transform: rotate(0);
+  }
+  7% {
+    transform: rotate(-2.5deg);
+  }
+  12% {
+    transform: rotate(1deg);
+  }
+}
+
+@keyframes bot-done {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  45% {
+    transform: translateY(-4px) scale(1.02, 0.98);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bot-creature * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

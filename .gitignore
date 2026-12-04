@@ -1,0 +1,17 @@
+/bin/
+/data/
+/botora.local.json
+/preview.json
+.env
+.env.*
+!.env.example
+.application-key
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+/web/node_modules/
+/web/dist/
+/internal/httpapi/ui/dist/
+*.exe
+*.test
+/.idea/

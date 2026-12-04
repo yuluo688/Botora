@@ -1,0 +1,22 @@
+[Unit]
+Description=Botora control plane
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=botora
+Group=botora
+StateDirectory=botora
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/botora
+UMask=0077
+Environment=XDG_DATA_HOME=/var/lib
+ExecStart=/opt/botora/botora serve
+Restart=on-failure
+RestartForceExitStatus=42
+RestartSec=5s
+TimeoutStopSec=25s
+
+[Install]
+WantedBy=multi-user.target

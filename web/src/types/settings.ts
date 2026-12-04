@@ -1,0 +1,211 @@
+export type ModelProtocol = 'responses' | 'chat_completions' | 'anthropic' | 'gemini' | (string & {})
+
+export type MCPTransport = 'stdio' | 'streamable_http' | 'sse' | (string & {})
+
+export interface MCPServer {
+  id: string
+  name: string
+  enabled: boolean
+  transport: MCPTransport
+  command?: string
+  args?: string[]
+  env?: Record<string, string>
+  has_env?: boolean
+  url?: string
+  headers?: Record<string, string>
+  has_headers?: boolean
+  skip_confirmation?: boolean
+}
+
+export interface MCPToolSummary {
+  name: string
+  safe_name: string
+  description?: string
+}
+
+export interface TestMCPServerResponse {
+  ok: boolean
+  tools: MCPToolSummary[]
+  latency_ms: number
+}
+
+export interface SkillItem {
+  id: string
+  name: string
+  description: string
+  enabled: boolean
+  context?: '' | 'inline' | 'fork' | 'fork_with_context' | (string & {})
+  agent?: string
+  model?: string
+  content: string
+  base_directory?: string
+  updated_at?: string
+}
+
+export type ReasoningEffort =
+  | ''
+  | 'none'
+  | 'minimal'
+  | 'low'
+  | 'medium'
+  | 'high'
+  | 'xhigh'
+  | 'max'
+  | (string & {})
+
+export interface ProviderModel {
+  id: string
+  context_tokens?: number
+  reasoning_effort?: ReasoningEffort
+  include_encrypted_reasoning?: boolean
+}
+
+export interface ModelProvider {
+  id: string
+  name: string
+  protocol: ModelProtocol
+  endpoint: string
+  api_key?: string
+  has_key?: boolean
+  models: ProviderModel[]
+}
+
+export interface ModelConfig {
+  endpoint: string
+  model: string
+  models?: string[]
+  protocol?: ModelProtocol
+  reasoning_effort?: '' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | (string & {})
+  api_key?: string
+  include_encrypted_reasoning: boolean
+  context_tokens?: number
+}
+
+export type TailscaleMode = 'off' | 'client' | 'tsnet'
+
+export interface TailscaleConfig {
+  mode: TailscaleMode
+  client_direct?: boolean
+  client_serve?: boolean
+  client_port?: number
+  serve_port?: number
+  hostname?: string
+  auth_key?: string
+  has_auth_key?: boolean
+  clear_auth_key?: boolean
+  control_url?: string
+  tsnet_http?: boolean
+  tsnet_https?: boolean
+}
+
+export interface TailscaleStatus {
+  mode: TailscaleMode | string
+  active: boolean
+  state: 'disabled' | 'starting' | 'needs_login' | 'needs_approval' | 'running' | 'unavailable' | 'error' | (string & {})
+  summary: string
+  error?: string
+  auth_url?: string
+  access_urls?: string[]
+  allowed_origins?: string[]
+  local_url?: string
+  client_installed: boolean
+  client_state?: string
+  client_dns_name?: string
+  client_ips?: string[]
+  client_serve_urls?: string[]
+  client_serve_cmd?: string
+  client_https_ready: boolean
+  tsnet_state?: string
+  tsnet_dns_name?: string
+  tsnet_ips?: string[]
+  tsnet_cert_ready: boolean
+  tsnet_urls?: string[]
+  config_managed?: boolean
+}
+
+export interface RemoteAccessConfig {
+  local_only: boolean
+  require_https: boolean
+  listen?: string
+  origins?: string[]
+}
+
+export interface AppSettings {
+  revision: number
+  providers?: ModelProvider[]
+  mcp_servers?: MCPServer[]
+  default_provider_id?: string
+  default_model_id?: string
+  use_default_for_unspecified?: boolean
+  backup_model?: { provider_id: string; model_id: string } | null
+  update_auto_check?: boolean
+  update_auto_download?: boolean
+  update_channel?: 'stable' | 'beta' | (string & {})
+  update_mirror_url?: string
+  auto_start?: boolean
+  token_usage_enabled?: boolean
+  system_log_enabled?: boolean
+  tailscale?: TailscaleConfig
+  remote_access?: RemoteAccessConfig
+}
+
+export interface ProbeProviderPayload {
+  provider_id?: string
+  protocol: ModelProtocol
+  endpoint: string
+  api_key?: string
+}
+
+export interface ProbeProviderResponse {
+  ok: boolean
+  normalized_endpoint: string
+  models: string[]
+  latency_ms: number
+}
+
+export interface SettingsResponse {
+  settings: AppSettings
+  session: import('./api').SessionInfo
+  https: boolean
+  linux: boolean
+  auto_start_supported?: boolean
+  remote_access?: RemoteAccessConfig
+  remote_access_error?: string
+  notice?: string
+}
+
+export interface WebsiteLogin {
+  id: string
+  name: string
+  login_url: string
+  revision: number
+}
+
+export interface WebsiteLoginPayload {
+  name: string
+  login_url: string
+  username?: string
+  password?: string
+  revision?: number
+}
+
+export interface PersonalVaultField {
+  label: string
+  value: string
+}
+
+export interface PersonalVaultSummary {
+  id: string
+  name: string
+  revision: number
+}
+
+export interface PersonalVaultEntry extends PersonalVaultSummary {
+  fields: PersonalVaultField[]
+}
+
+export interface PersonalVaultPayload {
+  name: string
+  fields: PersonalVaultField[]
+  revision?: number
+}

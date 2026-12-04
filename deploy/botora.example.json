@@ -1,0 +1,6 @@
+{
+  "listen": ":8787",
+  "public_origin": "http://127.0.0.1:8787",
+  "data_dir": "",
+  "browser_executable": ""
+}

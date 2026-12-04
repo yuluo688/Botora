@@ -1,0 +1,5 @@
+# 将 Botora 的 listen 设为 127.0.0.1:8787，public_origin 设为 https://botora.example.com。
+# 部署时在这里和 Botora 配置中使用同一个实际域名。
+botora.example.com {
+    reverse_proxy 127.0.0.1:8787
+}

@@ -1,0 +1,1262 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { cancelTask, deleteChatMessage, getConversation, regenerateChatMessage } from '@/api'
+import BotAvatar from '@/components/bot/BotAvatar.vue'
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
+import ContextMenu from '@/components/common/ContextMenu.vue'
+import Icon from '@/components/common/Icon.vue'
+import ImageLightbox from '@/components/common/ImageLightbox.vue'
+import MessageActionPopover from '@/components/common/MessageActionPopover.vue'
+import ToastNotification from '@/components/common/ToastNotification.vue'
+import {
+  copyMessageToClipboard,
+  isTouchContextMenu,
+  useChatThread,
+  useMessageMenuController,
+} from '@/composables/useChatThread'
+import { useComposerImages } from '@/composables/useComposerImages'
+import { useMediaQuery } from '@/composables/useMediaQuery'
+import { useToast } from '@/composables/useToast'
+import { BUSY_BOT_STATES } from '@/constants/taskStates'
+import {
+  formatErrorMessage,
+  formatMessageDividerTime,
+  normalizeAttachments,
+  shouldShowMessageTime,
+} from '@/utils/format'
+import { isHttpUrl } from '@/utils/url'
+import {
+  buildDisplayNotices,
+  isActiveTaskState,
+  isTerminalErrorState,
+} from '@/utils/chatTurn'
+import { jumpToMessageElement } from '@/utils/quote'
+import BotTurnBody from './BotTurnBody.vue'
+import ChatArtifactList from './ChatArtifactList.vue'
+import ComposerAttachmentBar from './ComposerAttachmentBar.vue'
+import EditMessageDialog from './EditMessageDialog.vue'
+import MessageQuoteCard from './MessageQuoteCard.vue'
+import QuoteComposerStrip from './QuoteComposerStrip.vue'
+import ScreenshotAttachment from './ScreenshotAttachment.vue'
+import SubmissionWarning from './SubmissionWarning.vue'
+import UserAttachmentList from './UserAttachmentList.vue'
+import UserInputCard from './UserInputCard.vue'
+import { ApiError } from '@/types'
+import type {
+  Bot,
+  ChatGroup,
+  ChatImageInfo,
+  ChatTurn,
+  ContextMenuItem,
+  Conversation,
+  LiveChatTurn,
+  MessageQuote,
+  MessageSubmissionState,
+  SessionInfo,
+  Task,
+  Workspace,
+} from '@/types'
+
+type MessageRole = 'user' | 'assistant'
+
+interface MessageContextData {
+  turn: ChatTurn
+  role: MessageRole
+}
+
+const props = withDefaults(
+  defineProps<{
+    bot: Bot
+    bots?: Bot[]
+    groups?: ChatGroup[]
+    draft: string
+    submission?: MessageSubmissionState
+    conversation?: Conversation | null
+    liveChat?: Record<string, LiveChatTurn>
+    workspace?: Workspace | null
+    session: SessionInfo
+    taskState: (entry?: { kind?: string; state?: string } | null) => string
+    visible?: boolean
+    controlsActive?: boolean
+  }>(),
+  {
+    bots: () => [],
+    groups: () => [],
+    submission: undefined,
+    conversation: null,
+    workspace: null,
+    visible: true,
+    controlsActive: true,
+  },
+)
+
+const emit = defineEmits<{
+  task: [target: { id: string; bot_id: string }]
+  skillDraft: [taskId: string]
+  send: [payload: { imageIds: string[]; fileIds: string[]; quote?: MessageQuote; newTask?: boolean }]
+  'retry-send': []
+  'abandon-send': []
+  settings: []
+  takeover: [task: Task]
+  'forward-image-group': [image: ChatImageInfo, groupId: string]
+  'update:draft': [value: string]
+  refresh: []
+  resend: [value: string, quote?: MessageQuote]
+}>()
+
+const isCoarsePointer = useMediaQuery('(pointer: coarse)')
+const isTouchActions = useMediaQuery('(max-width: 850px), (hover: none), (pointer: coarse)')
+const messageMenu = useMessageMenuController<MessageContextData>(isTouchActions)
+const { toast: menuNotice, showToast } = useToast(2000)
+
+watch(() => props.bot.id, () => messageMenu.close())
+watch(() => props.visible, (visible) => {
+  if (!visible) messageMenu.close()
+})
+
+const composerImages = useComposerImages(() => props.session.limits, showToast)
+const imageInput = ref<HTMLInputElement | null>(null)
+
+const quote = ref<MessageQuote | null>(null)
+const deleted = ref<Set<string>>(new Set())
+const deleteTarget = ref<MessageContextData | null>(null)
+const deleteBusy = ref(false)
+const deleteError = ref('')
+const editTarget = ref<ChatTurn | null>(null)
+const stoppingTask = ref(false)
+const regeneratingTaskId = ref('')
+const watchingOlderTurn = ref<{ id: number; taskId: string } | null>(null)
+let olderRefreshSeq = 0
+
+const composer = ref<HTMLTextAreaElement | null>(null)
+const content = ref<HTMLDivElement | null>(null)
+const log = ref<HTMLDivElement | null>(null)
+const {
+  lightbox,
+  openImageLightbox,
+  cursor,
+  loadingOlder,
+  historyError,
+  following,
+  items: turns,
+  showLatest,
+  onScroll,
+  loadOlder,
+  patchOlderItem,
+  mergeOlderItems,
+} = useChatThread<ChatTurn>({
+  content,
+  log,
+  visible: () => props.visible,
+  currentItems: () => props.conversation?.turns,
+  nextBefore: () => props.conversation?.next_before,
+  submission: () => props.submission,
+  live: () => props.liveChat,
+  fetchOlder: async (before) => {
+    const page = await getConversation(props.bot.id, before)
+    return { items: page.turns, nextBefore: page.next_before }
+  },
+  onAccepted: (preserveDraft) => {
+    if (!preserveDraft) {
+      composerImages.clearAll()
+      quote.value = null
+    }
+  },
+})
+
+const botBusy = computed(
+  () =>
+    (props.bot?.queued ?? 0) > 0 ||
+    BUSY_BOT_STATES.has(props.bot?.task?.state ?? ''),
+)
+
+const text = computed({
+  get: () => props.draft,
+  set: (value: string) => emit('update:draft', value),
+})
+
+const canSend = computed(() => Boolean(props.session.chat || props.session.chat_open))
+const canResend = computed(() =>
+  canSend.value && props.controlsActive && !props.submission?.busy && !props.submission?.error,
+)
+const urlOnly = computed(() => !props.session.chat && Boolean(props.session.chat_open))
+
+const {
+  hasUploading: hasUploadingImage,
+  hasFailed: hasFailedImage,
+  uploadedImageIds,
+  uploadedFileIds,
+  handleFileSelect,
+} = composerImages
+
+const hasDraftInput = computed(() =>
+  Boolean(text.value.trim() || composerImages.items.value.length > 0),
+)
+
+const activeTaskForStop = computed<Task | null>(() => {
+  if (props.bot.task?.id && BUSY_BOT_STATES.has(props.bot.task.state)) {
+    return props.bot.task
+  }
+  if (props.workspace?.task?.id && BUSY_BOT_STATES.has(props.workspace.task.state)) {
+    return props.workspace.task
+  }
+  return null
+})
+
+const isApprovalPending = computed(() =>
+  Boolean(
+    activeTaskForStop.value?.state === 'waiting_user' &&
+      activeTaskForStop.value?.pending_input?.confirmation,
+  ),
+)
+
+const isStopMode = computed(() =>
+  Boolean(
+    !hasDraftInput.value &&
+      activeTaskForStop.value &&
+      canSend.value &&
+      !props.submission?.busy &&
+      !props.submission?.error,
+  ),
+)
+
+const canTurnTakeover = (turn: ChatTurn): boolean =>
+  Boolean(
+    props.workspace?.task?.id === turn.task_id &&
+      props.workspace?.can_takeover,
+  )
+
+const displayTurnNotices = (turn: ChatTurn): string[] =>
+  buildDisplayNotices({
+    notices: turn.notices,
+    fallbackNotice: turn.notice,
+    reply: turn.reply_deleted ? '' : turn.reply,
+    excludedTitles: [turn.pending_input?.title, turn.input_receipt?.title],
+  })
+
+const showAssistantMessage = (turn: ChatTurn): boolean => {
+  if (isDeleted(turn, 'assistant')) return false
+  if (turn.reply && !turn.reply_deleted) return true
+  if (turn.reply_deleted) return false
+  if (displayTurnNotices(turn).length > 0) return true
+  if (turn.exchanges?.length) return true
+  return isActiveTaskState(turn.state) || isTerminalErrorState(turn.state)
+}
+
+const pendingSync = computed(
+  () =>
+    Boolean(props.submission?.accepted) &&
+    !props.conversation?.turns?.some((turn) => turn.task_id === props.submission?.accepted),
+)
+
+const hasTurnInput = (turn: ChatTurn): boolean =>
+  !turn.prompt_deleted &&
+  !isDeleted(turn, 'user') &&
+  Boolean(turn.prompt || turn.input_images?.length || turn.input_files?.length)
+
+const hasAssistantReply = (turn: ChatTurn): boolean =>
+  Boolean(turn.reply) && !turn.reply_deleted && !isDeleted(turn, 'assistant')
+
+const canRegenerateTurn = (turn: ChatTurn): boolean =>
+  hasTurnInput(turn) &&
+  !turn.reply_deleted &&
+  !isDeleted(turn, 'assistant') &&
+  !isActiveTaskState(turn.state)
+
+const hasAssistantActions = (turn: ChatTurn): boolean =>
+  hasAssistantReply(turn) || (isTerminalErrorState(turn.state) && canRegenerateTurn(turn))
+
+const isRegenerateDisabled = (turn: ChatTurn): boolean =>
+  botBusy.value ||
+  Boolean(regeneratingTaskId.value) ||
+  Boolean(props.submission?.busy) ||
+  !props.controlsActive ||
+  !canSend.value ||
+  !canRegenerateTurn(turn)
+
+function processSummary(turn: ChatTurn): string {
+  const status = props.taskState(turn)
+  const count = turn.steps?.length ?? 0
+  if (!count) return status
+  return status ? `${status} · ${count} 步` : `${count} 步`
+}
+
+function buildActions(turn: ChatTurn, role: MessageRole): ContextMenuItem[] {
+  if (role === 'user') {
+    const hasText = Boolean(turn.prompt)
+    return [
+      ...(hasText
+        ? [
+            { id: 'copy', label: '复制文本', icon: 'copy' as const },
+            { id: 'quote', label: '引用回复', icon: 'quote' as const },
+            { id: 'edit', label: '编辑并重发', icon: 'rename' as const },
+            { separator: true as const },
+          ]
+        : []),
+      {
+        id: 'delete',
+        label: '删除消息',
+        icon: 'delete',
+        danger: true,
+        disabled: botBusy.value,
+        hint: botBusy.value ? '工作中' : '',
+      },
+    ]
+  }
+  const hasReply = hasAssistantReply(turn)
+  const items: ContextMenuItem[] = []
+  if (hasReply) {
+    items.push(
+      { id: 'copy', label: '复制文本', icon: 'copy' },
+      { id: 'quote', label: '引用回复', icon: 'quote' },
+      { id: 'markdown', label: '复制 Markdown', icon: 'markdown' as const },
+    )
+  }
+  items.push({
+    id: 'retry',
+    label: '重新生成',
+    icon: 'retry' as const,
+    disabled: isRegenerateDisabled(turn),
+    hint: botBusy.value ? '工作中' : '',
+  })
+  if (
+    hasReply &&
+    props.session.settings &&
+    turn.state === 'succeeded' &&
+    hasTurnInput(turn)
+  ) {
+    items.push({ id: 'skill-draft', label: '保存为 Skill', icon: 'file' as const })
+  }
+  if (hasReply) {
+    items.push(
+      { separator: true },
+      {
+        id: 'delete',
+        label: '删除消息',
+        icon: 'delete',
+        danger: true,
+        disabled: botBusy.value,
+        hint: botBusy.value ? '工作中' : '',
+      },
+    )
+  }
+  return items
+}
+
+function resolveMessageAnchor(target: HTMLElement | null, role: MessageRole): HTMLElement | null {
+  if (!target) return null
+  if (role === 'user') {
+    return target.querySelector<HTMLElement>('.chat-bubble.prompt') ?? target
+  }
+  return target.querySelector<HTMLElement>('.mobile-action-more') ?? target
+}
+
+function openContext(e: MouseEvent, turn: ChatTurn, role: MessageRole): void {
+  messageMenu.openContext(
+    e,
+    buildActions(turn, role),
+    messageMenuTitle(role),
+    { turn, role },
+    `${role}:${turn.id}`,
+    resolveMessageAnchor(e.currentTarget as HTMLElement | null, role),
+  )
+}
+
+function handleMessageKey(e: KeyboardEvent, turn: ChatTurn, role: MessageRole): void {
+  messageMenu.handleKey(
+    e,
+    buildActions(turn, role),
+    messageMenuTitle(role),
+    { turn, role },
+    `${role}:${turn.id}`,
+    resolveMessageAnchor(e.currentTarget as HTMLElement | null, role),
+  )
+}
+
+function onUserMessageTap(e: MouseEvent, turn: ChatTurn): void {
+  const stack = e.currentTarget as HTMLElement | null
+  messageMenu.onTap(
+    e,
+    `user:${turn.id}`,
+    () => buildActions(turn, 'user'),
+    messageMenuTitle('user'),
+    { turn, role: 'user' },
+    () => resolveMessageAnchor(stack, 'user'),
+  )
+}
+
+function toggleAssistantMoreMenu(e: MouseEvent, turn: ChatTurn): void {
+  messageMenu.toggleAnchored(
+    e,
+    `assistant:${turn.id}`,
+    buildActions(turn, 'assistant'),
+    messageMenuTitle('assistant'),
+    { turn, role: 'assistant' },
+    e.currentTarget as HTMLElement | null,
+  )
+}
+
+function messageMenuTitle(role: MessageRole): string {
+  return role === 'user' ? '你的消息' : `${props.bot.name} · 回复`
+}
+
+async function runMessageAction(id: string, data: MessageContextData): Promise<void> {
+  messageMenu.close()
+  const { turn, role } = data
+  const value = (role === 'user' ? turn.prompt : turn.reply) ?? ''
+
+  if (id === 'delete') {
+    deleteTarget.value = data
+    deleteError.value = ''
+    return
+  }
+  if (id === 'quote') {
+    quote.value = {
+      text: value,
+      role,
+      sender_name: role === 'user' ? '你' : props.bot.name,
+      task_id: turn.task_id,
+    }
+    await nextTick()
+    composer.value?.focus()
+    return
+  }
+  if (id === 'edit') {
+    editTarget.value = turn
+    return
+  }
+  if (id === 'retry') {
+    await regenerateTurn(turn)
+    return
+  }
+  if (id === 'skill-draft') {
+    emit('skillDraft', turn.task_id)
+    return
+  }
+  await copyMessageToClipboard(value, showToast)
+}
+
+function inCurrentTurns(turnId: number): boolean {
+  return Boolean(props.conversation?.turns.some((item) => item.id === turnId))
+}
+
+async function refreshWatchingOlderTurn(target: { id: number; taskId: string }): Promise<void> {
+  if (inCurrentTurns(target.id)) {
+    watchingOlderTurn.value = null
+    return
+  }
+  const botId = props.bot.id
+  const seq = ++olderRefreshSeq
+  try {
+    const page = await getConversation(botId, target.id + 1)
+    if (seq !== olderRefreshSeq || props.bot.id !== botId) return
+    mergeOlderItems(page.turns)
+    const updated = page.turns.find((item) => item.id === target.id)
+    if (updated && !isActiveTaskState(updated.state)) {
+      watchingOlderTurn.value = null
+    }
+  } catch {
+    // Ignore transient sync errors; the next event or refresh will retry.
+  }
+}
+
+async function regenerateTurn(turn: ChatTurn): Promise<void> {
+  if (isRegenerateDisabled(turn)) return
+  const botId = props.bot.id
+  regeneratingTaskId.value = turn.task_id
+  try {
+    await regenerateChatMessage(botId, turn.task_id)
+    if (props.bot.id !== botId) return
+    const key = `${turn.task_id}/assistant`
+    if (deleted.value.has(key)) {
+      const nextDeleted = new Set(deleted.value)
+      nextDeleted.delete(key)
+      deleted.value = nextDeleted
+    }
+    if (!inCurrentTurns(turn.id)) {
+      patchOlderItem(turn.id, (prev) => ({
+        ...prev,
+        state: 'queued',
+        message: '排队等待中',
+        progress: '',
+        reply: '',
+        notice: '',
+        notices: undefined,
+        steps: undefined,
+        exchanges: undefined,
+        screenshot: undefined,
+        attachment: undefined,
+        attachments: undefined,
+        browse_artifact_url: undefined,
+        browse_evidence: undefined,
+        pending_input: undefined,
+        input_receipt: undefined,
+        workspace_opened: false,
+      }))
+      watchingOlderTurn.value = { id: turn.id, taskId: turn.task_id }
+    }
+    emit('refresh')
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) {
+      emit('refresh')
+    }
+    showToast(formatErrorMessage(err))
+  } finally {
+    if (regeneratingTaskId.value === turn.task_id) {
+      regeneratingTaskId.value = ''
+    }
+  }
+}
+
+function resendEditedMessage(value: string, editedQuote?: MessageQuote): void {
+  if (!canResend.value || !editTarget.value) return
+  editTarget.value = null
+  emit('resend', value, editedQuote)
+}
+
+function jumpToQuotedMessage(targetQuote: MessageQuote): boolean {
+  if (!targetQuote.task_id) return false
+  const targetRole = targetQuote.role === 'user' ? 'user' : 'assistant'
+  return jumpToMessageElement(log.value, `${targetRole}:${targetQuote.task_id}`)
+}
+
+async function handleMenuAction(id: string): Promise<void> {
+  const data = messageMenu.menu.value?.data
+  if (!data) return
+  await runMessageAction(id, data)
+}
+
+async function deleteMessage(): Promise<void> {
+  if (!deleteTarget.value) return
+  const { turn, role } = deleteTarget.value
+  deleteBusy.value = true
+  try {
+    await deleteChatMessage(props.bot.id, turn.task_id, role)
+    deleted.value = new Set([...deleted.value, `${turn.task_id}/${role}`])
+    deleteTarget.value = null
+    emit('refresh')
+  } catch (err) {
+    deleteError.value = formatErrorMessage(err)
+  } finally {
+    deleteBusy.value = false
+  }
+}
+
+async function stopActiveTask(targetTask?: Task | null): Promise<void> {
+  const taskToStop = targetTask ?? activeTaskForStop.value ?? props.bot.task
+  if (!taskToStop?.id || stoppingTask.value) return
+  stoppingTask.value = true
+  try {
+    await cancelTask(taskToStop.id, taskToStop.version)
+    emit('refresh')
+    showToast('已发送停止指令')
+  } catch (err) {
+    showToast(formatErrorMessage(err))
+  } finally {
+    stoppingTask.value = false
+  }
+}
+
+function isDeleted(turn: ChatTurn, role: MessageRole): boolean {
+  return deleted.value.has(`${turn.task_id}/${role}`)
+}
+
+const canSubmitDraft = computed(() =>
+  Boolean(text.value.trim() || uploadedImageIds.value.length || uploadedFileIds.value.length) &&
+  !hasUploadingImage.value &&
+  !hasFailedImage.value &&
+  canSend.value &&
+  Boolean(props.conversation) &&
+  !props.submission?.busy &&
+  !props.submission?.error,
+)
+
+const canQueueDraft = computed(() =>
+  Boolean(props.session.chat && botBusy.value && canSubmitDraft.value),
+)
+
+const queuePopover = ref<HTMLButtonElement | null>(null)
+const sendButton = ref<HTMLButtonElement | null>(null)
+const queuePopoverOpen = ref(false)
+const SEND_LONG_PRESS_MS = 450
+const SEND_LONG_PRESS_MOVE_PX = 12
+let sendPress: { x: number; y: number; timer: ReturnType<typeof setTimeout> } | null = null
+let suppressSendClick = false
+let suppressClearTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearSendPress(): void {
+  if (sendPress) {
+    clearTimeout(sendPress.timer)
+    sendPress = null
+  }
+}
+
+function clearSuppressReset(): void {
+  if (suppressClearTimer) {
+    clearTimeout(suppressClearTimer)
+    suppressClearTimer = null
+  }
+}
+
+function removeSuppressReleaseListeners(): void {
+  if (typeof document === 'undefined') return
+  document.removeEventListener('pointerup', scheduleSuppressReset, true)
+  document.removeEventListener('pointercancel', scheduleSuppressReset, true)
+}
+
+function scheduleSuppressReset(): void {
+  removeSuppressReleaseListeners()
+  clearSuppressReset()
+  suppressClearTimer = setTimeout(() => {
+    suppressSendClick = false
+    suppressClearTimer = null
+  }, 400)
+}
+
+function closeQueuePopover(): void {
+  queuePopoverOpen.value = false
+}
+
+function onDocumentPointerDown(event: PointerEvent): void {
+  if (!queuePopoverOpen.value) return
+  const target = event.target as Node | null
+  if (
+    target &&
+    !queuePopover.value?.contains(target) &&
+    !sendButton.value?.contains(target)
+  ) {
+    closeQueuePopover()
+  }
+}
+
+function onDocumentKeyDown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && queuePopoverOpen.value) {
+    closeQueuePopover()
+  }
+}
+
+watch(queuePopoverOpen, (open) => {
+  if (typeof document === 'undefined') return
+  if (open) {
+    document.addEventListener('pointerdown', onDocumentPointerDown, true)
+    document.addEventListener('keydown', onDocumentKeyDown, true)
+  } else {
+    document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+    document.removeEventListener('keydown', onDocumentKeyDown, true)
+  }
+})
+
+watch(canQueueDraft, (enabled) => {
+  if (!enabled) {
+    clearSendPress()
+    closeQueuePopover()
+  }
+})
+
+watch(() => props.bot.id, () => {
+  clearSendPress()
+  closeQueuePopover()
+  regeneratingTaskId.value = ''
+  watchingOlderTurn.value = null
+  olderRefreshSeq += 1
+})
+
+watch(
+  [() => props.conversation, () => props.bot.task],
+  () => {
+    if (watchingOlderTurn.value) {
+      void refreshWatchingOlderTurn(watchingOlderTurn.value)
+    }
+  },
+)
+
+onBeforeUnmount(() => {
+  clearSendPress()
+  clearSuppressReset()
+  removeSuppressReleaseListeners()
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+    document.removeEventListener('keydown', onDocumentKeyDown, true)
+  }
+})
+
+function onSendPointerDown(event: PointerEvent): void {
+  clearSendPress()
+  clearSuppressReset()
+  removeSuppressReleaseListeners()
+  suppressSendClick = false
+  if (!canQueueDraft.value) return
+  if (event.isPrimary === false) return
+  if (event.pointerType === 'mouse' && event.button !== 0) return
+  const startX = event.clientX
+  const startY = event.clientY
+  sendPress = {
+    x: startX,
+    y: startY,
+    timer: setTimeout(() => {
+      sendPress = null
+      if (!canQueueDraft.value) return
+      queuePopoverOpen.value = true
+      suppressSendClick = true
+      if (typeof document !== 'undefined') {
+        document.addEventListener('pointerup', scheduleSuppressReset, true)
+        document.addEventListener('pointercancel', scheduleSuppressReset, true)
+      }
+    }, SEND_LONG_PRESS_MS),
+  }
+}
+
+function onSendPointerMove(event: PointerEvent): void {
+  if (!sendPress) return
+  if (Math.hypot(event.clientX - sendPress.x, event.clientY - sendPress.y) > SEND_LONG_PRESS_MOVE_PX) {
+    clearSendPress()
+  }
+}
+
+function onSendPointerEnd(): void {
+  clearSendPress()
+}
+
+function onSendButtonClick(event: MouseEvent): void {
+  if (suppressSendClick) {
+    suppressSendClick = false
+    clearSuppressReset()
+    removeSuppressReleaseListeners()
+    event.preventDefault()
+    event.stopPropagation()
+    return
+  }
+  closeQueuePopover()
+  if (isStopMode.value) {
+    stopActiveTask(activeTaskForStop.value)
+  }
+}
+
+function onSendButtonContextMenu(event: MouseEvent): void {
+  if (isTouchContextMenu(event) || sendPress !== null || queuePopoverOpen.value) {
+    event.preventDefault()
+  }
+}
+
+function queueDraftMessage(): void {
+  closeQueuePopover()
+  send(true)
+}
+
+function send(newTask = false): void {
+  if (!canSubmitDraft.value) return
+  closeQueuePopover()
+  emit('send', {
+    imageIds: uploadedImageIds.value,
+    fileIds: uploadedFileIds.value,
+    ...(quote.value ? { quote: quote.value } : {}),
+    ...(newTask ? { newTask: true } : {}),
+  })
+}
+
+function onEnter(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229 || event.shiftKey || event.altKey) {
+    return
+  }
+  const queueRequested = event.ctrlKey || event.metaKey
+  if (!queueRequested && isCoarsePointer.value) return
+  event.preventDefault()
+  send(queueRequested && Boolean(props.session.chat && botBusy.value))
+}
+</script>
+
+<template>
+  <section
+    class="chat"
+    aria-labelledby="chat-title"
+    @click="messageMenu.onContainerClick"
+    @dragenter="composerImages.onDragEnter"
+    @dragover.prevent
+    @dragleave="composerImages.onDragLeave"
+    @drop="composerImages.onDrop"
+  >
+    <div v-if="composerImages.dragging.value && session.chat" class="drop-overlay">
+      <Icon name="attachment" :size="28" />
+      <strong>松开上传附件</strong>
+    </div>
+
+    <div
+      ref="log"
+      class="chat-log"
+      role="log"
+      aria-label="对话历史"
+      tabindex="0"
+      @scroll.passive="onScroll"
+    >
+      <div
+        ref="content"
+        class="thread-flow single-chat"
+        :class="{ 'thread-empty': conversation && !turns.length }"
+      >
+        <p v-if="!conversation" class="muted">正在同步对话…</p>
+        <div v-else-if="!turns.length" class="chat-empty">
+          <BotAvatar :id="bot.id" :appearance="bot.appearance" :state="bot.task?.state" />
+          <h2>{{ session.chat ? bot.name : urlOnly ? '打开网页' : '配置对话模型' }}</h2>
+        </div>
+
+        <button
+          v-if="cursor ?? conversation?.next_before"
+          class="older"
+          type="button"
+          :disabled="loadingOlder"
+          @click="loadOlder"
+        >
+          {{ loadingOlder ? '正在加载…' : '加载更早消息' }}
+        </button>
+        <p v-if="historyError" role="alert" class="error history-error">{{ historyError }}</p>
+
+        <article v-for="(turn, idx) in turns" :key="turn.id" class="chat-turn">
+          <time
+            v-if="shouldShowMessageTime(turns[idx - 1]?.created_at, turn.created_at)"
+            class="message-time"
+            :datetime="turn.created_at"
+          >
+            {{ formatMessageDividerTime(turn.created_at) }}
+          </time>
+
+          <div
+            v-if="(turn.prompt || turn.quote || turn.input_images?.length || turn.input_files?.length) && !isDeleted(turn, 'user')"
+            class="message-hover-wrap user"
+          >
+            <div class="message-hover-actions" aria-label="快捷消息操作">
+              <button
+                v-if="turn.prompt"
+                type="button"
+                title="复制"
+                aria-label="复制"
+                @click.stop="runMessageAction('copy', { turn, role: 'user' })"
+              >
+                <Icon name="copy" :size="13" />
+              </button>
+              <button
+                v-if="turn.prompt"
+                type="button"
+                title="引用"
+                aria-label="引用"
+                @click.stop="runMessageAction('quote', { turn, role: 'user' })"
+              >
+                <Icon name="quote" :size="13" />
+              </button>
+              <button
+                v-if="turn.prompt"
+                type="button"
+                title="编辑并重发"
+                aria-label="编辑并重发"
+                @click.stop="runMessageAction('edit', { turn, role: 'user' })"
+              >
+                <Icon name="rename" :size="13" />
+              </button>
+              <button
+                type="button"
+                title="删除"
+                aria-label="删除"
+                :disabled="botBusy"
+                @click.stop="runMessageAction('delete', { turn, role: 'user' })"
+              >
+                <Icon name="delete" :size="13" />
+              </button>
+            </div>
+            <div
+              class="user-message-stack"
+              :class="{ 'menu-active': messageMenu.isOpenFor(`user:${turn.id}`) }"
+              :data-message-key="`user:${turn.task_id}`"
+              role="group"
+              tabindex="0"
+              aria-label="你的消息，更多操作"
+              aria-haspopup="menu"
+              @contextmenu="openContext($event, turn, 'user')"
+              @keydown="handleMessageKey($event, turn, 'user')"
+              @pointerdown="messageMenu.onTapPointerDown($event, `user:${turn.id}`)"
+              @pointercancel="messageMenu.onTapPointerCancel"
+              @click="onUserMessageTap($event, turn)"
+            >
+              <span class="sr-only">你</span>
+              <div
+                v-if="turn.input_images?.length"
+                class="user-image-grid"
+                :class="{ single: turn.input_images.length === 1 }"
+              >
+                <button
+                  v-for="(img, idx) in turn.input_images"
+                  :key="img.id"
+                  type="button"
+                  class="user-image-tile"
+                  :aria-label="`放大查看 ${img.name}`"
+                  @click.stop="openImageLightbox(turn.input_images!, idx)"
+                >
+                  <img :src="`/api/chat-images/${img.id}`" :alt="img.name" loading="lazy">
+                </button>
+              </div>
+              <UserAttachmentList :files="turn.input_files" />
+              <div v-if="turn.prompt" class="chat-bubble prompt">
+                <p>{{ turn.prompt }}</p>
+              </div>
+              <MessageQuoteCard
+                v-if="turn.quote"
+                :quote="turn.quote"
+                :fallback-sender="bot.name"
+                :on-jump="jumpToQuotedMessage"
+              />
+            </div>
+          </div>
+
+          <div
+            v-if="showAssistantMessage(turn)"
+            class="assistant-message"
+            :class="{ 'message-hover-wrap assistant': hasAssistantActions(turn) }"
+            :data-message-key="`assistant:${turn.task_id}`"
+            :title="formatMessageDividerTime(turn.created_at)"
+            :role="hasAssistantActions(turn) ? 'group' : undefined"
+            :tabindex="hasAssistantActions(turn) ? 0 : undefined"
+            :aria-label="hasAssistantActions(turn) ? 'Bot 回复，更多操作' : undefined"
+            :aria-haspopup="hasAssistantActions(turn) ? 'menu' : undefined"
+            @contextmenu="hasAssistantActions(turn) && openContext($event, turn, 'assistant')"
+            @keydown="hasAssistantActions(turn) && handleMessageKey($event, turn, 'assistant')"
+          >
+            <BotTurnBody
+              :state="turn.state"
+              :message="turn.message"
+              :progress="turn.progress"
+              :notices="turn.notices"
+              :fallback-notice="turn.notice"
+              :reply="turn.reply"
+              :live="liveChat?.[turn.task_id]"
+              :reply-deleted="turn.reply_deleted"
+              :pending-input-title="turn.pending_input?.title"
+              :input-receipt-title="turn.input_receipt?.title"
+              :exchanges="turn.exchanges"
+              :bots="bots"
+              :can-takeover="canTurnTakeover(turn) && !turn.pending_input"
+              :can-view-process="Boolean(turn.steps?.length)"
+              :host-desktop="Boolean(workspace?.pages?.some((p) => p.host_desktop) && !workspace?.pages?.some((p) => !p.host_desktop))"
+              :controls-active="controlsActive"
+              :bot-id="bot.id"
+              :task-id="turn.task_id"
+              :attachments="normalizeAttachments(turn)"
+              @task="emit('task', $event)"
+              @takeover="workspace?.task && emit('takeover', workspace.task)"
+            />
+            <div
+              v-if="hasAssistantActions(turn)"
+              class="message-hover-actions assistant-actions"
+              aria-label="快捷回复操作"
+            >
+              <button
+                v-if="hasAssistantReply(turn)"
+                type="button"
+                title="复制"
+                aria-label="复制"
+                @click.stop="runMessageAction('copy', { turn, role: 'assistant' })"
+              >
+                <Icon name="copy" :size="13" />
+              </button>
+              <button
+                v-if="hasAssistantReply(turn)"
+                type="button"
+                title="引用"
+                aria-label="引用"
+                @click.stop="runMessageAction('quote', { turn, role: 'assistant' })"
+              >
+                <Icon name="quote" :size="13" />
+              </button>
+              <button
+                type="button"
+                :title="canSend ? '重新生成' : '请先配置对话模型'"
+                aria-label="重新生成"
+                :disabled="isRegenerateDisabled(turn)"
+                @click.stop="runMessageAction('retry', { turn, role: 'assistant' })"
+              >
+                <Icon name="retry" :size="13" />
+              </button>
+              <button
+                v-if="hasAssistantReply(turn)"
+                type="button"
+                title="删除"
+                aria-label="删除"
+                :disabled="botBusy"
+                @click.stop="runMessageAction('delete', { turn, role: 'assistant' })"
+              >
+                <Icon name="delete" :size="13" />
+              </button>
+              <button
+                v-if="hasAssistantReply(turn)"
+                type="button"
+                class="mobile-action-more"
+                :data-message-menu-toggle="`assistant:${turn.id}`"
+                :aria-expanded="messageMenu.isOpenFor(`assistant:${turn.id}`)"
+                title="更多操作"
+                aria-label="更多操作"
+                @click.stop="toggleAssistantMoreMenu($event, turn)"
+              >
+                <Icon name="more" :size="13" />
+              </button>
+            </div>
+          </div>
+
+          <UserInputCard
+            v-if="
+              !turn.reply_deleted &&
+              !isDeleted(turn, 'assistant') &&
+              ((turn.pending_input && turn.state === 'waiting_user') || turn.input_receipt)
+            "
+            :key="`${turn.task_id}:${turn.pending_input?.prompt_id || turn.input_receipt?.prompt_id || ''}`"
+            :task-id="turn.task_id"
+            :task-version="turn.task_version"
+            :prompt="turn.state === 'waiting_user' ? turn.pending_input : null"
+            :receipt="turn.input_receipt"
+            :disabled="!controlsActive"
+            @submitted="emit('refresh')"
+          />
+
+          <button
+            v-if="turn.steps?.length && !isActiveTaskState(turn.state) && !isDeleted(turn, 'assistant')"
+            class="chat-process"
+            type="button"
+            :disabled="!controlsActive"
+            @click="emit('task', { id: turn.task_id, bot_id: bot.id })"
+          >
+            <span class="chat-process-icon"><Icon :name="turn.state === 'succeeded' ? 'check' : 'clock'" :size="15" /></span>
+            <span class="chat-process-status">{{ processSummary(turn) }}</span>
+            <span class="chat-process-action">查看过程 <Icon name="chevron" :size="13" /></span>
+          </button>
+
+          <div
+            v-if="isHttpUrl(turn.browse_artifact_url)"
+            class="chat-artifact"
+          >
+            <a
+              :href="turn.browse_artifact_url"
+              target="_blank"
+              rel="noreferrer"
+            >
+              {{ turn.browse_evidence ? '打开摘录来源 ↗' : '打开已访问的网页 ↗' }}
+            </a>
+            <p
+              v-if="turn.browse_artifact_url && !turn.browse_evidence"
+              class="muted small browse-evidence"
+            >
+              仅记录页面打开，未核对正文。
+            </p>
+            <p v-if="turn.browse_evidence" class="muted small browse-evidence">
+              核对摘录：{{ turn.browse_evidence }}
+            </p>
+          </div>
+
+          <ScreenshotAttachment
+            v-if="turn.screenshot && !turn.reply_deleted && !isDeleted(turn, 'assistant')"
+            :screenshot="turn.screenshot"
+            :bot-id="bot.id"
+            :task-id="turn.task_id"
+          />
+
+          <ChatArtifactList
+            v-if="!turn.reply_deleted && !isDeleted(turn, 'assistant')"
+            :attachments="normalizeAttachments(turn)"
+            :bot-id="bot.id"
+            :task-id="turn.task_id"
+          />
+        </article>
+      </div>
+    </div>
+
+    <div class="composer-wrap">
+      <div class="composer-inner">
+        <button
+          v-if="!following && turns.length && !(queuePopoverOpen && canQueueDraft)"
+          class="jump-latest"
+          type="button"
+          @click="showLatest"
+        >
+          <Icon name="down" :size="16" /> 回到最新
+        </button>
+
+        <div v-if="!session.chat" class="model-offline">
+          <span><Icon name="sliders" :size="15" />{{ urlOnly ? '发送单个网址，在 Bot 浏览器中打开' : '尚未配置对话模型' }}</span>
+          <button
+            v-if="session.settings"
+            type="button"
+            class="accent"
+            :disabled="!controlsActive"
+            @click="emit('settings')"
+          >
+            配置模型
+          </button>
+        </div>
+        <SubmissionWarning
+          v-if="submission?.error"
+          :submission="submission"
+          :draft="draft"
+          :can-send="canSend"
+          @retry="emit('retry-send')"
+          @abandon="emit('abandon-send')"
+        />
+        <p v-else-if="pendingSync" role="status" class="muted small send-feedback">
+          消息已提交，正在同步到对话…
+        </p>
+
+        <div class="composer-compose-shell">
+          <button
+            v-if="queuePopoverOpen && canQueueDraft"
+            ref="queuePopover"
+            type="button"
+            class="send-queue-popover"
+            title="将当前消息作为独立任务排队"
+            aria-label="排队发送"
+            @click="queueDraftMessage"
+          >
+            <Icon name="clock" :size="15" />
+            <span>排队发送</span>
+          </button>
+
+          <form class="chat-compose" @submit.prevent="send()">
+          <QuoteComposerStrip
+            :quote="quote"
+            :fallback-sender="bot.name"
+            @clear="quote = null"
+          />
+
+          <ComposerAttachmentBar
+            :items="composerImages.items.value"
+            @remove="composerImages.removeAt($event)"
+          />
+
+          <div class="composer-bar">
+            <label class="sr-only" for="chat-message">发消息给 {{ bot.name }}</label>
+            <textarea
+              id="chat-message"
+              ref="composer"
+              v-model="text"
+              rows="1"
+              :disabled="!canSend"
+              :placeholder="
+                urlOnly
+                  ? '粘贴 HTTP 或 HTTPS 网址…'
+                  : isApprovalPending
+                    ? '请先在上方卡片确认或拒绝；此处发送将排队等待…'
+                    : botBusy
+                      ? '补充要求…'
+                      : '发送消息…'
+              "
+              aria-describedby="composer-help"
+              @keydown.enter="onEnter"
+              @paste="composerImages.onPaste"
+            />
+          </div>
+
+          <div class="composer-toolbar">
+            <input
+              ref="imageInput"
+              type="file"
+              multiple
+              class="sr-only"
+              @change="handleFileSelect"
+            >
+            <button
+              v-if="session.chat"
+              type="button"
+              class="composer-tool-btn"
+              title="上传附件（支持图片与任意类型文件，可粘贴或拖放）"
+              aria-label="上传附件"
+              :disabled="!canSend || composerImages.items.value.length >= composerImages.maxTotalItems.value"
+              @click="imageInput?.click()"
+            >
+              <Icon name="attachment" :size="15" />
+            </button>
+            <button
+              ref="sendButton"
+              :type="isStopMode ? 'button' : 'submit'"
+              class="send-button"
+              :class="{ 'is-stop': isStopMode }"
+              :title="
+                isStopMode
+                  ? '停止当前任务（输入文字或附件可插话）'
+                  : isApprovalPending
+                    ? '发送消息（将在上方卡片确认后执行）'
+                    : botBusy
+                      ? isTouchActions
+                        ? '发送插话（长按可排队发送）'
+                        : '发送插话（Ctrl+Enter 可排队发送）'
+                      : '发送消息'
+              "
+              :aria-label="
+                isStopMode
+                  ? stoppingTask
+                    ? '停止中'
+                    : '停止任务'
+                  : isApprovalPending
+                    ? '发送消息（将在上方卡片确认后执行）'
+                    : botBusy
+                      ? '发送插话'
+                      : '发送消息'
+              "
+              :disabled="
+                isStopMode
+                  ? Boolean(stoppingTask || !controlsActive)
+                    : !canSubmitDraft
+              "
+              @pointerdown="onSendPointerDown"
+              @pointermove="onSendPointerMove"
+              @pointerup="onSendPointerEnd"
+              @pointercancel="onSendPointerEnd"
+              @contextmenu="onSendButtonContextMenu"
+              @click="onSendButtonClick"
+            >
+              <Icon :name="isStopMode ? 'stop' : 'send'" :size="isStopMode ? 14 : 16" />
+            </button>
+          </div>
+        </form>
+        </div>
+
+        <p id="composer-help" class="sr-only">Enter 发送，Bot 工作中 Ctrl + Enter 排队，Shift + Enter 换行。支持粘贴或拖放附件。</p>
+      </div>
+    </div>
+  </section>
+
+  <MessageActionPopover
+    v-if="messageMenu.menu.value && messageMenu.menu.value.popover"
+    :menu="messageMenu.menu.value"
+    @close="messageMenu.close()"
+    @action="handleMenuAction"
+  />
+  <ContextMenu
+    v-else-if="messageMenu.menu.value"
+    :menu="messageMenu.menu.value"
+    :wide="messageMenu.menu.value.data.role === 'user'"
+    @close="messageMenu.close()"
+    @action="handleMenuAction"
+  />
+  <ConfirmDialog
+    v-if="deleteTarget"
+    title="删除消息"
+    text="从对话中删除这条消息？之后的模型上下文也会排除它。已经完成的网页操作不会撤销。"
+    :busy="deleteBusy"
+    :error="deleteError"
+    @close="deleteTarget = null"
+    @confirm="deleteMessage"
+  />
+  <EditMessageDialog
+    v-if="editTarget"
+    :text="editTarget.prompt"
+    :quote="editTarget.quote"
+    :fallback-sender="bot.name"
+    :can-send="canResend"
+    @close="editTarget = null"
+    @send="resendEditedMessage"
+  />
+  <ImageLightbox
+    v-if="lightbox"
+    :images="lightbox.images"
+    :start-index="lightbox.index"
+    :can-reuse="canSend"
+    :groups="groups"
+    @close="lightbox = null"
+    @reuse="composerImages.addExistingImage($event)"
+    @forward-group="(img, gid) => emit('forward-image-group', img, gid)"
+  />
+  <ToastNotification :message="menuNotice" />
+</template>

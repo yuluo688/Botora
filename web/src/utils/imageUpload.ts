@@ -1,0 +1,123 @@
+import { DEFAULT_CAPACITY_LIMITS } from './limits'
+
+export type SupportedImageMime = 'image/jpeg' | 'image/png' | 'image/webp'
+
+export interface PreparedImageUpload {
+  blob: Blob
+  mimeType: SupportedImageMime
+  name: string
+  previewUrl: string
+}
+
+export interface PrepareImageOptions {
+  maxDimension?: number
+  maxBytes?: number
+}
+
+const DIRECT_KEEP_BYTES = 700 * 1024
+
+function normalizeMime(type: string): SupportedImageMime | null {
+  if (type === 'image/jpeg' || type === 'image/jpg') return 'image/jpeg'
+  if (type === 'image/png') return 'image/png'
+  if (type === 'image/webp') return 'image/webp'
+  return null
+}
+
+function replaceExtension(name: string, ext: string): string {
+  const clean = (name || 'image').trim() || 'image'
+  const dot = clean.lastIndexOf('.')
+  const base = dot > 0 ? clean.slice(0, dot) : clean
+  return `${base}.${ext}`
+}
+
+function loadImageElement(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => resolve(img)
+    img.onerror = () => reject(new Error('无法读取图片文件'))
+    img.src = url
+  })
+}
+
+export async function prepareImageForUpload(
+  file: Blob,
+  rawName = 'image.png',
+  options?: PrepareImageOptions,
+): Promise<PreparedImageUpload> {
+  const maxDimension =
+    options?.maxDimension && options.maxDimension > 0
+      ? options.maxDimension
+      : DEFAULT_CAPACITY_LIMITS.image_resample_max_dimension
+  const maxBytes =
+    options?.maxBytes && options.maxBytes > 0
+      ? options.maxBytes
+      : DEFAULT_CAPACITY_LIMITS.chat_input_image_max_bytes
+
+  const mime = normalizeMime(file.type)
+  const isGif = file.type === 'image/gif'
+  if (!mime && !isGif) {
+    throw new Error('仅支持 PNG、JPEG、WebP 或 GIF 图片')
+  }
+
+  const previewUrl = URL.createObjectURL(file)
+  if (
+    typeof document === 'undefined' ||
+    typeof HTMLCanvasElement === 'undefined' ||
+    (mime && !isGif && file.size <= DIRECT_KEEP_BYTES && file.size <= maxBytes)
+  ) {
+    if (mime) {
+      return { blob: file, mimeType: mime, name: rawName, previewUrl }
+    }
+  }
+
+  try {
+    const img = await loadImageElement(previewUrl)
+    const srcW = img.naturalWidth || img.width
+    const srcH = img.naturalHeight || img.height
+    if (!srcW || !srcH) {
+      if (mime) return { blob: file, mimeType: mime, name: rawName, previewUrl }
+      throw new Error('无法读取图片尺寸')
+    }
+
+    const scale = Math.min(1, maxDimension / Math.max(srcW, srcH))
+    const width = Math.max(1, Math.round(srcW * scale))
+    const height = Math.max(1, Math.round(srcH * scale))
+
+    if (scale === 1 && mime && file.size <= DIRECT_KEEP_BYTES && file.size <= maxBytes) {
+      return { blob: file, mimeType: mime, name: rawName, previewUrl }
+    }
+
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) {
+      if (mime) return { blob: file, mimeType: mime, name: rawName, previewUrl }
+      throw new Error('浏览器不支持图片处理')
+    }
+    ctx.drawImage(img, 0, 0, width, height)
+
+    const targetMime: SupportedImageMime =
+      mime === 'image/png' && file.size <= 1.2 * 1024 * 1024 ? 'image/png' : 'image/jpeg'
+    const encoded = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, targetMime, 0.86),
+    )
+    if (!encoded) {
+      if (mime) return { blob: file, mimeType: mime, name: rawName, previewUrl }
+      throw new Error('图片压缩失败')
+    }
+    const ext = targetMime === 'image/png' ? 'png' : 'jpg'
+    return {
+      blob: encoded,
+      mimeType: targetMime,
+      name: replaceExtension(rawName, ext),
+      previewUrl,
+    }
+  } catch (err) {
+    if (mime && file.size <= maxBytes) {
+      return { blob: file, mimeType: mime, name: rawName, previewUrl }
+    }
+    URL.revokeObjectURL(previewUrl)
+    throw err
+  }
+}
