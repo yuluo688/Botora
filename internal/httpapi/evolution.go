@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"botora/internal/evolution"
+	"botora/internal/i18n"
 )
 
 func (a *API) evolutionRoutes(m *http.ServeMux) {
@@ -115,7 +116,7 @@ func (a *API) triggerEvolution(w http.ResponseWriter, r *http.Request, _ authInf
 	}
 	saved, scan, found, err := a.tasks.EvolveBotSkills(r.Context(), in.BotID, in.MinCases)
 	if !found && err == nil {
-		jsonOut(w, 200, map[string]any{"evolved": false, "reason": "暂无达到聚类阈值的待演化轨迹"})
+		jsonOut(w, 200, map[string]any{"evolved": false, "reason": i18n.Tr(i18n.FromRequest(r), "暂无达到聚类阈值的待演化轨迹")})
 		return
 	}
 	if err != nil {

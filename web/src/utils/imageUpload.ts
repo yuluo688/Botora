@@ -1,3 +1,4 @@
+import { translate } from '@/composables/useLocale'
 import { DEFAULT_CAPACITY_LIMITS } from './limits'
 
 export type SupportedImageMime = 'image/jpeg' | 'image/png' | 'image/webp'
@@ -34,7 +35,7 @@ function loadImageElement(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image()
     img.onload = () => resolve(img)
-    img.onerror = () => reject(new Error('无法读取图片文件'))
+    img.onerror = () => reject(new Error(translate('imageUpload.readError')))
     img.src = url
   })
 }
@@ -56,7 +57,7 @@ export async function prepareImageForUpload(
   const mime = normalizeMime(file.type)
   const isGif = file.type === 'image/gif'
   if (!mime && !isGif) {
-    throw new Error('仅支持 PNG、JPEG、WebP 或 GIF 图片')
+    throw new Error(translate('imageUpload.unsupportedType'))
   }
 
   const previewUrl = URL.createObjectURL(file)
@@ -76,7 +77,7 @@ export async function prepareImageForUpload(
     const srcH = img.naturalHeight || img.height
     if (!srcW || !srcH) {
       if (mime) return { blob: file, mimeType: mime, name: rawName, previewUrl }
-      throw new Error('无法读取图片尺寸')
+      throw new Error(translate('imageUpload.dimensionError'))
     }
 
     const scale = Math.min(1, maxDimension / Math.max(srcW, srcH))
@@ -93,7 +94,7 @@ export async function prepareImageForUpload(
     const ctx = canvas.getContext('2d')
     if (!ctx) {
       if (mime) return { blob: file, mimeType: mime, name: rawName, previewUrl }
-      throw new Error('浏览器不支持图片处理')
+      throw new Error(translate('imageUpload.canvasUnsupported'))
     }
     ctx.drawImage(img, 0, 0, width, height)
 
@@ -104,7 +105,7 @@ export async function prepareImageForUpload(
     )
     if (!encoded) {
       if (mime) return { blob: file, mimeType: mime, name: rawName, previewUrl }
-      throw new Error('图片压缩失败')
+      throw new Error(translate('imageUpload.compressFailed'))
     }
     const ext = targetMime === 'image/png' ? 'png' : 'jpg'
     return {

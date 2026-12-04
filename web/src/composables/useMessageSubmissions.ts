@@ -1,6 +1,7 @@
 import { ref, type Ref } from 'vue'
 import { sendChatMessage, sendGroupMessage } from '@/api'
 import type { ConfirmationOptions, ConfirmationRequest } from '@/composables/useConfirmation'
+import { translate } from '@/composables/useLocale'
 import {
   ApiError,
   type ChatGroup,
@@ -81,7 +82,7 @@ export function useMessageSubmissions(options: {
         options.onSignedOut()
         return
       }
-      store.value[targetId].error = formatErrorMessage(err, '网络或服务暂时不可用。')
+      store.value[targetId].error = formatErrorMessage(err, translate('common.networkUnavailable'))
     } finally {
       if (cycle === options.sessionCycle() && store.value[targetId]) {
         store.value[targetId].busy = false
@@ -149,11 +150,13 @@ export function useMessageSubmissions(options: {
 
   async function abandonSend(bot: string): Promise<void> {
     await abandonSubmission(submissions, bot, {
-      title: options.isNarrow.value ? '放弃确认发送结果' : '放弃确认原消息？',
+      title: options.isNarrow.value
+        ? translate('submission.abandonTitleNarrow')
+        : translate('submission.abandonTitleWide'),
       text: options.isNarrow.value
-        ? '消息可能已经提交。\n再次发送可能让 Bot 重复执行。'
-        : '原消息可能已提交。再次发送可能重复执行。',
-      confirm: '放弃确认',
+        ? translate('submission.abandonTextNarrow')
+        : translate('submission.abandonTextWide'),
+      confirm: translate('submission.abandonConfirm'),
       icon: 'info',
     })
   }
@@ -201,11 +204,13 @@ export function useMessageSubmissions(options: {
 
   async function abandonGroupSend(groupId: string): Promise<void> {
     await abandonSubmission(groupSubmissions, groupId, {
-      title: options.isNarrow.value ? '放弃确认群聊发送' : '放弃确认群聊消息？',
+      title: options.isNarrow.value
+        ? translate('submission.abandonGroupTitleNarrow')
+        : translate('submission.abandonGroupTitleWide'),
       text: options.isNarrow.value
-        ? '群聊消息可能已经提交。\n再次发送可能重复触发讨论。'
-        : '原消息可能已提交。再次发送可能重复触发。',
-      confirm: '放弃确认',
+        ? translate('submission.abandonGroupTextNarrow')
+        : translate('submission.abandonGroupTextWide'),
+      confirm: translate('submission.abandonConfirm'),
       icon: 'info',
     })
   }
@@ -216,7 +221,7 @@ export function useMessageSubmissions(options: {
     forwardedGroupImages.value[groupId] = [...existing, image]
     options.selectGroup(groupId)
     const target = options.groups.value.find((g) => g.id === groupId)
-    if (target) options.notify(`已将图片带入群聊「${target.name}」输入栏`)
+    if (target) options.notify(translate('submission.forwardedImageToGroup', { name: target.name }))
   }
 
   function consumeForwardedImages(groupId: string): void {

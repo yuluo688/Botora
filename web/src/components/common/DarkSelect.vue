@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
 import type { IconName } from '@/types'
 import { groupSelectOptions } from '@/utils/settings'
+
+const { t } = useLocale()
 
 export interface DarkSelectOption {
   value: string
@@ -29,7 +32,7 @@ const props = withDefaults(
   {
     id: undefined,
     ariaLabel: undefined,
-    placeholder: '请选择',
+    placeholder: '',
     disabled: false,
     required: false,
     variant: 'field',
@@ -55,7 +58,11 @@ const selectedOption = computed(() =>
 )
 
 const displayLabel = computed(
-  () => selectedOption.value?.triggerLabel || selectedOption.value?.label || props.placeholder,
+  () =>
+    selectedOption.value?.triggerLabel ||
+    selectedOption.value?.label ||
+    props.placeholder ||
+    t('common.selectPlaceholder'),
 )
 
 function optionDomId(flatIndex: number): string {
@@ -312,7 +319,7 @@ onBeforeUnmount(() => {
       v-if="open"
       class="dark-select-menu"
       role="listbox"
-      :aria-label="ariaLabel || '选项列表'"
+      :aria-label="ariaLabel || t('common.optionsListAria')"
     >
       <div
         v-for="(section, sIdx) in groupedSections"

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"botora/internal/botid"
+	"botora/internal/i18n"
 )
 
 func TestBotConfigurationFailureRollsBackCreateAndEdit(t *testing.T) {
@@ -175,5 +176,42 @@ func TestRandomAppearanceRoleAndWelcomeMessage(t *testing.T) {
 	afterDel, err := db.Conversation(bot.ID, 0)
 	if err != nil || len(afterDel.Turns) != 0 {
 		t.Fatalf("expected deleted welcome turn to be removed cleanly, got %+v err=%v", afterDel, err)
+	}
+}
+
+func TestBotDefaultsAndUILocalePersistence(t *testing.T) {
+	roleCN := GenerateDefaultRoleForLocale("Frontend Helper", i18n.ZhCN)
+	roleTW := GenerateDefaultRoleForLocale("Frontend Helper", i18n.ZhTW)
+	roleEN := GenerateDefaultRoleForLocale("Frontend Helper", i18n.En)
+	roleJA := GenerateDefaultRoleForLocale("Frontend Helper", i18n.Ja)
+	if roleCN == "" || roleTW == "" || roleEN == "" || roleJA == "" {
+		t.Fatalf("unexpected empty generated roles: cn=%q tw=%q en=%q ja=%q", roleCN, roleTW, roleEN, roleJA)
+	}
+	if roleEN == roleCN || roleJA == roleCN || roleTW == roleCN {
+		t.Fatalf("expected distinct localized roles, got cn=%q tw=%q en=%q ja=%q", roleCN, roleTW, roleEN, roleJA)
+	}
+
+	welcomeCN := DefaultBotWelcomeForLocale("Frontend Helper", roleCN, i18n.ZhCN)
+	welcomeTW := DefaultBotWelcomeForLocale("Frontend Helper", roleTW, i18n.ZhTW)
+	welcomeEN := DefaultBotWelcomeForLocale("Frontend Helper", roleEN, i18n.En)
+	welcomeJA := DefaultBotWelcomeForLocale("Frontend Helper", roleJA, i18n.Ja)
+	if welcomeEN == welcomeCN || welcomeJA == welcomeCN || welcomeTW == welcomeCN {
+		t.Fatalf("expected distinct localized welcomes, got cn=%q tw=%q en=%q ja=%q", welcomeCN, welcomeTW, welcomeEN, welcomeJA)
+	}
+
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	for _, pref := range []string{"en", "ja", "zh-TW", "system"} {
+		if err := db.SaveUILocale(pref); err != nil {
+			t.Fatalf("SaveUILocale(%q): %v", pref, err)
+		}
+		got, err := db.UILocale()
+		if err != nil || got != pref {
+			t.Fatalf("UILocale() after %q = (%q, %v)", pref, got, err)
+		}
 	}
 }

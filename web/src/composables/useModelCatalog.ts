@@ -1,14 +1,17 @@
 import { computed, ref, type Ref } from 'vue'
 import { getAppSettings, listSkills } from '@/api'
-import type { MCPServer, ModelProvider, SessionInfo, SkillItem } from '@/types'
+import { useLocale } from '@/composables/useLocale'
+import type { ChatGPTOAuthState, MCPServer, ModelProvider, SessionInfo, SkillItem } from '@/types'
 import { buildModelSelectOptions, extractProvidersFromSettings } from '@/utils/settings'
 
 export function useModelCatalog(auth: Ref<SessionInfo | null>) {
+  const { t } = useLocale()
   const modelProviders = ref<ModelProvider[]>([])
   const availableMCPServers = ref<MCPServer[]>([])
   const availableSkills = ref<SkillItem[]>([])
   const defaultProviderId = ref('')
   const defaultModelId = ref('')
+  const chatGPTOAuthState = ref<ChatGPTOAuthState | null>(null)
 
   const defaultModelLabel = computed(() => {
     if (!defaultModelId.value) return ''
@@ -20,8 +23,8 @@ export function useModelCatalog(auth: Ref<SessionInfo | null>) {
     buildModelSelectOptions(
       modelProviders.value,
       '',
-      '使用全局默认模型',
-      defaultModelId.value || '默认',
+      t('modelCatalog.globalDefault'),
+      defaultModelId.value || t('common.default'),
     ).map((option) => (option.value ? option : { ...option, icon: 'sparkle' as const })),
   )
 
@@ -37,6 +40,7 @@ export function useModelCatalog(auth: Ref<SessionInfo | null>) {
       availableSkills.value = skillRes.skills ?? []
       defaultProviderId.value = res.settings.default_provider_id ?? ''
       defaultModelId.value = res.settings.default_model_id ?? ''
+      chatGPTOAuthState.value = res.chatgpt_oauth ?? null
     } catch {
       // ignore transient settings lookup failure
     }
@@ -48,6 +52,7 @@ export function useModelCatalog(auth: Ref<SessionInfo | null>) {
     availableSkills.value = []
     defaultProviderId.value = ''
     defaultModelId.value = ''
+    chatGPTOAuthState.value = null
   }
 
   return {
@@ -58,6 +63,7 @@ export function useModelCatalog(auth: Ref<SessionInfo | null>) {
     defaultModelId,
     defaultModelLabel,
     headerModelOptions,
+    chatGPTOAuthState,
     loadModelProviders,
     resetModelCatalog,
   }

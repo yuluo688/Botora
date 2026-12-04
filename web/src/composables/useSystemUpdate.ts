@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, reactive, ref, type Ref } from 'vue'
 import { applySystemUpdate, getSetupStatus, getSystemUpdateStatus } from '@/api'
+import { translate } from '@/composables/useLocale'
 import { ApiError, type SessionInfo, type SystemUpdateStatus } from '@/types'
 import { formatErrorMessage } from '@/utils/format'
 
@@ -66,7 +67,7 @@ export function useSystemUpdate(options: {
       const res = await applySystemUpdate()
       systemUpdate.value = res
       if (res.wait_idle_pending) {
-        options.notify('已设置当前任务空闲后自动备份并更新重启')
+        options.notify(translate('update.scheduledAfterIdle'))
       } else {
         handleRestartForUpdate(res.staged_version || res.latest?.version || '')
       }

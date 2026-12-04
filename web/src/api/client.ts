@@ -1,4 +1,5 @@
 import { ApiError, type ApiProblem, type HttpMethod } from '@/types'
+import { getResolvedLocale, translate } from '@/composables/useLocale'
 
 let csrfProvider: () => string | undefined = () => undefined
 
@@ -18,6 +19,7 @@ export async function apiRequest<T>(
   const csrf = csrfProvider()
   const headers: Record<string, string> = {
     Accept: 'application/json',
+    'X-Botora-Locale': getResolvedLocale(),
   }
   if (csrf && method !== 'GET') {
     headers['X-CSRF-Token'] = csrf
@@ -41,7 +43,7 @@ export async function apiRequest<T>(
       parsed = JSON.parse(rawText)
     } catch {
       if (response.ok) {
-        throw new ApiError('服务返回了无效的响应格式', response.status, 'invalid_response')
+        throw new ApiError(translate('api.invalidResponse'), response.status, 'invalid_response')
       }
     }
   }

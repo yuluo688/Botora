@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -23,70 +24,95 @@ type streamConsumer func(context.Context, io.Reader, func(*schema.Message) bool)
 func openSSE(ctx context.Context, client *http.Client, cfg Config, protocol string, payload []byte,
 	decode func(context.Context, []byte) (*schema.Message, error), consume streamConsumer,
 ) (*schema.StreamReader[*schema.Message], error) {
-	reqCtx, cancel, timing, beginResponse := startModelRequest(ctx, cfg.Endpoint, protocol, cfg.Timeout, cfg.StreamTimeout)
-	req, err := jsonRequest(reqCtx, cfg.Endpoint, cfg.APIKey, payload)
+	token, err := resolveConfigToken(ctx, cfg)
 	if err != nil {
-		cancel()
-		return nil, ErrInvalidRequest
-	}
-	req.Header.Set("Accept", "text/event-stream, application/json")
-	res, err := client.Do(req)
-	if err != nil {
-		if stopped := timing.stopped(ctx, reqCtx, err); stopped != nil {
-			err = stopped
-		} else {
-			timing.failure("connection")
-			err = ErrConnection
-		}
-		cancel()
 		return nil, err
 	}
-	if res.StatusCode != http.StatusOK {
-		res.Body.Close()
-		cancel()
-		timing.failure("http_status", "status", res.StatusCode)
-		return nil, statusError(res, protocol)
-	}
-	if err := beginResponse(res); err != nil {
-		stopped := timing.stopped(ctx, reqCtx, err)
-		res.Body.Close()
-		cancel()
-		return nil, stopped
-	}
-	deferClose := func() {
-		res.Body.Close()
-		cancel()
-	}
-	reader, writer := schema.Pipe[*schema.Message](1)
-	go func() {
-		defer writer.Close()
-		defer deferClose()
-		send := func(m *schema.Message) bool { return !writer.Send(m, nil) }
-		var err error
-		if isEventStreamResponse(res) {
-			err = consume(reqCtx, res.Body, send)
-		} else {
-			// Some compatible endpoints ignore stream=true and return a JSON reply.
-			var data []byte
-			data, err = readJSONResponse(res)
-			if err == nil {
-				var msg *schema.Message
-				msg, err = decode(ctx, data)
-				if err == nil {
-					send(msg)
+	authRetried := false
+	for {
+		reqCtx, cancel, timing, beginResponse := startModelRequest(ctx, cfg.Endpoint, protocol, cfg.Timeout, cfg.StreamTimeout)
+		req, err := jsonRequest(reqCtx, cfg.Endpoint, token, payload)
+		if err != nil {
+			cancel()
+			return nil, ErrInvalidRequest
+		}
+		req.Header.Set("Accept", "text/event-stream, application/json")
+		res, err := client.Do(req)
+		if err != nil {
+			if stopped := timing.stopped(ctx, reqCtx, err); stopped != nil {
+				err = stopped
+			} else {
+				timing.failure("connection")
+				err = ErrConnection
+			}
+			cancel()
+			return nil, err
+		}
+		if res.StatusCode != http.StatusOK {
+			statusErr := statusErrorWithBody(res, protocol, cfg.AuthType, true)
+			res.Body.Close()
+			cancel()
+			if statusErr.Status == http.StatusUnauthorized && cfg.TokenSource != nil && !authRetried {
+				refreshed, refreshErr := refreshConfigTokenOnUnauthorized(ctx, cfg, token)
+				if refreshErr != nil {
+					timing.failure("oauth_refresh")
+					return nil, refreshErr
+				}
+				if refreshed != "" {
+					token = refreshed
+					authRetried = true
+					continue
 				}
 			}
+			timing.failure("http_status", "status", statusErr.Status)
+			return nil, statusErr
 		}
-		if stopped := timing.stopped(ctx, reqCtx, err); stopped != nil {
-			err = stopped
+		streamed := isEventStreamBody(res)
+		if err := beginResponse(res, streamed); err != nil {
+			stopped := timing.stopped(ctx, reqCtx, err)
+			res.Body.Close()
+			cancel()
+			return nil, stopped
 		}
-		if err != nil {
-			writer.Send(nil, err)
-		} else {
-			timing.completed()
+		deferClose := func() {
+			res.Body.Close()
+			cancel()
 		}
-	}()
-	return reader, nil
+		reader, writer := schema.Pipe[*schema.Message](1)
+		go func() {
+			defer writer.Close()
+			defer deferClose()
+			send := func(m *schema.Message) bool { return !writer.Send(m, nil) }
+			var err error
+			if streamed {
+				err = consume(reqCtx, res.Body, send)
+			} else {
+				// Some compatible endpoints ignore stream=true and return a JSON reply.
+				var data []byte
+				data, err = readJSONResponse(res)
+				if err == nil {
+					var msg *schema.Message
+					msg, err = decode(ctx, data)
+					if err == nil {
+						send(msg)
+					}
+				}
+			}
+			if stopped := timing.stopped(ctx, reqCtx, err); stopped != nil {
+				err = stopped
+			}
+			if err != nil {
+				var status HTTPError
+				if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) && !errors.As(err, &status) {
+					timing.recordError(err, "content_type", res.Header.Get("Content-Type"), "auth_type", cfg.AuthType)
+				}
+				writer.Send(nil, err)
+			} else {
+				timing.completed()
+			}
+		}()
+		return reader, nil
+	}
 }
 
 func visitSSE(body io.Reader, visit func([]byte) (bool, error)) error {
@@ -136,7 +162,8 @@ func (r *Responses) Stream(ctx context.Context, msgs []*schema.Message, opts ...
 				return !send(schema.AssistantMessage(frame.Delta, nil)), nil
 			}
 			if frame.Type == "error" {
-				return true, streamAPIError("Responses", frame.Code)
+				code, param := frame.errorCodeAndParam()
+				return true, streamAPIErrorWithAuth("Responses", r.config.AuthType, code, param)
 			}
 			response, err := frame.terminalResponse()
 			if len(response) == 0 {
@@ -155,6 +182,7 @@ func (r *Responses) Stream(ctx context.Context, msgs []*schema.Message, opts ...
 			}
 			remaining, matches := strings.CutPrefix(out.Content, text.String())
 			if !matches {
+				slog.Warn("responses stream prefix mismatch", "auth_type", r.config.AuthType, "streamed_len", text.Len(), "decoded_len", len(out.Content), "tool_calls", len(out.ToolCalls))
 				return true, ErrInvalidResponse
 			}
 			out.Content = remaining
@@ -268,11 +296,21 @@ func (c *ChatCompletions) Stream(ctx context.Context, msgs []*schema.Message, op
 }
 
 func streamAPIError(protocol, code string) error {
+	return streamAPIErrorWithAuth(protocol, "", code, "")
+}
+
+func streamAPIErrorWithAuth(protocol, authType, code, param string) error {
+	code = strings.TrimSpace(code)
+	param = strings.TrimSpace(param)
 	switch code {
-	case "rate_limit_exceeded", "rate_limit_error":
-		return HTTPError{Status: http.StatusTooManyRequests, Protocol: protocol}
-	case "server_error", "internal_error", "service_unavailable", "overloaded_error":
-		return HTTPError{Status: http.StatusServiceUnavailable, Protocol: protocol}
+	case "rate_limit_exceeded", "rate_limit_error", "subscription_sharing_usage_limit_exceeded":
+		return HTTPError{Status: http.StatusTooManyRequests, Protocol: protocol, Code: code, Param: param, AuthType: authType}
+	case "subscription_sharing_user_not_eligible", "subscription_sharing_user_unavailable", "chatpass_v2_scope_not_authorized":
+		return HTTPError{Status: http.StatusForbidden, Protocol: protocol, Code: code, Param: param, AuthType: authType}
+	case "subscription_sharing_unsupported_capability", "subscription_sharing_route_not_supported", "subscription_sharing_invalid_user", "chatpass_v2_invalid_authorization_context":
+		return HTTPError{Status: http.StatusBadRequest, Protocol: protocol, Code: code, Param: param, AuthType: authType}
+	case "server_error", "internal_error", "service_unavailable", "overloaded_error", "subscription_sharing_usage_unavailable":
+		return HTTPError{Status: http.StatusServiceUnavailable, Protocol: protocol, Code: code, Param: param, AuthType: authType}
 	default:
 		return ErrIncompleteResponse
 	}

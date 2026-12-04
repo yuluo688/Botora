@@ -4,6 +4,7 @@ import {
   type WorkspaceFileEntry,
   type WorkspaceTextFile,
 } from '@/types'
+import { getResolvedLocale, translate } from '@/composables/useLocale'
 import { apiRequest, getCsrfToken } from './client'
 
 export function listAllUnifiedFiles(sourceBot = ''): Promise<UnifiedFileItem[]> {
@@ -41,6 +42,7 @@ export async function uploadWorkspaceFile(
 ): Promise<{ uploaded: boolean }> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/octet-stream',
+    'X-Botora-Locale': getResolvedLocale(),
   }
   if (csrf) {
     headers['X-CSRF-Token'] = csrf
@@ -57,12 +59,12 @@ export async function uploadWorkspaceFile(
       parsed = JSON.parse(raw)
     } catch {
       if (response.ok) {
-        throw new ApiError('上传响应无效', response.status)
+        throw new ApiError(translate('api.uploadInvalidResponse'), response.status)
       }
     }
   }
   if (!response.ok) {
-    throw new ApiError(parsed.message || '上传失败', response.status, parsed.code || '')
+    throw new ApiError(parsed.message || translate('api.uploadFailed'), response.status, parsed.code || '')
   }
   return { uploaded: !!parsed.uploaded }
 }

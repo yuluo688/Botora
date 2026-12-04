@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"botora/internal/i18n"
 	"botora/internal/store"
 )
 
@@ -59,16 +60,25 @@ func (a *assistantRun) outputSecrets() []string {
 }
 
 func (a *assistantRun) redactOutput(text string) string {
-	return redactSecrets(text, a.outputSecrets())
+	loc := i18n.ZhCN
+	if a != nil && a.r != nil {
+		loc = i18n.FromContext(a.r.ctx)
+	}
+	return redactSecretsLocale(text, a.outputSecrets(), loc)
 }
 
 func redactSecrets(text string, secrets []string) string {
+	return redactSecretsLocale(text, secrets, i18n.ZhCN)
+}
+
+func redactSecretsLocale(text string, secrets []string, loc i18n.Locale) string {
 	if text == "" || len(secrets) == 0 {
 		return text
 	}
+	mask := i18n.Tr(loc, "[已隐藏]")
 	pairs := make([]string, 0, len(secrets)*2)
 	for _, secret := range secrets {
-		pairs = append(pairs, secret, "[已隐藏]")
+		pairs = append(pairs, secret, mask)
 	}
 	return strings.NewReplacer(pairs...).Replace(text)
 }

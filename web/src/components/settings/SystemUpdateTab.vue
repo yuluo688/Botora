@@ -10,6 +10,7 @@ import {
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
 import { formatErrorMessage } from '@/utils/format'
 import { isHttpsUrl } from '@/utils/url'
 import {
@@ -55,10 +56,12 @@ const emit = defineEmits<{
   expired: []
 }>()
 
-const CHANNEL_OPTIONS = [
-  { value: 'stable', label: '正式版（Stable）' },
-  { value: 'beta', label: '预览版（Beta）' },
-] as const
+const { t, resolvedLocale } = useLocale()
+
+const channelOptions = computed(() => [
+  { value: 'stable', label: t('sysUpdate.channel.stable') },
+  { value: 'beta', label: t('sysUpdate.channel.beta') },
+] as const)
 
 const status = ref<SystemUpdateStatus | null>(props.externalStatus)
 const loadingStatus = ref(false)
@@ -113,19 +116,19 @@ watch(isDirty, (dirty) => emit('dirtyChange', dirty), { immediate: true })
 const installKindLabel = computed(() => {
   switch (status.value?.install_kind) {
     case 'windows-installer':
-      return 'Windows 安装版'
+      return t('sysUpdate.install.winInstaller')
     case 'windows-portable':
-      return 'Windows 便携版'
+      return t('sysUpdate.install.winPortable')
     case 'macos-app':
-      return 'macOS 应用版'
+      return t('sysUpdate.install.macApp')
     case 'linux-writable':
-      return 'Linux 原生部署（支持自更新）'
+      return t('sysUpdate.install.linuxNative')
     case 'linux-readonly':
-      return 'Linux 受限目录（需命令行提权更新）'
+      return t('sysUpdate.install.linuxRestricted')
     case 'dev':
-      return '开发构建（不执行自替换）'
+      return t('sysUpdate.install.dev')
     default:
-      return status.value?.install_kind || '本地运行环境'
+      return status.value?.install_kind || t('sysUpdate.install.localFallback')
   }
 })
 
@@ -138,10 +141,10 @@ const blockerSummary = computed(() => {
   const b = status.value?.blockers
   if (!b) return ''
   const parts: string[] = []
-  if (b.active_tasks > 0) parts.push(`${b.active_tasks} 个执行中任务`)
-  if (b.queued_tasks > 0) parts.push(`${b.queued_tasks} 个排队任务`)
-  if (b.manual_takeovers > 0) parts.push(`${b.manual_takeovers} 个浏览器人工接管`)
-  return parts.join('、')
+  if (b.active_tasks > 0) parts.push(t('sysUpdate.blocker.activeTasks', { count: b.active_tasks }))
+  if (b.queued_tasks > 0) parts.push(t('sysUpdate.blocker.queuedTasks', { count: b.queued_tasks }))
+  if (b.manual_takeovers > 0) parts.push(t('sysUpdate.blocker.manualTakeovers', { count: b.manual_takeovers }))
+  return parts.join(t('routines.listSeparator'))
 })
 
 function formatBytes(size?: number): string {
@@ -182,9 +185,9 @@ async function runCheck(): Promise<void> {
     const res = await checkSystemUpdate()
     applyStatus(res)
     if (!res.update_available) {
-      feedbackNotice.value = `当前版本 ${res.current_version} 已是最新`
+      feedbackNotice.value = t('sysUpdate.upToDate', { version: res.current_version })
     } else if (res.latest) {
-      feedbackNotice.value = `发现新版本 ${res.latest.version}`
+      feedbackNotice.value = t('sysUpdate.foundLatest', { version: res.latest.version })
     }
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) emit('expired')
@@ -202,7 +205,7 @@ async function runDownload(): Promise<void> {
     const res = await downloadSystemUpdate()
     applyStatus(res)
     if (res.ready_to_install) {
-      feedbackNotice.value = '更新包已完成下载与完整性校验'
+      feedbackNotice.value = t('sysUpdate.downloadedVerified')
     }
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) emit('expired')
@@ -220,7 +223,7 @@ async function runApply(opts: { force?: boolean; wait_idle?: boolean } = {}): Pr
     const res = await applySystemUpdate(opts)
     applyStatus(res)
     if (res.wait_idle_pending) {
-      feedbackNotice.value = '已设置空闲后自动备份并重启更新'
+      feedbackNotice.value = t('sysUpdate.scheduledIdle')
     } else {
       emit('restarting', res.staged_version || res.latest?.version || '')
     }
@@ -239,7 +242,7 @@ async function cancelWaitIdle(): Promise<void> {
   try {
     const res = await cancelWaitIdleUpdate()
     applyStatus(res)
-    feedbackNotice.value = '已取消空闲自动更新'
+    feedbackNotice.value = t('sysUpdate.canceledIdle')
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) emit('expired')
     else feedbackError.value = formatErrorMessage(err)
@@ -252,7 +255,7 @@ function savePreferences(): void {
   clearFeedback()
   const trimmedMirror = mirrorUrl.value.trim()
   if (trimmedMirror && !trimmedMirror.startsWith('https://')) {
-    feedbackError.value = '镜像加速地址必须以 https:// 开头'
+    feedbackError.value = t('sysUpdate.errMirrorHttps')
     return
   }
   emit(
@@ -263,7 +266,7 @@ function savePreferences(): void {
       update_channel: channel.value,
       update_mirror_url: trimmedMirror,
     },
-    '更新偏好已保存',
+    t('sysUpdate.prefsSaved'),
   )
 }
 
@@ -283,7 +286,7 @@ onMounted(() => {
 <template>
   <div class="system-update-tab">
     <div class="settings-panel-head">
-      <h3>系统更新</h3>
+      <h3>{{ t('sysUpdate.title') }}</h3>
       <button
         id="check-update-btn"
         type="button"
@@ -292,27 +295,27 @@ onMounted(() => {
         @click="runCheck"
       >
         <Icon name="refresh" :size="13" />
-        {{ status?.state === 'checking' ? '检查中…' : '检查更新' }}
+        {{ status?.state === 'checking' ? t('sysUpdate.checking') : t('sysUpdate.checkNow') }}
       </button>
     </div>
 
     <section class="modal-card">
-      <h4>当前版本与运行形态</h4>
+      <h4>{{ t('sysUpdate.runtimeSection') }}</h4>
       <div class="modal-card-content update-meta-grid">
         <div class="update-meta-item">
-          <span class="muted small">当前版本</span>
-          <strong>{{ status?.current_version || '读取中…' }}</strong>
+          <span class="muted small">{{ t('sysUpdate.currentVersion') }}</span>
+          <strong>{{ status?.current_version || t('sysUpdate.reading') }}</strong>
         </div>
         <div class="update-meta-item">
-          <span class="muted small">构建提交</span>
+          <span class="muted small">{{ t('sysUpdate.buildCommit') }}</span>
           <strong>{{ status?.commit || 'dev' }}</strong>
         </div>
         <div class="update-meta-item">
-          <span class="muted small">数据库结构</span>
+          <span class="muted small">{{ t('sysUpdate.dbSchema') }}</span>
           <strong>Schema v{{ status?.schema_version ?? '-' }}</strong>
         </div>
         <div class="update-meta-item">
-          <span class="muted small">部署形态</span>
+          <span class="muted small">{{ t('sysUpdate.installKind') }}</span>
           <strong>{{ installKindLabel }}</strong>
         </div>
       </div>
@@ -322,15 +325,15 @@ onMounted(() => {
       <div class="update-status-head">
         <div>
           <h4 v-if="status.update_available && status.latest">
-            发现新版本 v{{ status.latest.version }}
+            {{ t('sysUpdate.newVersionFoundHeading', { version: status.latest.version }) }}
           </h4>
-          <h4 v-else>版本状态</h4>
+          <h4 v-else>{{ t('sysUpdate.versionStatusHeading') }}</h4>
           <p v-if="status.checked_at" class="muted small">
-            上次检查：{{ new Date(status.checked_at).toLocaleString('zh-CN') }}
+            {{ t('sysUpdate.lastCheckedAt', { time: new Date(status.checked_at).toLocaleString(resolvedLocale) }) }}
           </p>
         </div>
-        <span v-if="status.ready_to_install" class="badge provider-default-badge">已校验就绪</span>
-        <span v-else-if="status.update_available" class="badge">可更新</span>
+        <span v-if="status.ready_to_install" class="badge provider-default-badge">{{ t('sysUpdate.badgeVerifiedReady') }}</span>
+        <span v-else-if="status.update_available" class="badge">{{ t('sysUpdate.badgeAvailable') }}</span>
       </div>
 
       <div class="modal-card-content settings-fields">
@@ -338,10 +341,10 @@ onMounted(() => {
           <div class="update-release-meta">
             <span v-if="status.asset?.size" class="provider-ctx-tag">{{ formatBytes(status.asset.size) }}</span>
             <span class="provider-ctx-tag">
-              {{ status.signature_verified ? 'Ed25519 签名已验证' : 'SHA-256 已校验' }}
+              {{ status.signature_verified ? t('sysUpdate.sigVerified') : t('sysUpdate.shaVerified') }}
             </span>
             <span v-if="!status.schema_compatible" class="settings-key-status" data-tone="warn">
-              数据库结构变更（v{{ status.schema_version }} → v{{ status.latest.schema_version }}）
+              {{ t('sysUpdate.schemaChangedLabel', { from: status.schema_version, to: status.latest.schema_version }) }}
             </span>
           </div>
 
@@ -353,25 +356,25 @@ onMounted(() => {
             <div class="update-progress-bar">
               <div class="update-progress-fill" :style="{ width: `${status.progress}%` }" />
             </div>
-            <span class="muted small">正在下载更新包… {{ status.progress }}%</span>
+            <span class="muted small">{{ t('sysUpdate.downloadingPct', { pct: status.progress }) }}</span>
           </div>
 
           <div v-if="!status.schema_compatible" class="settings-disabled-card">
             <p class="small">
-              目标版本包含数据库结构变更（v{{ status.schema_version }} → v{{ status.latest.schema_version }}）。为保护现有对话和工作区数据，不支持直接原地覆盖，请先停机备份后再升级。
+              {{ t('sysUpdate.schemaChangedHint', { from: status.schema_version, to: status.latest.schema_version }) }}
             </p>
           </div>
 
           <div v-else-if="status.install_kind === 'macos-app'" class="settings-disabled-card">
             <p class="small">{{ status.env_reason }}</p>
             <a v-if="isHttpsUrl(status.latest.release_url)" :href="status.latest.release_url" target="_blank" rel="noopener noreferrer">
-              前往发布页下载 macOS 安装包
+              {{ t('sysUpdate.downloadMacInstaller') }}
             </a>
           </div>
 
           <div v-else-if="status.ready_to_install">
             <p v-if="status.can_self_update" class="muted small">
-              点击安装后将先自动备份本地数据目录，再替换主程序并重启服务。
+              {{ t('sysUpdate.autoBackupRestartHint') }}
             </p>
             <div v-else-if="status.install_kind === 'linux-readonly'" class="settings-disabled-card">
               <p class="small">{{ status.env_reason }}</p>
@@ -381,7 +384,7 @@ onMounted(() => {
 
             <div v-if="status.can_self_update && hasBlockers" class="update-blocker-box">
               <p class="small">
-                检测到 {{ blockerSummary }}，直接重启会中断正在进行的任务。
+                {{ t('sysUpdate.blockerWarning', { summary: blockerSummary }) }}
               </p>
               <div class="update-action-row">
                 <button
@@ -391,7 +394,7 @@ onMounted(() => {
                   :disabled="anyBusy"
                   @click="runApply({ wait_idle: true })"
                 >
-                  等待空闲后自动更新
+                  {{ t('sysUpdate.waitIdleBtn') }}
                 </button>
                 <button
                   v-else
@@ -399,7 +402,7 @@ onMounted(() => {
                   :disabled="anyBusy"
                   @click="cancelWaitIdle"
                 >
-                  取消空闲等待
+                  {{ t('sysUpdate.cancelIdleBtn') }}
                 </button>
                 <button
                   type="button"
@@ -407,7 +410,7 @@ onMounted(() => {
                   :disabled="anyBusy"
                   @click="confirmForceRestart = true"
                 >
-                  强制中断并更新
+                  {{ t('sysUpdate.forceRestartBtn') }}
                 </button>
               </div>
             </div>
@@ -419,7 +422,7 @@ onMounted(() => {
                 :disabled="anyBusy"
                 @click="runApply()"
               >
-                <Icon name="download" :size="14" /> 备份并更新重启
+                <Icon name="download" :size="14" /> {{ t('sysUpdate.backupInstallRestartBtn') }}
               </button>
             </div>
           </div>
@@ -431,13 +434,13 @@ onMounted(() => {
               :disabled="anyBusy"
               @click="runDownload"
             >
-              <Icon name="download" :size="14" /> 下载更新包
+              <Icon name="download" :size="14" /> {{ t('sysUpdate.downloadPackageBtn') }}
             </button>
           </div>
         </template>
 
         <p v-else class="muted small">
-          {{ (status.install_kind === 'macos-app' ? '' : status.env_reason) || '当前已处于最新可用版本，无需更新。' }}
+          {{ (status.install_kind === 'macos-app' ? '' : status.env_reason) || t('sysUpdate.upToDateHint') }}
         </p>
 
         <p v-if="status.error && !feedbackError" class="error small" role="alert">
@@ -447,12 +450,12 @@ onMounted(() => {
     </section>
 
     <section class="modal-card">
-      <h4>更新策略</h4>
+      <h4>{{ t('sysUpdate.policySection') }}</h4>
       <div class="modal-card-content settings-fields">
         <div class="settings-toggle-card">
           <div class="settings-toggle-copy">
-            <label for="update-auto-check" class="settings-toggle-title">自动检查更新</label>
-            <p class="muted small">启动后及每隔 6 小时向官方发行源查询新版本。</p>
+            <label for="update-auto-check" class="settings-toggle-title">{{ t('sysUpdate.autoCheckLabel') }}</label>
+            <p class="muted small">{{ t('sysUpdate.autoCheckDesc') }}</p>
           </div>
           <input
             id="update-auto-check"
@@ -467,8 +470,8 @@ onMounted(() => {
 
         <div v-if="status?.install_kind !== 'macos-app'" class="settings-toggle-card">
           <div class="settings-toggle-copy">
-            <label for="update-auto-download" class="settings-toggle-title">自动后台下载更新包</label>
-            <p class="muted small">发现兼容新版本时静默下载并校验，重启前不会中断当前任务。</p>
+            <label for="update-auto-download" class="settings-toggle-title">{{ t('sysUpdate.autoDownloadLabel') }}</label>
+            <p class="muted small">{{ t('sysUpdate.autoDownloadDesc') }}</p>
           </div>
           <input
             id="update-auto-download"
@@ -483,24 +486,24 @@ onMounted(() => {
 
         <div class="settings-grid-2">
           <div class="settings-field">
-            <label for="update-channel">更新渠道</label>
+            <label for="update-channel">{{ t('sysUpdate.channelLabel') }}</label>
             <DarkSelect
               id="update-channel"
               v-model="channel"
-              :options="CHANNEL_OPTIONS"
-              aria-label="更新渠道"
+              :options="[...channelOptions]"
+              :aria-label="t('sysUpdate.channelLabel')"
               :disabled="anyBusy"
               @change="clearFeedback"
             />
           </div>
 
           <div class="settings-field">
-            <label for="update-mirror">HTTPS 镜像加速前缀（可选）</label>
+            <label for="update-mirror">{{ t('sysUpdate.mirrorLabel') }}</label>
             <input
               id="update-mirror"
               v-model="mirrorUrl"
               type="url"
-              placeholder="留空则直连官方发行源，如 https://mirror.example.com"
+              :placeholder="t('sysUpdate.mirrorPlaceholder')"
               :disabled="anyBusy"
               @input="clearFeedback"
             >
@@ -523,25 +526,25 @@ onMounted(() => {
           :disabled="anyBusy"
           @click="resetPreferences"
         >
-          还原
+          {{ t('sysUpdate.revert') }}
         </button>
-        <button v-else-if="!page" type="button" :disabled="anyBusy" @click="emit('close')">关闭</button>
+        <button v-else-if="!page" type="button" :disabled="anyBusy" @click="emit('close')">{{ t('common.close') }}</button>
         <button
           type="button"
           class="accent"
           :disabled="anyBusy || !isDirty"
           @click="savePreferences"
         >
-          保存策略
+          {{ t('sysUpdate.savePolicy') }}
         </button>
       </div>
     </div>
 
     <ConfirmDialog
       v-if="confirmForceRestart"
-      title="确认中断任务并重启更新？"
-      :text="`当前仍有 ${blockerSummary}。强制更新将中止这些会话、自动备份数据后重启到新版本。`"
-      confirm="强制更新并重启"
+      :title="t('sysUpdate.confirmForceTitle')"
+      :text="t('sysUpdate.confirmForceText', { summary: blockerSummary })"
+      :confirm="t('sysUpdate.confirmForceBtn')"
       icon="info"
       @confirm="confirmForceRestart = false; runApply({ force: true })"
       @close="confirmForceRestart = false"

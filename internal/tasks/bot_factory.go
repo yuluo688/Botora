@@ -13,6 +13,7 @@ import (
 
 	"botora/internal/agent"
 	"botora/internal/botid"
+	"botora/internal/i18n"
 	"botora/internal/skill"
 	"botora/internal/store"
 	"github.com/cloudwego/eino/components/tool"
@@ -65,10 +66,11 @@ type deleteBotToolInput struct {
 // PrepareBotProfile resolves a role (generating from name via model or fallback
 // when blank) and builds an initial greeting message for a newly created Bot.
 func (s *Service) PrepareBotProfile(ctx context.Context, name, role, providerID, modelID string) (effectiveRole, welcome string) {
+	loc := i18n.FromContext(ctx)
 	name = strings.TrimSpace(name)
 	role = strings.TrimSpace(role)
 	if role != "" {
-		return role, store.DefaultBotWelcome(name, role)
+		return role, store.DefaultBotWelcomeForLocale(name, role, loc)
 	}
 	if s != nil {
 		if opt := s.opt.Load(); opt != nil {
@@ -88,10 +90,10 @@ func (s *Service) PrepareBotProfile(ctx context.Context, name, role, providerID,
 		}
 	}
 	if effectiveRole == "" {
-		effectiveRole = store.GenerateDefaultRole(name)
+		effectiveRole = store.GenerateDefaultRoleForLocale(name, loc)
 	}
 	if welcome == "" {
-		welcome = store.DefaultBotWelcome(name, effectiveRole)
+		welcome = store.DefaultBotWelcomeForLocale(name, effectiveRole, loc)
 	}
 	return effectiveRole, welcome
 }
@@ -193,6 +195,7 @@ func (a *assistantRun) runCreateBotTool(ctx context.Context, in createBotToolInp
 	if err != nil {
 		return nil, err
 	}
+	a.event("bots_changed", "")
 	a.event("tool_step", "已新建 Bot「"+bot.Name+"」("+bot.ID+")")
 	return map[string]any{
 		"bot_id":          bot.ID,
@@ -483,6 +486,7 @@ func (a *assistantRun) runUpdateBotTool(ctx context.Context, in updateBotToolInp
 	if err != nil {
 		return nil, err
 	}
+	a.event("bots_changed", "")
 	a.event("tool_step", "已更新 Bot「"+updated.Name+"」("+updated.ID+")")
 
 	res := map[string]any{
@@ -537,6 +541,7 @@ func (a *assistantRun) runDeleteBotTool(ctx context.Context, in deleteBotToolInp
 		}
 		return nil, err
 	}
+	a.event("bots_changed", "")
 	a.event("tool_step", "已删除 Bot「"+archived.Name+"」("+archived.ID+")")
 	return map[string]any{
 		"deleted": true,
@@ -611,6 +616,7 @@ func (a *assistantRun) runCreateGroupTool(ctx context.Context, in createGroupToo
 	if err != nil {
 		return nil, err
 	}
+	a.event("groups_changed", "")
 	a.event("tool_step", "已新建群聊「"+group.Name+"」("+group.ID+")")
 	return map[string]any{
 		"group_id":   group.ID,

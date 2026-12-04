@@ -9,8 +9,9 @@ import (
 )
 
 const (
-	KeyFilename    = ".application-key"
-	ApplicationAAD = "botora/application_v1"
+	KeyFilename     = ".application-key"
+	ApplicationAAD  = "botora/application_v1"
+	ChatGPTOAuthAAD = "botora/chatgpt_oauth_v1"
 )
 
 func ReadKey(path string) ([32]byte, error) {

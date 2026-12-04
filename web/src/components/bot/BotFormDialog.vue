@@ -2,12 +2,15 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
 import { useMediaQuery } from '@/composables/useMediaQuery'
-import { HOST_CONTROL_OPTIONS, buildModelSelectOptions } from '@/utils/settings'
+import { getHostControlOptions, buildModelSelectOptions } from '@/utils/settings'
 import AppearanceEditor from './AppearanceEditor.vue'
 import BotAvatar from './BotAvatar.vue'
 import BotExtensionsPicker from './BotExtensionsPicker.vue'
 import type { HostControlLevel, MCPServer, ModelProvider, NormalizedBotAppearance, SkillItem } from '@/types'
+
+const { t } = useLocale()
 
 const props = withDefaults(
   defineProps<{
@@ -45,14 +48,16 @@ const hostControl = defineModel<HostControlLevel>('hostControl', { default: 'sta
 const mcpIds = defineModel<string[]>('mcpIds', { default: () => [] })
 const skillIds = defineModel<string[]>('skillIds', { default: () => [] })
 
-const hostControlOptions = HOST_CONTROL_OPTIONS.map(({ value, label }) => ({
-  value,
-  label,
-  triggerLabel: label.split('（', 1)[0],
-}))
+const hostControlOptions = computed(() =>
+  getHostControlOptions().map(({ value, label }) => ({
+    value,
+    label,
+    triggerLabel: label.split(/[（(]/, 1)[0].trim(),
+  })),
+)
 
 const modelOptions = computed(() =>
-  buildModelSelectOptions(props.providers, props.defaultModelLabel, '使用全局默认'),
+  buildModelSelectOptions(props.providers, props.defaultModelLabel, t('settingsUtil.defaultModelPrefix')),
 )
 
 const selectedModelKey = computed({
@@ -75,11 +80,11 @@ const selectedModelKey = computed({
 
 type BotDialogTab = 'profile' | 'appearance' | 'permissions'
 
-const tabs = [
-  { id: 'profile', name: '资料', icon: 'bot' },
-  { id: 'appearance', name: '外观', icon: 'sparkle' },
-  { id: 'permissions', name: '权限', icon: 'lock' },
-] as const
+const tabs = computed(() => [
+  { id: 'profile', name: t('bot.form.tabProfile'), icon: 'bot' },
+  { id: 'appearance', name: t('bot.form.tabAppearance'), icon: 'sparkle' },
+  { id: 'permissions', name: t('bot.form.tabPermissions'), icon: 'lock' },
+] as const)
 const tab = ref<BotDialogTab>('profile')
 const mobile = useMediaQuery('(max-width: 600px)')
 const appearanceEditor = ref<{ randomizeSelection: () => void } | null>(null)
@@ -88,9 +93,9 @@ const showMobileAppearance = computed(() => mobile.value && tab.value === 'appea
 const showMobileForm = computed(() => mobile.value && !showMobileAppearance.value)
 const controlDescription = computed(() => {
   const descriptions: Record<HostControlLevel, string> = {
-    standard: '桌面键鼠与敏感操作需确认。',
-    full: '常规桌面、文件和应用操作免确认。',
-    off: '禁止宿主机控制。',
+    standard: t('bot.form.hostDesc.standard'),
+    full: t('bot.form.hostDesc.full'),
+    off: t('bot.form.hostDesc.off'),
   }
   return descriptions[hostControl.value]
 })
@@ -165,13 +170,13 @@ defineExpose({ showModal, close })
     <header class="section-header modal-header">
       <div class="modal-title">
         <span class="modal-glyph"><Icon name="bot" :size="18" /></span>
-        <h2 id="bot-dialog-title">{{ showMobileAppearance ? 'Bot 外观' : editing ? 'Bot 设置' : '新建 Bot' }}</h2>
+        <h2 id="bot-dialog-title">{{ showMobileAppearance ? t('bot.form.titleAppearance') : editing ? t('bot.form.titleSettings') : t('sidebar.newBot') }}</h2>
       </div>
       <div class="bot-form-header-actions">
-        <button v-if="showMobileAppearance" type="button" class="icon-button" aria-label="随机外观" :disabled="saving" @click="appearanceEditor?.randomizeSelection()">
+        <button v-if="showMobileAppearance" type="button" class="icon-button" :aria-label="t('bot.form.randomAppearance')" :disabled="saving" @click="appearanceEditor?.randomizeSelection()">
           <Icon name="rotate" :size="16" />
         </button>
-        <button type="button" class="icon-button" aria-label="关闭" :disabled="saving" @click="cancelEdit">
+        <button type="button" class="icon-button" :aria-label="t('common.close')" :disabled="saving" @click="cancelEdit">
           <Icon name="close" :size="16" />
         </button>
       </div>
@@ -179,7 +184,7 @@ defineExpose({ showModal, close })
 
     <form class="bot-settings bot-form" @submit.prevent="submit">
       <div class="bot-form-content">
-        <nav v-if="!mobile" class="bot-form-navigation" aria-label="Bot 设置分类">
+        <nav v-if="!mobile" class="bot-form-navigation" :aria-label="t('bot.form.navAria')">
           <button
             v-for="item in tabs"
             :key="item.id"
@@ -194,27 +199,27 @@ defineExpose({ showModal, close })
 
         <div v-show="tab === 'profile' || showMobileForm" class="bot-profile-grid">
           <section class="modal-card">
-            <h3>Bot 资料</h3>
+            <h3>{{ t('bot.form.sectionProfile') }}</h3>
             <div class="modal-card-content">
               <label class="modal-field">
-                <span>名称</span>
+                <span>{{ t('bot.form.name') }}</span>
                 <input id="bot-name" ref="nameField" v-model="name" maxlength="40" :disabled="saving" :required="tab === 'profile' || showMobileForm">
               </label>
 
               <div v-if="providers.length" class="modal-field">
-                <label for="bot-model">使用模型</label>
-                <DarkSelect id="bot-model" v-model="selectedModelKey" :options="modelOptions" aria-label="使用模型" :disabled="saving" />
+                <label for="bot-model">{{ t('bot.form.model') }}</label>
+                <DarkSelect id="bot-model" v-model="selectedModelKey" :options="modelOptions" :aria-label="t('bot.form.model')" :disabled="saving" />
               </div>
 
               <label class="modal-field">
-                <span>分工</span>
-                <textarea id="bot-role" v-model="role" maxlength="500" rows="3" placeholder="选填；留空将根据名称自动生成" :disabled="saving" />
+                <span>{{ t('bot.form.role') }}</span>
+                <textarea id="bot-role" v-model="role" maxlength="500" rows="3" :placeholder="t('bot.form.rolePlaceholder')" :disabled="saving" />
               </label>
             </div>
           </section>
 
           <section class="modal-card bot-profile-preview">
-            <h3>头像预览</h3>
+            <h3>{{ t('bot.avatarPreview') }}</h3>
             <div class="modal-card-content">
               <div class="bot-profile-avatar">
                 <BotAvatar :appearance="appearance" state="idle" />
@@ -223,7 +228,7 @@ defineExpose({ showModal, close })
               <button type="button" :disabled="saving" @click="editAppearance">
                 <Icon name="sparkle" class="bot-appearance-desktop-label" :size="15" />
                 <Icon name="edit" class="bot-appearance-mobile-label" :size="15" />
-                <span class="bot-appearance-desktop-label">编辑外观</span><span class="bot-appearance-mobile-label">自定义</span>
+                <span class="bot-appearance-desktop-label">{{ t('bot.form.editAppearance') }}</span><span class="bot-appearance-mobile-label">{{ t('bot.form.custom') }}</span>
               </button>
             </div>
           </section>
@@ -233,15 +238,15 @@ defineExpose({ showModal, close })
 
         <div v-show="tab === 'permissions' || showMobileForm" class="bot-permissions-grid">
           <section class="modal-card bot-permissions-host">
-            <h3>电脑控制权限</h3>
+            <h3>{{ t('bot.form.sectionPermissions') }}</h3>
             <div class="modal-card-content">
               <div class="modal-field">
-                <label for="bot-host-control">控制级别</label>
+                <label for="bot-host-control">{{ t('bot.form.controlLevel') }}</label>
                 <DarkSelect
                   id="bot-host-control"
                   v-model="hostControl"
                   :options="hostControlOptions"
-                  aria-label="电脑控制权限"
+                  :aria-label="t('bot.form.sectionPermissions')"
                   :disabled="saving"
                 />
               </div>
@@ -261,8 +266,8 @@ defineExpose({ showModal, close })
 
       <footer class="create-actions modal-actions">
         <p v-if="error" role="alert" class="error">{{ error }}</p>
-        <button type="button" :disabled="saving" @click="cancelEdit">取消</button>
-        <button class="accent" :disabled="saving || (!name.trim() && !originalAppearance)">{{ showMobileAppearance ? '应用外观' : editing ? '保存设置' : '创建 Bot' }}</button>
+        <button type="button" :disabled="saving" @click="cancelEdit">{{ t('common.cancel') }}</button>
+        <button class="accent" :disabled="saving || (!name.trim() && !originalAppearance)">{{ showMobileAppearance ? t('bot.form.applyAppearance') : editing ? t('bot.form.saveSettings') : t('bot.form.createBot') }}</button>
       </footer>
     </form>
   </dialog>

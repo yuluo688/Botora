@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"botora/internal/agent"
+	"botora/internal/i18n"
 )
 
 const waitNoticeInterval = 15 * time.Second
@@ -24,6 +25,7 @@ type taskWaitStep struct {
 
 type taskWait struct {
 	mu    sync.Mutex
+	loc   i18n.Locale
 	steps []*taskWaitStep
 }
 
@@ -50,7 +52,7 @@ func beginModelWait(ctx context.Context) func() {
 	if label == "" {
 		label = "正在等待模型接口返回"
 	}
-	return beginTaskWait(ctx, label)
+	return beginTaskWait(ctx, i18n.Tr(i18n.FromContext(ctx), label))
 }
 
 func (w *taskWait) message(now, lastProgress time.Time) string {
@@ -62,11 +64,11 @@ func (w *taskWait) message(now, lastProgress time.Time) string {
 	if elapsed < waitNoticeInterval {
 		return ""
 	}
-	return fmt.Sprintf("%s（本步骤已耗时 %d 秒）…", step.label, int(elapsed/time.Second))
+	return i18n.Localize(w.loc, fmt.Sprintf("%s（本步骤已耗时 %d 秒）…", step.label, int(elapsed/time.Second)))
 }
 
 func (a *assistantRun) startWaitHeartbeat(ctx context.Context) (context.Context, func()) {
-	wait := &taskWait{}
+	wait := &taskWait{loc: i18n.FromContext(ctx)}
 	a.s.mu.Lock()
 	gen := a.r.gen
 	a.s.mu.Unlock()
@@ -104,8 +106,9 @@ func (a *assistantRun) startWaitHeartbeat(ctx context.Context) (context.Context,
 
 func toolWaitMiddlewareFn() agent.ToolMiddleware {
 	return func(ctx context.Context, name, arguments string, next agent.ToolEndpoint) (string, error) {
+		loc := i18n.FromContext(ctx)
 		label := taskToolLabel(name, arguments)
-		defer beginTaskWait(ctx, "正在"+label)()
+		defer beginTaskWait(ctx, i18n.Localize(loc, "正在"+label))()
 		switch name {
 		case "host_screen", "see_browser_workspace":
 			ctx = context.WithValue(ctx, modelWaitLabelKey{}, "正在等待视觉模型分析截图")

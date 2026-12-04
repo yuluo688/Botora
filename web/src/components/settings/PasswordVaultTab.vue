@@ -11,12 +11,15 @@ import {
 } from '@/api'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Icon from '@/components/common/Icon.vue'
+import { getResolvedLocale, useLocale } from '@/composables/useLocale'
 import { ApiError, type PersonalVaultEntry, type PersonalVaultField, type PersonalVaultSummary, type WebsiteLogin } from '@/types'
 import { formatErrorMessage } from '@/utils/format'
 
 defineProps<{ page?: boolean }>()
 
 const emit = defineEmits<{ close: []; subpage: [title: string]; dirtyChange: [dirty: boolean]; busyChange: [busy: boolean]; expired: [] }>()
+
+const { t } = useLocale()
 
 type Category = 'login' | 'personal'
 type PersonalFieldDraft = PersonalVaultField & { key: number }
@@ -62,8 +65,8 @@ const personalDirty = computed(() => {
 const canSavePersonal = computed(() => personalDraft.value?.name.trim() &&
   personalDraft.value.fields.every(({ label, value }) => label.trim() && value.trim()))
 const formTitle = computed(() => {
-  if (draft.value) return editing.value ? '编辑凭据' : '新增凭据'
-  if (personalDraft.value) return personalEditing.value ? '编辑个人资料' : '新增个人资料'
+  if (draft.value) return editing.value ? t('vault.titleEditLogin') : t('vault.titleNewLogin')
+  if (personalDraft.value) return personalEditing.value ? t('vault.titleEditPersonal') : t('vault.titleNewPersonal')
   return ''
 })
 
@@ -77,7 +80,7 @@ function failure(err: unknown): string {
 }
 
 function compareNames(a: PersonalVaultSummary, b: PersonalVaultSummary): number {
-  return a.name.localeCompare(b.name, 'zh-CN')
+  return a.name.localeCompare(b.name, getResolvedLocale())
 }
 
 async function load(): Promise<void> {
@@ -172,7 +175,7 @@ async function saveLogin(): Promise<void> {
     }, previous?.id)
     logins.value = [...logins.value.filter(({ id }) => id !== item.id), item].sort(compareNames)
     closeForm()
-    panel.value.notice = '凭据已保存'
+    panel.value.notice = t('vault.savedLogin')
   } catch (err) {
     panel.value.error = failure(err)
   } finally {
@@ -194,7 +197,7 @@ async function savePersonal(): Promise<void> {
     }, previous?.id)
     personalEntries.value = [...personalEntries.value.filter(({ id }) => id !== item.id), item].sort(compareNames)
     closeForm()
-    panel.value.notice = '个人资料已保存'
+    panel.value.notice = t('vault.savedPersonal')
   } catch (err) {
     panel.value.error = failure(err)
   } finally {
@@ -211,11 +214,11 @@ async function remove(): Promise<void> {
     if (category.value === 'login') {
       await deleteWebsiteLogin(item.id, item.revision)
       logins.value = logins.value.filter(({ id }) => id !== item.id)
-      panel.value.notice = '凭据已删除'
+      panel.value.notice = t('vault.deletedLogin')
     } else {
       await deletePersonalVaultEntry(item.id, item.revision)
       personalEntries.value = personalEntries.value.filter(({ id }) => id !== item.id)
-      panel.value.notice = '个人资料已删除'
+      panel.value.notice = t('vault.deletedPersonal')
     }
     deleteTarget.value = null
   } catch (err) {
@@ -232,17 +235,17 @@ defineExpose({ closeForm })
 
 <template>
   <div v-if="formTitle" class="settings-subpage-head">
-    <button type="button" class="icon-button settings-back-btn" aria-label="返回保管库" :disabled="busy" @click="closeForm"><Icon name="left" :size="18" /></button>
+    <button type="button" class="icon-button settings-back-btn" :aria-label="t('vault.backAria')" :disabled="busy" @click="closeForm"><Icon name="left" :size="18" /></button>
     <h3>{{ formTitle }}</h3>
   </div>
   <div v-else class="settings-panel-head">
-    <div class="visual-tabs vault-categories" role="group" aria-label="保管库分类">
-      <button type="button" :aria-pressed="category === 'login'" :disabled="busy" @click="selectCategory('login')">登录凭据</button>
-      <button type="button" :aria-pressed="category === 'personal'" :disabled="busy" @click="selectCategory('personal')">个人资料</button>
+    <div class="visual-tabs vault-categories" role="group" :aria-label="t('vault.categoriesAria')">
+      <button type="button" :aria-pressed="category === 'login'" :disabled="busy" @click="selectCategory('login')">{{ t('vault.catLogin') }}</button>
+      <button type="button" :aria-pressed="category === 'personal'" :disabled="busy" @click="selectCategory('personal')">{{ t('vault.catPersonal') }}</button>
     </div>
     <template v-if="panel.loaded">
-      <button v-if="category === 'login'" type="button" class="accent" :disabled="busy" @click="openLoginForm(null)"><Icon name="plus" :size="14" />新增凭据</button>
-      <button v-else type="button" class="accent" :disabled="busy" @click="openPersonalForm()"><Icon name="plus" :size="14" />新增资料</button>
+      <button v-if="category === 'login'" type="button" class="accent" :disabled="busy" @click="openLoginForm(null)"><Icon name="plus" :size="14" />{{ t('vault.addLogin') }}</button>
+      <button v-else type="button" class="accent" :disabled="busy" @click="openPersonalForm()"><Icon name="plus" :size="14" />{{ t('vault.addPersonal') }}</button>
     </template>
   </div>
 
@@ -251,44 +254,44 @@ defineExpose({ closeForm })
   <form v-if="draft" class="website-login-form" autocomplete="off" @submit.prevent="saveLogin">
     <div class="settings-form-columns">
       <section class="modal-card">
-        <h4>凭据信息</h4>
+        <h4>{{ t('vault.sectionCred') }}</h4>
         <div class="modal-card-content">
           <label class="modal-field">
-            <span>名称</span>
+            <span>{{ t('workspace.colName') }}</span>
             <input id="vault-name" v-model="draft.name" :disabled="busy" maxlength="80" required>
           </label>
           <label class="modal-field">
-            <span>登录页地址</span>
+            <span>{{ t('vault.loginUrl') }}</span>
             <input id="vault-login-url" v-model="draft.loginURL" :disabled="busy" type="url" maxlength="2048" placeholder="https://example.com/login" required>
           </label>
-          <p class="settings-hint">所有 Bot 都可使用，登录页地址须匹配网站、端口和路径。</p>
+          <p class="settings-hint">{{ t('vault.loginUrlHint') }}</p>
         </div>
       </section>
       <section class="modal-card">
-        <h4>登录信息</h4>
+        <h4>{{ t('vault.sectionLoginInfo') }}</h4>
         <div class="modal-card-content">
           <label v-if="editing && !loginPageChanged" class="website-login-check">
-            <input v-model="updateAccount" type="checkbox" :disabled="busy">更新登录账号
+            <input v-model="updateAccount" type="checkbox" :disabled="busy">{{ t('vault.updateAccount') }}
           </label>
           <label v-if="requiresPassword" class="modal-field">
-            <span>登录账号（选填）</span>
+            <span>{{ t('vault.accountOptional') }}</span>
             <input id="vault-username" v-model="draft.username" :disabled="busy" maxlength="512" autocomplete="off">
           </label>
           <div class="modal-field">
-            <label for="vault-password">登录密码</label>
+            <label for="vault-password">{{ t('vault.loginPassword') }}</label>
             <div class="input-with-action">
               <input
                 id="vault-password"
                 v-model="draft.password"
                 :disabled="busy"
                 :required="requiresPassword"
-                :placeholder="requiresPassword ? '输入密码' : '留空保留当前密码'"
+                :placeholder="requiresPassword ? t('vault.enterPassword') : t('vault.keepPassword')"
                 :type="passwordVisible ? 'text' : 'password'"
                 maxlength="1024"
                 autocomplete="new-password"
               >
-              <button type="button" class="input-visibility-btn" :aria-label="passwordVisible ? '隐藏登录密码' : '显示登录密码'" @click="passwordVisible = !passwordVisible">
-                {{ passwordVisible ? '隐藏' : '显示' }}
+              <button type="button" class="input-visibility-btn" :aria-label="passwordVisible ? t('vault.hideLoginPassword') : t('vault.showLoginPassword')" @click="passwordVisible = !passwordVisible">
+                {{ passwordVisible ? t('auth.hide') : t('auth.show') }}
               </button>
             </div>
           </div>
@@ -297,8 +300,8 @@ defineExpose({ closeForm })
     </div>
     <footer class="settings-footer">
       <div class="settings-footer-actions">
-        <button type="button" :disabled="busy" @click="closeForm">取消</button>
-        <button type="submit" class="accent" :disabled="busy || !canSaveLogin">{{ busy ? '保存中…' : '保存凭据' }}</button>
+        <button type="button" :disabled="busy" @click="closeForm">{{ t('common.cancel') }}</button>
+        <button type="submit" class="accent" :disabled="busy || !canSaveLogin">{{ busy ? t('vault.saving') : t('vault.saveLogin') }}</button>
       </div>
     </footer>
   </form>
@@ -307,59 +310,59 @@ defineExpose({ closeForm })
       <div class="modal-card">
         <div class="modal-card-content">
           <label class="modal-field">
-            <span>资料名称</span>
-            <input id="vault-personal-name" v-model="personalDraft.name" :disabled="busy" maxlength="80" placeholder="例如我的身份资料" spellcheck="false" required>
+            <span>{{ t('vault.personalName') }}</span>
+            <input id="vault-personal-name" v-model="personalDraft.name" :disabled="busy" maxlength="80" :placeholder="t('vault.personalNamePlaceholder')" spellcheck="false" required>
           </label>
           <div v-for="(field, index) in personalDraft.fields" :key="field.key" class="vault-personal-field">
             <label class="modal-field">
-              <span>字段名称</span>
-              <input v-model="field.label" :disabled="busy" maxlength="40" placeholder="例如姓名" spellcheck="false" required>
+              <span>{{ t('vault.fieldName') }}</span>
+              <input v-model="field.label" :disabled="busy" maxlength="40" :placeholder="t('vault.fieldNamePlaceholder')" spellcheck="false" required>
             </label>
             <label class="modal-field">
-              <span>内容</span>
+              <span>{{ t('vault.fieldContent') }}</span>
               <textarea v-model="field.value" :disabled="busy" rows="2" maxlength="1024" spellcheck="false" required />
             </label>
             <button
               v-if="personalDraft.fields.length > 1"
               type="button"
               class="icon-button"
-              :aria-label="`移除第 ${index + 1} 个字段`"
+              :aria-label="t('vault.removeFieldAria', { index: index + 1 })"
               :disabled="busy"
               @click="personalDraft.fields.splice(index, 1)"
             ><Icon name="delete" :size="16" /></button>
           </div>
           <button type="button" class="vault-add-field" :disabled="busy || personalDraft.fields.length >= maxPersonalFields" @click="personalDraft.fields.push(fieldDraft())">
-            <Icon name="plus" :size="14" />添加字段
+            <Icon name="plus" :size="14" />{{ t('vault.addField') }}
           </button>
         </div>
       </div>
     </div>
     <footer class="settings-footer">
       <div class="settings-footer-actions">
-        <button type="button" :disabled="busy" @click="closeForm">取消</button>
-        <button type="submit" class="accent" :disabled="busy || !canSavePersonal">{{ busy ? '保存中…' : '保存资料' }}</button>
+        <button type="button" :disabled="busy" @click="closeForm">{{ t('common.cancel') }}</button>
+        <button type="submit" class="accent" :disabled="busy || !canSavePersonal">{{ busy ? t('vault.saving') : t('vault.savePersonal') }}</button>
       </div>
     </footer>
   </form>
 
   <template v-else>
-    <div v-if="panel.loading" class="settings-state-card" role="status"><p>正在读取保管库…</p></div>
-    <div v-else-if="!panel.loaded" class="settings-state-card"><button type="button" @click="load">重新读取</button></div>
+    <div v-if="panel.loading" class="settings-state-card" role="status"><p>{{ t('vault.loading') }}</p></div>
+    <div v-else-if="!panel.loaded" class="settings-state-card"><button type="button" @click="load">{{ t('vault.reload') }}</button></div>
     <template v-else-if="category === 'login'">
-      <p class="settings-hint">保存的登录凭据由所有 Bot 共享，按需在对应登录页自动填充。</p>
+      <p class="settings-hint">{{ t('vault.loginEmptyHint') }}</p>
       <div v-if="!logins.length" class="settings-state-card">
-        <p class="muted">还没有保存的登录凭据。</p>
+        <p class="muted">{{ t('vault.loginEmpty') }}</p>
       </div>
       <div v-else class="settings-table website-logins-table">
-        <table aria-label="登录凭据">
-          <thead><tr><th>名称</th><th>登录页地址</th><th>操作</th></tr></thead>
+        <table :aria-label="t('vault.catLogin')">
+          <thead><tr><th>{{ t('workspace.colName') }}</th><th>{{ t('vault.loginUrl') }}</th><th>{{ t('globalRoutines.colActions') }}</th></tr></thead>
           <tbody>
             <tr v-for="item in logins" :key="item.id">
               <th scope="row">{{ item.name }}</th>
               <td><span class="settings-cell-text" :title="item.login_url">{{ item.login_url }}</span></td>
               <td class="settings-table-controls">
-                <button type="button" class="text-button settings-danger-action" :disabled="busy" @click="deleteError = ''; deleteTarget = item">删除</button>
-                <button type="button" :disabled="busy" @click="openLoginForm(item)">编辑</button>
+                <button type="button" class="text-button settings-danger-action" :disabled="busy" @click="deleteError = ''; deleteTarget = item">{{ t('common.delete') }}</button>
+                <button type="button" :disabled="busy" @click="openLoginForm(item)">{{ t('common.edit') }}</button>
               </td>
             </tr>
           </tbody>
@@ -367,31 +370,31 @@ defineExpose({ closeForm })
       </div>
     </template>
     <div v-else-if="!personalEntries.length" class="settings-state-card">
-      <p class="muted">还没有保存的个人资料。可添加姓名、证件号码或其他自定义字段，AI 也可在对话中读取和写入保管库内容。</p>
+      <p class="muted">{{ t('vault.personalEmpty') }}</p>
     </div>
     <div v-else class="settings-table personal-vault-table">
-      <table aria-label="个人资料">
-        <thead><tr><th>资料名称</th><th>操作</th></tr></thead>
+      <table :aria-label="t('vault.catPersonal')">
+        <thead><tr><th>{{ t('vault.personalName') }}</th><th>{{ t('globalRoutines.colActions') }}</th></tr></thead>
         <tbody>
           <tr v-for="item in personalEntries" :key="item.id">
             <th scope="row">{{ item.name }}</th>
             <td class="settings-table-controls">
-              <button type="button" class="text-button settings-danger-action" :disabled="busy" @click="deleteError = ''; deleteTarget = item">删除</button>
-              <button type="button" :disabled="busy" @click="openPersonalForm(item)">查看</button>
+              <button type="button" class="text-button settings-danger-action" :disabled="busy" @click="deleteError = ''; deleteTarget = item">{{ t('common.delete') }}</button>
+              <button type="button" :disabled="busy" @click="openPersonalForm(item)">{{ t('vault.view') }}</button>
             </td>
           </tr>
         </tbody>
       </table>
     </div>
     <footer v-if="!page" class="settings-footer">
-      <div class="settings-footer-actions"><button type="button" :disabled="busy" @click="emit('close')">完成</button></div>
+      <div class="settings-footer-actions"><button type="button" :disabled="busy" @click="emit('close')">{{ t('common.done') }}</button></div>
     </footer>
   </template>
   <ConfirmDialog
     v-if="deleteTarget"
-    :title="category === 'login' ? '删除登录凭据' : '删除个人资料'"
-    :text="category === 'login' ? `删除「${deleteTarget.name}」将撤销这条凭据的自动登录授权。` : `确定删除「${deleteTarget.name}」吗？`"
-    :confirm="category === 'login' ? '删除凭据' : '删除资料'"
+    :title="category === 'login' ? t('vault.deleteLoginTitle') : t('vault.deletePersonalTitle')"
+    :text="category === 'login' ? t('vault.deleteLoginText', { name: deleteTarget.name }) : t('vault.deletePersonalText', { name: deleteTarget.name })"
+    :confirm="category === 'login' ? t('vault.deleteLoginConfirm') : t('vault.deletePersonalConfirm')"
     icon="lock"
     :busy="busy"
     :error="deleteError"

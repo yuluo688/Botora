@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref, useId } from 'vue'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
+
+const { t } = useLocale()
 
 const props = defineProps<{
   kind: string
@@ -43,19 +46,29 @@ onMounted(() => {
         <header class="action-dialog-title">
           <span class="modal-glyph"><Icon name="globe" :size="16" /></span>
           <h2 :id="titleId">
-            网页提示 · {{ isNarrow ? (host || '当前页面') : kind === 'alert' ? '通知' : kind === 'prompt' ? '输入' : '确认' }}
+            {{
+              t('websiteDialog.prefix', {
+                label: isNarrow
+                  ? host || t('websiteDialog.currentPage')
+                  : kind === 'alert'
+                    ? t('websiteDialog.alert')
+                    : kind === 'prompt'
+                      ? t('websiteDialog.prompt')
+                      : t('websiteDialog.confirm'),
+              })
+            }}
           </h2>
-          <button v-if="!isNarrow" class="icon-button" type="button" aria-label="关闭" @click="close">
+          <button v-if="!isNarrow" class="icon-button" type="button" :aria-label="t('common.close')" @click="close">
             <Icon name="close" :size="17" />
           </button>
         </header>
         <div class="action-dialog-body">
-          <p v-if="!isNarrow" class="browser-dialog-host">{{ host || '当前页面' }}</p>
+          <p v-if="!isNarrow" class="browser-dialog-host">{{ host || t('websiteDialog.currentPage') }}</p>
           <p :id="descriptionId">{{ message }}</p>
           <input
             v-if="kind === 'prompt'"
             v-model="text"
-            aria-label="网页提示的输入"
+            :aria-label="t('websiteDialog.promptAria')"
             maxlength="160"
             autocomplete="off"
             autofocus
@@ -69,9 +82,9 @@ onMounted(() => {
             :autofocus="kind !== 'prompt'"
             @click="emit('dismiss')"
           >
-            取消
+            {{ t('common.cancel') }}
           </button>
-          <button class="accent" type="submit" :autofocus="kind === 'alert'">确定</button>
+          <button class="accent" type="submit" :autofocus="kind === 'alert'">{{ t('common.confirm') }}</button>
         </footer>
       </form>
     </dialog>

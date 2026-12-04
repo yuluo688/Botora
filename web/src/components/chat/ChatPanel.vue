@@ -15,6 +15,7 @@ import {
   useMessageMenuController,
 } from '@/composables/useChatThread'
 import { useComposerImages } from '@/composables/useComposerImages'
+import { useLocale } from '@/composables/useLocale'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import { useToast } from '@/composables/useToast'
 import { BUSY_BOT_STATES } from '@/constants/taskStates'
@@ -104,6 +105,7 @@ const emit = defineEmits<{
   resend: [value: string, quote?: MessageQuote]
 }>()
 
+const { t } = useLocale()
 const isCoarsePointer = useMediaQuery('(pointer: coarse)')
 const isTouchActions = useMediaQuery('(max-width: 850px), (hover: none), (pointer: coarse)')
 const messageMenu = useMessageMenuController<MessageContextData>(isTouchActions)
@@ -278,7 +280,9 @@ function processSummary(turn: ChatTurn): string {
   const status = props.taskState(turn)
   const count = turn.steps?.length ?? 0
   if (!count) return status
-  return status ? `${status} · ${count} 步` : `${count} 步`
+  return status
+    ? t('chat.processStepsWithStatus', { status, count })
+    : t('chat.processStepsOnly', { count })
 }
 
 function buildActions(turn: ChatTurn, role: MessageRole): ContextMenuItem[] {
@@ -287,19 +291,19 @@ function buildActions(turn: ChatTurn, role: MessageRole): ContextMenuItem[] {
     return [
       ...(hasText
         ? [
-            { id: 'copy', label: '复制文本', icon: 'copy' as const },
-            { id: 'quote', label: '引用回复', icon: 'quote' as const },
-            { id: 'edit', label: '编辑并重发', icon: 'rename' as const },
+            { id: 'copy', label: t('chat.copyText'), icon: 'copy' as const },
+            { id: 'quote', label: t('chat.quoteReply'), icon: 'quote' as const },
+            { id: 'edit', label: t('chat.editAndResend'), icon: 'rename' as const },
             { separator: true as const },
           ]
         : []),
       {
         id: 'delete',
-        label: '删除消息',
+        label: t('chat.deleteMessage'),
         icon: 'delete',
         danger: true,
         disabled: botBusy.value,
-        hint: botBusy.value ? '工作中' : '',
+        hint: botBusy.value ? t('sidebar.botWorking') : '',
       },
     ]
   }
@@ -307,17 +311,17 @@ function buildActions(turn: ChatTurn, role: MessageRole): ContextMenuItem[] {
   const items: ContextMenuItem[] = []
   if (hasReply) {
     items.push(
-      { id: 'copy', label: '复制文本', icon: 'copy' },
-      { id: 'quote', label: '引用回复', icon: 'quote' },
-      { id: 'markdown', label: '复制 Markdown', icon: 'markdown' as const },
+      { id: 'copy', label: t('chat.copyText'), icon: 'copy' },
+      { id: 'quote', label: t('chat.quoteReply'), icon: 'quote' },
+      { id: 'markdown', label: t('chat.copyMarkdown'), icon: 'markdown' as const },
     )
   }
   items.push({
     id: 'retry',
-    label: '重新生成',
+    label: t('chat.regenerate'),
     icon: 'retry' as const,
     disabled: isRegenerateDisabled(turn),
-    hint: botBusy.value ? '工作中' : '',
+    hint: botBusy.value ? t('sidebar.botWorking') : '',
   })
   if (
     hasReply &&
@@ -325,18 +329,18 @@ function buildActions(turn: ChatTurn, role: MessageRole): ContextMenuItem[] {
     turn.state === 'succeeded' &&
     hasTurnInput(turn)
   ) {
-    items.push({ id: 'skill-draft', label: '保存为 Skill', icon: 'file' as const })
+    items.push({ id: 'skill-draft', label: t('chat.saveAsSkill'), icon: 'file' as const })
   }
   if (hasReply) {
     items.push(
       { separator: true },
       {
         id: 'delete',
-        label: '删除消息',
+        label: t('chat.deleteMessage'),
         icon: 'delete',
         danger: true,
         disabled: botBusy.value,
-        hint: botBusy.value ? '工作中' : '',
+        hint: botBusy.value ? t('sidebar.botWorking') : '',
       },
     )
   }
@@ -397,7 +401,9 @@ function toggleAssistantMoreMenu(e: MouseEvent, turn: ChatTurn): void {
 }
 
 function messageMenuTitle(role: MessageRole): string {
-  return role === 'user' ? '你的消息' : `${props.bot.name} · 回复`
+  return role === 'user'
+    ? t('chat.yourMessageTitle')
+    : t('chat.botReplyTitle', { name: props.bot.name })
 }
 
 async function runMessageAction(id: string, data: MessageContextData): Promise<void> {
@@ -414,7 +420,7 @@ async function runMessageAction(id: string, data: MessageContextData): Promise<v
     quote.value = {
       text: value,
       role,
-      sender_name: role === 'user' ? '你' : props.bot.name,
+      sender_name: role === 'user' ? t('common.you') : props.bot.name,
       task_id: turn.task_id,
     }
     await nextTick()
@@ -477,7 +483,7 @@ async function regenerateTurn(turn: ChatTurn): Promise<void> {
       patchOlderItem(turn.id, (prev) => ({
         ...prev,
         state: 'queued',
-        message: '排队等待中',
+        message: t('chatTurn.queued'),
         progress: '',
         reply: '',
         notice: '',
@@ -549,7 +555,7 @@ async function stopActiveTask(targetTask?: Task | null): Promise<void> {
   try {
     await cancelTask(taskToStop.id, taskToStop.version)
     emit('refresh')
-    showToast('已发送停止指令')
+    showToast(t('chat.stopSent'))
   } catch (err) {
     showToast(formatErrorMessage(err))
   } finally {
@@ -777,14 +783,14 @@ function onEnter(event: KeyboardEvent): void {
   >
     <div v-if="composerImages.dragging.value && session.chat" class="drop-overlay">
       <Icon name="attachment" :size="28" />
-      <strong>松开上传附件</strong>
+      <strong>{{ t('chat.dropToUpload') }}</strong>
     </div>
 
     <div
       ref="log"
       class="chat-log"
       role="log"
-      aria-label="对话历史"
+      :aria-label="t('chat.historyAria')"
       tabindex="0"
       @scroll.passive="onScroll"
     >
@@ -793,10 +799,10 @@ function onEnter(event: KeyboardEvent): void {
         class="thread-flow single-chat"
         :class="{ 'thread-empty': conversation && !turns.length }"
       >
-        <p v-if="!conversation" class="muted">正在同步对话…</p>
+        <p v-if="!conversation" class="muted">{{ t('chat.syncingConversation') }}</p>
         <div v-else-if="!turns.length" class="chat-empty">
           <BotAvatar :id="bot.id" :appearance="bot.appearance" :state="bot.task?.state" />
-          <h2>{{ session.chat ? bot.name : urlOnly ? '打开网页' : '配置对话模型' }}</h2>
+          <h2>{{ session.chat ? bot.name : urlOnly ? t('chat.openWebpage') : t('chat.configureModel') }}</h2>
         </div>
 
         <button
@@ -806,7 +812,7 @@ function onEnter(event: KeyboardEvent): void {
           :disabled="loadingOlder"
           @click="loadOlder"
         >
-          {{ loadingOlder ? '正在加载…' : '加载更早消息' }}
+          {{ loadingOlder ? t('chat.loading') : t('chat.loadOlder') }}
         </button>
         <p v-if="historyError" role="alert" class="error history-error">{{ historyError }}</p>
 
@@ -823,12 +829,12 @@ function onEnter(event: KeyboardEvent): void {
             v-if="(turn.prompt || turn.quote || turn.input_images?.length || turn.input_files?.length) && !isDeleted(turn, 'user')"
             class="message-hover-wrap user"
           >
-            <div class="message-hover-actions" aria-label="快捷消息操作">
+            <div class="message-hover-actions" :aria-label="t('chat.quickUserActions')">
               <button
                 v-if="turn.prompt"
                 type="button"
-                title="复制"
-                aria-label="复制"
+                :title="t('common.copy')"
+                :aria-label="t('common.copy')"
                 @click.stop="runMessageAction('copy', { turn, role: 'user' })"
               >
                 <Icon name="copy" :size="13" />
@@ -836,8 +842,8 @@ function onEnter(event: KeyboardEvent): void {
               <button
                 v-if="turn.prompt"
                 type="button"
-                title="引用"
-                aria-label="引用"
+                :title="t('chat.quote')"
+                :aria-label="t('chat.quote')"
                 @click.stop="runMessageAction('quote', { turn, role: 'user' })"
               >
                 <Icon name="quote" :size="13" />
@@ -845,16 +851,16 @@ function onEnter(event: KeyboardEvent): void {
               <button
                 v-if="turn.prompt"
                 type="button"
-                title="编辑并重发"
-                aria-label="编辑并重发"
+                :title="t('chat.editAndResend')"
+                :aria-label="t('chat.editAndResend')"
                 @click.stop="runMessageAction('edit', { turn, role: 'user' })"
               >
                 <Icon name="rename" :size="13" />
               </button>
               <button
                 type="button"
-                title="删除"
-                aria-label="删除"
+                :title="t('common.delete')"
+                :aria-label="t('common.delete')"
                 :disabled="botBusy"
                 @click.stop="runMessageAction('delete', { turn, role: 'user' })"
               >
@@ -867,7 +873,7 @@ function onEnter(event: KeyboardEvent): void {
               :data-message-key="`user:${turn.task_id}`"
               role="group"
               tabindex="0"
-              aria-label="你的消息，更多操作"
+              :aria-label="t('chat.yourMessageMore')"
               aria-haspopup="menu"
               @contextmenu="openContext($event, turn, 'user')"
               @keydown="handleMessageKey($event, turn, 'user')"
@@ -875,7 +881,7 @@ function onEnter(event: KeyboardEvent): void {
               @pointercancel="messageMenu.onTapPointerCancel"
               @click="onUserMessageTap($event, turn)"
             >
-              <span class="sr-only">你</span>
+              <span class="sr-only">{{ t('common.you') }}</span>
               <div
                 v-if="turn.input_images?.length"
                 class="user-image-grid"
@@ -886,7 +892,7 @@ function onEnter(event: KeyboardEvent): void {
                   :key="img.id"
                   type="button"
                   class="user-image-tile"
-                  :aria-label="`放大查看 ${img.name}`"
+                  :aria-label="`${t('chat.zoomView')} ${img.name}`"
                   @click.stop="openImageLightbox(turn.input_images!, idx)"
                 >
                   <img :src="`/api/chat-images/${img.id}`" :alt="img.name" loading="lazy">
@@ -913,7 +919,7 @@ function onEnter(event: KeyboardEvent): void {
             :title="formatMessageDividerTime(turn.created_at)"
             :role="hasAssistantActions(turn) ? 'group' : undefined"
             :tabindex="hasAssistantActions(turn) ? 0 : undefined"
-            :aria-label="hasAssistantActions(turn) ? 'Bot 回复，更多操作' : undefined"
+            :aria-label="hasAssistantActions(turn) ? t('chat.botReplyMore') : undefined"
             :aria-haspopup="hasAssistantActions(turn) ? 'menu' : undefined"
             @contextmenu="hasAssistantActions(turn) && openContext($event, turn, 'assistant')"
             @keydown="hasAssistantActions(turn) && handleMessageKey($event, turn, 'assistant')"
@@ -940,17 +946,18 @@ function onEnter(event: KeyboardEvent): void {
               :attachments="normalizeAttachments(turn)"
               @task="emit('task', $event)"
               @takeover="workspace?.task && emit('takeover', workspace.task)"
+              @open-settings="emit('settings')"
             />
             <div
               v-if="hasAssistantActions(turn)"
               class="message-hover-actions assistant-actions"
-              aria-label="快捷回复操作"
+              :aria-label="t('chat.quickAssistantActions')"
             >
               <button
                 v-if="hasAssistantReply(turn)"
                 type="button"
-                title="复制"
-                aria-label="复制"
+                :title="t('common.copy')"
+                :aria-label="t('common.copy')"
                 @click.stop="runMessageAction('copy', { turn, role: 'assistant' })"
               >
                 <Icon name="copy" :size="13" />
@@ -958,16 +965,16 @@ function onEnter(event: KeyboardEvent): void {
               <button
                 v-if="hasAssistantReply(turn)"
                 type="button"
-                title="引用"
-                aria-label="引用"
+                :title="t('chat.quote')"
+                :aria-label="t('chat.quote')"
                 @click.stop="runMessageAction('quote', { turn, role: 'assistant' })"
               >
                 <Icon name="quote" :size="13" />
               </button>
               <button
                 type="button"
-                :title="canSend ? '重新生成' : '请先配置对话模型'"
-                aria-label="重新生成"
+                :title="canSend ? t('chat.regenerate') : t('chat.configureModelFirst')"
+                :aria-label="t('chat.regenerate')"
                 :disabled="isRegenerateDisabled(turn)"
                 @click.stop="runMessageAction('retry', { turn, role: 'assistant' })"
               >
@@ -976,8 +983,8 @@ function onEnter(event: KeyboardEvent): void {
               <button
                 v-if="hasAssistantReply(turn)"
                 type="button"
-                title="删除"
-                aria-label="删除"
+                :title="t('common.delete')"
+                :aria-label="t('common.delete')"
                 :disabled="botBusy"
                 @click.stop="runMessageAction('delete', { turn, role: 'assistant' })"
               >
@@ -989,8 +996,8 @@ function onEnter(event: KeyboardEvent): void {
                 class="mobile-action-more"
                 :data-message-menu-toggle="`assistant:${turn.id}`"
                 :aria-expanded="messageMenu.isOpenFor(`assistant:${turn.id}`)"
-                title="更多操作"
-                aria-label="更多操作"
+                :title="t('chat.moreActions')"
+                :aria-label="t('chat.moreActions')"
                 @click.stop="toggleAssistantMoreMenu($event, turn)"
               >
                 <Icon name="more" :size="13" />
@@ -1022,7 +1029,7 @@ function onEnter(event: KeyboardEvent): void {
           >
             <span class="chat-process-icon"><Icon :name="turn.state === 'succeeded' ? 'check' : 'clock'" :size="15" /></span>
             <span class="chat-process-status">{{ processSummary(turn) }}</span>
-            <span class="chat-process-action">查看过程 <Icon name="chevron" :size="13" /></span>
+            <span class="chat-process-action">{{ t('chat.viewProcess') }} <Icon name="chevron" :size="13" /></span>
           </button>
 
           <div
@@ -1034,16 +1041,16 @@ function onEnter(event: KeyboardEvent): void {
               target="_blank"
               rel="noreferrer"
             >
-              {{ turn.browse_evidence ? '打开摘录来源 ↗' : '打开已访问的网页 ↗' }}
+              {{ turn.browse_evidence ? t('chat.openExcerptSource') : t('chat.openVisitedWebpage') }}
             </a>
             <p
               v-if="turn.browse_artifact_url && !turn.browse_evidence"
               class="muted small browse-evidence"
             >
-              仅记录页面打开，未核对正文。
+              {{ t('chat.pageOpenedUnverified') }}
             </p>
             <p v-if="turn.browse_evidence" class="muted small browse-evidence">
-              核对摘录：{{ turn.browse_evidence }}
+              {{ t('chat.verifiedExcerpt', { excerpt: turn.browse_evidence }) }}
             </p>
           </div>
 
@@ -1072,11 +1079,11 @@ function onEnter(event: KeyboardEvent): void {
           type="button"
           @click="showLatest"
         >
-          <Icon name="down" :size="16" /> 回到最新
+          <Icon name="down" :size="16" /> {{ t('chat.jumpLatest') }}
         </button>
 
         <div v-if="!session.chat" class="model-offline">
-          <span><Icon name="sliders" :size="15" />{{ urlOnly ? '发送单个网址，在 Bot 浏览器中打开' : '尚未配置对话模型' }}</span>
+          <span><Icon name="sliders" :size="15" />{{ urlOnly ? t('chat.urlOnlyOfflineHint') : t('chat.modelOfflineHint') }}</span>
           <button
             v-if="session.settings"
             type="button"
@@ -1084,7 +1091,7 @@ function onEnter(event: KeyboardEvent): void {
             :disabled="!controlsActive"
             @click="emit('settings')"
           >
-            配置模型
+            {{ t('chat.configureModelBtn') }}
           </button>
         </div>
         <SubmissionWarning
@@ -1096,7 +1103,7 @@ function onEnter(event: KeyboardEvent): void {
           @abandon="emit('abandon-send')"
         />
         <p v-else-if="pendingSync" role="status" class="muted small send-feedback">
-          消息已提交，正在同步到对话…
+          {{ t('chat.messageSubmittedSyncing') }}
         </p>
 
         <div class="composer-compose-shell">
@@ -1105,12 +1112,12 @@ function onEnter(event: KeyboardEvent): void {
             ref="queuePopover"
             type="button"
             class="send-queue-popover"
-            title="将当前消息作为独立任务排队"
-            aria-label="排队发送"
+            :title="t('chat.queueSendTitle')"
+            :aria-label="t('chat.queueSend')"
             @click="queueDraftMessage"
           >
             <Icon name="clock" :size="15" />
-            <span>排队发送</span>
+            <span>{{ t('chat.queueSend') }}</span>
           </button>
 
           <form class="chat-compose" @submit.prevent="send()">
@@ -1126,7 +1133,7 @@ function onEnter(event: KeyboardEvent): void {
           />
 
           <div class="composer-bar">
-            <label class="sr-only" for="chat-message">发消息给 {{ bot.name }}</label>
+            <label class="sr-only" for="chat-message">{{ t('chat.composerLabel', { name: bot.name }) }}</label>
             <textarea
               id="chat-message"
               ref="composer"
@@ -1135,12 +1142,12 @@ function onEnter(event: KeyboardEvent): void {
               :disabled="!canSend"
               :placeholder="
                 urlOnly
-                  ? '粘贴 HTTP 或 HTTPS 网址…'
+                  ? t('chat.placeholderUrl')
                   : isApprovalPending
-                    ? '请先在上方卡片确认或拒绝；此处发送将排队等待…'
+                    ? t('chat.placeholderApprovalPending')
                     : botBusy
-                      ? '补充要求…'
-                      : '发送消息…'
+                      ? t('chat.placeholderInterject')
+                      : t('chat.placeholderMessage')
               "
               aria-describedby="composer-help"
               @keydown.enter="onEnter"
@@ -1160,8 +1167,8 @@ function onEnter(event: KeyboardEvent): void {
               v-if="session.chat"
               type="button"
               class="composer-tool-btn"
-              title="上传附件（支持图片与任意类型文件，可粘贴或拖放）"
-              aria-label="上传附件"
+              :title="t('chat.uploadAttachmentTitle')"
+              :aria-label="t('chat.uploadAttachment')"
               :disabled="!canSend || composerImages.items.value.length >= composerImages.maxTotalItems.value"
               @click="imageInput?.click()"
             >
@@ -1174,25 +1181,25 @@ function onEnter(event: KeyboardEvent): void {
               :class="{ 'is-stop': isStopMode }"
               :title="
                 isStopMode
-                  ? '停止当前任务（输入文字或附件可插话）'
+                  ? t('chat.stopTaskTitle')
                   : isApprovalPending
-                    ? '发送消息（将在上方卡片确认后执行）'
+                    ? t('chat.sendAfterApproval')
                     : botBusy
                       ? isTouchActions
-                        ? '发送插话（长按可排队发送）'
-                        : '发送插话（Ctrl+Enter 可排队发送）'
-                      : '发送消息'
+                        ? t('chat.sendInterjectLongPress')
+                        : t('chat.sendInterjectCtrlEnter')
+                      : t('chat.sendMessage')
               "
               :aria-label="
                 isStopMode
                   ? stoppingTask
-                    ? '停止中'
-                    : '停止任务'
+                    ? t('chat.stopping')
+                    : t('chat.stopTask')
                   : isApprovalPending
-                    ? '发送消息（将在上方卡片确认后执行）'
+                    ? t('chat.sendAfterApproval')
                     : botBusy
-                      ? '发送插话'
-                      : '发送消息'
+                      ? t('chat.sendInterject')
+                      : t('chat.sendMessage')
               "
               :disabled="
                 isStopMode
@@ -1212,7 +1219,7 @@ function onEnter(event: KeyboardEvent): void {
         </form>
         </div>
 
-        <p id="composer-help" class="sr-only">Enter 发送，Bot 工作中 Ctrl + Enter 排队，Shift + Enter 换行。支持粘贴或拖放附件。</p>
+        <p id="composer-help" class="sr-only">{{ t('chat.composerHelpSr') }}</p>
       </div>
     </div>
   </section>
@@ -1232,8 +1239,8 @@ function onEnter(event: KeyboardEvent): void {
   />
   <ConfirmDialog
     v-if="deleteTarget"
-    title="删除消息"
-    text="从对话中删除这条消息？之后的模型上下文也会排除它。已经完成的网页操作不会撤销。"
+    :title="t('chat.deleteMessage')"
+    :text="t('chat.deleteMessageConfirm')"
     :busy="deleteBusy"
     :error="deleteError"
     @close="deleteTarget = null"

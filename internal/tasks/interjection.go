@@ -188,7 +188,7 @@ func (s *Service) replyInterjection(r *run, t store.Task, parentID, parentGoal s
 		s.completeChat(r, reply)
 		return
 	}
-	_ = s.change(r, "failed", modelFailure(err, "回复未能生成；浏览器会话不受影响"))
+	_ = s.change(r, "failed", modelFailureCtx(r.ctx, err, "回复未能生成；浏览器会话不受影响"))
 }
 
 func supersededInputNotice(title string) string {

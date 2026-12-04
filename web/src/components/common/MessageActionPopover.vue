@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type CSSProperties } from 'vue'
+import { useLocale } from '@/composables/useLocale'
 import type { ContextMenuState, MenuActionItem } from '@/types'
 import Icon from './Icon.vue'
+
+const { t } = useLocale()
 
 type PopoverPlacement = 'above' | 'below' | 'none'
 
@@ -239,7 +242,7 @@ onBeforeUnmount(() => {
       :style="popoverStyle"
       role="menu"
       tabindex="-1"
-      :aria-label="menu.title || '消息操作'"
+      :aria-label="menu.title || t('common.messageActions')"
       @keydown="handleKeyDown"
     >
       <div class="message-popover-grid" role="presentation">

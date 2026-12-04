@@ -226,3 +226,25 @@ func TestContextCompactionLeafSummaryAndContextGrep(t *testing.T) {
 		t.Fatalf("expected context_grep DB failure error, got res=%s err=%v", errRes, err)
 	}
 }
+
+func TestMergeStreamChunksPreservesExtra(t *testing.T) {
+	first := schema.AssistantMessage("hi ", nil)
+	first.Extra = map[string]any{"botora.provider.model_origin": "oauth:gpt-5"}
+	second := &schema.Message{
+		Role: schema.Assistant,
+		ToolCalls: []schema.ToolCall{
+			{ID: "call_1", Type: "function", Function: schema.FunctionCall{Name: "shell", Arguments: `{"cmd":"pwd"}`}},
+		},
+		Extra: map[string]any{"botora.responses.raw_output": `[{"type":"function_call"}]`},
+	}
+	merged := mergeStreamChunks([]*schema.Message{first, second})
+	if merged == nil {
+		t.Fatal("expected merged message")
+	}
+	if merged.Extra["botora.provider.model_origin"] != "oauth:gpt-5" {
+		t.Fatalf("expected model_origin preserved, got %#v", merged.Extra)
+	}
+	if merged.Extra["botora.responses.raw_output"] != `[{"type":"function_call"}]` {
+		t.Fatalf("expected raw_output preserved, got %#v", merged.Extra)
+	}
+}

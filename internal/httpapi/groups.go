@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"botora/internal/i18n"
 	"botora/internal/limits"
 	"botora/internal/store"
 )
@@ -170,6 +171,7 @@ func (a *API) groupConversation(w http.ResponseWriter, r *http.Request, _ authIn
 		a.fail(w, r, err, "")
 		return
 	}
+	localizeGroupConversation(i18n.FromRequest(r), &c)
 	jsonOut(w, 200, c)
 }
 
@@ -236,6 +238,7 @@ func (a *API) submitGroupMessage(w http.ResponseWriter, r *http.Request, info au
 			}
 		}
 	}
+	localizeGroupMessage(i18n.FromRequest(r), &msg)
 	jsonOut(w, 202, map[string]any{"run": run, "message": msg})
 }
 

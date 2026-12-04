@@ -1,3 +1,4 @@
+import { translate, type MessageKey } from '@/composables/useLocale'
 import type {
   BotColorId,
   BotEffectId,
@@ -262,3 +263,31 @@ export const BOT_STATES: ReadonlyArray<{ id: BotMotionState; name: string }> = [
   { id: 'error', name: '出错' },
   { id: 'paused', name: '暂停' },
 ]
+
+export function getBotColorName(id: BotColorId): string {
+  return translate(`appearance.color.${id}` as MessageKey)
+}
+
+export function getBotShapeName(id: BotShapeId): string {
+  return translate(`appearance.shape.${id}.name` as MessageKey)
+}
+
+export function getBotShapePose(id: BotShapeId): string {
+  return translate(`appearance.shape.${id}.pose` as MessageKey)
+}
+
+export function getBotShapeNote(id: BotShapeId): string {
+  return translate(`appearance.shape.${id}.note` as MessageKey)
+}
+
+export function getBotEffectName(id: BotEffectId): string {
+  return translate(`appearance.effect.${id}` as MessageKey)
+}
+
+export function getBotEyeName(id: BotEyeId): string {
+  return translate(`appearance.eye.${id}` as MessageKey)
+}
+
+export function getBotMotionStateName(id: BotMotionState): string {
+  return translate(`appearance.motion.${id}` as MessageKey)
+}

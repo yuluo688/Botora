@@ -1,4 +1,4 @@
-import { onBeforeUnmount, ref, type Ref } from 'vue'
+import { onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import {
   getConversation,
   getGroupConversation,
@@ -8,6 +8,7 @@ import {
   listBots,
   listGroups,
 } from '@/api'
+import { getResolvedLocale, useLocale } from '@/composables/useLocale'
 import { formatErrorMessage } from '@/utils/format'
 import {
   ApiError,
@@ -24,6 +25,18 @@ import {
 } from '@/types'
 
 export type SyncStatus = '连接中' | '已连接' | '正在重连'
+
+export function formatSyncStatus(value: SyncStatus): string {
+  const { t } = useLocale()
+  switch (value) {
+    case '已连接':
+      return t('sync.connected')
+    case '正在重连':
+      return t('sync.reconnecting')
+    default:
+      return t('sync.connecting')
+  }
+}
 
 type RefreshTarget = 'bots' | 'groups' | 'thread' | 'workspace' | 'task'
 const allTargets: readonly RefreshTarget[] = ['bots', 'groups', 'thread', 'workspace', 'task']
@@ -49,6 +62,7 @@ export interface UseEventSyncOptions {
 }
 
 export function useEventSync(options: UseEventSyncOptions) {
+  const { resolvedLocale, t } = useLocale()
   const bots = ref<Bot[]>([])
   const groups = ref<ChatGroup[]>([])
   const conversation = ref<Conversation | null>(null)
@@ -230,7 +244,7 @@ export function useEventSync(options: UseEventSyncOptions) {
       if (!selected()) return
 
       syncError.value = ''
-      updated.value = new Date().toLocaleTimeString('zh-CN')
+      updated.value = new Date().toLocaleTimeString(getResolvedLocale())
       if (thread) conversation.value = thread
       if (groupThread) groupConversation.value = groupThread
       pruneLiveChat()
@@ -268,7 +282,7 @@ export function useEventSync(options: UseEventSyncOptions) {
       if (err instanceof ApiError && err.status === 401 && options.auth.value === session) {
         options.onUnauthorized()
       } else if (selected()) {
-        syncError.value = '暂时无法同步 Bot 数据。'
+        syncError.value = t('sync.error')
         if (id && !task.value) options.onTaskError(formatErrorMessage(err))
       }
     } finally {
@@ -284,10 +298,17 @@ export function useEventSync(options: UseEventSyncOptions) {
 
     const targets: RefreshTarget[] = []
     const stateChanged = stateEvents.has(event.type)
-    if (stateChanged) {
+    if (stateChanged || event.type === 'bots_changed') {
       targets.push('bots')
     }
-    if (event.group_id && (stateChanged || event.type === 'group_run_changed')) targets.push('groups')
+    if (
+      stateChanged ||
+      event.type === 'groups_changed' ||
+      event.type === 'bots_changed' ||
+      (event.group_id && event.type === 'group_run_changed')
+    ) {
+      targets.push('groups')
+    }
     if (event.task_id === options.selectedTaskId.value) targets.push('task')
     const isActiveBot = event.bot_id === options.activeBot.value
     const currentThread = options.activeMode?.value === 'group'
@@ -302,7 +323,7 @@ export function useEventSync(options: UseEventSyncOptions) {
     source?.close()
     clearTimeout(reconnectTimer)
     reconnectTimer = undefined
-    const stream = new EventSource('/api/events')
+    const stream = new EventSource(`/api/events?locale=${encodeURIComponent(resolvedLocale.value)}`)
     source = stream
     let opened = false
     stream.addEventListener('ready', (event: MessageEvent<string>) => {
@@ -364,6 +385,14 @@ export function useEventSync(options: UseEventSyncOptions) {
       }
     }
   }
+
+  watch(resolvedLocale, () => {
+    if (!options.auth.value) return
+    if (source) {
+      startEvents()
+    }
+    scheduleSync(allTargets)
+  })
 
   onBeforeUnmount(() => {
     stopEvents()

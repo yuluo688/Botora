@@ -7,6 +7,7 @@ import {
 } from '@/api'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
 import RoutineHistoryDialog from './RoutineHistoryDialog.vue'
 import { formatErrorMessage } from '@/utils/format'
 import {
@@ -15,6 +16,8 @@ import {
   routineStatus,
 } from '@/utils/routines'
 import type { Bot, Routine } from '@/types'
+
+const { t } = useLocale()
 
 const props = defineProps<{
   bot: Bot
@@ -94,11 +97,11 @@ watch(() => props.revision, () => {
 <template>
   <section class="routine-panel" aria-labelledby="routine-title">
     <div class="section-header">
-      <h2 id="routine-title">定时例程</h2>
+      <h2 id="routine-title">{{ t('bot.manage.tabRoutines') }}</h2>
     </div>
-    <p v-if="!ready && busy" role="status" class="muted small">正在加载例程…</p>
+    <p v-if="!ready && busy" role="status" class="muted small">{{ t('bot.routines.loading') }}</p>
     <p v-if="ready && !items.length" class="muted small">
-      暂无定时例程。在此 Bot 的对话中说明任务和触发时间。
+      {{ t('bot.routines.empty') }}
     </p>
     <details v-for="item in items" :key="item.id" class="routine-item">
       <summary>
@@ -114,26 +117,26 @@ watch(() => props.revision, () => {
       <p v-if="item.zone" class="muted small">{{ item.zone }}</p>
       <footer>
         <button v-if="!routineExpired(item)" type="button" :disabled="busy" @click="run(() => toggle(item))">
-          {{ item.enabled ? '暂停' : '启用' }}
+          {{ item.enabled ? t('common.pause') : t('common.enable') }}
         </button>
         <button
           v-if="item.last_task"
           type="button"
           @click="emit('task', { id: item.last_task, bot_id: bot.id })"
         >
-          <Icon name="external" :size="14" />上次结果
+          <Icon name="external" :size="14" />{{ t('bot.routines.lastResult') }}
         </button>
-        <button v-if="item.last_task" type="button" class="icon-button" aria-label="执行历史" title="执行历史" @click="historyTarget = item">
+        <button v-if="item.last_task" type="button" class="icon-button" :aria-label="t('bot.routines.history')" :title="t('bot.routines.history')" @click="historyTarget = item">
           <Icon name="clock" :size="14" />
         </button>
-        <button class="icon-button routine-delete" type="button" aria-label="删除例程" :disabled="busy" @click="deleteError = ''; deleteTarget = item">
+        <button class="icon-button routine-delete" type="button" :aria-label="t('bot.routines.deleteRoutine')" :disabled="busy" @click="deleteError = ''; deleteTarget = item">
           <Icon name="delete" :size="15" />
         </button>
       </footer>
     </details>
     <p v-if="error" class="error" role="alert">
       {{ error }}
-      <button v-if="!ready" type="button" @click="run(load)">重试</button>
+      <button v-if="!ready" type="button" @click="run(load)">{{ t('task.retry') }}</button>
     </p>
     <RoutineHistoryDialog
       v-if="historyTarget"
@@ -144,8 +147,8 @@ watch(() => props.revision, () => {
     />
     <ConfirmDialog
       v-if="deleteTarget"
-      title="删除 Bot 例程"
-      :text="`删除「${deleteTarget.name}」？\n已经派发的任务会继续。`"
+      :title="t('bot.routines.deleteDialogTitle')"
+      :text="t('bot.routines.deleteConfirmText', { name: deleteTarget.name })"
       icon="clock"
       :busy="busy"
       :error="deleteError"

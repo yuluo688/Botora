@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import AppLogo from '@/components/common/AppLogo.vue'
+import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
 import type { SetupStatus } from '@/types'
 import { describePasswordPolicy, passwordValidationError } from '@/utils/password'
+
+const { locale, localeOptions, setLocalePreference, t } = useLocale()
 
 const props = withDefaults(
   defineProps<{
@@ -41,7 +45,9 @@ const setupTokenMissing = computed(() => Boolean(props.setup?.setup_link_require
 
 const passwordMatchText = computed(() => {
   if (!confirmPassword.value) return ''
-  return newPassword.value === confirmPassword.value ? '两次输入一致' : '两次密码不一致'
+  return newPassword.value === confirmPassword.value
+    ? t('auth.passwordsMatch')
+    : t('auth.passwordsMismatch')
 })
 
 function handleSubmit(): void {
@@ -71,79 +77,103 @@ defineExpose({ clearInputs })
       <div class="auth-brand">
         <AppLogo :size="39" />
         <strong>Botora</strong>
+        <DarkSelect
+          :model-value="locale"
+          :options="localeOptions"
+          variant="compact"
+          align="right"
+          class="auth-locale-select"
+          :aria-label="t('locale.label')"
+          @update:model-value="setLocalePreference"
+        />
       </div>
 
-      <h1>{{ setup?.required ? '首次初始化' : '解锁工作台' }}</h1>
+      <h1>{{ setup?.required ? t('auth.setupTitle') : t('auth.unlockTitle') }}</h1>
       <form class="auth-form" @submit.prevent="handleSubmit">
         <div v-if="!setup?.required" class="auth-field">
-          <label for="password">管理员密码</label>
+          <label for="password">{{ t('auth.adminPassword') }}</label>
           <div class="input-with-action">
             <input
               id="password"
               v-model="password"
               :type="visible.password ? 'text' : 'password'"
               autocomplete="current-password"
-              placeholder="输入密码"
+              :placeholder="t('auth.passwordPlaceholder')"
               required
               :disabled="locking"
             >
-            <button type="button" class="input-visibility-btn" :aria-label="visible.password ? '隐藏当前密码' : '显示当前密码'" @click="visible.password = !visible.password">
-              {{ visible.password ? '隐藏' : '显示' }}
+            <button
+              type="button"
+              class="input-visibility-btn"
+              :aria-label="visible.password ? t('auth.hideCurrentPassword') : t('auth.showCurrentPassword')"
+              @click="visible.password = !visible.password"
+            >
+              {{ visible.password ? t('auth.hide') : t('auth.show') }}
             </button>
           </div>
         </div>
 
         <template v-else>
           <div v-if="setup?.setup_link_required && !setupToken" class="auth-field">
-            <label for="setup-code">一次性初始化码</label>
+            <label for="setup-code">{{ t('auth.setupCode') }}</label>
             <input
               id="setup-code"
               v-model="setupCode"
               type="password"
               autocomplete="off"
-              placeholder="从服务启动日志复制"
+              :placeholder="t('auth.setupCodePlaceholder')"
               required
               :disabled="locking"
             >
           </div>
 
           <div class="auth-field">
-            <label for="setup-password">新密码</label>
+            <label for="setup-password">{{ t('auth.newPassword') }}</label>
             <div class="input-with-action">
               <input
                 id="setup-password"
                 v-model="newPassword"
                 :type="visible.next ? 'text' : 'password'"
                 autocomplete="new-password"
-                placeholder="输入新密码"
+                :placeholder="t('auth.newPasswordPlaceholder')"
                 aria-describedby="setup-password-requirements"
                 :minlength="minLen"
                 required
                 :disabled="locking"
               >
-              <button type="button" class="input-visibility-btn" :aria-label="visible.next ? '隐藏新密码' : '显示新密码'" @click="visible.next = !visible.next">
-                {{ visible.next ? '隐藏' : '显示' }}
+              <button
+                type="button"
+                class="input-visibility-btn"
+                :aria-label="visible.next ? t('auth.hideNewPassword') : t('auth.showNewPassword')"
+                @click="visible.next = !visible.next"
+              >
+                {{ visible.next ? t('auth.hide') : t('auth.show') }}
               </button>
             </div>
             <p id="setup-password-requirements" class="small password-requirements" :data-ok="newPassword ? !passwordIssue : undefined">
-              {{ newPassword ? (passwordIssue || '符合密码要求') : describePasswordPolicy(minLen) }}
+              {{ newPassword ? (passwordIssue || t('auth.passwordMatchesPolicy')) : describePasswordPolicy(minLen) }}
             </p>
           </div>
 
           <div class="auth-field">
-            <label for="confirm-password">确认新密码</label>
+            <label for="confirm-password">{{ t('auth.confirmNewPassword') }}</label>
             <div class="input-with-action">
               <input
                 id="confirm-password"
                 v-model="confirmPassword"
                 :type="visible.confirm ? 'text' : 'password'"
                 autocomplete="new-password"
-                placeholder="再次输入新密码"
+                :placeholder="t('auth.confirmPasswordPlaceholder')"
                 required
                 :disabled="locking"
               >
-              <button type="button" class="input-visibility-btn" :aria-label="visible.confirm ? '隐藏确认密码' : '显示确认密码'" @click="visible.confirm = !visible.confirm">
-                {{ visible.confirm ? '隐藏' : '显示' }}
+              <button
+                type="button"
+                class="input-visibility-btn"
+                :aria-label="visible.confirm ? t('auth.hideConfirmPassword') : t('auth.showConfirmPassword')"
+                @click="visible.confirm = !visible.confirm"
+              >
+                {{ visible.confirm ? t('auth.hide') : t('auth.show') }}
               </button>
             </div>
             <p v-if="passwordMatchText" class="small auth-match" :data-ok="newPassword === confirmPassword">
@@ -161,7 +191,7 @@ defineExpose({ clearInputs })
           :disabled="locking || (setup?.required && (Boolean(passwordIssue) || setupTokenMissing))"
         >
           <Icon name="arrowRight" class="auth-submit-icon" :size="14" />
-          {{ setup?.required ? '设置密码并进入' : '登录' }}
+          {{ setup?.required ? t('auth.setupSubmit') : t('auth.loginSubmit') }}
         </button>
       </form>
     </main>

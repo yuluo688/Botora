@@ -1,8 +1,10 @@
 package tasks
 
 import (
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"botora/internal/agent"
 	"botora/internal/browser"
@@ -204,5 +206,49 @@ func TestAssistantClearsLiveAtomicallyWithCompletionAndTransition(t *testing.T) 
 	}
 	if a2.r.live != nil {
 		t.Fatalf("expected live output cleared when leaving running state: %+v", a2.r.live)
+	}
+}
+
+func TestFinishAssistantGenerationWithAutoEvolutionDoesNotDeadlock(t *testing.T) {
+	db, err := teststore.OpenWithBot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if _, err := db.SubmitChat("b1", "source", "触发失败以测试自动进化锁", ""); err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.Claim(t.Context(), "b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	svc := New(t.Context(), db, nil, Options{
+		ProductionModel: &stepTextMockModel{},
+		AutoEvolution:   true,
+	})
+	t.Cleanup(svc.Close)
+
+	r := &run{t: task, ctx: t.Context(), gen: 1, opt: svc.opt.Load()}
+	a := &assistantRun{s: svc, r: r, goal: task.Goal, allowed: make(map[string]sites.Site)}
+
+	done := make(chan bool, 1)
+	go func() {
+		done <- svc.finishAssistantGeneration(a, 1, "", errors.New("mock model failure"))
+	}()
+	select {
+	case ok := <-done:
+		if !ok || r.t.State != "failed" {
+			t.Fatalf("unexpected result: ok=%v task=%+v", ok, r.t)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("finishAssistantGeneration deadlocked with AutoEvolution enabled")
+	}
+
+	if _, err := svc.Workspace("b1", "owner"); err != nil {
+		t.Fatalf("Workspace failed after task finish: %v", err)
+	}
+	if active, manual := svc.UpdateActivity(); active != 0 || manual {
+		t.Fatalf("unexpected UpdateActivity after task finish: active=%d manual=%v", active, manual)
 	}
 }

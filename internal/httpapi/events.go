@@ -8,10 +8,13 @@ import (
 	"strconv"
 	"time"
 
+	"botora/internal/i18n"
+	"botora/internal/tasks"
 	"botora/internal/updater"
 )
 
 func (a *API) events(w http.ResponseWriter, r *http.Request, info authInfo) {
+	loc := i18n.FromRequest(r)
 	ctx, release, err := a.db.WatchSession(r.Context(), info.owner)
 	if err != nil {
 		a.problem(w, r, 401, "unauthorized", "会话已失效，请重新登录", nil)
@@ -55,6 +58,16 @@ func (a *API) events(w http.ResponseWriter, r *http.Request, info authInfo) {
 	}
 	writeLive := func() bool {
 		if turns, revision := a.tasks.LiveChatFeed(liveRevision); revision != liveRevision {
+			if loc != i18n.ZhCN {
+				localized := make([]tasks.LiveChatTurn, len(turns))
+				copy(localized, turns)
+				for i := range localized {
+					if localized[i].Tool != "" {
+						localized[i].Tool = i18n.Localize(loc, localized[i].Tool)
+					}
+				}
+				turns = localized
+			}
 			b, _ := json.Marshal(turns)
 			if !write(fmt.Sprintf("event: chat_stream\ndata: %s\n\n", b)) {
 				return false
@@ -73,6 +86,9 @@ durableEvents:
 		}
 		if len(events) > 0 {
 			for _, e := range events {
+				if loc != i18n.ZhCN {
+					e.Message = i18n.Localize(loc, e.Message)
+				}
 				b, _ := json.Marshal(e)
 				if !write(fmt.Sprintf("id: %d\ndata: %s\n\n", e.ID, b)) {
 					return
@@ -92,7 +108,7 @@ durableEvents:
 				}
 			}
 			if a.updater != nil {
-				b, _ := json.Marshal(a.updater.Status())
+				b, _ := json.Marshal(localizeUpdateStatus(loc, a.updater.Status()))
 				if !write(fmt.Sprintf("event: system_update\ndata: %s\n\n", b)) {
 					return
 				}
@@ -120,7 +136,7 @@ durableEvents:
 					return
 				}
 			case st := <-updateCh:
-				b, _ := json.Marshal(st)
+				b, _ := json.Marshal(localizeUpdateStatus(loc, st))
 				if !write(fmt.Sprintf("event: system_update\ndata: %s\n\n", b)) {
 					return
 				}

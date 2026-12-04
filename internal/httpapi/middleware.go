@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 
+	"botora/internal/i18n"
 	"botora/internal/limits"
 	"botora/internal/platform"
 	"botora/internal/store"
@@ -48,12 +49,12 @@ func decodeLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) e
 	return nil
 }
 
-func (a *API) problem(w http.ResponseWriter, _ *http.Request, status int, code, message string, extra map[string]any) {
+func (a *API) problem(w http.ResponseWriter, r *http.Request, status int, code, message string, extra map[string]any) {
 	if extra == nil {
 		extra = map[string]any{}
 	}
 	extra["code"] = code
-	extra["message"] = message
+	extra["message"] = i18n.Localize(i18n.FromRequest(r), message)
 	extra["request_id"] = store.ID()
 	jsonOut(w, status, extra)
 }

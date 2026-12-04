@@ -5,14 +5,16 @@ import (
 	"net/http"
 
 	"botora/internal/buildinfo"
+	"botora/internal/i18n"
 	"botora/internal/store"
 	"botora/internal/updater"
 )
 
 func (a *API) systemUpdateStatus(w http.ResponseWriter, r *http.Request, _ authInfo) {
+	loc := i18n.FromRequest(r)
 	if a.updater == nil {
 		env := updater.DetectEnvironment("", buildinfo.Version, false)
-		jsonOut(w, http.StatusOK, updater.Status{
+		jsonOut(w, http.StatusOK, localizeUpdateStatus(loc, updater.Status{
 			CurrentVersion: buildinfo.Version,
 			Commit:         buildinfo.Commit,
 			SchemaVersion:  store.SchemaVersion(),
@@ -22,10 +24,10 @@ func (a *API) systemUpdateStatus(w http.ResponseWriter, r *http.Request, _ authI
 			EnvReason:      env.Reason,
 			State:          updater.StateIdle,
 			Preferences:    updater.Preferences{AutoCheck: true, AutoDownload: true, Channel: updater.ChannelStable},
-		})
+		}))
 		return
 	}
-	jsonOut(w, http.StatusOK, a.updater.Status())
+	jsonOut(w, http.StatusOK, localizeUpdateStatus(loc, a.updater.Status()))
 }
 
 func (a *API) systemUpdateCheck(w http.ResponseWriter, r *http.Request, _ authInfo) {
@@ -33,12 +35,13 @@ func (a *API) systemUpdateCheck(w http.ResponseWriter, r *http.Request, _ authIn
 		a.problem(w, r, http.StatusServiceUnavailable, "updater_unavailable", "当前运行实例未启用系统更新服务", nil)
 		return
 	}
+	loc := i18n.FromRequest(r)
 	status, err := a.updater.CheckNow(r.Context())
 	if err != nil {
-		a.problem(w, r, http.StatusBadGateway, "update_check_failed", err.Error(), map[string]any{"status": status})
+		a.problem(w, r, http.StatusBadGateway, "update_check_failed", err.Error(), map[string]any{"status": localizeUpdateStatus(loc, status)})
 		return
 	}
-	jsonOut(w, http.StatusOK, status)
+	jsonOut(w, http.StatusOK, localizeUpdateStatus(loc, status))
 }
 
 func (a *API) systemUpdateDownload(w http.ResponseWriter, r *http.Request, _ authInfo) {
@@ -46,6 +49,7 @@ func (a *API) systemUpdateDownload(w http.ResponseWriter, r *http.Request, _ aut
 		a.problem(w, r, http.StatusServiceUnavailable, "updater_unavailable", "当前运行实例未启用系统更新服务", nil)
 		return
 	}
+	loc := i18n.FromRequest(r)
 	status, err := a.updater.DownloadNow(r.Context())
 	if err != nil {
 		code := http.StatusBadGateway
@@ -54,10 +58,10 @@ func (a *API) systemUpdateDownload(w http.ResponseWriter, r *http.Request, _ aut
 			code = http.StatusConflict
 			problemCode = "schema_mismatch"
 		}
-		a.problem(w, r, code, problemCode, err.Error(), map[string]any{"status": status})
+		a.problem(w, r, code, problemCode, err.Error(), map[string]any{"status": localizeUpdateStatus(loc, status)})
 		return
 	}
-	jsonOut(w, http.StatusOK, status)
+	jsonOut(w, http.StatusOK, localizeUpdateStatus(loc, status))
 }
 
 func (a *API) systemUpdateApply(w http.ResponseWriter, r *http.Request, _ authInfo) {
@@ -72,15 +76,17 @@ func (a *API) systemUpdateApply(w http.ResponseWriter, r *http.Request, _ authIn
 			return
 		}
 	}
+	loc := i18n.FromRequest(r)
 	status, err := a.updater.Apply(req)
 	if err != nil {
+		localizedStatus := localizeUpdateStatus(loc, status)
 		switch {
 		case errors.Is(err, updater.ErrApplyBlocked):
-			a.problem(w, r, http.StatusConflict, "update_blocked", err.Error(), map[string]any{"status": status})
+			a.problem(w, r, http.StatusConflict, "update_blocked", err.Error(), map[string]any{"status": localizedStatus})
 		case errors.Is(err, updater.ErrSchemaMismatch):
-			a.problem(w, r, http.StatusConflict, "schema_mismatch", err.Error(), map[string]any{"status": status})
+			a.problem(w, r, http.StatusConflict, "schema_mismatch", err.Error(), map[string]any{"status": localizedStatus})
 		default:
-			a.problem(w, r, http.StatusBadRequest, "update_apply_failed", err.Error(), map[string]any{"status": status})
+			a.problem(w, r, http.StatusBadRequest, "update_apply_failed", err.Error(), map[string]any{"status": localizedStatus})
 		}
 		return
 	}
@@ -88,7 +94,7 @@ func (a *API) systemUpdateApply(w http.ResponseWriter, r *http.Request, _ authIn
 	if status.WaitIdlePending {
 		httpStatus = http.StatusOK
 	}
-	jsonOut(w, httpStatus, status)
+	jsonOut(w, httpStatus, localizeUpdateStatus(loc, status))
 }
 
 func (a *API) systemUpdateCancelWait(w http.ResponseWriter, r *http.Request, _ authInfo) {
@@ -96,5 +102,5 @@ func (a *API) systemUpdateCancelWait(w http.ResponseWriter, r *http.Request, _ a
 		a.problem(w, r, http.StatusServiceUnavailable, "updater_unavailable", "当前运行实例未启用系统更新服务", nil)
 		return
 	}
-	jsonOut(w, http.StatusOK, a.updater.CancelWaitIdle())
+	jsonOut(w, http.StatusOK, localizeUpdateStatus(i18n.FromRequest(r), a.updater.CancelWaitIdle()))
 }

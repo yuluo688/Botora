@@ -3,6 +3,8 @@ import { computed } from 'vue'
 import BotAvatar from '@/components/bot/BotAvatar.vue'
 import Icon from '@/components/common/Icon.vue'
 import MarkdownText from '@/components/common/MarkdownText.vue'
+import { useLocale } from '@/composables/useLocale'
+import { CHATGPT_USAGE_MANAGE_URL } from '@/utils/settings'
 import {
   buildDisplayNotices,
   formatLiveStatusLabel,
@@ -59,7 +61,10 @@ const props = withDefaults(
 const emit = defineEmits<{
   takeover: []
   task: [target: { id: string; bot_id: string }]
+  'open-settings': []
 }>()
+
+const { t } = useLocale()
 
 const hasVisibleReply = computed(() => Boolean(props.reply?.trim()) && !props.replyDeleted)
 const liveOutput = computed(() =>
@@ -80,7 +85,7 @@ const takeoverText = computed(
   () =>
     props.fallbackNotice?.trim() ||
     formatLiveStatusLabel('waiting_user', props.progress || props.message) ||
-    (props.hostDesktop ? '宿主机桌面需要你接管操作。' : '浏览器页面需要你接管确认。'),
+    (props.hostDesktop ? t('chat.hostDesktopNeedTakeover') : t('chat.browserNeedTakeover')),
 )
 
 const displayNotices = computed(() => {
@@ -109,7 +114,8 @@ const showLiveStatus = computed(
 const liveStatusText = computed(() => {
   const status = formatLiveStatusLabel(props.state, props.progress || props.message)
   const tool = liveOutput.value?.tool
-  return tool && !status.includes('（本步骤已耗时 ') ? `正在调用工具 ${tool}` : status
+  const hasElapsed = /已耗[时時]\s+\d+\s+秒|\d+\s+s elapsed|経過時間:\s*\d+\s*秒/.test(status)
+  return tool && !hasElapsed ? t('chat.callingTool', { tool }) : status
 })
 
 const terminalNoteText = computed(() => sanitizeTerminalMessage(props.state, props.message))
@@ -119,6 +125,16 @@ const showTerminalNote = computed(
     isTerminalErrorState(props.state) &&
     props.reply?.trim() !== terminalNoteText.value,
 )
+const isQuotaExceededNote = computed(
+  () =>
+    terminalNoteText.value.includes('chatgpt.com/settings/usage') ||
+    terminalNoteText.value.includes('subscription_sharing_usage_limit_exceeded'),
+)
+const isOAuthSettingsNote = computed(() =>
+  /重新登录授权|重新登入授權|Sign in again|再認証|启用套餐额度|啟用方案額度|enable plan usage|プラン利用枠を有効|重新绑定账号|重新綁定帳號|reconnect account|再連携/i.test(
+    terminalNoteText.value,
+  ),
+)
 
 function findBot(id: string): Bot | undefined {
   return props.bots.find((item) => item.id === id)
@@ -127,11 +143,11 @@ function findBot(id: string): Bot | undefined {
 function exchangeStateLabel(state: string): string {
   switch (state) {
     case 'running':
-      return '沟通中'
+      return t('chat.exchangeRunning')
     case 'succeeded':
-      return '已答复'
+      return t('chat.exchangeReplied')
     default:
-      return '失败'
+      return t('chat.exchangeFailed')
   }
 }
 </script>
@@ -169,21 +185,27 @@ function exchangeStateLabel(state: string): string {
             static
           />
           <span>
-            向 <strong>{{ ex.to_bot_name || findBot(ex.to_bot_id)?.name || ex.to_bot_id }}</strong>{{ ex.child_task_id ? ' 委派任务' : ' 协作提问' }}
+            {{ t('chat.delegateToLead') }}<strong>{{ ex.to_bot_name || findBot(ex.to_bot_id)?.name || ex.to_bot_id }}</strong>{{ ex.child_task_id ? t('chat.delegateTaskSuffix') : t('chat.collaborateAskSuffix') }}
           </span>
           <span class="badge" :data-state="ex.state">
             {{ exchangeStateLabel(ex.state) }}
           </span>
         </div>
         <p class="bot-exchange-prompt">{{ ex.prompt }}</p>
-        <p v-if="ex.reply" class="bot-exchange-reply">{{ ex.reply }}</p>
+        <div v-if="ex.reply" class="bot-exchange-reply">
+          <MarkdownText
+            :text="ex.reply"
+            :bot-id="ex.to_bot_id || botId"
+            :task-id="ex.child_task_id || taskId"
+          />
+        </div>
         <button
           v-if="ex.child_task_id"
           type="button"
           class="text-button"
           @click="emit('task', { id: ex.child_task_id, bot_id: ex.to_bot_id })"
         >
-          查看委派任务
+          {{ t('chat.viewDelegatedTask') }}
         </button>
       </div>
     </div>
@@ -216,7 +238,7 @@ function exchangeStateLabel(state: string): string {
           :disabled="!controlsActive"
           @click="emit('takeover')"
         >
-          {{ hostDesktop ? '接管桌面' : '接管浏览器' }}
+          {{ hostDesktop ? t('chat.takeoverDesktop') : t('chat.takeoverBrowser') }}
         </button>
       </div>
     </div>
@@ -235,7 +257,7 @@ function exchangeStateLabel(state: string): string {
           @click="emit('takeover')"
         >
           <Icon name="screen" :size="13" />
-          接管
+          {{ t('chat.takeover') }}
         </button>
         <button
           v-if="canViewProcess && taskId && botId"
@@ -244,7 +266,7 @@ function exchangeStateLabel(state: string): string {
           :disabled="!controlsActive"
           @click="emit('task', { id: taskId, bot_id: botId })"
         >
-          查看过程
+          {{ t('chat.viewProcess') }}
           <Icon name="chevron" :size="12" />
         </button>
       </div>
@@ -252,6 +274,27 @@ function exchangeStateLabel(state: string): string {
 
     <div v-if="showTerminalNote" class="bot-terminal-note" :data-state="state">
       <span>{{ terminalNoteText }}</span>
+      <div v-if="isQuotaExceededNote || isOAuthSettingsNote" class="bot-terminal-actions">
+        <a
+          v-if="isQuotaExceededNote"
+          class="bot-quota-cta accent"
+          :href="CHATGPT_USAGE_MANAGE_URL"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <Icon name="external" :size="12" />
+          <span>{{ t('chat.manageUsage') }}</span>
+        </a>
+        <button
+          v-if="isOAuthSettingsNote"
+          type="button"
+          class="bot-quota-cta accent"
+          @click="emit('open-settings')"
+        >
+          <Icon name="settings" :size="12" />
+          <span>{{ t('chat.modelSettings') }}</span>
+        </button>
+      </div>
     </div>
   </div>
 </template>

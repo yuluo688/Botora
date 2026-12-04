@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"botora/internal/agent"
+	"botora/internal/i18n"
 	"botora/internal/provider"
 	"botora/internal/skill"
 	"botora/internal/store"
@@ -49,13 +50,13 @@ func (s *Service) DraftSkill(ctx context.Context, taskID string, source store.Sk
 	goal, result := redactSkillSource(source.Goal, source.Result)
 	draft, err := agent.GenerateSkillDraft(provider.WithReasoningEffort(provider.WithContextBudget(ctx), bot.ReasoningEffort), m, goal, result)
 	if err != nil {
-		return "", SkillModelError{modelFailure(err, "模型未返回可用的 Skill 草稿")}
+		return "", SkillModelError{modelFailureCtx(ctx, err, "模型未返回可用的 Skill 草稿")}
 	}
 	markdown, err := skill.DraftMarkdown(skill.Item{
 		ID: skill.DraftID(taskID), Name: draft.Name, Description: draft.Description, Content: draft.Content,
 	})
 	if err != nil {
-		return "", SkillModelError{"模型返回的 Skill 草稿格式无效，请重新生成"}
+		return "", SkillModelError{i18n.Tr(i18n.FromContext(ctx), "模型返回的 Skill 草稿格式无效，请重新生成")}
 	}
 	return markdown, nil
 }
@@ -95,7 +96,7 @@ func (s *Service) RunSkillExample(ctx context.Context, botID, markdown, input st
 	defer cancel()
 	reply, err := agent.RunSkillExample(provider.WithReasoningEffort(provider.WithContextBudget(ctx), bot.ReasoningEffort), m, bot.Role, markdown, input)
 	if err != nil {
-		return "", SkillModelError{modelFailure(err, "模型未返回可用的样例试跑结果")}
+		return "", SkillModelError{modelFailureCtx(ctx, err, "模型未返回可用的样例试跑结果")}
 	}
 	return reply, nil
 }

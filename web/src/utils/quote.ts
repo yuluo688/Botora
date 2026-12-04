@@ -1,3 +1,4 @@
+import { translate } from '@/composables/useLocale'
 import type { MessageQuote } from '@/types'
 
 const flashTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>()
@@ -5,8 +6,8 @@ const flashTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>()
 export function formatQuoteSender(quote: MessageQuote, fallbackSender = ''): string {
   const named = quote.sender_name?.trim()
   if (named) return named
-  if (quote.role === 'user') return '你'
-  if (quote.role === 'assistant' || quote.role === 'bot') return fallbackSender || 'Bot'
+  if (quote.role === 'user') return translate('common.you')
+  if (quote.role === 'assistant' || quote.role === 'bot') return fallbackSender || translate('common.bot')
   return fallbackSender
 }
 

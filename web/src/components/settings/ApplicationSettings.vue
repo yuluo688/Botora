@@ -5,18 +5,22 @@ import {
   getAppSettings,
   saveAppSettings,
   testModelProvider,
+  updateLocalePreference,
 } from '@/api'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale, type LocalePreference } from '@/composables/useLocale'
 import { useMediaQuery } from '@/composables/useMediaQuery'
-import { THEME_OPTIONS, useTheme, type ThemePreference } from '@/composables/useTheme'
+import { themeOptions, useTheme, type ThemePreference } from '@/composables/useTheme'
 import { formatErrorMessage } from '@/utils/format'
 import { describePasswordPolicy, passwordValidationError } from '@/utils/password'
 import {
   analyzeEndpoint,
   blankProvider,
   buildModelSelectOptions,
+  CHATGPT_RESPONSES_ENDPOINT,
+  CHATGPT_USAGE_MANAGE_URL,
   cloneProvider,
   CONTEXT_TOKEN_PRESETS,
   endpointPlaceholderForProtocol,
@@ -25,14 +29,20 @@ import {
   formatProtocolLabel,
   isProvidersStateEqual,
   makeProviderId,
+  normalizeAuthType,
   normalizeProtocol,
+  normalizeWireAuthType,
 } from '@/utils/settings'
 import {
   ApiError,
   type AppSettings,
+  type ChatGPTModelSummary,
+  type ChatGPTOAuthAccount,
+  type ChatGPTOAuthState,
   type MCPServer,
   type ModelProvider,
   type ProbeProviderResponse,
+  type ProviderAuthType,
   type RemoteAccessConfig,
   type SessionInfo,
   type SettingsResponse,
@@ -40,6 +50,7 @@ import {
   type TailscaleConfig,
   type UpdateChannel,
 } from '@/types'
+import ChatGPTOAuthPanel from './ChatGPTOAuthPanel.vue'
 import MCPSettingsTab from './MCPSettingsTab.vue'
 import PasswordVaultTab from './PasswordVaultTab.vue'
 import SkillSettingsTab from './SkillSettingsTab.vue'
@@ -67,7 +78,16 @@ const emit = defineEmits<{
   updateStatus: [status: SystemUpdateStatus]
   restarting: [version: string]
   skillDraft: [taskId: string]
+  oauthState: [state: ChatGPTOAuthState | null]
 }>()
+
+const { locale, localeOptions, setLocalePreference, t } = useLocale()
+
+function handleLocaleChange(value: string): void {
+  const next = value as LocalePreference
+  setLocalePreference(next)
+  void updateLocalePreference(next).catch(() => {})
+}
 
 const dialog = ref<HTMLDialogElement | null>(null)
 const pageContainer = ref<HTMLElement | null>(null)
@@ -87,22 +107,22 @@ const PROTOCOL_OPTIONS = [
   { value: 'gemini', label: 'Google Gemini (generateContent)' },
 ] as const
 
-const settingsTabs = [
-  { id: 'model', name: '模型配置', short: '模型', icon: 'sparkle' },
-  { id: 'mcp', name: 'MCP 服务', short: 'MCP', icon: 'settings' },
-  { id: 'skills', name: 'Skill 技能', short: 'Skill', icon: 'file' },
-  { id: 'remote', name: '远程访问', short: '远程', icon: 'globe' },
-  { id: 'password', name: '管理员密码', short: '管理员密码', icon: 'lock' },
-  { id: 'vault', name: '保管库', short: '保管库', icon: 'folder' },
-  { id: 'system', name: '系统管理', short: '系统管理', icon: 'sliders' },
-  { id: 'update', name: '系统更新', short: '更新', icon: 'download' },
-] as const
+const settingsTabs = computed(() => [
+  { id: 'model', name: t('settings.tabModels'), short: t('settings.tabModelsShort'), icon: 'sparkle' },
+  { id: 'mcp', name: t('mcp.title'), short: 'MCP', icon: 'settings' },
+  { id: 'skills', name: t('bot.ext.skills'), short: 'Skills', icon: 'file' },
+  { id: 'remote', name: t('tailscale.title'), short: t('settings.tabRemoteShort'), icon: 'globe' },
+  { id: 'password', name: t('auth.adminPassword'), short: t('auth.adminPassword'), icon: 'lock' },
+  { id: 'vault', name: t('settings.tabVault'), short: t('settings.tabVault'), icon: 'folder' },
+  { id: 'system', name: t('settings.tabSystem'), short: t('settings.tabSystem'), icon: 'sliders' },
+  { id: 'update', name: t('sysUpdate.title'), short: t('settings.tabUpdatesShort'), icon: 'download' },
+] as const)
 
-const systemToggles: { key: SystemToggle; label: string; description: string; defaultValue: boolean }[] = [
-  { key: 'auto_start', label: '开机启动', description: '登录 Windows 后在后台启动 Botora。', defaultValue: true },
-  { key: 'token_usage_enabled', label: 'Token 用量', description: '记录模型用量并显示用量报告。关闭后立即停止统计。', defaultValue: true },
-  { key: 'system_log_enabled', label: '系统日志', description: '在本机记录 Botora 的运行事件和错误。', defaultValue: false },
-]
+const systemToggles = computed<{ key: SystemToggle; label: string; description: string; defaultValue: boolean }[]>(() => [
+  { key: 'auto_start', label: t('settings.toggle.autoStartLabel'), description: t('settings.toggle.autoStartDesc'), defaultValue: true },
+  { key: 'token_usage_enabled', label: t('usage.title'), description: t('settings.toggle.tokenUsageDesc'), defaultValue: true },
+  { key: 'system_log_enabled', label: t('settings.toggle.systemLogLabel'), description: t('settings.toggle.systemLogDesc'), defaultValue: false },
+])
 
 const activeTab = ref<SettingsTab>(props.initialTab ?? 'model')
 const modelPage = ref<ModelPage>('list')
@@ -112,7 +132,7 @@ const childTitles = reactive({ mcp: '', skills: '', vault: '' })
 const mobileSubpage = computed(() => {
   if (!mobile.value) return null
   if (activeTab.value === 'model' && modelPage.value === 'edit-provider') {
-    return { title: editingIndex.value >= 0 ? '编辑模型提供商' : '添加提供商与模型', icon: 'sparkle' }
+    return { title: editingIndex.value >= 0 ? t('settings.editProviderTitle') : t('settings.addProviderTitle'), icon: 'sparkle' }
   }
   if (activeTab.value === 'mcp' && childTitles.mcp) return { title: childTitles.mcp, icon: 'settings' }
   if (activeTab.value === 'skills' && childTitles.skills) return { title: childTitles.skills, icon: 'file' }
@@ -121,11 +141,11 @@ const mobileSubpage = computed(() => {
 })
 const mobileHeader = computed(() => mobileSubpage.value ?? (
   mobile.value && activeTab.value === 'password'
-    ? { title: '管理员密码', icon: 'lock' }
+    ? { title: t('auth.adminPassword'), icon: 'lock' }
     : mobile.value && activeTab.value === 'remote'
-      ? { title: '远程访问', icon: 'globe' }
+      ? { title: t('tailscale.title'), icon: 'globe' }
       : mobile.value && activeTab.value === 'update'
-        ? { title: '系统更新', icon: 'download' }
+        ? { title: t('sysUpdate.title'), icon: 'download' }
         : null
 ))
 
@@ -169,13 +189,15 @@ const defaultModelId = ref('')
 const useDefaultForUnspecified = ref(true)
 const backupModel = ref('')
 const backupOptions = computed(() =>
-  buildModelSelectOptions(providers.value, '', '不使用备用模型').filter(
+  buildModelSelectOptions(providers.value, '', t('settings.noBackupModel')).filter(
     (option) => option.value !== `${defaultProviderId.value}\0${defaultModelId.value}`,
   ),
 )
 
 interface ProviderDraftSnapshot {
   name: string
+  authType: string
+  oauthAccountId: string
   protocol: string
   endpoint: string
   apiKey: string
@@ -190,6 +212,8 @@ const customModelDraft = ref('')
 const providerContextDraft = ref<number | ''>('')
 const draftBaseline = ref<ProviderDraftSnapshot | null>(null)
 const discoveredModels = ref<string[]>([])
+const discoveredModelNames = ref<Record<string, string>>({})
+const chatGPTOAuth = ref<ChatGPTOAuthState | null>(null)
 const probeBusy = ref(false)
 const probeResult = ref<ProbeProviderResponse | null>(null)
 const probeError = ref('')
@@ -220,6 +244,8 @@ let pendingLeave: (() => void) | null = null
 function snapshotDraft(): ProviderDraftSnapshot {
   return {
     name: draftProvider.value.name.trim(),
+    authType: normalizeAuthType(draftProvider.value.auth_type),
+    oauthAccountId: draftProvider.value.oauth_account_id ?? '',
     protocol: normalizeProtocol(draftProvider.value.protocol),
     endpoint: draftProvider.value.endpoint.trim(),
     apiKey: (draftProvider.value.api_key ?? '').trim(),
@@ -235,6 +261,8 @@ function isDraftModified(): boolean {
   const cur = snapshotDraft()
   if (
     cur.name !== base.name ||
+    cur.authType !== base.authType ||
+    cur.oauthAccountId !== base.oauthAccountId ||
     cur.protocol !== base.protocol ||
     cur.endpoint !== base.endpoint ||
     cur.apiKey !== base.apiKey ||
@@ -281,6 +309,161 @@ watch(hasUnsavedChanges, (dirty) => {
 const endpointAnalysis = computed(() =>
   analyzeEndpoint(draftProvider.value.endpoint, draftProvider.value.protocol),
 )
+
+const isDraftChatGPTOAuth = computed(
+  () => normalizeAuthType(draftProvider.value.auth_type) === 'chatgpt_oauth',
+)
+
+const selectedChatGPTAccount = computed(() => {
+  const id = draftProvider.value.oauth_account_id
+  if (!id || !chatGPTOAuth.value) return undefined
+  return chatGPTOAuth.value.accounts.find((a) => a.id === id)
+})
+
+function providerOAuthAccount(p: ModelProvider): ChatGPTOAuthAccount | undefined {
+  if (normalizeAuthType(p.auth_type) !== 'chatgpt_oauth' || !p.oauth_account_id) return undefined
+  return chatGPTOAuth.value?.accounts.find((a) => a.id === p.oauth_account_id)
+}
+
+function oauthAccountStatusLabel(status?: string): string {
+  switch (status) {
+    case 'connected':
+      return t('settings.oauthStatus.connected')
+    case 'plan_disabled':
+      return t('settings.oauthStatus.planDisabled')
+    case 'reauth_required':
+      return t('chat.reauthorizeRequired')
+    case 'signed_out':
+      return t('oauth.status.signedOut')
+    default:
+      return ''
+  }
+}
+
+function providerOAuthStatusText(p: ModelProvider): string {
+  const acct = providerOAuthAccount(p)
+  if (!acct) return ''
+  const status = oauthAccountStatusLabel(acct.status)
+  const acctLabel = (acct.label || acct.email || '').trim()
+  const provName = (p.name || p.id || '').trim()
+  if (acctLabel && acctLabel !== provName) {
+    return status ? `${acctLabel} · ${status}` : acctLabel
+  }
+  return status
+}
+
+function modelCheckboxLabel(id: string): string {
+  const display = discoveredModelNames.value[id]?.trim()
+  return display && display !== id ? `${display} (${id})` : id
+}
+
+function handleOAuthStateUpdate(next: ChatGPTOAuthState): void {
+  chatGPTOAuth.value = next
+  emit('oauthState', next)
+}
+
+function populateModelsFromAccount(acct: ChatGPTOAuthAccount | undefined): void {
+  if (!acct?.cached_models?.length) return
+  const nextNames = { ...discoveredModelNames.value }
+  const ids: string[] = []
+  for (const item of acct.cached_models) {
+    ids.push(item.id)
+    if (item.display_name) nextNames[item.id] = item.display_name
+  }
+  discoveredModels.value = ids
+  discoveredModelNames.value = nextNames
+  if (draftProvider.value.models.length === 0 && acct.cached_models[0]) {
+    draftProvider.value.models.push({
+      id: acct.cached_models[0].id,
+      display_name: acct.cached_models[0].display_name || undefined,
+    })
+  }
+}
+
+function setDraftAuthType(nextType: ProviderAuthType): void {
+  const normalized = normalizeAuthType(nextType)
+  if (normalizeAuthType(draftProvider.value.auth_type) === normalized) return
+  clearModelFeedback()
+  probeError.value = ''
+  probeResult.value = null
+  draftProvider.value.auth_type = normalized
+  if (normalized === 'chatgpt_oauth') {
+    draftProvider.value.protocol = 'responses'
+    draftProvider.value.endpoint = CHATGPT_RESPONSES_ENDPOINT
+    draftProvider.value.api_key = ''
+    discoveredModels.value = []
+    const accounts = chatGPTOAuth.value?.accounts ?? []
+    const preferred = accounts.find((a) => a.status === 'connected') ?? accounts[0]
+    if (preferred) {
+      draftProvider.value.oauth_account_id = preferred.id
+      if (!draftProvider.value.name.trim()) {
+        draftProvider.value.name = preferred.label || preferred.email || 'ChatGPT'
+      }
+      populateModelsFromAccount(preferred)
+    } else {
+      draftProvider.value.oauth_account_id = ''
+    }
+  } else {
+    draftProvider.value.oauth_account_id = ''
+    if (draftProvider.value.endpoint === CHATGPT_RESPONSES_ENDPOINT) {
+      draftProvider.value.endpoint = ''
+    }
+  }
+}
+
+function handleSelectOAuthAccount(accountId: string): void {
+  clearModelFeedback()
+  draftProvider.value.oauth_account_id = accountId
+  const acct = chatGPTOAuth.value?.accounts.find((a) => a.id === accountId)
+  if (acct) {
+    if (!draftProvider.value.name.trim()) {
+      draftProvider.value.name = acct.label || acct.email || 'ChatGPT'
+    }
+    discoveredModels.value = []
+    populateModelsFromAccount(acct)
+  }
+}
+
+function handleOAuthModelsDiscovered(acct: ChatGPTOAuthAccount, models: ChatGPTModelSummary[]): void {
+  clearModelFeedback()
+  probeError.value = ''
+  const names: Record<string, string> = { ...discoveredModelNames.value }
+  const ids: string[] = []
+  for (const m of models) {
+    ids.push(m.id)
+    if (m.display_name) names[m.id] = m.display_name
+  }
+  discoveredModels.value = ids
+  discoveredModelNames.value = names
+  draftProvider.value.oauth_account_id = acct.id
+  if (!draftProvider.value.name.trim()) {
+    draftProvider.value.name = acct.label || acct.email || 'ChatGPT'
+  }
+  if (draftProvider.value.models.length === 0 && models[0]) {
+    draftProvider.value.models.push({
+      id: models[0].id,
+      display_name: models[0].display_name || undefined,
+    })
+  } else {
+    // Keep existing model selections synchronized with refreshed display names.
+    draftProvider.value.models = draftProvider.value.models.map((m) => ({
+      ...m,
+      display_name: names[m.id] || m.display_name,
+    }))
+  }
+}
+
+function selectAllDiscoveredModels(): void {
+  clearModelFeedback()
+  for (const id of mergedModelOptions.value) {
+    if (!isModelChecked(id)) {
+      draftProvider.value.models.push({
+        id,
+        display_name: discoveredModelNames.value[id] || undefined,
+      })
+    }
+  }
+}
 
 const hasSavedProviderKey = computed(() => {
   if (editingIndex.value < 0) return false
@@ -428,8 +611,12 @@ function handleDialogClick(event: MouseEvent): void {
   }
 }
 
-function receive(data: Pick<SettingsResponse, 'settings' | 'session' | 'notice' | 'auto_start_supported' | 'remote_access' | 'remote_access_error'>): void {
+function receive(data: Pick<SettingsResponse, 'settings' | 'session' | 'notice' | 'auto_start_supported' | 'remote_access' | 'remote_access_error' | 'chatgpt_oauth'>): void {
   savedSettings.value = data.settings
+  if (data.chatgpt_oauth !== undefined) {
+    chatGPTOAuth.value = data.chatgpt_oauth
+    emit('oauthState', data.chatgpt_oauth)
+  }
   if (data.remote_access) {
     remoteAccess.value = data.remote_access
     remoteAccessError.value = data.remote_access_error ?? ''
@@ -456,7 +643,7 @@ function handleThemeChange(value: string): void {
   setThemePreference(value as ThemePreference)
 }
 
-async function changeSystemSetting(option: typeof systemToggles[number], event: Event): Promise<void> {
+async function changeSystemSetting(option: typeof systemToggles.value[number], event: Event): Promise<void> {
   const input = event.currentTarget as HTMLInputElement
   const enabled = input.checked
   const settings = savedSettings.value
@@ -582,6 +769,7 @@ function openCreateProvider(): void {
   probeError.value = ''
   probeResult.value = null
   discoveredModels.value = []
+  discoveredModelNames.value = {}
   editingIndex.value = -1
   draftProvider.value = {
     ...blankProvider(),
@@ -601,8 +789,16 @@ function openEditProvider(idx: number): void {
   probeError.value = ''
   probeResult.value = null
   discoveredModels.value = []
+  discoveredModelNames.value = {}
+  for (const m of source.models) {
+    if (m.display_name) discoveredModelNames.value[m.id] = m.display_name
+  }
   editingIndex.value = idx
   draftProvider.value = cloneProvider(source)
+  if (normalizeAuthType(source.auth_type) === 'chatgpt_oauth') {
+    const acct = providerOAuthAccount(source)
+    populateModelsFromAccount(acct)
+  }
   customModelDraft.value = ''
   providerContextDraft.value = source.models[0]?.context_tokens || ''
   showApiKey.value = false
@@ -641,7 +837,10 @@ function toggleDraftModel(modelId: string): void {
   if (idx >= 0) {
     draftProvider.value.models.splice(idx, 1)
   } else {
-    draftProvider.value.models.push({ id: modelId })
+    draftProvider.value.models.push({
+      id: modelId,
+      display_name: discoveredModelNames.value[modelId] || undefined,
+    })
   }
   clearModelFeedback()
 }
@@ -664,7 +863,7 @@ async function runProviderProbe(): Promise<void> {
   clearModelFeedback()
   const key = draftProvider.value.api_key?.trim() ?? ''
   if (!key && !hasSavedProviderKey.value) {
-    probeError.value = '请先填写 API 密钥'
+    probeError.value = t('settings.errEnterKeyFirst')
     void nextTick(() => apiKeyInput.value?.focus())
     return
   }
@@ -706,7 +905,18 @@ async function persistSettings(
       nextProviders.some((p) => p.id === backupProvider && p.models.some((m) => m.id === backupId))
     const res = await saveAppSettings({
       ...savedSettings.value,
-      providers: nextProviders,
+      providers: nextProviders.map((prov) => {
+        const wireAuth = normalizeWireAuthType(prov.auth_type)
+        return {
+          id: prov.id,
+          name: prov.name,
+          ...(wireAuth ? { auth_type: wireAuth, oauth_account_id: prov.oauth_account_id } : {}),
+          protocol: normalizeProtocol(prov.protocol),
+          endpoint: prov.endpoint,
+          api_key: wireAuth === 'chatgpt_oauth' ? '' : prov.api_key,
+          models: prov.models,
+        }
+      }),
       default_provider_id: nextDefaultProvider,
       default_model_id: nextDefaultModel,
       use_default_for_unspecified: nextFallback,
@@ -745,24 +955,33 @@ async function saveDraftProvider(): Promise<void> {
   }
 
   const p = draftProvider.value
-  const name = p.name.trim() || (() => {
-    try {
-      return new URL(p.endpoint.trim()).hostname || '模型提供商'
-    } catch {
-      return ''
-    }
-  })()
+  const oauthMode = isDraftChatGPTOAuth.value
+  const name = p.name.trim() || (oauthMode
+    ? (selectedChatGPTAccount.value?.label || selectedChatGPTAccount.value?.email || 'ChatGPT')
+    : (() => {
+        try {
+          return new URL(p.endpoint.trim()).hostname || t('settings.providerFallbackName')
+        } catch {
+          return ''
+        }
+      })())
   if (!name) {
-    modelError.value = '请填写提供商名称或有效 API 地址'
+    modelError.value = t('settings.errInvalidProviderOrEndpoint')
+    return
+  }
+  if (oauthMode && !(p.oauth_account_id ?? '').trim()) {
+    modelError.value = t('settings.errSelectChatGPTAccount')
     return
   }
   if (p.models.length === 0) {
-    modelError.value = '请至少勾选或添加一个模型 ID'
+    modelError.value = oauthMode
+      ? t('settings.errSelectDiscoveredModel')
+      : t('settings.errSelectModelId')
     return
   }
-  const key = (p.api_key ?? '').trim()
-  if (!key && !hasSavedProviderKey.value) {
-    modelError.value = '请填写 API 密钥'
+  const key = oauthMode ? '' : (p.api_key ?? '').trim()
+  if (!oauthMode && !key && !hasSavedProviderKey.value) {
+    modelError.value = t('settings.errEnterApiKey')
     void nextTick(() => apiKeyInput.value?.focus())
     return
   }
@@ -770,14 +989,17 @@ async function saveDraftProvider(): Promise<void> {
   const prepared: ModelProvider = {
     id: p.id,
     name,
-    protocol: normalizeProtocol(p.protocol),
-    endpoint: p.endpoint.trim(),
+    auth_type: oauthMode ? 'chatgpt_oauth' : 'api_key',
+    oauth_account_id: oauthMode ? p.oauth_account_id : '',
+    protocol: oauthMode ? 'responses' : normalizeProtocol(p.protocol),
+    endpoint: oauthMode ? CHATGPT_RESPONSES_ENDPOINT : p.endpoint.trim(),
     api_key: key,
     models: p.models.map((m) => ({
       id: m.id,
+      display_name: discoveredModelNames.value[m.id] || m.display_name || undefined,
       context_tokens: normalizedContextTokens() || m.context_tokens || 0,
       reasoning_effort: '',
-      include_encrypted_reasoning: normalizeProtocol(p.protocol) === 'responses' && m.include_encrypted_reasoning || undefined,
+      include_encrypted_reasoning: (oauthMode || normalizeProtocol(p.protocol) === 'responses') && m.include_encrypted_reasoning || undefined,
     })),
   }
 
@@ -803,7 +1025,7 @@ async function saveDraftProvider(): Promise<void> {
     nextDefProv,
     nextDefMod,
     useDefaultForUnspecified.value,
-    '提供商配置已保存',
+    t('settings.providerSaved'),
   )
   if (ok) {
     draftBaseline.value = null
@@ -827,7 +1049,7 @@ async function confirmRemoveEditingProvider(): Promise<void> {
     nextDefProv,
     nextDefMod,
     useDefaultForUnspecified.value,
-    '已删除提供商',
+    t('settings.providerDeleted'),
   )
   if (ok) {
     draftBaseline.value = null
@@ -866,7 +1088,7 @@ async function saveListChanges(): Promise<void> {
     defaultProviderId.value,
     defaultModelId.value,
     useDefaultForUnspecified.value,
-    '已保存模型设置',
+    t('settings.modelSettingsSaved'),
   )
 }
 
@@ -884,7 +1106,7 @@ async function updatePassword(): Promise<void> {
     return
   }
   if (next.value !== confirmPassword.value) {
-    passwordError.value = '两次输入的密码不一致'
+    passwordError.value = t('auth.passwordsMismatch')
     return
   }
   passwordBusy.value = true
@@ -900,7 +1122,7 @@ async function updatePassword(): Promise<void> {
     confirmPassword.value = ''
     resetPasswordVisibility()
     confirmDiscard.value = false
-    passwordNotice.value = '管理员密码已更新。其他会话已失效。'
+    passwordNotice.value = t('settings.passwordUpdatedNotice')
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) emit('expired')
     else passwordError.value = formatErrorMessage(err)
@@ -987,26 +1209,26 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
               v-if="setupModel || mobileSubpage || canReturn"
               type="button"
               class="icon-button"
-              :aria-label="mobileSubpage && !setupModel ? '返回设置列表' : canReturn && !setupModel ? '返回对话' : '返回列表'"
+              :aria-label="mobileSubpage && !setupModel ? t('settings.backToSettingsList') : canReturn && !setupModel ? t('app.backToChat') : t('globalFiles.backToList')"
               :disabled="anyBusy"
               @click="handlePageBack"
             >
               <Icon name="back" />
             </button>
-            <h2 id="app-settings-title">{{ setupModel ? '配置模型 API' : (mobileSubpage?.title ?? '应用设置') }}</h2>
+            <h2 id="app-settings-title">{{ setupModel ? t('settings.setupModelTitle') : (mobileSubpage?.title ?? t('sidebar.settings')) }}</h2>
           </div>
-          <span v-if="hasUnsavedChanges && !mobileSubpage" class="badge settings-dirty-badge">未保存更改</span>
+          <span v-if="hasUnsavedChanges && !mobileSubpage" class="badge settings-dirty-badge">{{ t('settings.dirtyBadge') }}</span>
         </header>
         <div v-else class="section-header modal-header">
           <div class="app-settings-heading modal-title">
             <span class="modal-glyph"><Icon :name="mobileHeader?.icon ?? (setupModel ? 'sparkle' : 'settings')" :size="18" /></span>
-            <h2 id="app-settings-title">{{ setupModel ? '配置模型 API' : (mobileHeader?.title ?? '应用设置') }}</h2>
-            <span v-if="hasUnsavedChanges && !mobileSubpage" class="badge settings-dirty-badge">未保存更改</span>
+            <h2 id="app-settings-title">{{ setupModel ? t('settings.setupModelTitle') : (mobileHeader?.title ?? t('sidebar.settings')) }}</h2>
+            <span v-if="hasUnsavedChanges && !mobileSubpage" class="badge settings-dirty-badge">{{ t('settings.dirtyBadge') }}</span>
           </div>
           <button
             type="button"
             class="icon-button"
-            aria-label="关闭应用设置"
+            :aria-label="t('settings.closeAria')"
             :disabled="anyBusy"
             @click="requestClose"
           >
@@ -1015,7 +1237,7 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
         </div>
 
         <div class="app-settings-body">
-          <nav v-if="!setupModel && !mobileSubpage" class="app-settings-nav" aria-label="设置分类">
+          <nav v-if="!setupModel && !mobileSubpage" class="app-settings-nav" :aria-label="t('settings.navAria')">
             <button v-for="item in settingsTabs" :key="item.id" type="button" :aria-pressed="activeTab === item.id" :disabled="systemBusy" @click="switchTab(item.id)">
               <Icon :name="item.icon" :size="16" />
               <span class="settings-tab-full">{{ item.name }}</span><span class="settings-tab-short">{{ item.short }}</span>
@@ -1023,22 +1245,22 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
           </nav>
           <div ref="main" class="app-settings-main">
             <div v-if="confirmDiscard && mobileSubpage" class="mobile-settings-discard">
-              <p role="alert"><Icon name="info" :size="16" />有尚未保存的设置更改。</p>
+              <p role="alert"><Icon name="info" :size="16" />{{ t('settings.unsavedWarning') }}</p>
               <div>
-                <button ref="continueEditingButton" type="button" @click="cancelDiscard">继续编辑</button>
-                <button type="button" class="warn-button" @click="forceClose">放弃更改</button>
+                <button ref="continueEditingButton" type="button" @click="cancelDiscard">{{ t('skillDraft.continueEditing') }}</button>
+                <button type="button" class="warn-button" @click="forceClose">{{ t('skillDraft.discardConfirm') }}</button>
               </div>
             </div>
         <!-- 模型配置主面板 -->
-        <section v-show="activeTab === 'model'" class="app-settings-panel" aria-label="模型配置">
+        <section v-show="activeTab === 'model'" class="app-settings-panel" :aria-label="t('settings.tabModels')">
           <div v-if="loading && !savedSettings" class="settings-state-card">
-            <p class="muted">正在读取模型配置…</p>
+            <p class="muted">{{ t('settings.loadingModels') }}</p>
           </div>
 
           <div v-else-if="!savedSettings && loadError" class="settings-state-card">
             <p class="error" role="alert">{{ loadError }}</p>
             <button type="button" :disabled="loading" @click="load">
-              <Icon name="refresh" :size="13" /> 重新读取
+              <Icon name="refresh" :size="13" /> {{ t('vault.reload') }}
             </button>
           </div>
 
@@ -1046,7 +1268,7 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
           <template v-else-if="modelPage === 'list'">
             <p v-if="settingsNotice" class="muted small" role="status">{{ settingsNotice }}</p>
             <div class="settings-panel-head">
-              <h3>模型列表</h3>
+              <h3>{{ t('settings.modelListHeading') }}</h3>
               <button
                 id="add-provider-btn"
                 type="button"
@@ -1054,19 +1276,19 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                 :disabled="modelBusy"
                 @click="openCreateProvider"
               >
-                <Icon name="plus" :size="12" /> 添加提供商
+                <Icon name="plus" :size="12" /> {{ t('settings.addProviderBtn') }}
               </button>
             </div>
 
             <div v-if="providers.length === 0" class="provider-empty-card">
               <Icon name="sparkle" :size="20" class="muted" />
-              <p>尚未添加模型提供商</p>
+              <p>{{ t('settings.noProviders') }}</p>
               <button
                 type="button"
                 class="accent settings-compact-btn"
                 @click="openCreateProvider"
               >
-                <Icon name="plus" :size="12" /> 添加第一个提供商
+                <Icon name="plus" :size="12" /> {{ t('settings.addFirstProvider') }}
               </button>
             </div>
 
@@ -1076,16 +1298,40 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                   <Icon name="sparkle" class="provider-mobile-icon" :size="24" />
                   <div class="provider-card-title">
                     <strong>{{ p.name || p.id }}</strong>
-                    <span class="provider-proto-label">{{ p.protocol === 'responses' ? 'Responses API' : formatProtocolLabel(p.protocol) }}</span>
+                    <span class="provider-proto-label">
+                      <template v-if="normalizeAuthType(p.auth_type) === 'chatgpt_oauth'">
+                        {{ t('settings.chatgptPlanProto') }}
+                      </template>
+                      <template v-else>
+                        {{ p.protocol === 'responses' ? 'Responses API' : formatProtocolLabel(p.protocol) }}
+                      </template>
+                    </span>
+                    <span
+                      v-if="normalizeAuthType(p.auth_type) === 'chatgpt_oauth' && providerOAuthAccount(p)"
+                      class="chatgpt-status-pill"
+                      :data-status="providerOAuthAccount(p)!.status"
+                    >
+                      {{ providerOAuthStatusText(p) }}
+                    </span>
                   </div>
                   <div class="provider-card-actions">
+                    <a
+                      v-if="normalizeAuthType(p.auth_type) === 'chatgpt_oauth'"
+                      class="chatgpt-usage-link small"
+                      :href="chatGPTOAuth?.usage_manage_url || CHATGPT_USAGE_MANAGE_URL"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <span>{{ t('chat.manageUsage') }}</span>
+                      <Icon name="external" :size="12" />
+                    </a>
                     <button
                       type="button"
                       class="text-button"
                       :disabled="modelBusy"
                       @click="openEditProvider(pIdx)"
                     >
-                      <Icon name="edit" :size="14" /><span class="settings-tab-full">编辑提供商</span><span class="settings-tab-short">编辑</span>
+                      <Icon name="edit" :size="14" /><span class="settings-tab-full">{{ t('settings.editProviderBtn') }}</span><span class="settings-tab-short">{{ t('common.edit') }}</span>
                     </button>
                   </div>
                 </div>
@@ -1098,9 +1344,9 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                     :class="{ 'is-default': defaultProviderId === p.id && defaultModelId === m.id }"
                   >
                     <div class="provider-model-id">
-                      <span>{{ m.id }}</span>
+                      <span>{{ m.display_name && m.display_name !== m.id ? `${m.display_name} (${m.id})` : m.id }}</span>
                       <span v-if="m.context_tokens" class="provider-ctx-tag">
-                        {{ formatContextWindowHint(m.context_tokens).replace(/^约\s*/, '').replace(/\s*tokens$/, '') }}
+                        {{ formatContextWindowHint(m.context_tokens).replace(/^(?:约|約|Approx\.)\s*/, '').replace(/\s*(?:tokens|トークン)$/, '') }}
                       </span>
                     </div>
                     <div class="provider-model-ops">
@@ -1108,7 +1354,7 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                         v-if="defaultProviderId === p.id && defaultModelId === m.id"
                         class="badge provider-default-badge"
                       >
-                        全局默认
+                        {{ t('settings.globalDefaultBadge') }}
                       </span>
                       <button
                         v-else
@@ -1117,12 +1363,12 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                         :disabled="modelBusy"
                         @click="setAsGlobalDefault(p.id, m.id)"
                       >
-                        设为默认
+                        {{ t('settings.setAsDefault') }}
                       </button>
                       <button
                         type="button"
                         class="icon-button"
-                        aria-label="删除此模型"
+                        :aria-label="t('settings.deleteModelAria')"
                         :disabled="modelBusy"
                         @click="removeModelFromList(pIdx, m.id)"
                       >
@@ -1137,7 +1383,7 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
             <div v-if="providers.length > 0" class="settings-toggle-card">
               <div class="settings-toggle-copy">
                 <label for="fallback-default-switch" class="settings-toggle-title">
-                  未指定模型的 Bot 使用全局默认模型
+                  {{ t('settings.unspecifiedDefaultToggle') }}
                 </label>
               </div>
               <input
@@ -1153,12 +1399,12 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
 
               <div v-if="providers.length > 0" class="settings-toggle-card settings-backup-model">
               <div class="settings-toggle-copy">
-                <label for="backup-model" class="settings-toggle-title">备用模型</label>
+                <label for="backup-model" class="settings-toggle-title">{{ t('settings.backupModelLabel') }}</label>
               </div>
               <DarkSelect
                 id="backup-model"
                 v-model="backupModel"
-                aria-label="备用模型"
+                :aria-label="t('settings.backupModelLabel')"
                 :options="backupOptions"
                 :disabled="modelBusy"
                 @change="clearModelFeedback"
@@ -1179,9 +1425,9 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                   :disabled="modelBusy"
                   @click="resetListChanges"
                 >
-                  还原
+                  {{ t('sysUpdate.revert') }}
                 </button>
-                <button v-else-if="!page" type="button" :disabled="modelBusy" @click="requestClose">关闭</button>
+                <button v-else-if="!page" type="button" :disabled="modelBusy" @click="requestClose">{{ t('common.close') }}</button>
                 <button
                   id="save-app-settings"
                   type="button"
@@ -1189,7 +1435,7 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                   :disabled="modelBusy || !isModelDirty"
                   @click="saveListChanges"
                 >
-                  {{ modelBusy ? '保存中…' : '保存设置' }}
+                  {{ modelBusy ? t('vault.saving') : t('bot.form.saveSettings') }}
                 </button>
               </div>
             </div>
@@ -1201,39 +1447,96 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
               <button
                 type="button"
                 class="icon-button settings-back-btn"
-                aria-label="返回模型列表"
+                :aria-label="t('settings.backToModelListAria')"
                 :disabled="anyBusy"
                 @click="cancelProviderEdit"
               >
                 <Icon name="left" :size="18" />
               </button>
-              <h3>{{ editingIndex >= 0 ? `编辑 · ${draftProvider.name || '提供商'}` : '添加提供商与模型' }}</h3>
+              <h3>{{ editingIndex >= 0 ? t('settings.editProviderNamed', { name: draftProvider.name || t('settings.providerShortFallback') }) : t('settings.addProviderTitle') }}</h3>
             </div>
 
             <div class="settings-form-columns">
               <section class="modal-card">
-                <h4>连接配置</h4>
+                <h4>{{ t('mcp.sectionConnection') }}</h4>
                 <div class="modal-card-content">
-                  <div class="settings-grid-2">
+                  <div class="settings-field">
+                    <label>{{ t('settings.authMethodLabel') }}</label>
+                    <div class="auth-type-switch" role="group" :aria-label="t('settings.authMethodLabel')">
+                      <button
+                        type="button"
+                        class="preset-chip"
+                        :aria-pressed="!isDraftChatGPTOAuth"
+                        :disabled="anyBusy"
+                        @click="setDraftAuthType('api_key')"
+                      >
+                        {{ t('settings.authTypeApiKey') }}
+                      </button>
+                      <button
+                        type="button"
+                        class="preset-chip"
+                        :aria-pressed="isDraftChatGPTOAuth"
+                        :disabled="anyBusy"
+                        @click="setDraftAuthType('chatgpt_oauth')"
+                      >
+                        {{ t('settings.authTypeChatGPTOAuth') }}
+                      </button>
+                    </div>
+                  </div>
+
+                  <template v-if="isDraftChatGPTOAuth">
                     <div class="settings-field">
-                      <label for="provider-name">{{ setupModel ? '提供商名称（选填）' : '提供商名称' }}</label>
+                      <label for="provider-name">{{ setupModel ? t('settings.providerNameOptional') : t('settings.providerName') }}</label>
                       <input
                         id="provider-name"
                         v-model="draftProvider.name"
                         maxlength="80"
-                        placeholder="如：OpenAI / 中转站"
+                        :placeholder="t('settings.oauthProviderNamePlaceholder')"
                         :disabled="anyBusy"
                         @input="clearModelFeedback"
                       >
                     </div>
 
                     <div class="settings-field">
-                      <label for="model-protocol">协议类型</label>
+                      <span class="muted small">
+                        {{ t('settings.officialEndpointPrefix') }}
+                        <code>{{ CHATGPT_RESPONSES_ENDPOINT }}</code>
+                        ({{ t('chat.usingChatgptPlan') }})
+                      </span>
+                    </div>
+
+                    <ChatGPTOAuthPanel
+                      :state="chatGPTOAuth"
+                      :selected-account-id="draftProvider.oauth_account_id ?? ''"
+                      :busy="anyBusy"
+                      @update:selected-account-id="handleSelectOAuthAccount"
+                      @update:state="handleOAuthStateUpdate"
+                      @models-discovered="handleOAuthModelsDiscovered"
+                      @expired="emit('expired')"
+                    />
+                  </template>
+
+                  <template v-else>
+                  <div class="settings-grid-2">
+                    <div class="settings-field">
+                      <label for="provider-name">{{ setupModel ? t('settings.providerNameOptional') : t('settings.providerName') }}</label>
+                      <input
+                        id="provider-name"
+                        v-model="draftProvider.name"
+                        maxlength="80"
+                        :placeholder="t('settings.apiProviderNamePlaceholder')"
+                        :disabled="anyBusy"
+                        @input="clearModelFeedback"
+                      >
+                    </div>
+
+                    <div class="settings-field">
+                      <label for="model-protocol">{{ t('settings.protocolLabel') }}</label>
                       <DarkSelect
                         id="model-protocol"
                         v-model="draftProvider.protocol"
                         :options="PROTOCOL_OPTIONS"
-                        aria-label="协议类型"
+                        :aria-label="t('settings.protocolLabel')"
                         :disabled="anyBusy"
                         @change="clearModelFeedback"
                       />
@@ -1241,7 +1544,7 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                   </div>
 
                   <div class="settings-field">
-                    <label for="model-endpoint">API 地址</label>
+                    <label for="model-endpoint">{{ t('settings.endpointLabel') }}</label>
                     <input
                       id="model-endpoint"
                       v-model="draftProvider.endpoint"
@@ -1256,7 +1559,7 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                       <p v-if="endpointAnalysis.status === 'protocol_mismatch'" class="settings-hint warn">
                         <span>{{ endpointAnalysis.message }}</span>
                         <button type="button" class="text-button settings-inline-action" @click="applySuggestedEndpoint">
-                          修正路径
+                          {{ t('settings.fixEndpointPath') }}
                         </button>
                       </p>
                       <p
@@ -1272,7 +1575,7 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                   </div>
 
                   <div class="settings-field">
-                    <label for="model-key">API 密钥</label>
+                    <label for="model-key">{{ t('settings.authTypeApiKey') }}</label>
                     <div class="input-with-action">
                       <input
                         id="model-key"
@@ -1280,7 +1583,7 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                         v-model="draftProvider.api_key"
                         :type="showApiKey ? 'text' : 'password'"
                         maxlength="2048"
-                        :placeholder="hasSavedProviderKey ? '已保存，留空保留' : '输入 API 密钥'"
+                        :placeholder="hasSavedProviderKey ? t('mcp.savedKeepPlaceholder') : t('settings.apiKeyInputPlaceholder')"
                         :disabled="anyBusy"
                         autocomplete="new-password"
                         @input="clearModelFeedback"
@@ -1288,10 +1591,10 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                       <button
                         type="button"
                         class="input-visibility-btn"
-                        :aria-label="showApiKey ? '隐藏密钥' : '显示密钥'"
+                        :aria-label="showApiKey ? t('settings.hideKeyAria') : t('settings.showKeyAria')"
                         @click="showApiKey = !showApiKey"
                       >
-                        {{ showApiKey ? '隐藏' : '显示' }}
+                        {{ showApiKey ? t('auth.hide') : t('auth.show') }}
                       </button>
                     </div>
                   </div>
@@ -1301,20 +1604,27 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                     :disabled="anyBusy || !draftProvider.endpoint.trim()"
                     @click="runProviderProbe"
                   >
-                    <Icon name="refresh" :size="14" />{{ probeBusy ? '检测中…' : '测试并拉取模型' }}
+                    <Icon name="refresh" :size="14" />{{ probeBusy ? t('settings.probing') : t('settings.testAndFetchModels') }}
                   </button>
+                  </template>
                 </div>
               </section>
               <section class="modal-card">
-                <h4>模型列表</h4>
+                <h4>{{ t('settings.availableModelsHeading') }}</h4>
                 <div class="modal-card-content">
                   <p v-if="probeError" class="error small" role="alert">{{ probeError }}</p>
                   <p v-else-if="probeResult" class="settings-connection-feedback" role="status">
-                    <span class="provider-default-badge">连接成功</span>
-                    <span v-if="probeResult.models.length">发现 {{ probeResult.models.length }} 个模型 · {{ probeResult.latency_ms }} ms</span>
+                    <span class="provider-default-badge">{{ t('mcp.connectSuccess') }}</span>
+                    <span v-if="probeResult.models.length">{{ t('settings.discoveredModelsCount', { count: probeResult.models.length, ms: probeResult.latency_ms }) }}</span>
                     <span v-else>{{ probeResult.latency_ms }} ms</span>
                   </p>
                   <div class="settings-field">
+                    <div v-if="isDraftChatGPTOAuth && mergedModelOptions.length" class="chatgpt-models-toolbar">
+                      <span class="muted small">{{ t('settings.chatgptAccountModelsHint') }}</span>
+                      <button type="button" class="text-button" :disabled="anyBusy" @click="selectAllDiscoveredModels">
+                        {{ t('settings.selectAll') }}
+                      </button>
+                    </div>
                     <div v-if="mergedModelOptions.length" class="provider-check-grid">
                       <label v-for="id in mergedModelOptions" :key="id" class="provider-check-pill">
                         <input
@@ -1323,22 +1633,25 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                           :disabled="anyBusy"
                           @change="toggleDraftModel(id)"
                         >
-                        <span>{{ id }}</span>
+                        <span>{{ modelCheckboxLabel(id) }}</span>
                       </label>
                     </div>
-                    <div class="provider-add-model-row">
+                    <p v-else-if="isDraftChatGPTOAuth" class="muted small">
+                      {{ t('settings.chatgptSyncModelsFirst') }}
+                    </p>
+                    <div v-if="!isDraftChatGPTOAuth" class="provider-add-model-row">
                       <input
                         id="model-name"
-                        aria-label="模型 ID"
+                        :aria-label="t('settings.modelIdLabel')"
                         ref="customModelInput"
                         v-model="customModelDraft"
                         maxlength="256"
-                        placeholder="输入模型 ID"
+                        :placeholder="t('settings.modelIdPlaceholder')"
                         :disabled="anyBusy"
                         @keydown.enter.prevent="addCustomModel"
                       >
                       <button type="button" :disabled="anyBusy || !customModelDraft.trim()" @click="addCustomModel">
-                        <Icon name="plus" :size="12" /> 添加
+                        <Icon name="plus" :size="12" /> {{ t('memory.addBtn') }}
                       </button>
                     </div>
                   </div>
@@ -1346,7 +1659,7 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                   <div class="settings-model-advanced">
                     <div class="settings-field">
                       <div class="settings-label-row">
-                        <label for="model-window">上下文窗口</label>
+                        <label for="model-window">{{ t('settings.contextWindowLabel') }}</label>
                         <span class="muted small">{{ formatContextWindowHint(normalizedContextTokens()) }}</span>
                       </div>
                       <input
@@ -1355,7 +1668,7 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                         type="number"
                         min="16384"
                         max="1048576"
-                        placeholder="默认 65536"
+                        :placeholder="t('settings.contextWindowPlaceholder')"
                         :disabled="anyBusy"
                       >
                       <div class="context-presets">
@@ -1375,7 +1688,7 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                           class="preset-chip quiet"
                           @click="providerContextDraft = ''"
                         >
-                          重置
+                          {{ t('settings.reset') }}
                         </button>
                       </div>
                     </div>
@@ -1395,11 +1708,11 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                   :disabled="anyBusy"
                   @click="confirmDeleteProvider = true"
                 >
-                  <Icon name="delete" :size="15" />删除提供商
+                  <Icon name="delete" :size="15" />{{ t('settings.deleteProvider') }}
                 </button>
-                <button type="button" :disabled="anyBusy" @click="setupModel ? requestClose() : cancelProviderEdit()">取消</button>
+                <button type="button" :disabled="anyBusy" @click="setupModel ? requestClose() : cancelProviderEdit()">{{ t('common.cancel') }}</button>
                 <button id="save-provider-btn" type="submit" class="accent" :disabled="anyBusy">
-                  {{ modelBusy ? '保存中…' : setupModel ? '保存并继续' : '保存提供商' }}
+                  {{ modelBusy ? t('vault.saving') : setupModel ? t('settings.saveAndContinue') : t('settings.saveProvider') }}
                 </button>
               </div>
             </div>
@@ -1407,9 +1720,9 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
         </section>
 
         <!-- MCP 服务 -->
-        <section v-show="activeTab === 'mcp'" class="app-settings-panel" aria-label="MCP 服务">
+        <section v-show="activeTab === 'mcp'" class="app-settings-panel" :aria-label="t('mcp.title')">
           <div v-if="loading && !savedSettings" class="settings-state-card">
-            <p class="muted">正在读取 MCP 配置…</p>
+            <p class="muted">{{ t('settings.loadingMcp') }}</p>
           </div>
           <template v-else-if="savedSettings">
             <p v-if="mcpError" class="error small" role="alert">{{ mcpError }}</p>
@@ -1431,7 +1744,7 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
         </section>
 
         <!-- Skill 技能 -->
-        <section v-show="activeTab === 'skills'" class="app-settings-panel" aria-label="Skill 技能">
+        <section v-show="activeTab === 'skills'" class="app-settings-panel" :aria-label="t('bot.ext.skills')">
           <SkillSettingsTab
             v-if="skillsTabVisited"
             ref="skillTab"
@@ -1445,7 +1758,7 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
           />
         </section>
 
-        <section v-show="activeTab === 'vault'" class="app-settings-panel" aria-label="保管库">
+        <section v-show="activeTab === 'vault'" class="app-settings-panel" :aria-label="t('settings.tabVault')">
           <PasswordVaultTab
             v-if="vaultTabVisited"
             ref="vaultTab"
@@ -1458,7 +1771,7 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
           />
         </section>
 
-        <section v-show="activeTab === 'remote'" class="app-settings-panel" aria-label="远程访问">
+        <section v-show="activeTab === 'remote'" class="app-settings-panel" :aria-label="t('tailscale.title')">
           <TailscaleSettingsTab
             v-if="remoteTabVisited && savedSettings"
             :saved-settings="savedSettings"
@@ -1476,28 +1789,43 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
           />
         </section>
 
-        <section v-show="activeTab === 'system'" class="app-settings-panel" aria-label="系统管理" :aria-busy="systemBusy">
-          <div class="settings-panel-head"><h3>系统管理</h3></div>
+        <section v-show="activeTab === 'system'" class="app-settings-panel" :aria-label="t('settings.tabSystem')" :aria-busy="systemBusy">
+          <div class="settings-panel-head"><h3>{{ t('settings.tabSystem') }}</h3></div>
           <div class="settings-toggle-card settings-theme-card">
             <div class="settings-toggle-copy">
-              <label for="system-theme" class="settings-toggle-title">外观主题</label>
-              <p class="muted small">选择深色、浅色或自动跟随系统外观。</p>
+              <label for="system-theme" class="settings-toggle-title">{{ t('settings.appearanceLabel') }}</label>
+              <p class="muted small">{{ t('settings.appearanceDesc') }}</p>
             </div>
             <DarkSelect
               id="system-theme"
               :model-value="themePreference"
-              :options="THEME_OPTIONS"
-              aria-label="外观主题"
+              :options="[...themeOptions]"
+              :aria-label="t('settings.appearanceLabel')"
               variant="compact"
               align="right"
               @change="handleThemeChange"
             />
           </div>
+          <div class="settings-toggle-card settings-theme-card">
+            <div class="settings-toggle-copy">
+              <label for="system-locale" class="settings-toggle-title">{{ t('locale.label') }}</label>
+              <p class="muted small">{{ t('settings.localeDesc') }}</p>
+            </div>
+            <DarkSelect
+              id="system-locale"
+              :model-value="locale"
+              :options="[...localeOptions]"
+              :aria-label="t('locale.label')"
+              variant="compact"
+              align="right"
+              @change="handleLocaleChange"
+            />
+          </div>
           <div v-if="!savedSettings" class="settings-state-card">
-            <p v-if="loading" class="muted" role="status">正在读取设置…</p>
+            <p v-if="loading" class="muted" role="status">{{ t('settings.loadingSystem') }}</p>
             <template v-else-if="loadError">
               <p class="error" role="alert">{{ loadError }}</p>
-              <button type="button" @click="load">重试</button>
+              <button type="button" @click="load">{{ t('task.retry') }}</button>
             </template>
           </div>
           <template v-else>
@@ -1505,7 +1833,7 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
               <div class="settings-toggle-copy">
                 <label :for="`system-${option.key}`" class="settings-toggle-title">{{ option.label }}</label>
                 <p :id="`system-${option.key}-description`" class="muted small">
-                  {{ option.key === 'auto_start' && !autoStartSupported ? '请通过 Windows 托盘版管理开机启动。' : option.description }}
+                  {{ option.key === 'auto_start' && !autoStartSupported ? t('settings.toggle.autoStartUnsupported') : option.description }}
                 </p>
               </div>
               <input
@@ -1522,13 +1850,13 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
             <p v-if="systemError" class="error small" role="alert">{{ systemError }}</p>
             <div v-if="savedSettings.system_log_enabled">
               <a class="text-button" href="/api/settings/system-log" download="botora.log">
-                <Icon name="download" :size="14" /> 下载系统日志
+                <Icon name="download" :size="14" /> {{ t('settings.downloadSystemLog') }}
               </a>
             </div>
           </template>
         </section>
 
-        <section v-show="activeTab === 'update'" class="app-settings-panel" aria-label="系统更新">
+        <section v-show="activeTab === 'update'" class="app-settings-panel" :aria-label="t('sysUpdate.title')">
           <SystemUpdateTab
             v-if="updateTabVisited && savedSettings"
             :saved-settings="savedSettings"
@@ -1548,24 +1876,24 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
         </section>
 
         <!-- 管理员密码 -->
-        <section v-show="activeTab === 'password'" class="app-settings-panel" aria-label="管理员密码">
+        <section v-show="activeTab === 'password'" class="app-settings-panel" :aria-label="t('auth.adminPassword')">
           <div class="settings-panel-head">
-            <h3>{{ page ? '更新管理员密码' : (mobile ? '管理员密码' : '更新管理员密码') }}</h3>
+            <h3>{{ page ? t('settings.updateAdminPasswordHeading') : (mobile ? t('auth.adminPassword') : t('settings.updateAdminPasswordHeading')) }}</h3>
           </div>
 
           <form class="bot-settings password-settings" autocomplete="off" @submit.prevent="updatePassword">
             <section class="modal-card password-validation">
-              <h4>密码验证</h4>
+              <h4>{{ t('settings.passwordValidationHeading') }}</h4>
               <div class="modal-card-content settings-fields">
                 <div class="settings-field">
-                  <label for="current-password">当前密码</label>
+                  <label for="current-password">{{ t('settings.currentPasswordLabel') }}</label>
                   <div class="input-with-action">
                     <input
                       id="current-password"
                       v-model="current"
                       :type="showCurrentPassword ? 'text' : 'password'"
                       autocomplete="current-password"
-                      placeholder="输入当前密码"
+                      :placeholder="t('settings.currentPasswordPlaceholder')"
                       required
                       :disabled="passwordBusy"
                       @input="clearPasswordFeedback"
@@ -1575,21 +1903,21 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                       class="input-visibility-btn"
                       @click="showCurrentPassword = !showCurrentPassword"
                     >
-                      {{ showCurrentPassword ? '隐藏' : '显示' }}
+                      {{ showCurrentPassword ? t('auth.hide') : t('auth.show') }}
                     </button>
                   </div>
                 </div>
 
                 <div class="password-fields">
                   <div class="settings-field">
-                    <label for="next-password">新密码</label>
+                    <label for="next-password">{{ t('auth.newPassword') }}</label>
                     <div class="input-with-action">
                       <input
                         id="next-password"
                         v-model="next"
                         :type="showNewPassword ? 'text' : 'password'"
                         autocomplete="new-password"
-                        placeholder="输入新密码"
+                        :placeholder="t('auth.newPasswordPlaceholder')"
                         aria-describedby="next-password-requirements"
                         required
                         :disabled="passwordBusy"
@@ -1600,23 +1928,23 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                         class="input-visibility-btn"
                         @click="showNewPassword = !showNewPassword"
                       >
-                        {{ showNewPassword ? '隐藏' : '显示' }}
+                        {{ showNewPassword ? t('auth.hide') : t('auth.show') }}
                       </button>
                     </div>
                     <p id="next-password-requirements" class="small password-requirements" :data-ok="next ? !passwordIssue : undefined">
-                      {{ next ? (passwordIssue || '符合密码要求') : describePasswordPolicy(session.password_minimum) }}
+                      {{ next ? (passwordIssue || t('auth.passwordMatchesPolicy')) : describePasswordPolicy(session.password_minimum) }}
                     </p>
                   </div>
 
                   <div class="settings-field">
                     <div class="settings-label-row">
-                      <label for="confirm-next-password">确认新密码</label>
+                      <label for="confirm-next-password">{{ t('auth.confirmNewPassword') }}</label>
                       <span
                         v-if="passwordMatchState !== 'empty'"
                         class="settings-key-status"
                         :data-tone="passwordMatchState === 'match' ? 'ok' : 'warn'"
                       >
-                        {{ passwordMatchState === 'match' ? '一致' : '不一致' }}
+                        {{ passwordMatchState === 'match' ? t('auth.passwordsMatch') : t('auth.passwordsMismatch') }}
                       </span>
                     </div>
                     <div class="input-with-action">
@@ -1625,7 +1953,7 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                         v-model="confirmPassword"
                         :type="showConfirmPassword ? 'text' : 'password'"
                           autocomplete="new-password"
-                          placeholder="再次输入新密码"
+                          :placeholder="t('auth.confirmPasswordPlaceholder')"
                         required
                         :disabled="passwordBusy"
                         @input="clearPasswordFeedback"
@@ -1635,7 +1963,7 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                         class="input-visibility-btn"
                         @click="showConfirmPassword = !showConfirmPassword"
                       >
-                        {{ showConfirmPassword ? '隐藏' : '显示' }}
+                        {{ showConfirmPassword ? t('auth.hide') : t('auth.show') }}
                       </button>
                     </div>
                   </div>
@@ -1651,13 +1979,13 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
                 </p>
               </div>
               <div class="settings-footer-actions">
-                <button v-if="!page" type="button" :disabled="passwordBusy" @click="requestClose">关闭</button>
+                <button v-if="!page" type="button" :disabled="passwordBusy" @click="requestClose">{{ t('common.close') }}</button>
                 <button
                   type="submit"
                   class="accent"
                   :disabled="passwordBusy || !current || Boolean(passwordIssue) || !confirmPassword"
                 >
-                  {{ passwordBusy ? '更新中…' : '更新密码' }}
+                  {{ passwordBusy ? t('settings.updatingPassword') : t('settings.updatePasswordBtn') }}
                 </button>
               </div>
             </div>
@@ -1670,19 +1998,19 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
 
     <ConfirmDialog
       v-if="confirmDiscard && !mobileSubpage"
-      title="放弃未保存的设置？"
-      text="关闭后，本次修改不会保留。"
-      confirm="放弃更改"
-      cancel="继续编辑"
+      :title="t('settings.discardTitle')"
+      :text="t('settings.discardText')"
+      :confirm="t('skillDraft.discardConfirm')"
+      :cancel="t('skillDraft.continueEditing')"
       icon="info"
       @confirm="forceClose"
       @close="cancelDiscard"
     />
     <ConfirmDialog
       v-if="confirmDeleteProvider"
-      title="删除模型提供商"
-      :text="`确定删除「${draftProvider.name || '此提供商'}」及其模型列表吗？使用该提供商的 Bot 将切换为全局默认（如已启用）。`"
-      confirm="删除提供商"
+      :title="t('settings.deleteProvider')"
+      :text="t('settings.deleteProviderText', { name: draftProvider.name || t('settings.thisProviderFallback') })"
+      :confirm="t('settings.deleteProvider')"
       icon="sparkle"
       @confirm="confirmRemoveEditingProvider"
       @close="confirmDeleteProvider = false"

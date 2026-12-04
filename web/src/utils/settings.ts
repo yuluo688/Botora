@@ -1,9 +1,22 @@
+import { getResolvedLocale, translate, type MessageKey } from '@/composables/useLocale'
 import type {
   AppSettings,
   HostControlLevel,
   ModelProvider,
+  ProviderAuthType,
   ReasoningEffort,
 } from '@/types'
+
+export const CHATGPT_RESPONSES_ENDPOINT = 'https://api.openai.com/v1/responses'
+export const CHATGPT_USAGE_MANAGE_URL = 'https://chatgpt.com/settings/usage'
+
+export function normalizeAuthType(authType?: string): 'api_key' | 'chatgpt_oauth' {
+  return authType === 'chatgpt_oauth' ? 'chatgpt_oauth' : 'api_key'
+}
+
+export function normalizeWireAuthType(authType?: ProviderAuthType | string): 'chatgpt_oauth' | undefined {
+  return authType === 'chatgpt_oauth' ? 'chatgpt_oauth' : undefined
+}
 
 export type ModelProtocol = 'responses' | 'chat_completions' | 'anthropic' | 'gemini'
 
@@ -33,28 +46,56 @@ export function endpointPlaceholderForProtocol(protocol?: string): string {
   }
 }
 
-const REASONING_EFFORT_OPTIONS: ReadonlyArray<{
+const REASONING_EFFORT_DEFS: ReadonlyArray<{
+  value: ReasoningEffort
+  key: MessageKey
+}> = [
+  { value: '', key: 'settingsUtil.effort.default' },
+  { value: 'none', key: 'settingsUtil.effort.none' },
+  { value: 'minimal', key: 'settingsUtil.effort.minimal' },
+  { value: 'low', key: 'settingsUtil.effort.low' },
+  { value: 'medium', key: 'settingsUtil.effort.medium' },
+  { value: 'high', key: 'settingsUtil.effort.high' },
+  { value: 'xhigh', key: 'settingsUtil.effort.xhigh' },
+  { value: 'max', key: 'settingsUtil.effort.max' },
+]
+
+export function getChatReasoningEffortOptions(): Array<{
   value: ReasoningEffort
   label: string
-}> = [
-  { value: '', label: '默认（由模型决定）' },
-  { value: 'none', label: '关闭思考 (none)' },
-  { value: 'minimal', label: '极低 (minimal)' },
-  { value: 'low', label: '低 (low)' },
-  { value: 'medium', label: '中 (medium)' },
-  { value: 'high', label: '高 (high)' },
-  { value: 'xhigh', label: '超高 (xhigh)' },
-  { value: 'max', label: '最大 (max)' },
-] as const
+  triggerLabel: string
+}> {
+  return REASONING_EFFORT_DEFS.map((opt) => ({
+    value: opt.value,
+    label: translate(opt.key),
+    triggerLabel: opt.value
+      ? formatReasoningEffortLabel(opt.value)
+      : translate('settingsUtil.effortTrigger.default'),
+  }))
+}
 
 export const CHAT_REASONING_EFFORT_OPTIONS: ReadonlyArray<{
   value: ReasoningEffort
   label: string
   triggerLabel: string
-}> = REASONING_EFFORT_OPTIONS.map((opt) => ({
-  ...opt,
-  triggerLabel: opt.value ? formatReasoningEffortLabel(opt.value) : '思考: 默认',
-}))
+}> = [
+  { value: '', label: '默认（由模型决定）', triggerLabel: '思考: 默认' },
+  { value: 'none', label: '关闭思考 (none)', triggerLabel: '不思考' },
+  { value: 'minimal', label: '极低 (minimal)', triggerLabel: '思考: 极低' },
+  { value: 'low', label: '低 (low)', triggerLabel: '思考: 低' },
+  { value: 'medium', label: '中 (medium)', triggerLabel: '思考: 中' },
+  { value: 'high', label: '高 (high)', triggerLabel: '思考: 高' },
+  { value: 'xhigh', label: '超高 (xhigh)', triggerLabel: '思考: 超高' },
+  { value: 'max', label: '最大 (max)', triggerLabel: '思考: 最大' },
+]
+
+export function getHostControlOptions(): Array<{ value: HostControlLevel; label: string }> {
+  return [
+    { value: 'standard', label: translate('settingsUtil.host.standard') },
+    { value: 'full', label: translate('settingsUtil.host.full') },
+    { value: 'off', label: translate('settingsUtil.host.off') },
+  ]
+}
 
 export const HOST_CONTROL_OPTIONS: ReadonlyArray<{
   value: HostControlLevel
@@ -68,16 +109,17 @@ export const HOST_CONTROL_OPTIONS: ReadonlyArray<{
 export function formatReasoningEffortLabel(effort?: string): string {
   const val = (effort ?? '').trim()
   if (!val) return ''
-  const map: Record<string, string> = {
-    none: '不思考',
-    minimal: '思考: 极低',
-    low: '思考: 低',
-    medium: '思考: 中',
-    high: '思考: 高',
-    xhigh: '思考: 超高',
-    max: '思考: 最大',
+  const keyMap: Record<string, MessageKey> = {
+    none: 'settingsUtil.effortChip.none',
+    minimal: 'settingsUtil.effortChip.minimal',
+    low: 'settingsUtil.effortChip.low',
+    medium: 'settingsUtil.effortChip.medium',
+    high: 'settingsUtil.effortChip.high',
+    xhigh: 'settingsUtil.effortChip.xhigh',
+    max: 'settingsUtil.effortChip.max',
   }
-  return map[val] ?? `思考: ${val}`
+  const key = keyMap[val]
+  return key ? translate(key) : translate('settingsUtil.effortChip.custom', { effort: val })
 }
 
 export const CONTEXT_TOKEN_PRESETS = [
@@ -132,7 +174,7 @@ export function analyzeEndpoint(raw: string, protocolInput?: string): EndpointAn
       status: 'invalid',
       normalized: '',
       suggestedEndpoint: '',
-      message: '请输入以 https://（或本机 http://127.0.0.1）开头的完整 API 地址',
+      message: translate('settingsUtil.endpoint.invalidUrl'),
     }
   }
 
@@ -149,7 +191,7 @@ export function analyzeEndpoint(raw: string, protocolInput?: string): EndpointAn
       status: 'invalid',
       normalized: '',
       suggestedEndpoint: '',
-      message: '请输入完整 API 地址，不要包含用户名、密码、查询参数或 #',
+      message: translate('settingsUtil.endpoint.noCredentialsOrQuery'),
     }
   }
 
@@ -159,7 +201,7 @@ export function analyzeEndpoint(raw: string, protocolInput?: string): EndpointAn
         status: 'invalid',
         normalized: '',
         suggestedEndpoint: '',
-        message: '外部模型服务须使用 https://；本机调试请使用 http://127.0.0.1',
+        message: translate('settingsUtil.endpoint.httpsRequired'),
       }
     }
   }
@@ -180,7 +222,7 @@ export function analyzeEndpoint(raw: string, protocolInput?: string): EndpointAn
         status: 'protocol_mismatch',
         normalized: '',
         suggestedEndpoint: fixUrl.toString(),
-        message: '当前地址看起来是其他协议格式，Anthropic 需使用 /v1/messages',
+        message: translate('settingsUtil.endpoint.mismatchAnthropic'),
       }
     }
     if (pathname.endsWith('/messages')) {
@@ -198,7 +240,7 @@ export function analyzeEndpoint(raw: string, protocolInput?: string): EndpointAn
       status: 'will_normalize',
       normalized,
       suggestedEndpoint: normalized,
-      message: `保存后将补全为：${normalized}`,
+      message: translate('settingsUtil.endpoint.willComplete', { url: normalized }),
     }
   }
 
@@ -214,7 +256,7 @@ export function analyzeEndpoint(raw: string, protocolInput?: string): EndpointAn
         status: 'protocol_mismatch',
         normalized: '',
         suggestedEndpoint: fixUrl.toString(),
-        message: '当前地址看起来是其他协议格式，Gemini 需使用 /v1beta',
+        message: translate('settingsUtil.endpoint.mismatchGemini'),
       }
     }
     let cleanPath = stripped
@@ -225,7 +267,7 @@ export function analyzeEndpoint(raw: string, protocolInput?: string): EndpointAn
           status: 'unsupported_path',
           normalized: '',
           suggestedEndpoint: '',
-          message: '请填写 Gemini API 地址，例如 https://generativelanguage.googleapis.com/v1beta',
+          message: translate('settingsUtil.endpoint.geminiExample'),
         }
       }
       cleanPath = cleanPath.slice(0, modelsIdx)
@@ -247,7 +289,7 @@ export function analyzeEndpoint(raw: string, protocolInput?: string): EndpointAn
       status: 'will_normalize',
       normalized,
       suggestedEndpoint: normalized,
-      message: `保存后将规范化为：${normalized}`,
+      message: translate('settingsUtil.endpoint.willNormalize', { url: normalized }),
     }
   }
 
@@ -271,7 +313,10 @@ export function analyzeEndpoint(raw: string, protocolInput?: string): EndpointAn
       status: 'protocol_mismatch',
       normalized: '',
       suggestedEndpoint: fixedUrl.toString(),
-      message: `当前地址以 ${oppositeSuffix} 结尾，与所选 ${protocolLabel} 协议不匹配`,
+      message: translate('settingsUtil.endpoint.mismatchSuffix', {
+        opposite: oppositeSuffix,
+        protocol: protocolLabel,
+      }),
     }
   }
 
@@ -283,7 +328,7 @@ export function analyzeEndpoint(raw: string, protocolInput?: string): EndpointAn
       status: 'will_normalize',
       normalized,
       suggestedEndpoint: normalized,
-      message: `保存后将补全为：${normalized}`,
+      message: translate('settingsUtil.endpoint.willComplete', { url: normalized }),
     }
   }
 
@@ -291,15 +336,17 @@ export function analyzeEndpoint(raw: string, protocolInput?: string): EndpointAn
     status: 'unsupported_path',
     normalized: '',
     suggestedEndpoint: '',
-    message: `地址需以 /v1 或 ${expectedSuffix} 结尾`,
+    message: translate('settingsUtil.endpoint.unsupportedSuffix', { expected: expectedSuffix }),
   }
 }
 
 export function formatContextWindowHint(tokens?: number): string {
-  if (!tokens || tokens <= 0) return '留空时由模型默认值决定'
-  if (tokens === 1048576) return '约 1M tokens'
-  if (tokens % 1024 === 0) return `约 ${tokens / 1024}K tokens`
-  return `${tokens.toLocaleString('en-US')} tokens`
+  if (!tokens || tokens <= 0) return translate('settingsUtil.context.default')
+  if (tokens === 1048576) return translate('settingsUtil.context.approxM')
+  if (tokens % 1024 === 0) {
+    return translate('settingsUtil.context.approxK', { k: tokens / 1024 })
+  }
+  return translate('settingsUtil.context.exact', { count: tokens.toLocaleString(getResolvedLocale()) })
 }
 
 export interface SelectMenuOption {
@@ -337,7 +384,7 @@ export function groupSelectOptions<T extends SelectMenuOption>(
 export function buildModelSelectOptions(
   providers: ReadonlyArray<ModelProvider>,
   defaultModelLabel = '',
-  defaultPrefix = '使用全局默认',
+  defaultPrefix = translate('settingsUtil.defaultModelPrefix'),
   defaultTriggerLabel = '',
 ): SelectMenuOption[] {
   const options: SelectMenuOption[] = [
@@ -350,9 +397,11 @@ export function buildModelSelectOptions(
   for (const prov of providers) {
     const groupName = prov.name || prov.id
     for (const m of prov.models) {
+      const display = (m.display_name ?? '').trim()
       options.push({
         value: `${prov.id}\0${m.id}`,
-        label: m.id,
+        label: display && display !== m.id ? `${display} (${m.id})` : m.id,
+        triggerLabel: display || m.id,
         group: groupName,
       })
     }
@@ -368,6 +417,8 @@ export function blankProvider(): ModelProvider {
   return {
     id: makeProviderId(),
     name: '',
+    auth_type: 'api_key',
+    oauth_account_id: '',
     protocol: 'responses',
     endpoint: '',
     api_key: '',
@@ -377,15 +428,19 @@ export function blankProvider(): ModelProvider {
 }
 
 export function cloneProvider(p: ModelProvider): ModelProvider {
+  const authType = normalizeAuthType(p.auth_type)
   return {
     id: p.id,
     name: p.name ?? '',
-    protocol: normalizeProtocol(p.protocol),
-    endpoint: p.endpoint ?? '',
+    auth_type: authType,
+    oauth_account_id: authType === 'chatgpt_oauth' ? (p.oauth_account_id ?? '') : '',
+    protocol: authType === 'chatgpt_oauth' ? 'responses' : normalizeProtocol(p.protocol),
+    endpoint: authType === 'chatgpt_oauth' ? (p.endpoint || CHATGPT_RESPONSES_ENDPOINT) : (p.endpoint ?? ''),
     api_key: '',
-    has_key: Boolean(p.has_key),
+    has_key: authType === 'api_key' && Boolean(p.has_key),
     models: (p.models ?? []).map((m) => ({
       id: m.id,
+      display_name: m.display_name || undefined,
       context_tokens: m.context_tokens || 0,
       reasoning_effort: (m.reasoning_effort ?? '').trim(),
       include_encrypted_reasoning: m.include_encrypted_reasoning || undefined,
@@ -416,12 +471,16 @@ export function isProvidersStateEqual(
 
   return aProviders.every((p, idx) => {
     const o = bProviders[idx]
+    const pAuth = normalizeAuthType(p.auth_type)
+    const oAuth = normalizeAuthType(o.auth_type)
     if (
       p.id !== o.id ||
       p.name.trim() !== o.name.trim() ||
+      pAuth !== oAuth ||
+      (pAuth === 'chatgpt_oauth' && (p.oauth_account_id ?? '') !== (o.oauth_account_id ?? '')) ||
       normalizeProtocol(p.protocol) !== normalizeProtocol(o.protocol) ||
       p.endpoint.trim() !== o.endpoint.trim() ||
-      (p.api_key ?? '').trim() !== ''
+      (pAuth === 'api_key' && (p.api_key ?? '').trim() !== '')
     ) {
       return false
     }

@@ -16,7 +16,23 @@ import (
 
 type managedRetriesKey struct{}
 
+type nonRetryableError interface {
+	NonRetryable() bool
+}
+
+func isNonRetryable(err error) bool {
+	var response HTTPError
+	if errors.As(err, &response) && response.NonRetryableQuotaOrAuth() {
+		return true
+	}
+	var marker nonRetryableError
+	return errors.As(err, &marker) && marker.NonRetryable()
+}
+
 func retryable(err error) bool {
+	if isNonRetryable(err) {
+		return false
+	}
 	var response HTTPError
 	if errors.As(err, &response) {
 		return response.Status == http.StatusRequestTimeout || response.Status == http.StatusTooManyRequests ||
@@ -109,9 +125,10 @@ func (h *Health) complete(probe bool, err error) {
 }
 
 type Candidate struct {
-	ID     string
-	Model  model.ToolCallingChatModel
-	Health *Health
+	ID       string
+	AuthType string
+	Model    model.ToolCallingChatModel
+	Health   *Health
 }
 
 type resilientModel struct{ candidates []Candidate }
@@ -158,6 +175,9 @@ func (m *resilientModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingC
 }
 
 func canFallback(err error) bool {
+	if isNonRetryable(err) {
+		return false
+	}
 	var response HTTPError
 	if errors.As(err, &response) && (response.Status == http.StatusUnauthorized || response.Status == http.StatusForbidden || response.Status == http.StatusNotFound) {
 		return true
@@ -193,7 +213,7 @@ func (m *resilientModel) run(ctx context.Context, invoke func(context.Context, C
 			healthErr = context.Canceled
 		}
 		c.Health.complete(probe, healthErr)
-		if err == nil || committed || ctx.Err() != nil || !canFallback(err) {
+		if err == nil || committed || ctx.Err() != nil || c.AuthType == AuthTypeChatGPTOAuth || !canFallback(err) {
 			return err
 		}
 		last = err

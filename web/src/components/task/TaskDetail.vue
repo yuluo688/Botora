@@ -4,11 +4,14 @@ import ScreenshotAttachment from '@/components/chat/ScreenshotAttachment.vue'
 import UserInputCard from '@/components/chat/UserInputCard.vue'
 import VideoAttachment from '@/components/chat/VideoAttachment.vue'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
 import { formatLiveStatusLabel } from '@/utils/chatTurn'
 import { formatFileSize, getFileBadgeInfo, isVideoFileName } from '@/utils/fileTypes'
 import { formatCount, formatTaskState } from '@/utils/format'
 import { isHttpUrl } from '@/utils/url'
 import type { Bot, SessionInfo, Task, TaskDetail } from '@/types'
+
+const { resolvedLocale, t } = useLocale()
 
 const props = withDefaults(
   defineProps<{
@@ -22,9 +25,11 @@ const props = withDefaults(
   }>(),
   {
     isNarrow: false,
-    backLabel: '返回工作区',
+    backLabel: '',
   },
 )
+
+const resolvedBackLabel = computed(() => props.backLabel || t('task.backToWorkspace'))
 
 const emit = defineEmits<{
   back: []
@@ -42,12 +47,15 @@ const canTakeover = computed(() =>
 const reversedEvents = computed(() =>
   props.task ? props.task.recent_events.filter((event) => event.message?.trim()).reverse() : [],
 )
-const eventClock = new Intl.DateTimeFormat('zh-CN', {
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hour12: false,
-})
+const eventClock = computed(
+  () =>
+    new Intl.DateTimeFormat(resolvedLocale.value, {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }),
+)
 
 const statusMessage = computed(() => {
   const task = props.task
@@ -66,7 +74,7 @@ function attachmentUrl(task: TaskDetail, position: number): string {
 
 function formatEventTime(value: string): string {
   const time = new Date(value)
-  return Number.isNaN(time.valueOf()) ? '' : eventClock.format(time)
+  return Number.isNaN(time.valueOf()) ? '' : eventClock.value.format(time)
 }
 </script>
 
@@ -79,14 +87,14 @@ function formatEventTime(value: string): string {
       :disabled="locking"
       @click="emit('back')"
     >
-      <Icon name="back" :size="16" /> {{ backLabel }}
+      <Icon name="back" :size="16" /> {{ resolvedBackLabel }}
     </button>
 
     <p v-if="!task && message" role="alert" class="error">
       {{ message }}
-      <button type="button" @click="emit('retry')">重试</button>
+      <button type="button" @click="emit('retry')">{{ t('task.retry') }}</button>
     </p>
-    <p v-else-if="!task" class="muted">正在读取任务…</p>
+    <p v-else-if="!task" class="muted">{{ t('task.loadingTask') }}</p>
 
     <template v-else>
       <section class="panel detail">
@@ -106,8 +114,8 @@ function formatEventTime(value: string): string {
           >
             {{
               task.state === 'manual'
-                ? '重新认领控制权'
-                : '接管页面'
+                ? t('task.reclaimControl')
+                : t('task.takeoverPage')
             }}
           </button>
           <button
@@ -116,7 +124,7 @@ function formatEventTime(value: string): string {
             :disabled="locking"
             @click="emit('action', 'release')"
           >
-            交还 Bot
+            {{ t('task.releaseToBot') }}
           </button>
           <button
             v-if="task.allowed_actions.includes('cancel')"
@@ -124,7 +132,7 @@ function formatEventTime(value: string): string {
             :disabled="locking"
             @click="emit('action', 'cancel')"
           >
-            取消任务
+            {{ t('browserControl.cancelTaskConfirm') }}
           </button>
           <button
             v-if="task.can_draft_skill"
@@ -132,7 +140,7 @@ function formatEventTime(value: string): string {
             :disabled="locking"
             @click="emit('skillDraft', task.id)"
           >
-            <Icon name="file" :size="14" /> 保存为 Skill
+            <Icon name="file" :size="14" /> {{ t('chat.saveAsSkill') }}
           </button>
         </footer>
       </section>
@@ -149,22 +157,22 @@ function formatEventTime(value: string): string {
       />
 
       <section v-if="task.token_usage && session.token_usage_enabled !== false" class="panel diagnostics">
-        <h2>Token 用量</h2>
+        <h2>{{ t('nav.tokenUsage') }}</h2>
         <dl v-if="task.token_usage.reported_responses" class="task-usage">
-          <div><dt>输入</dt><dd>{{ formatCount(task.token_usage.input_tokens) }}</dd></div>
-          <div><dt>输出</dt><dd>{{ formatCount(task.token_usage.output_tokens) }}</dd></div>
-          <div><dt>合计</dt><dd>{{ formatCount(task.token_usage.total_tokens) }}</dd></div>
+          <div><dt>{{ t('task.tokenInput') }}</dt><dd>{{ formatCount(task.token_usage.input_tokens) }}</dd></div>
+          <div><dt>{{ t('task.tokenOutput') }}</dt><dd>{{ formatCount(task.token_usage.output_tokens) }}</dd></div>
+          <div><dt>{{ t('task.tokenTotal') }}</dt><dd>{{ formatCount(task.token_usage.total_tokens) }}</dd></div>
         </dl>
         <p class="muted small">
-          {{ formatCount(task.token_usage.responses) }} 次模型响应
+          {{ t('task.modelResponsesCount', { count: formatCount(task.token_usage.responses) }) }}
           <template v-if="task.token_usage.responses > task.token_usage.reported_responses">
-            · {{ formatCount(task.token_usage.responses - task.token_usage.reported_responses) }} 次未返回用量
+            · {{ t('task.unreportedUsageCount', { count: formatCount(task.token_usage.responses - task.token_usage.reported_responses) }) }}
           </template>
         </p>
       </section>
 
       <section v-if="task.reply || task.attachments?.length" class="panel diagnostics">
-        <h2>Bot 回复</h2>
+        <h2>{{ t('task.botReplySection') }}</h2>
         <p v-if="task.reply" class="preserve digest">{{ task.reply }}</p>
         <ScreenshotAttachment
           v-if="task.screenshot"
@@ -196,7 +204,7 @@ function formatEventTime(value: string): string {
       </section>
 
       <section v-if="isHttpUrl(task.browse_artifact_url)" class="panel diagnostics">
-        <h2>{{ task.browse_evidence ? '网页摘录' : '页面打开记录' }}</h2>
+        <h2>{{ task.browse_evidence ? t('task.browseExcerptTitle') : t('task.browseVisitedTitle') }}</h2>
         <a
           class="digest"
           :href="task.browse_artifact_url"
@@ -206,13 +214,13 @@ function formatEventTime(value: string): string {
           {{ task.browse_artifact_url }}
         </a>
         <p v-if="task.browse_evidence" class="muted small browse-evidence">
-          核对摘录：{{ task.browse_evidence }}
+          {{ t('chat.verifiedExcerpt', { excerpt: task.browse_evidence }) }}
         </p>
-        <p v-else class="muted small">仅记录页面打开，未核对正文。</p>
+        <p v-else class="muted small">{{ t('chat.pageOpenedUnverified') }}</p>
       </section>
 
       <details v-if="reversedEvents.length" class="panel events" open>
-        <summary>最近事件 <Icon name="chevron-down" :size="14" /></summary>
+        <summary>{{ t('task.recentEvents') }} <Icon name="chevron-down" :size="14" /></summary>
         <ol>
           <li v-for="event in reversedEvents" :key="event.id">
             <time :datetime="event.time">

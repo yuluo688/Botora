@@ -15,27 +15,61 @@ extern void botora_stop_desktop_service(void);
 
 static BotoraAppDelegate *botoraDelegate;
 
+static NSString *botoraLangTag(void) {
+    NSString *lang = [NSLocale preferredLanguages].firstObject.lowercaseString;
+    if ([lang hasPrefix:@"zh-hant"] || [lang hasPrefix:@"zh-tw"] || [lang hasPrefix:@"zh-hk"] || [lang hasPrefix:@"zh-mo"]) {
+        return @"zh-TW";
+    }
+    if ([lang hasPrefix:@"zh"]) {
+        return @"zh-CN";
+    }
+    if ([lang hasPrefix:@"ja"]) {
+        return @"ja";
+    }
+    return @"en";
+}
+
+static NSString *botoraText(NSString *zhCN, NSString *zhTW, NSString *en, NSString *ja) {
+    NSString *lang = botoraLangTag();
+    if ([lang isEqualToString:@"zh-TW"]) {
+        return zhTW;
+    }
+    if ([lang isEqualToString:@"zh-CN"]) {
+        return zhCN;
+    }
+    if ([lang isEqualToString:@"ja"]) {
+        return ja;
+    }
+    return en;
+}
+
 static void showAlert(NSString *title, NSString *message) {
     NSAlert *alert = [NSAlert new];
     alert.messageText = title;
     alert.informativeText = message;
-    [alert addButtonWithTitle:@"确定"];
+    [alert addButtonWithTitle:botoraText(@"确定", @"確定", @"OK", @"OK")];
     [alert runModal];
 }
 
 @implementation BotoraAppDelegate
 - (void)openPanel:(id)sender {
     if (self.panelURL && !self.stopping && ![[NSWorkspace sharedWorkspace] openURL:self.panelURL]) {
-        showAlert(@"无法打开浏览器", self.panelURL.absoluteString);
+        showAlert(botoraText(@"无法打开浏览器", @"無法開啟瀏覽器", @"Unable to Open Browser", @"ブラウザを開けません"), self.panelURL.absoluteString);
     }
 }
 
 - (void)showSetupCode:(id)sender {
     NSAlert *alert = [NSAlert new];
-    alert.messageText = @"远程初始化码";
-    alert.informativeText = [NSString stringWithFormat:@"在远程网页首次设置管理员时输入此码。\n\n%@", self.setupCode];
-    [alert addButtonWithTitle:@"复制初始化码"];
-    [alert addButtonWithTitle:@"关闭"];
+    alert.messageText = botoraText(@"远程初始化码", @"遠端初始化碼", @"Remote Setup Code", @"リモートセットアップコード");
+    NSString *fmt = botoraText(
+        @"在远程网页首次设置管理员时输入此码。\n\n%@",
+        @"在遠端網頁首次設定管理員時輸入此碼。\n\n%@",
+        @"Enter this code when setting up the administrator on the remote web page.\n\n%@",
+        @"リモート Web ページで管理者を設定する際にこのコードを入力してください。\n\n%@"
+    );
+    alert.informativeText = [NSString stringWithFormat:fmt, self.setupCode];
+    [alert addButtonWithTitle:botoraText(@"复制初始化码", @"複製初始化碼", @"Copy Setup Code", @"コードをコピー")];
+    [alert addButtonWithTitle:botoraText(@"关闭", @"關閉", @"Close", @"閉じる")];
     if ([alert runModal] == NSAlertFirstButtonReturn) {
         NSPasteboard *clipboard = [NSPasteboard generalPasteboard];
         [clipboard clearContents];
@@ -84,12 +118,12 @@ void botora_run_app(void) {
         NSMenuItem *appItem = [NSMenuItem new];
         [menuBar addItem:appItem];
         NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"Botora"];
-        NSMenuItem *panel = [appMenu addItemWithTitle:@"打开 Botora" action:@selector(openPanel:) keyEquivalent:@"o"];
+        NSMenuItem *panel = [appMenu addItemWithTitle:botoraText(@"打开 Botora", @"開啟 Botora", @"Open Botora", @"Botora を開く") action:@selector(openPanel:) keyEquivalent:@"o"];
         panel.target = botoraDelegate;
-        NSMenuItem *setup = [appMenu addItemWithTitle:@"远程初始化码…" action:@selector(showSetupCode:) keyEquivalent:@""];
+        NSMenuItem *setup = [appMenu addItemWithTitle:botoraText(@"远程初始化码…", @"遠端初始化碼…", @"Remote Setup Code…", @"リモートセットアップコード…") action:@selector(showSetupCode:) keyEquivalent:@""];
         setup.target = botoraDelegate;
         [appMenu addItem:[NSMenuItem separatorItem]];
-        NSMenuItem *quit = [appMenu addItemWithTitle:@"退出 Botora" action:@selector(terminate:) keyEquivalent:@"q"];
+        NSMenuItem *quit = [appMenu addItemWithTitle:botoraText(@"退出 Botora", @"結束 Botora", @"Quit Botora", @"Botora を終了") action:@selector(terminate:) keyEquivalent:@"q"];
         quit.target = app;
         appItem.submenu = appMenu;
         app.mainMenu = menuBar;
@@ -119,7 +153,7 @@ void botora_app_finished(const char *message) {
                 return;
             }
             if (error.length > 0) {
-                showAlert(@"Botora 启动失败", error);
+                showAlert(botoraText(@"Botora 启动失败", @"Botora 啟動失敗", @"Botora Failed to Start", @"Botora の起動に失敗しました"), error);
             }
             [NSApp terminate:nil];
         });

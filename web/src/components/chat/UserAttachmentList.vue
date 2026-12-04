@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
 import type { ChatInputFileInfo } from '@/types'
 import { formatFileSize, getFileBadgeInfo } from '@/utils/fileTypes'
+
+const { t } = useLocale()
 
 defineProps<{
   files?: ChatInputFileInfo[]
@@ -16,7 +19,7 @@ defineProps<{
       class="user-file-chip"
       :href="`/api/chat-files/${file.id}`"
       :download="file.name"
-      :title="`下载 ${file.name}`"
+      :title="t('chat.downloadFileTitle', { name: file.name })"
       @click.stop
     >
       <span class="file-ext-badge compact" :data-tone="getFileBadgeInfo({ name: file.name }).tone">

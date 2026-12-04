@@ -15,6 +15,8 @@ import (
 
 	"botora/internal/appsettings"
 	"botora/internal/browser"
+	"botora/internal/chatgptoauth"
+	"botora/internal/i18n"
 	"botora/internal/mcp"
 	"botora/internal/provider"
 	"botora/internal/skill"
@@ -30,25 +32,27 @@ import (
 var errTailscaleApply = errors.New("无法应用 Tailscale 接入配置")
 
 type ApplicationSettings struct {
-	mu                sync.Mutex
-	vault             appsettings.Vault
-	websiteVault      *appsettings.WebsiteVault
-	db                *store.Store
-	skills            *skill.Store
-	origin, dir       string
-	current           appsettings.Settings
-	updater           *updater.Manager
-	autoStart         func(bool) error
-	systemLog         *systemlog.File
-	workspaceProfiles *browser.Profiles
-	desktopVideoIP    net.IP
-	desktopTURN       *cloudflareTURN
-	tailscale         *tailscale.Manager
-	runtimeMu         sync.RWMutex
-	tailscaleIPs      []net.IP
-	clientServeOn     bool
-	tsnetTransport    transport.Net
-	notice            string
+	mu                         sync.Mutex
+	vault                      appsettings.Vault
+	websiteVault               *appsettings.WebsiteVault
+	chatgptOAuth               *chatgptoauth.Manager
+	allowLoopbackOAuthEndpoint bool
+	db                         *store.Store
+	skills                     *skill.Store
+	origin, dir                string
+	current                    appsettings.Settings
+	updater                    *updater.Manager
+	autoStart                  func(bool) error
+	systemLog                  *systemlog.File
+	workspaceProfiles          *browser.Profiles
+	desktopVideoIP             net.IP
+	desktopTURN                *cloudflareTURN
+	tailscale                  *tailscale.Manager
+	runtimeMu                  sync.RWMutex
+	tailscaleIPs               []net.IP
+	clientServeOn              bool
+	tsnetTransport             transport.Net
+	notice                     string
 }
 
 func (a *ApplicationSettings) SetUpdater(u *updater.Manager) {
@@ -134,17 +138,24 @@ func NewApplicationSettings(db *store.Store, dir, origin string, initial appsett
 	}
 	a := &ApplicationSettings{db: db, vault: appsettings.NewVault(db, dir), skills: skills, origin: origin, dir: dir, workspaceProfiles: workspaceProfiles, systemLog: systemlog.New(dir)}
 	a.websiteVault = a.vault.WebsiteVault()
+	oauthMgr, err := chatgptoauth.NewManager(context.Background(), a.vault.ChatGPTOAuthStore(), chatgptoauth.Config{})
+	if err != nil {
+		return nil, tasks.Options{}, fmt.Errorf("初始化 ChatGPT OAuth 管理器失败：%w", err)
+	}
+	a.chatgptOAuth = oauthMgr
 	saved, exists, err := a.vault.Load()
 	switch {
 	case errors.Is(err, appsettings.ErrSettingsAuthentication):
 		a.notice = settingsUnavailable
 	case err != nil:
+		oauthMgr.Close()
 		return nil, tasks.Options{}, fmt.Errorf("读取本机应用设置失败：%w", err)
 	case !exists:
 		saved = initial
 	}
 	opt, err := a.options(saved)
 	if err != nil {
+		oauthMgr.Close()
 		return nil, tasks.Options{}, err
 	}
 	if err := a.systemLog.Configure(saved.SystemLogEnabled(), nil); err != nil {
@@ -154,13 +165,52 @@ func NewApplicationSettings(db *store.Store, dir, origin string, initial appsett
 	return a, opt, nil
 }
 
+// Close releases background ChatGPT OAuth flow listeners cleanly.
+func (a *ApplicationSettings) Close() {
+	if a != nil && a.chatgptOAuth != nil {
+		a.chatgptOAuth.Close()
+	}
+}
+
 func (a *ApplicationSettings) activate(s appsettings.Settings) {
 	a.current = s
 }
 
-func configuredModel(m *appsettings.Model, providerID, providerName string, maxImageBase64Bytes int64) (model.ToolCallingChatModel, error) {
+func configuredModelWithTokenSource(m *appsettings.Model, providerID, providerName string, maxImageBase64Bytes int64, ts provider.TokenSource) (model.ToolCallingChatModel, error) {
 	if m == nil {
 		return nil, nil
+	}
+	authType := strings.TrimSpace(m.AuthType)
+	if authType == "" {
+		authType = provider.AuthTypeAPIKey
+	}
+	if authType == provider.AuthTypeChatGPTOAuth {
+		endpoint := strings.TrimSpace(m.Endpoint)
+		if endpoint == "" {
+			endpoint = provider.OpenAIResponsesEndpoint
+		}
+		if !validText(endpoint, 2048) || !validText(m.Name, 256) {
+			return nil, errors.New("模型地址或模型 ID 格式无效")
+		}
+		if m.Protocol != "" && m.Protocol != "responses" {
+			return nil, errors.New("ChatGPT 订阅授权仅支持 Responses 协议")
+		}
+		cfg := provider.Config{
+			Endpoint:                  endpoint,
+			Model:                     m.Name,
+			Protocol:                  "responses",
+			AuthType:                  provider.AuthTypeChatGPTOAuth,
+			TokenSource:               ts,
+			ProviderID:                providerID,
+			ProviderName:              providerName,
+			IncludeEncryptedReasoning: m.Reason,
+			ContextTokens:             m.ContextTokens,
+			ReasoningEffort:           m.Effort,
+			Timeout:                   150 * time.Second,
+			StreamTimeout:             5 * time.Minute,
+			MaxImageBase64Bytes:       maxImageBase64Bytes,
+		}
+		return provider.NewResponses(cfg)
 	}
 	if !validText(m.Endpoint, 2048) || !validText(m.Name, 256) || len(m.Key) > 2048 || strings.ContainsAny(m.Key, " \t\r\n\x00") {
 		return nil, errors.New("模型地址、模型 ID 或 API Key 格式无效")
@@ -169,7 +219,7 @@ func configuredModel(m *appsettings.Model, providerID, providerName string, maxI
 	if protocol == "" {
 		protocol = "responses"
 	}
-	cfg := provider.Config{Endpoint: m.Endpoint, Model: m.Name, Protocol: protocol, APIKey: m.Key,
+	cfg := provider.Config{Endpoint: m.Endpoint, Model: m.Name, Protocol: protocol, AuthType: authType, APIKey: m.Key,
 		ProviderID: providerID, ProviderName: providerName, IncludeEncryptedReasoning: m.Reason,
 		ContextTokens: m.ContextTokens, ReasoningEffort: m.Effort, Timeout: 150 * time.Second,
 		MaxImageBase64Bytes: maxImageBase64Bytes}
@@ -186,6 +236,10 @@ func configuredModel(m *appsettings.Model, providerID, providerName string, maxI
 	}
 }
 
+func configuredModel(m *appsettings.Model, providerID, providerName string, maxImageBase64Bytes int64) (model.ToolCallingChatModel, error) {
+	return configuredModelWithTokenSource(m, providerID, providerName, maxImageBase64Bytes, nil)
+}
+
 func (a *ApplicationSettings) options(s appsettings.Settings) (tasks.Options, error) {
 	var opt tasks.Options
 	vaultCopy := a.vault
@@ -200,19 +254,36 @@ func (a *ApplicationSettings) options(s appsettings.Settings) (tasks.Options, er
 		opt.DefaultModelID = s.DefaultModel
 		for _, p := range s.Providers {
 			health := &provider.Health{}
+			authType := strings.TrimSpace(p.AuthType)
+			if authType != provider.AuthTypeChatGPTOAuth {
+				authType = provider.AuthTypeAPIKey
+			}
 			proto := strings.TrimSpace(p.Protocol)
 			if proto == "" {
 				proto = "responses"
 			}
+			var ts provider.TokenSource
+			if authType == provider.AuthTypeChatGPTOAuth {
+				if a.chatgptOAuth == nil || strings.TrimSpace(p.OAuthAccountID) == "" {
+					label := p.Name
+					if label == "" {
+						label = p.ID
+					}
+					return opt, fmt.Errorf("提供商 %s：缺少绑定的 ChatGPT OAuth 账号", label)
+				}
+				ts = a.chatgptOAuth.TokenSourceFor(p.OAuthAccountID)
+			}
 			for _, pm := range p.Models {
-				compiled, err := configuredModel(&appsettings.Model{
-					Endpoint:      p.Endpoint,
-					Name:          pm.ID,
-					Protocol:      proto,
-					Reason:        pm.Reason,
-					Key:           p.Key,
-					ContextTokens: pm.ContextTokens,
-				}, p.ID, p.Name, a.db.Limits().ModelImageBase64MaxBytes)
+				compiled, err := configuredModelWithTokenSource(&appsettings.Model{
+					Endpoint:       p.Endpoint,
+					Name:           pm.ID,
+					Protocol:       proto,
+					AuthType:       authType,
+					OAuthAccountID: p.OAuthAccountID,
+					Reason:         pm.Reason,
+					Key:            p.Key,
+					ContextTokens:  pm.ContextTokens,
+				}, p.ID, p.Name, a.db.Limits().ModelImageBase64MaxBytes, ts)
 				if err != nil {
 					label := p.Name
 					if label == "" {
@@ -221,11 +292,14 @@ func (a *ApplicationSettings) options(s appsettings.Settings) (tasks.Options, er
 					return opt, fmt.Errorf("提供商 %s：%w", label, err)
 				}
 				key := tasks.ModelKey(p.ID, pm.ID)
-				candidates[key] = provider.Candidate{ID: key, Model: compiled, Health: health}
+				candidates[key] = provider.Candidate{ID: key, AuthType: authType, Model: compiled, Health: health}
 				opt.ModelCatalog = append(opt.ModelCatalog, tasks.ModelChoice{
-					ProviderID:   p.ID,
-					ProviderName: p.Name,
-					ModelID:      pm.ID,
+					ProviderID:     p.ID,
+					ProviderName:   p.Name,
+					ModelID:        pm.ID,
+					DisplayName:    pm.DisplayName,
+					AuthType:       authType,
+					OAuthAccountID: p.OAuthAccountID,
 				})
 			}
 		}
@@ -252,8 +326,13 @@ func keepProviderSecrets(next []appsettings.ModelProvider, old []appsettings.Mod
 		byID[p.ID] = p
 	}
 	for i := range next {
+		if next[i].AuthType == provider.AuthTypeChatGPTOAuth {
+			next[i].Key = ""
+			next[i].HasKey = false
+			continue
+		}
 		if next[i].Key == "" {
-			if prev, ok := byID[next[i].ID]; ok && prev.Endpoint == next[i].Endpoint {
+			if prev, ok := byID[next[i].ID]; ok && prev.AuthType != provider.AuthTypeChatGPTOAuth && prev.Endpoint == next[i].Endpoint {
 				next[i].Key = prev.Key
 			}
 		}
@@ -266,6 +345,11 @@ func (a *API) normalizeProviders(next *appsettings.Settings, old appsettings.Set
 		p := &next.Providers[i]
 		p.ID = strings.TrimSpace(p.ID)
 		p.Name = strings.TrimSpace(p.Name)
+		p.AuthType = strings.TrimSpace(p.AuthType)
+		if p.AuthType == "" {
+			p.AuthType = provider.AuthTypeAPIKey
+		}
+		p.OAuthAccountID = strings.TrimSpace(p.OAuthAccountID)
 		p.Protocol = strings.TrimSpace(p.Protocol)
 		p.Endpoint = strings.TrimSpace(p.Endpoint)
 		p.Key = strings.TrimSpace(p.Key)
@@ -277,6 +361,34 @@ func (a *API) normalizeProviders(next *appsettings.Settings, old appsettings.Set
 		if !validText(p.Name, 80) {
 			return errors.New("请填写提供商名称（不超过 80 字符）")
 		}
+		switch p.AuthType {
+		case "", provider.AuthTypeAPIKey:
+			p.AuthType = ""
+			p.OAuthAccountID = ""
+		case provider.AuthTypeChatGPTOAuth:
+			if p.OAuthAccountID == "" {
+				return fmt.Errorf("提供商 %s：请选择已登录的 ChatGPT 账号", p.Name)
+			}
+			if a.settings == nil || a.settings.chatgptOAuth == nil {
+				return fmt.Errorf("提供商 %s：ChatGPT OAuth 管理器未就绪", p.Name)
+			}
+			if _, ok, err := a.settings.chatgptOAuth.Account(context.Background(), p.OAuthAccountID); err != nil {
+				return fmt.Errorf("提供商 %s：无法校验 ChatGPT 账号", p.Name)
+			} else if !ok {
+				return fmt.Errorf("提供商 %s：所选 ChatGPT 账号不存在或已移除", p.Name)
+			}
+			if p.Protocol == "" {
+				p.Protocol = "responses"
+			} else if p.Protocol != "responses" {
+				return fmt.Errorf("提供商 %s：ChatGPT 订阅授权仅支持 Responses 协议", p.Name)
+			}
+			if p.Endpoint == "" {
+				p.Endpoint = provider.OpenAIResponsesEndpoint
+			}
+			p.Key = ""
+		default:
+			return fmt.Errorf("提供商 %s：不支持的认证类型", p.Name)
+		}
 		if p.Protocol == "" {
 			p.Protocol = "responses"
 		}
@@ -287,6 +399,11 @@ func (a *API) normalizeProviders(next *appsettings.Settings, old appsettings.Set
 		if err != nil {
 			return fmt.Errorf("提供商 %s：%w", p.Name, err)
 		}
+		if p.AuthType == provider.AuthTypeChatGPTOAuth && endpoint != provider.OpenAIResponsesEndpoint {
+			if a.settings == nil || !a.settings.allowLoopbackOAuthEndpoint {
+				return fmt.Errorf("提供商 %s：ChatGPT 订阅接口仅允许官方地址 %s", p.Name, provider.OpenAIResponsesEndpoint)
+			}
+		}
 		p.Endpoint = endpoint
 		if len(p.Models) == 0 {
 			return fmt.Errorf("提供商 %s：请至少配置一个模型 ID", p.Name)
@@ -295,6 +412,10 @@ func (a *API) normalizeProviders(next *appsettings.Settings, old appsettings.Set
 		for j := range p.Models {
 			m := &p.Models[j]
 			m.ID = strings.TrimSpace(m.ID)
+			m.DisplayName = strings.TrimSpace(m.DisplayName)
+			if m.DisplayName != "" && !validText(m.DisplayName, 128) {
+				return fmt.Errorf("提供商 %s：模型显示名称过长或包含非法字符", p.Name)
+			}
 			if !validText(m.ID, 256) || seenModels[m.ID] {
 				return fmt.Errorf("提供商 %s：模型列表包含无效或重复的 ID", p.Name)
 			}
@@ -335,19 +456,61 @@ func (a *API) normalizeProviders(next *appsettings.Settings, old appsettings.Set
 
 func (a *API) testProvider(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	var in struct {
-		ProviderID string `json:"provider_id"`
-		Protocol   string `json:"protocol"`
-		Endpoint   string `json:"endpoint"`
-		Key        string `json:"api_key"`
+		ProviderID     string `json:"provider_id"`
+		AuthType       string `json:"auth_type"`
+		OAuthAccountID string `json:"oauth_account_id"`
+		Protocol       string `json:"protocol"`
+		Endpoint       string `json:"endpoint"`
+		Key            string `json:"api_key"`
 	}
 	if a.decode(w, r, &in) != nil {
 		a.problem(w, r, 400, "invalid_request", "测试参数格式无效", nil)
 		return
 	}
 	in.ProviderID = strings.TrimSpace(in.ProviderID)
+	in.AuthType = strings.TrimSpace(in.AuthType)
+	if in.AuthType == "" {
+		in.AuthType = provider.AuthTypeAPIKey
+	}
+	in.OAuthAccountID = strings.TrimSpace(in.OAuthAccountID)
 	in.Protocol = strings.TrimSpace(in.Protocol)
 	in.Endpoint = strings.TrimSpace(in.Endpoint)
 	in.Key = strings.TrimSpace(in.Key)
+	if in.AuthType == provider.AuthTypeChatGPTOAuth {
+		if a.settings == nil || a.settings.chatgptOAuth == nil {
+			a.problem(w, r, 400, "oauth_unavailable", "ChatGPT OAuth 管理器未就绪", nil)
+			return
+		}
+		if in.OAuthAccountID == "" {
+			a.problem(w, r, 400, "invalid_settings", "请先登录并选择 ChatGPT 账号", nil)
+			return
+		}
+		res, acct, err := a.settings.chatgptOAuth.DiscoverModels(r.Context(), in.OAuthAccountID)
+		if err != nil {
+			a.writeChatGPTOAuthError(w, r, "provider_test_failed", err)
+			return
+		}
+		ids := make([]string, 0, len(res.Models))
+		for _, m := range res.Models {
+			ids = append(ids, m.ID)
+		}
+		jsonOut(w, 200, struct {
+			OK                 bool                       `json:"ok"`
+			NormalizedEndpoint string                     `json:"normalized_endpoint"`
+			Models             []string                   `json:"models"`
+			ModelItems         []provider.ModelSummary    `json:"model_items"`
+			LatencyMS          int64                      `json:"latency_ms"`
+			Account            chatgptoauth.PublicAccount `json:"account"`
+		}{
+			OK:                 true,
+			NormalizedEndpoint: provider.OpenAIResponsesEndpoint,
+			Models:             ids,
+			ModelItems:         res.Models,
+			LatencyMS:          res.LatencyMS,
+			Account:            acct,
+		})
+		return
+	}
 	if in.Protocol == "" {
 		in.Protocol = "responses"
 	}
@@ -540,20 +703,29 @@ func (a *API) appSettings(w http.ResponseWriter, r *http.Request, info authInfo)
 	s := a.settings
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	loc := i18n.FromRequest(r)
 	respond := func() {
+		var oauthState *chatgptoauth.PublicState
+		if s.chatgptOAuth != nil {
+			if snap, err := s.chatgptOAuth.PublicSnapshot(r.Context(), a.isOAuthLoopbackAccess(r)); err == nil {
+				oauthState = localizeChatGPTOAuthState(loc, &snap)
+			}
+		}
 		jsonOut(w, 200, struct {
-			Settings           appsettings.Settings     `json:"settings"`
-			Session            map[string]any           `json:"session"`
-			HTTPS              bool                     `json:"https"`
-			Linux              bool                     `json:"linux"`
-			AutoStartSupported bool                     `json:"auto_start_supported"`
-			Notice             string                   `json:"notice,omitempty"`
-			RemoteAccess       appsettings.RemoteAccess `json:"remote_access"`
-			RemoteAccessError  string                   `json:"remote_access_error,omitempty"`
+			Settings           appsettings.Settings      `json:"settings"`
+			Session            map[string]any            `json:"session"`
+			HTTPS              bool                      `json:"https"`
+			Linux              bool                      `json:"linux"`
+			AutoStartSupported bool                      `json:"auto_start_supported"`
+			Notice             string                    `json:"notice,omitempty"`
+			RemoteAccess       appsettings.RemoteAccess  `json:"remote_access"`
+			RemoteAccessError  string                    `json:"remote_access_error,omitempty"`
+			ChatGPTOAuth       *chatgptoauth.PublicState `json:"chatgpt_oauth,omitempty"`
 		}{
 			Settings: s.current.Public(), Session: a.sessionInfo(info.csrf),
 			HTTPS: a.isHTTPSRequest(r), Linux: runtime.GOOS == "linux", AutoStartSupported: s.autoStart != nil,
-			Notice: s.notice, RemoteAccess: a.remoteAccessConfig(s.current), RemoteAccessError: a.access.listenError,
+			Notice: i18n.Localize(loc, s.notice), RemoteAccess: a.remoteAccessConfig(s.current), RemoteAccessError: i18n.Localize(loc, a.access.listenError),
+			ChatGPTOAuth: oauthState,
 		})
 	}
 	if r.Method == http.MethodGet {
@@ -730,15 +902,15 @@ func (a *API) tailscaleStatus(w http.ResponseWriter, r *http.Request, _ authInfo
 	localOrigin := a.origin
 	a.settings.mu.Unlock()
 	if mgr == nil {
-		jsonOut(w, 200, tailscale.Status{
+		jsonOut(w, 200, localizeTailscaleStatus(i18n.FromRequest(r), tailscale.Status{
 			Mode:     tailscale.ModeOff,
 			State:    "disabled",
 			Summary:  "当前未初始化 Tailscale 管理器，可检查运行参数。",
 			LocalURL: localOrigin,
-		})
+		}))
 		return
 	}
-	jsonOut(w, 200, mgr.Status())
+	jsonOut(w, 200, localizeTailscaleStatus(i18n.FromRequest(r), mgr.Status()))
 }
 
 func (a *API) tailscaleLogout(w http.ResponseWriter, r *http.Request, _ authInfo) {
@@ -757,5 +929,5 @@ func (a *API) tailscaleLogout(w http.ResponseWriter, r *http.Request, _ authInfo
 		a.problem(w, r, 500, "tailscale_logout_error", err.Error(), nil)
 		return
 	}
-	jsonOut(w, 200, mgr.Status())
+	jsonOut(w, 200, localizeTailscaleStatus(i18n.FromRequest(r), mgr.Status()))
 }

@@ -172,6 +172,55 @@ describe('ChatPanel and BotTurnBody', () => {
     expect(wrapper.findAll('.message-hover-actions').length).toBeGreaterThanOrEqual(2)
   })
 
+  it('renders markdown formatting inside cross-bot exchange replies', () => {
+    const wrapper = mount(ChatPanel, {
+      props: {
+        bot: sampleBots[0]!,
+        bots: sampleBots,
+        draft: '',
+        session: activeSession,
+        taskState: () => '已完成',
+        conversation: {
+          id: 'b1',
+          turns: [
+            {
+              id: 1,
+              task_id: 't1',
+              kind: 'chat',
+              prompt: '请协作给出行前清单',
+              reply: '已汇总最终方案。',
+              state: 'succeeded',
+              message: '已完成回复',
+              created_at: '2026-12-04T15:30:00Z',
+              exchanges: [
+                {
+                  id: 'ex-md',
+                  seq: 1,
+                  from_bot_id: 'b1',
+                  to_bot_id: 'b2',
+                  to_bot_name: '项目执行助手',
+                  prompt: '列一份轻量行前清单',
+                  reply: '## 轻量行前清单\n\n### 出发前确认\n- **目的地与交通**：核实 `12306` 班次\n- 查看 [清单文件](sandbox:/workspace/checklist.md)',
+                  state: 'succeeded',
+                  created_at: '2026-12-04T15:30:02Z',
+                },
+              ],
+            },
+          ],
+        },
+      },
+      global: { stubs: { Teleport: true } },
+    })
+
+    const exchangeReply = wrapper.find('.bot-exchange-reply .markdown-text')
+    expect(exchangeReply.exists()).toBe(true)
+    expect(exchangeReply.find('h3').text()).toBe('轻量行前清单')
+    expect(exchangeReply.find('h4').text()).toBe('出发前确认')
+    expect(exchangeReply.find('ul li strong').text()).toBe('目的地与交通')
+    expect(exchangeReply.find('ul li code').text()).toBe('12306')
+    expect(exchangeReply.find('a').attributes('href')).toBe('/api/bots/b2/files/download?path=checklist.md')
+  })
+
   it('shows lightweight process link inside bot-live-status while active and restores chat-process card after completion', async () => {
     const progressText = '已在后台启动命令 · bg-b86aeaec5d5b (PID 1531664)'
     const runningTurn = {

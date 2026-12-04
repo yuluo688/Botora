@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import ImageLightbox, { type LightboxImageItem } from '@/components/common/ImageLightbox.vue'
+import { useLocale } from '@/composables/useLocale'
 import { formatFileSize, getFileBadgeInfo } from '@/utils/fileTypes'
+
+const { t } = useLocale()
 
 const props = defineProps<{
   name: string
@@ -45,7 +48,7 @@ const lightboxItems = computed<LightboxImageItem[]>(() => [
         controls
         playsinline
         preload="metadata"
-        :aria-label="`浏览器录屏 ${name}`"
+        :aria-label="t('chat.browserRecordingAria', { name })"
       />
     </div>
     <figcaption>
@@ -53,14 +56,14 @@ const lightboxItems = computed<LightboxImageItem[]>(() => [
         <strong>{{ name }}</strong>
       </p>
       <p class="muted small">
-        {{ caption }} · Bot 浏览器录屏
+        {{ caption }} · {{ t('chat.botBrowserRecording') }}
       </p>
       <div class="screenshot-actions">
         <button type="button" class="text-button" @click="lightboxOpen = true">
-          放大播放
+          {{ t('chat.zoomPlay') }}
         </button>
-        <a :href="inlineUrl" target="_blank" rel="noopener">新窗口打开 ↗</a>
-        <a :href="url" :download="name">下载视频 ↓</a>
+        <a :href="inlineUrl" target="_blank" rel="noopener">{{ t('chat.openInNewWindow') }}</a>
+        <a :href="url" :download="name">{{ t('chat.downloadVideo') }}</a>
       </div>
     </figcaption>
     <ImageLightbox

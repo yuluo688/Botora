@@ -14,6 +14,7 @@ import (
 
 	"botora/internal/browser"
 	"botora/internal/host"
+	"botora/internal/i18n"
 	"botora/internal/tailscale"
 	"botora/internal/tasks"
 	"github.com/coder/websocket"
@@ -137,6 +138,7 @@ func (q *controlInputQueue) close() {
 }
 
 func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
+	loc := i18n.FromRequest(r)
 	if !a.isAllowedRequestOrigin(r) {
 		a.problem(w, r, 403, "forbidden", "控制通道来源无效", nil)
 		return
@@ -427,7 +429,7 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 			}
 			result := inputResult{Seq: in.Seq}
 			if err != nil && in.Kind != "move" && in.Kind != "hover" {
-				result.Notice = "输入未确认或画面已变化，请检查页面后再操作"
+				result.Notice = i18n.Tr(loc, "输入未确认或画面已变化，请检查页面后再操作")
 			}
 			if result.Notice == "" && (in.Kind == "move" || in.Kind == "scroll" || in.Kind == "hover") {
 				continue // High frequency gestures don't need individual receipts.
@@ -524,7 +526,7 @@ func (a *API) control(w http.ResponseWriter, r *http.Request, info authInfo) {
 			}
 			result := pageResult(in.Seq)
 			if err != nil {
-				result.Notice = "页面操作未完成：标签可能已关闭或是最后一个标签"
+				result.Notice = i18n.Tr(loc, "页面操作未完成：标签可能已关闭或是最后一个标签")
 			}
 			if !enqueueMsg(result) {
 				return

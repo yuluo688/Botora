@@ -1,4 +1,14 @@
-import type { Routine } from '@/types'
+import { getResolvedLocale, translate } from '@/composables/useLocale'
+import type { Routine, RoutineSchedule } from '@/types'
+
+export function getScheduleOptions(): Array<{ value: RoutineSchedule; label: string }> {
+  return [
+    { value: 'once', label: translate('routines.schedule.once') },
+    { value: 'daily', label: translate('routines.schedule.daily') },
+    { value: 'weekly', label: translate('routines.schedule.weekly') },
+    { value: 'interval', label: translate('routines.schedule.interval') },
+  ]
+}
 
 export const scheduleOptions = [
   { value: 'once', label: '仅一次' },
@@ -7,37 +17,43 @@ export const scheduleOptions = [
   { value: 'interval', label: '固定间隔' },
 ] as const
 
-const weekdayOptions = [
-  { value: 1, label: '周一' },
-  { value: 2, label: '周二' },
-  { value: 3, label: '周三' },
-  { value: 4, label: '周四' },
-  { value: 5, label: '周五' },
-  { value: 6, label: '周六' },
-  { value: 0, label: '周日' },
-]
+export function getWeekdayOptions(): Array<{ value: number; label: string }> {
+  return [
+    { value: 1, label: translate('routines.weekday.1') },
+    { value: 2, label: translate('routines.weekday.2') },
+    { value: 3, label: translate('routines.weekday.3') },
+    { value: 4, label: translate('routines.weekday.4') },
+    { value: 5, label: translate('routines.weekday.5') },
+    { value: 6, label: translate('routines.weekday.6') },
+    { value: 0, label: translate('routines.weekday.0') },
+  ]
+}
 
-const intervalUnits = [
-  { value: '60', label: '分钟' },
-  { value: '3600', label: '小时' },
-  { value: '86400', label: '天' },
-  { value: '1', label: '秒' },
-]
+export function getIntervalUnits(): Array<{ value: string; label: string }> {
+  return [
+    { value: '60', label: translate('routines.unit.60') },
+    { value: '3600', label: translate('routines.unit.3600') },
+    { value: '86400', label: translate('routines.unit.86400') },
+    { value: '1', label: translate('routines.unit.1') },
+  ]
+}
 
 export function routineExpired(item: Routine): boolean {
   return !item.enabled && item.schedule === 'once' && !!item.run_at && item.run_at <= Date.now() / 1000
 }
 
 export function routineStatus(item: Routine): { label: string; state: 'failed' | 'succeeded' | 'paused' } {
-  if (item.enabled) return { label: '已启用', state: 'succeeded' }
-  if (item.schedule === 'once' && item.last_task) return { label: '已触发', state: 'succeeded' }
-  if (routineExpired(item)) return { label: '已过期', state: 'paused' }
-  return { label: '已暂停', state: 'paused' }
+  if (item.enabled) return { label: translate('routines.status.enabled'), state: 'succeeded' }
+  if (item.schedule === 'once' && item.last_task) {
+    return { label: translate('routines.status.triggered'), state: 'succeeded' }
+  }
+  if (routineExpired(item)) return { label: translate('routines.status.expired'), state: 'paused' }
+  return { label: translate('routines.status.paused'), state: 'paused' }
 }
 
 export function formatRoutineDate(unix?: number, showYear = false): string {
   if (!unix) return ''
-  return new Intl.DateTimeFormat('zh-CN', {
+  return new Intl.DateTimeFormat(getResolvedLocale(), {
     year: showYear ? 'numeric' : undefined,
     month: '2-digit',
     day: '2-digit',
@@ -51,17 +67,24 @@ export function formatRoutineDate(unix?: number, showYear = false): string {
 export function routineScheduleLabel(item: Routine): string {
   switch (item.schedule) {
     case 'once':
-      return `仅一次 ${formatRoutineDate(item.run_at, true)}`
+      return translate('routines.label.once', { date: formatRoutineDate(item.run_at, true) })
     case 'interval': {
       const seconds = item.interval_seconds ?? 0
       const unit = [86400, 3600, 60, 1].find((size) => seconds % size === 0) ?? 1
-      return `每 ${seconds / unit} ${intervalUnits.find(({ value }) => Number(value) === unit)?.label}`
+      const unitLabel = getIntervalUnits().find(({ value }) => Number(value) === unit)?.label ?? ''
+      return translate('routines.label.interval', {
+        count: Math.round(seconds / unit),
+        unit: unitLabel,
+      })
     }
     case 'weekly': {
-      const days = weekdayOptions.filter(({ value }) => item.weekdays?.includes(value))
-      return `每${days.map(({ label }) => label).join('、')} ${item.at}`
+      const days = getWeekdayOptions().filter(({ value }) => item.weekdays?.includes(value))
+      return translate('routines.label.weekly', {
+        days: days.map(({ label }) => label).join(translate('routines.listSeparator')),
+        time: item.at ?? '',
+      })
     }
     default:
-      return `每天 ${item.at}`
+      return translate('routines.label.daily', { time: item.at ?? '' })
   }
 }

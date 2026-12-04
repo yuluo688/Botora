@@ -4,6 +4,7 @@ import { listAllUnifiedFiles } from '@/api'
 import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
 import ImageLightbox, { type LightboxImageItem } from '@/components/common/ImageLightbox.vue'
+import { useLocale } from '@/composables/useLocale'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import { classifyFileCategory, formatFileSize, getFileBadgeInfo, type FileCategory } from '@/utils/fileTypes'
 import { formatErrorMessage, formatSidebarTime } from '@/utils/format'
@@ -14,6 +15,8 @@ const props = defineProps<{ bots: Bot[] }>()
 const emit = defineEmits<{
   back: []
 }>()
+
+const { t } = useLocale()
 
 type ViewMode = 'masonry' | 'list'
 
@@ -27,7 +30,7 @@ const sourceBot = computed(() =>
   props.bots.some((bot) => bot.id === selectedBot.value) ? selectedBot.value : '',
 )
 const sourceOptions = computed(() => [
-  { value: '', label: '全部 Bot' },
+  { value: '', label: t('globalFiles.allBots') },
   ...props.bots.map((bot) => ({ value: bot.id, label: bot.name })),
 ])
 const isNarrow = useMediaQuery('(max-width: 850px)')
@@ -72,11 +75,11 @@ const categoryCounts = computed(() => {
 })
 
 const categoryTabs = computed<{ id: FileCategory; label: string; count: number }[]>(() => [
-  { id: 'all', label: '全部', count: categoryCounts.value.all },
-  { id: 'image', label: '图片', count: categoryCounts.value.image },
-  { id: 'video', label: '视频', count: categoryCounts.value.video },
-  { id: 'code', label: '代码', count: categoryCounts.value.code },
-  { id: 'other', label: '其他', count: categoryCounts.value.other },
+  { id: 'all', label: t('common.all'), count: categoryCounts.value.all },
+  { id: 'image', label: t('common.image'), count: categoryCounts.value.image },
+  { id: 'video', label: t('globalFiles.cat.video'), count: categoryCounts.value.video },
+  { id: 'code', label: t('common.code'), count: categoryCounts.value.code },
+  { id: 'other', label: t('globalFiles.cat.other'), count: categoryCounts.value.other },
 ])
 
 const filteredItems = computed(() => {
@@ -220,12 +223,12 @@ onBeforeUnmount(() => {
         <button
           class="icon-button mobile-only"
           type="button"
-          aria-label="返回列表"
+          :aria-label="t('globalFiles.backToList')"
           @click="emit('back')"
         >
           <Icon name="back" />
         </button>
-        <h2 id="global-files-title">所有文件</h2>
+        <h2 id="global-files-title">{{ t('globalFiles.title') }}</h2>
       </div>
 
       <div class="global-hub-actions global-files-controls">
@@ -234,18 +237,18 @@ onBeforeUnmount(() => {
           <input
             v-model="search"
             type="search"
-            placeholder="搜索文件名或路径"
-            aria-label="搜索全部文件"
+            :placeholder="t('globalFiles.searchPlaceholder')"
+            :aria-label="t('globalFiles.searchAria')"
           >
         </div>
 
-        <div v-if="!isNarrow" class="view-mode-switch" role="group" aria-label="切换展示方式">
+        <div v-if="!isNarrow" class="view-mode-switch" role="group" :aria-label="t('globalFiles.viewModeAria')">
           <button
             type="button"
             class="view-mode-btn"
             :aria-pressed="viewMode === 'masonry'"
-            title="瀑布流视图"
-            aria-label="瀑布流视图"
+            :title="t('globalFiles.masonryView')"
+            :aria-label="t('globalFiles.masonryView')"
             @click="viewMode = 'masonry'"
           >
             <Icon name="grid" :size="15" />
@@ -254,8 +257,8 @@ onBeforeUnmount(() => {
             type="button"
             class="view-mode-btn"
             :aria-pressed="viewMode === 'list'"
-            title="列表视图"
-            aria-label="列表视图"
+            :title="t('globalFiles.listView')"
+            :aria-label="t('globalFiles.listView')"
             @click="viewMode = 'list'"
           >
             <Icon name="list" :size="15" />
@@ -265,8 +268,8 @@ onBeforeUnmount(() => {
         <button
           class="icon-button"
           type="button"
-          title="刷新全部文件"
-          aria-label="刷新全部文件"
+          :title="t('globalFiles.refresh')"
+          :aria-label="t('globalFiles.refresh')"
           :disabled="loading"
           @click="load"
         >
@@ -275,7 +278,7 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <div class="global-files-tabs-bar" role="tablist" aria-label="按文件类型筛选">
+    <div class="global-files-tabs-bar" role="tablist" :aria-label="t('globalFiles.filterTypeAria')">
       <button
         v-for="tab in categoryTabs"
         :key="tab.id"
@@ -291,12 +294,12 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-if="bots.length && (isNarrow || sourceBot)" class="global-file-source">
-      <label for="global-files-source">来源</label>
+      <label for="global-files-source">{{ t('globalFiles.sourceLabel') }}</label>
       <DarkSelect
         id="global-files-source"
         :model-value="sourceBot"
         :options="sourceOptions"
-        aria-label="筛选文件来源"
+        :aria-label="t('globalFiles.sourceAria')"
         @update:model-value="selectedBot = $event"
       />
     </div>
@@ -305,12 +308,12 @@ onBeforeUnmount(() => {
       <p v-if="error" class="error small" role="alert">{{ error }}</p>
 
       <div v-if="loading && !items.length" class="global-hub-empty">
-        <p class="muted">正在加载全部文件…</p>
+        <p class="muted">{{ t('globalFiles.loading') }}</p>
       </div>
 
       <div v-else-if="!filteredItems.length" class="global-hub-empty">
         <Icon name="folder" :size="24" class="muted" />
-        <p>{{ search.trim() || sourceBot ? '没有匹配的文件' : '暂无文件' }}</p>
+        <p>{{ search.trim() || sourceBot ? t('globalFiles.emptyMatched') : t('globalFiles.empty') }}</p>
       </div>
 
       <div v-else-if="isNarrow" class="global-files-card">
@@ -323,7 +326,7 @@ onBeforeUnmount(() => {
             :type="isPreviewable(item) ? 'button' : undefined"
             :href="isPreviewable(item) ? undefined : item.download_url"
             :download="isPreviewable(item) ? undefined : item.name"
-            :aria-label="`${isPreviewable(item) ? '预览' : '下载'} ${displayName(item)}`"
+            :aria-label="`${isPreviewable(item) ? t('globalFiles.previewAction') : t('globalFiles.downloadAction')} ${displayName(item)}`"
             @click="openPreview(item)"
           >
             <Icon :name="isVideoItem(item) ? 'play' : isImageItem(item) ? 'image' : 'file'" :size="17" />
@@ -352,7 +355,7 @@ onBeforeUnmount(() => {
                 type="button"
                 class="global-masonry-image-trigger"
                 :style="imageBoxStyle(item)"
-                :aria-label="`放大查看 ${item.name}`"
+                :aria-label="t('globalFiles.zoomAria', { name: item.name })"
                 @click="openPreview(item)"
               >
                 <img :src="item.preview_url" :alt="item.name" loading="lazy">
@@ -365,8 +368,8 @@ onBeforeUnmount(() => {
                 class="global-masonry-dl"
                 :href="item.download_url"
                 :download="item.name"
-                title="下载文件"
-                aria-label="下载文件"
+                :title="t('globalFiles.downloadFile')"
+                :aria-label="t('globalFiles.downloadFile')"
                 @click.stop
               >
                 <Icon name="download" :size="13" />
@@ -380,13 +383,13 @@ onBeforeUnmount(() => {
                   controls
                   playsinline
                   preload="metadata"
-                  :aria-label="`播放视频 ${item.name}`"
+                  :aria-label="t('globalFiles.playVideoAria', { name: item.name })"
                 />
                 <button
                   type="button"
                   class="global-masonry-expand"
-                  :aria-label="`放大查看 ${item.name}`"
-                  title="放大播放"
+                  :aria-label="t('globalFiles.zoomAria', { name: item.name })"
+                  :title="t('globalFiles.expandPlay')"
                   @click="openPreview(item)"
                 >
                   <Icon name="expand" :size="13" />
@@ -400,8 +403,8 @@ onBeforeUnmount(() => {
                 class="global-masonry-dl"
                 :href="item.download_url"
                 :download="item.name"
-                title="下载文件"
-                aria-label="下载文件"
+                :title="t('globalFiles.downloadFile')"
+                :aria-label="t('globalFiles.downloadFile')"
                 @click.stop
               >
                 <Icon name="download" :size="13" />
@@ -420,8 +423,8 @@ onBeforeUnmount(() => {
                   class="icon-button global-card-dl"
                   :href="item.download_url"
                   :download="item.name"
-                  title="下载文件"
-                  aria-label="下载文件"
+                  :title="t('globalFiles.downloadFile')"
+                  :aria-label="t('globalFiles.downloadFile')"
                 >
                   <Icon name="download" :size="14" />
                 </a>
@@ -478,8 +481,8 @@ onBeforeUnmount(() => {
                 v-if="isPreviewable(item)"
                 type="button"
                 class="icon-button"
-                title="放大查看"
-                aria-label="放大查看"
+                :title="t('globalFiles.zoomView')"
+                :aria-label="t('globalFiles.zoomView')"
                 @click="openPreview(item)"
               >
                 <Icon name="expand" :size="14" />
@@ -488,8 +491,8 @@ onBeforeUnmount(() => {
                 class="icon-button"
                 :href="item.download_url"
                 :download="item.name"
-                title="下载文件"
-                aria-label="下载文件"
+                :title="t('globalFiles.downloadFile')"
+                :aria-label="t('globalFiles.downloadFile')"
               >
                 <Icon name="download" :size="14" />
               </a>

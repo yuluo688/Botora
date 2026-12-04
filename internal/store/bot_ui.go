@@ -7,6 +7,8 @@ import (
 	"math/big"
 	"slices"
 	"strings"
+
+	"botora/internal/i18n"
 )
 
 type BotAppearance struct {
@@ -63,36 +65,41 @@ func (a BotAppearance) Valid() bool {
 
 // GenerateDefaultRole produces a Chinese role description from a Bot name when none is supplied.
 func GenerateDefaultRole(name string) string {
+	return GenerateDefaultRoleForLocale(name, i18n.ZhCN)
+}
+
+// GenerateDefaultRoleForLocale produces a localized role description from a Bot name when none is supplied.
+func GenerateDefaultRoleForLocale(name string, loc i18n.Locale) string {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return "通用 AI 助手，协助你解答问题、整理资料并完成日常任务。"
+		return i18n.Tr(loc, "通用 AI 助手，协助你解答问题、整理资料并完成日常任务。")
 	}
 	lower := strings.ToLower(name)
 	for _, rule := range []struct {
 		keywords []string
 		role     string
 	}{
-		{[]string{"前端", "ui", "界面", "页面", "css", "vue", "react"}, "负责前端页面开发、组件设计与交互样式优化，输出清晰可维护的实现方案。"},
-		{[]string{"后端", "服务端", "接口", "api", "架构", "数据库"}, "负责后端服务架构、接口设计、数据建模与性能稳定性优化。"},
-		{[]string{"代码", "编程", "开发", "程序", "审查", "review"}, "负责代码编写、技术方案设计与代码审查，排查缺陷并提升可维护性。"},
-		{[]string{"测试", "qa", "质量", "验收"}, "负责测试用例设计、回归验证、边界问题排查与质量评估。"},
-		{[]string{"设计", "视觉", "美工", "创意"}, "负责视觉风格构思、界面排版建议与创意设计方案梳理。"},
-		{[]string{"文案", "写作", "撰稿", "编辑", "润色", "内容"}, "负责文案撰写、结构梳理、语言润色与多风格内容创作。"},
-		{[]string{"翻译", "英语", "日语", "外语"}, "负责多语言准确翻译、地道润色与语境术语核对。"},
-		{[]string{"调研", "研究", "情报", "检索", "搜索", "新闻", "早报"}, "负责公开信息检索、资料核对整理与结构化调研总结。"},
-		{[]string{"数据", "分析", "统计", "报表", "excel"}, "负责数据整理分析、指标拆解与清晰可读的结论汇总。"},
-		{[]string{"运维", "部署", "服务器", "监控"}, "负责服务器配置诊断、部署排查、日志分析与系统稳定性维护。"},
-		{[]string{"产品", "策划", "需求", "规划"}, "负责需求拆解、方案策划、流程梳理与跨角色协作推进。"},
-		{[]string{"法务", "合同", "合规"}, "负责合同条款梳理、合规风险提示与条文要点整理（仅供参考）。"},
-		{[]string{"财务", "记账", "报销", "预算"}, "负责账目分类汇总、预算核算与费用明细整理。"},
+		{[]string{"前端", "ui", "界面", "页面", "css", "vue", "react", "frontend"}, "负责前端页面开发、组件设计与交互样式优化，输出清晰可维护的实现方案。"},
+		{[]string{"后端", "服务端", "接口", "api", "架构", "数据库", "backend", "server"}, "负责后端服务架构、接口设计、数据建模与性能稳定性优化。"},
+		{[]string{"代码", "编程", "开发", "程序", "审查", "review", "code", "dev"}, "负责代码编写、技术方案设计与代码审查，排查缺陷并提升可维护性。"},
+		{[]string{"测试", "qa", "质量", "验收", "test"}, "负责测试用例设计、回归验证、边界问题排查与质量评估。"},
+		{[]string{"设计", "视觉", "美工", "创意", "design"}, "负责视觉风格构思、界面排版建议与创意设计方案梳理。"},
+		{[]string{"文案", "写作", "撰稿", "编辑", "润色", "内容", "write", "copy", "editor"}, "负责文案撰写、结构梳理、语言润色与多风格内容创作。"},
+		{[]string{"翻译", "英语", "日语", "外语", "translat"}, "负责多语言准确翻译、地道润色与语境术语核对。"},
+		{[]string{"调研", "研究", "情报", "检索", "搜索", "新闻", "早报", "research", "news"}, "负责公开信息检索、资料核对整理与结构化调研总结。"},
+		{[]string{"数据", "分析", "统计", "报表", "excel", "data", "analy"}, "负责数据整理分析、指标拆解与清晰可读的结论汇总。"},
+		{[]string{"运维", "部署", "服务器", "监控", "devops", "ops"}, "负责服务器配置诊断、部署排查、日志分析与系统稳定性维护。"},
+		{[]string{"产品", "策划", "需求", "规划", "product", "pm"}, "负责需求拆解、方案策划、流程梳理与跨角色协作推进。"},
+		{[]string{"法务", "合同", "合规", "legal"}, "负责合同条款梳理、合规风险提示与条文要点整理（仅供参考）。"},
+		{[]string{"财务", "记账", "报销", "预算", "finance", "account"}, "负责账目分类汇总、预算核算与费用明细整理。"},
 	} {
 		for _, kw := range rule.keywords {
 			if strings.Contains(lower, kw) {
-				return fmtRoleWithName(name, rule.role)
+				return i18n.Localize(loc, fmtRoleWithName(name, rule.role))
 			}
 		}
 	}
-	return "以「" + name + "」为定位的专属 AI 助手，围绕相关主题提供信息梳理、问题解答与任务执行协助。"
+	return i18n.Localize(loc, "以「"+name+"」为定位的专属 AI 助手，围绕相关主题提供信息梳理、问题解答与任务执行协助。")
 }
 
 func fmtRoleWithName(name, base string) string {
@@ -101,16 +108,25 @@ func fmtRoleWithName(name, base string) string {
 
 // DefaultBotWelcome builds the Bot's initial proactive greeting message to the user.
 func DefaultBotWelcome(name, role string) string {
+	return DefaultBotWelcomeForLocale(name, role, i18n.ZhCN)
+}
+
+// DefaultBotWelcomeForLocale builds the Bot's initial proactive greeting message in loc.
+func DefaultBotWelcomeForLocale(name, role string, loc i18n.Locale) string {
 	name = strings.TrimSpace(name)
 	role = strings.TrimSpace(role)
 	if name == "" {
-		name = "新助手"
+		name = i18n.Tr(loc, "新助手")
 	}
 	if role != "" {
-		role = strings.TrimRight(role, "。.") + "。"
-		return "你好！我是「" + name + "」。" + role + "\n现在已经准备就绪，请问有什么需要我帮你的吗？"
+		if loc == i18n.En {
+			role = strings.TrimRight(role, "。.") + "."
+		} else {
+			role = strings.TrimRight(role, "。.") + "。"
+		}
+		return i18n.Localize(loc, "你好！我是「"+name+"」。"+role+"\n现在已经准备就绪，请问有什么需要我帮你的吗？")
 	}
-	return "你好！我是「" + name + "」，已经准备就绪。请问有什么需要我帮你的吗？"
+	return i18n.Localize(loc, "你好！我是「"+name+"」，已经准备就绪。请问有什么需要我帮你的吗？")
 }
 func (a BotAppearance) Normalized() BotAppearance {
 	if !a.Valid() {

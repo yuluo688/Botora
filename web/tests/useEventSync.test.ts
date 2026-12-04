@@ -368,4 +368,66 @@ describe('useEventSync liveChat transition continuity', () => {
     expect(state.bots.value.map((item) => item.id)).toEqual(['b2', 'b1'])
     expect(state.groups.value.map((item) => item.id)).toEqual(['g2', 'g1'])
   })
+
+  it('refreshes groups and bots immediately when a bot task emits groups_changed, bots_changed, or completes without group_id', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('EventSource', MockEventSource)
+    const b2: Bot = { ...bot, id: 'b2', name: '二号' }
+    apiMocks.listBots
+      .mockResolvedValueOnce([bot])
+      .mockResolvedValueOnce([bot, b2])
+      .mockResolvedValue([bot, b2])
+    apiMocks.listGroups
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([group])
+      .mockResolvedValue([group])
+    apiMocks.getConversation.mockResolvedValue({ id: 'c1', turns: [] })
+    apiMocks.getWorkspace.mockResolvedValue({ pages: [] })
+
+    const { state } = mountSync('bot')
+    await state.sync()
+    state.startEvents()
+    const stream = MockEventSource.instances[0]!
+    stream.onopen?.(new Event('open'))
+
+    expect(state.groups.value).toEqual([])
+
+    stream.emitMessage({
+      id: 20,
+      task_id: 't1',
+      bot_id: 'b1',
+      type: 'bots_changed',
+      message: '',
+      time: '2026-12-04T00:00:00Z',
+    })
+    await vi.advanceTimersByTimeAsync(150)
+    await flushPromises()
+    expect(state.bots.value.map((item) => item.id)).toEqual(['b1', 'b2'])
+
+    stream.emitMessage({
+      id: 21,
+      task_id: 't1',
+      bot_id: 'b1',
+      type: 'groups_changed',
+      message: '',
+      time: '2026-12-04T00:00:01Z',
+    })
+    await vi.advanceTimersByTimeAsync(150)
+    await flushPromises()
+    expect(state.groups.value.map((item) => item.id)).toEqual(['g1'])
+
+    const g2: ChatGroup = { ...group, id: 'g2', name: '新群' }
+    apiMocks.listGroups.mockResolvedValueOnce([group, g2])
+    stream.emitMessage({
+      id: 22,
+      task_id: 't1',
+      bot_id: 'b1',
+      type: 'succeeded',
+      message: '完成',
+      time: '2026-12-04T00:00:02Z',
+    })
+    await vi.advanceTimersByTimeAsync(150)
+    await flushPromises()
+    expect(state.groups.value.map((item) => item.id)).toEqual(['g1', 'g2'])
+  })
 })

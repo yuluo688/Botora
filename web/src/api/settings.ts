@@ -1,5 +1,10 @@
+import type { Locale, LocalePreference } from '@/composables/useLocale'
 import type {
   AppSettings,
+  ChatGPTModelSummary,
+  ChatGPTOAuthAccount,
+  ChatGPTOAuthFlow,
+  ChatGPTOAuthState,
   MCPServer,
   PersonalVaultEntry,
   PersonalVaultPayload,
@@ -21,6 +26,12 @@ export function getAppSettings(): Promise<SettingsResponse> {
 
 export function saveAppSettings(payload: AppSettings): Promise<SettingsResponse> {
   return apiRequest<SettingsResponse>('/settings', 'PUT', payload)
+}
+
+export function updateLocalePreference(
+  locale: LocalePreference,
+): Promise<{ locale: LocalePreference; resolved: Locale }> {
+  return apiRequest<{ locale: LocalePreference; resolved: Locale }>('/locale', 'PUT', { locale })
 }
 
 export function testModelProvider(
@@ -83,4 +94,56 @@ export function getTailscaleStatus(): Promise<TailscaleStatus> {
 
 export function logoutTailscaleTSNet(): Promise<TailscaleStatus> {
   return apiRequest<TailscaleStatus>('/settings/tailscale/logout', 'POST', {})
+}
+
+export function getChatGPTOAuthState(): Promise<ChatGPTOAuthState> {
+  return apiRequest<ChatGPTOAuthState>('/settings/chatgpt-oauth')
+}
+
+export function ackChatGPTOAuthWelcome(): Promise<ChatGPTOAuthState> {
+  return apiRequest<ChatGPTOAuthState>('/settings/chatgpt-oauth/welcome-ack', 'POST', {})
+}
+
+export function startChatGPTOAuthFlow(payload: {
+  mode?: 'new_account' | 'reauthorize' | 'enable_plan'
+  account_id?: string
+  label?: string
+}): Promise<ChatGPTOAuthFlow> {
+  return apiRequest<ChatGPTOAuthFlow>('/settings/chatgpt-oauth/flows', 'POST', payload)
+}
+
+export function getChatGPTOAuthFlow(flowId: string): Promise<ChatGPTOAuthFlow> {
+  return apiRequest<ChatGPTOAuthFlow>(`/settings/chatgpt-oauth/flows/${encodeURIComponent(flowId)}`)
+}
+
+export function cancelChatGPTOAuthFlow(flowId: string): Promise<ChatGPTOAuthFlow> {
+  return apiRequest<ChatGPTOAuthFlow>(`/settings/chatgpt-oauth/flows/${encodeURIComponent(flowId)}`, 'DELETE')
+}
+
+export function discoverChatGPTOAuthModels(accountId: string): Promise<{
+  ok: boolean
+  account: ChatGPTOAuthAccount
+  models: ChatGPTModelSummary[]
+  latency_ms: number
+}> {
+  return apiRequest(`/settings/chatgpt-oauth/accounts/${encodeURIComponent(accountId)}/models`, 'POST', {})
+}
+
+export function renameChatGPTOAuthAccount(accountId: string, label: string): Promise<{
+  ok: boolean
+  account: ChatGPTOAuthAccount
+}> {
+  return apiRequest(`/settings/chatgpt-oauth/accounts/${encodeURIComponent(accountId)}`, 'PATCH', { label })
+}
+
+export function logoutChatGPTOAuthAccount(accountId: string): Promise<{
+  ok: boolean
+  account: ChatGPTOAuthAccount
+  warning?: string
+}> {
+  return apiRequest(`/settings/chatgpt-oauth/accounts/${encodeURIComponent(accountId)}/logout`, 'POST', {})
+}
+
+export function removeChatGPTOAuthAccount(accountId: string): Promise<{ ok: boolean }> {
+  return apiRequest(`/settings/chatgpt-oauth/accounts/${encodeURIComponent(accountId)}`, 'DELETE')
 }

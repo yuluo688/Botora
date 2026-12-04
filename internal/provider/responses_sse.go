@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 )
@@ -17,11 +18,22 @@ const maxResponsesStreamBytes = 8 * maxResponseBytes
 const maxResponsesEventBytes = maxResponseBytes + 1024
 
 func readResponsesResponse(res *http.Response) ([]byte, error) {
-	if !isEventStreamResponse(res) {
+	return readResponsesResponseWithAuth(res, "")
+}
+
+func readResponsesResponseWithAuth(res *http.Response, authType string) ([]byte, error) {
+	if !isEventStreamBody(res) {
 		return readJSONResponse(res)
 	}
 	var response json.RawMessage
 	err := visitResponsesStream(res.Body, func(frame responsesStreamFrame) (bool, error) {
+		if frame.Type == "error" {
+			code, param := frame.errorCodeAndParam()
+			if code != "" {
+				return true, streamAPIErrorWithAuth("Responses", authType, code, param)
+			}
+			return true, ErrIncompleteResponse
+		}
 		var err error
 		response, err = frame.terminalResponse()
 		return len(response) != 0, err
@@ -83,8 +95,26 @@ func visitResponsesStream(body io.Reader, visit func(responsesStreamFrame) (bool
 }
 
 type responsesStreamFrame struct {
-	Type, Delta, Code string
-	Response          json.RawMessage
+	Type, Delta, Code, Param string
+	Error                    *struct {
+		Code  string `json:"code"`
+		Param string `json:"param"`
+	} `json:"error"`
+	Response json.RawMessage
+}
+
+func (f responsesStreamFrame) errorCodeAndParam() (string, string) {
+	code := strings.TrimSpace(f.Code)
+	param := strings.TrimSpace(f.Param)
+	if f.Error != nil {
+		if code == "" {
+			code = strings.TrimSpace(f.Error.Code)
+		}
+		if param == "" {
+			param = strings.TrimSpace(f.Error.Param)
+		}
+	}
+	return code, param
 }
 
 func parseResponsesStreamEvent(event string, data []byte) (responsesStreamFrame, error) {
@@ -96,14 +126,16 @@ func parseResponsesStreamEvent(event string, data []byte) (responsesStreamFrame,
 		return responsesStreamFrame{}, ErrIncompleteResponse
 	}
 	var frame responsesStreamFrame
-	if json.Unmarshal(data, &frame) != nil {
+	if err := json.Unmarshal(data, &frame); err != nil {
 		if event == "error" {
 			return responsesStreamFrame{}, ErrIncompleteResponse
 		}
+		slog.Warn("responses sse frame unmarshal failed", "event", event, "data_len", len(data), "error", err)
 		return responsesStreamFrame{}, ErrInvalidResponse
 	}
 	if event != "" && event != "message" {
 		if frame.Type != "" && event != frame.Type {
+			slog.Warn("responses sse event type mismatch", "event", event, "frame_type", frame.Type)
 			return responsesStreamFrame{}, ErrInvalidResponse
 		}
 		frame.Type = event
@@ -118,7 +150,8 @@ func (frame responsesStreamFrame) terminalResponse() (json.RawMessage, error) {
 			return nil, ErrResponseTooLarge
 		}
 		var terminal struct{ Status string }
-		if json.Unmarshal(frame.Response, &terminal) != nil || terminal.Status != strings.TrimPrefix(frame.Type, "response.") {
+		if err := json.Unmarshal(frame.Response, &terminal); err != nil || terminal.Status != strings.TrimPrefix(frame.Type, "response.") {
+			slog.Warn("responses sse terminal status mismatch", "frame_type", frame.Type, "terminal_status", terminal.Status, "response_len", len(frame.Response), "error", err)
 			return nil, ErrInvalidResponse
 		}
 		if frame.Type != "response.completed" {

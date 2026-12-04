@@ -1,4 +1,23 @@
+import { translate, type MessageKey } from '@/composables/useLocale'
 import type { BotMotionState, TaskState } from '@/types'
+
+const TASK_STATE_KEYS: Record<string, MessageKey> = {
+  idle: 'state.idle',
+  queued: 'state.queued',
+  running: 'state.running',
+  waiting_user: 'state.waiting_user',
+  pausing: 'state.pausing',
+  manual: 'state.manual',
+  succeeded: 'state.succeeded',
+  failed: 'state.failed',
+  cancelled: 'state.cancelled',
+  interrupted: 'state.interrupted',
+}
+
+export function getTaskStateLabel(state?: string): string {
+  const key = TASK_STATE_KEYS[state ?? '']
+  return key ? translate(key) : (state ?? '')
+}
 
 export const TASK_STATE_LABELS: Record<string, string> = {
   idle: '空闲',

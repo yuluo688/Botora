@@ -20,6 +20,8 @@ import (
 	"botora/internal/agent"
 	"botora/internal/appsettings"
 	"botora/internal/browser"
+	"botora/internal/chatgptoauth"
+	"botora/internal/i18n"
 	"botora/internal/provider"
 	"botora/internal/skill"
 	"botora/internal/store"
@@ -29,14 +31,21 @@ import (
 	mcpproto "github.com/mark3labs/mcp-go/mcp"
 )
 
+func modelFailureCtx(ctx context.Context, err error, fallback string) string {
+	return i18n.Localize(i18n.FromContext(ctx), modelFailure(err, fallback))
+}
+
 func modelFailure(err error, fallback string) string {
+	var oauthErr *chatgptoauth.Error
 	var status provider.HTTPError
 	var timeout provider.RequestTimeoutError
 	switch {
 	case errors.Is(err, agent.ErrExceedMaxIterations):
 		return "已达到本次任务的模型调用次数上限。请查看已有进度后继续。"
+	case errors.As(err, &oauthErr):
+		return chatgptOAuthFailure(oauthErr)
 	case errors.As(err, &status):
-		return modelHTTPFailure(status.Status)
+		return modelHTTPFailureError(status)
 	case errors.As(err, &timeout):
 		stage := "模型请求超过等待时限"
 		switch timeout.Stage {
@@ -76,6 +85,66 @@ func modelFailure(err error, fallback string) string {
 	default:
 		return fallback
 	}
+}
+
+func chatgptOAuthFailure(err *chatgptoauth.Error) string {
+	switch err.Code {
+	case "plan_disabled":
+		return "当前 ChatGPT 账号未启用套餐调用权限（chatgpt.tokens.use.direct）。请在应用设置 → 模型设置中点击“启用套餐额度”重新授权。"
+	case "signed_out":
+		return "绑定的 ChatGPT 账号已退出登录。请在应用设置 → 模型设置中重新授权登录。"
+	case "account_not_found":
+		return "绑定的 ChatGPT 授权账号不存在或已移除。请在应用设置 → 模型设置中重新绑定账号。"
+	case "reauth_required", "invalid_grant", "invalid_refresh_token", "token_expired",
+		"refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused",
+		"invalid_client", "identity_mismatch":
+		return "ChatGPT 授权已失效或被撤销，请前往应用设置 → 模型设置重新登录授权。"
+	default:
+		return err.Error()
+	}
+}
+
+func safeErrorParam(param string) string {
+	param = strings.TrimSpace(param)
+	if param == "" || len(param) > 48 {
+		return ""
+	}
+	for _, r := range param {
+		if !(r >= 'a' && r <= 'z') && !(r >= 'A' && r <= 'Z') && !(r >= '0' && r <= '9') && r != '_' && r != '.' && r != '-' {
+			return ""
+		}
+	}
+	return param
+}
+
+func modelHTTPFailureError(status provider.HTTPError) string {
+	switch status.Code {
+	case "subscription_sharing_usage_limit_exceeded":
+		return "ChatGPT 订阅套餐额度已达上限（subscription_sharing_usage_limit_exceeded），未自动切换至付费 API。请前往 https://chatgpt.com/settings/usage 查看用量管理，或等待额度恢复后再试。"
+	case "subscription_sharing_user_not_eligible", "subscription_sharing_user_unavailable":
+		return "当前 ChatGPT 账号或工作区暂不符合订阅额度共享条件（" + status.Code + "）。请前往应用设置检查订阅状态或切换账号。"
+	case "subscription_sharing_usage_unavailable":
+		return "ChatGPT 订阅额度检查服务暂不可用（HTTP 503），请稍后再试。"
+	case "subscription_sharing_unsupported_capability", "subscription_sharing_route_not_supported":
+		detail := status.Code
+		if p := safeErrorParam(status.Param); p != "" {
+			detail += ": " + p
+		}
+		return fmt.Sprintf("当前模型或请求参数不受 ChatGPT 订阅调用支持（%s），请切换受支持的模型或调整请求后再试。", detail)
+	case "subscription_sharing_invalid_user", "chatpass_v2_scope_not_authorized", "chatpass_v2_invalid_authorization_context":
+		return fmt.Sprintf("ChatGPT 订阅授权上下文无效或缺少权限（%s）。请在应用设置 → 模型设置中重新登录授权。", status.Code)
+	}
+	if status.AuthType == provider.AuthTypeChatGPTOAuth {
+		switch status.Status {
+		case http.StatusUnauthorized:
+			return "ChatGPT 授权验证失败（HTTP 401）。请在应用设置 → 模型设置中重新登录授权。"
+		case http.StatusForbidden:
+			return "当前 ChatGPT 账号无权访问该模型或订阅能力（HTTP 403）。请检查订阅状态或切换模型。"
+		case http.StatusTooManyRequests:
+			return "ChatGPT 订阅调用触发频率或用量限制（HTTP 429），未自动切换至付费 API。请前往 https://chatgpt.com/settings/usage 查看用量，或稍后再试。"
+		}
+	}
+	return modelHTTPFailure(status.Status)
 }
 
 func modelHTTPFailure(status int) string {
@@ -310,7 +379,11 @@ func safeToolErrorMessage(err error) (string, bool) {
 
 func (a *assistantRun) reportToolFailure(name, arguments string, err error) {
 	if !errors.Is(err, context.Canceled) && !errors.Is(err, errFenced) && !errors.Is(err, errTaskWaiting) {
-		a.event("tool_error", taskToolLabel(name, arguments)+"失败。"+toolFailureReason(err))
+		var loc i18n.Locale
+		if a != nil && a.r != nil {
+			loc = i18n.FromContext(a.r.ctx)
+		}
+		a.event("tool_error", i18n.Localize(loc, taskToolLabel(name, arguments)+"失败。"+toolFailureReason(err)))
 	}
 }
 

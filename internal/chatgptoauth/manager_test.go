@@ -1,0 +1,537 @@
+package chatgptoauth
+
+import (
+	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"botora/internal/i18n"
+)
+
+type memoryVaultStore struct {
+	mu  sync.Mutex
+	raw []byte
+}
+
+func (m *memoryVaultStore) LoadRaw(context.Context) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.raw == nil {
+		return nil, nil
+	}
+	cp := make([]byte, len(m.raw))
+	copy(cp, m.raw)
+	return cp, nil
+}
+
+func (m *memoryVaultStore) SaveRaw(_ context.Context, raw []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := make([]byte, len(raw))
+	copy(cp, raw)
+	m.raw = cp
+	return nil
+}
+
+type fakeOIDC struct {
+	server *httptest.Server
+	key    *rsa.PrivateKey
+	kid    string
+	mu     sync.Mutex
+
+	tokenRequests  []url.Values
+	revokeRequests []url.Values
+	refreshCalls   atomic.Int32
+
+	nextAccessToken  string
+	nextRefreshToken string
+	nextScope        string
+	nextSub          string
+	nextEmail        string
+	tokenStatus      int
+	tokenErrCode     string
+	modelsBody       string
+}
+
+func newFakeOIDC(t *testing.T) *fakeOIDC {
+	t.Helper()
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate RSA key: %v", err)
+	}
+	f := &fakeOIDC{
+		key:              priv,
+		kid:              "kid-v1",
+		nextAccessToken:  "access-tok-1",
+		nextRefreshToken: "refresh-tok-1",
+		nextScope:        RequestedScopes,
+		nextSub:          "sub-user-1",
+		nextEmail:        "user@example.com",
+		tokenStatus:      http.StatusOK,
+		modelsBody:       `{"models":[{"slug":"gpt-5.3-codex","display_name":"GPT-5.3 Codex","visibility":"list"},{"slug":"hidden","display_name":"Hidden","visibility":"hide"}]}`,
+	}
+	f.server = httptest.NewServer(http.HandlerFunc(f.serveHTTP))
+	t.Cleanup(f.server.Close)
+	return f
+}
+
+func (f *fakeOIDC) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/.well-known/openid-configuration":
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"issuer":                                f.server.URL,
+			"authorization_endpoint":                f.server.URL + "/api/accounts/authorize",
+			"token_endpoint":                        f.server.URL + "/api/accounts/oauth/token",
+			"revocation_endpoint":                   f.server.URL + "/api/accounts/oauth/revoke",
+			"jwks_uri":                              f.server.URL + "/.well-known/jwks.json",
+			"id_token_signing_alg_values_supported": []string{"RS256"},
+		})
+	case "/.well-known/jwks.json":
+		f.mu.Lock()
+		priv := f.key
+		kid := f.kid
+		f.mu.Unlock()
+		eBytes := big.NewInt(int64(priv.E)).Bytes()
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"keys": []map[string]any{{
+				"kty": "RSA",
+				"use": "sig",
+				"alg": "RS256",
+				"kid": kid,
+				"n":   base64.RawURLEncoding.EncodeToString(priv.N.Bytes()),
+				"e":   base64.RawURLEncoding.EncodeToString(eBytes),
+			}},
+		})
+	case "/api/accounts/oauth/token":
+		_ = r.ParseForm()
+		f.mu.Lock()
+		f.tokenRequests = append(f.tokenRequests, cloneURLValues(r.PostForm))
+		grant := r.PostForm.Get("grant_type")
+		if grant == "refresh_token" {
+			f.refreshCalls.Add(1)
+		}
+		status := f.tokenStatus
+		errCode := f.tokenErrCode
+		sub := f.nextSub
+		email := f.nextEmail
+		access := f.nextAccessToken
+		refresh := f.nextRefreshToken
+		scope := f.nextScope
+		clientID := r.PostForm.Get("client_id")
+		f.mu.Unlock()
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": errCode})
+			return
+		}
+		nonce := ""
+		if grant == "authorization_code" {
+			nonce = r.Header.Get("X-Test-Nonce")
+			// Look up nonce passed from authorize step via stored test helper if unset in header.
+		}
+		idTok := f.signIDToken(clientID, sub, email, nonce)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token":  access,
+			"refresh_token": refresh,
+			"id_token":      idTok,
+			"token_type":    "Bearer",
+			"expires_in":    3600,
+			"scope":         scope,
+		})
+	case "/api/accounts/oauth/revoke":
+		_ = r.ParseForm()
+		f.mu.Lock()
+		f.revokeRequests = append(f.revokeRequests, cloneURLValues(r.PostForm))
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	case "/v1/models":
+		_, _ = w.Write([]byte(f.modelsBody))
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+var testNonceStore sync.Map
+
+func (f *fakeOIDC) signIDToken(aud, sub, email, nonce string) string {
+	f.mu.Lock()
+	priv := f.key
+	kid := f.kid
+	f.mu.Unlock()
+
+	if nonce == "" {
+		if v, ok := testNonceStore.Load(aud); ok {
+			nonce, _ = v.(string)
+		}
+	}
+	now := time.Now()
+	hdr, _ := json.Marshal(map[string]string{"alg": "RS256", "typ": "JWT", "kid": kid})
+	claims, _ := json.Marshal(map[string]any{
+		"iss":   f.server.URL,
+		"aud":   aud,
+		"sub":   sub,
+		"email": email,
+		"name":  "Test User",
+		"nonce": nonce,
+		"iat":   now.Unix(),
+		"nbf":   now.Unix(),
+		"exp":   now.Add(time.Hour).Unix(),
+	})
+	signingInput := base64.RawURLEncoding.EncodeToString(hdr) + "." + base64.RawURLEncoding.EncodeToString(claims)
+	sum := sha256.Sum256([]byte(signingInput))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, priv, crypto.SHA256, sum[:])
+	if err != nil {
+		panic(err)
+	}
+	return signingInput + "." + base64.RawURLEncoding.EncodeToString(sig)
+}
+
+func TestManagerDynamicRegistrationPKCEAndMultiAccount(t *testing.T) {
+	oidc := newFakeOIDC(t)
+	store := &memoryVaultStore{}
+	var openedURL string
+	mgr, err := NewManager(context.Background(), store, Config{
+		Issuer:         oidc.server.URL,
+		DiscoveryURL:   oidc.server.URL + "/.well-known/openid-configuration",
+		ModelsEndpoint: oidc.server.URL + "/v1/models",
+		HTTPClient:     oidc.server.Client(),
+		OpenBrowser: func(_ context.Context, target string) error {
+			openedURL = target
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close()
+
+	// Start first registration flow.
+	flow, err := mgr.StartFlow(context.Background(), StartFlowOptions{
+		Mode:      FlowModeNewAccount,
+		Label:     "Work",
+		OpenLocal: true,
+	})
+	if err != nil {
+		t.Fatalf("StartFlow: %v", err)
+	}
+	if flow.RedirectURI == "" || !strings.HasPrefix(flow.RedirectURI, "http://127.0.0.1:") || !strings.HasSuffix(flow.RedirectURI, "/auth/callback") {
+		t.Fatalf("unexpected redirect_uri: %s", flow.RedirectURI)
+	}
+	authParsed, err := url.Parse(openedURL)
+	if err != nil {
+		t.Fatalf("parse openedURL: %v", err)
+	}
+	q := authParsed.Query()
+	if q.Get("client_id") != DynamicAgentClientID || q.Get("agent_name_hint") != "Botora" {
+		t.Fatalf("unexpected initial client registration params: %v", q)
+	}
+	if !ValidHostID(q.Get("ext_agent_host_id")) {
+		t.Fatalf("invalid ext_agent_host_id: %s", q.Get("ext_agent_host_id"))
+	}
+	state := q.Get("state")
+	nonce := q.Get("nonce")
+	testNonceStore.Store("oaiapp_ws_1", nonce)
+
+	// Bogus state must return HTTP 400 and keep the pending flow alive.
+	badRes, err := http.Get(flow.RedirectURI + "?code=c1&state=wrong-state&client_id=oaiapp_ws_1")
+	if err != nil {
+		t.Fatalf("bad state GET: %v", err)
+	}
+	badRes.Body.Close()
+	if badRes.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 on wrong state, got %d", badRes.StatusCode)
+	}
+	if snap, ok := mgr.FlowStatus(context.Background(), flow.FlowID); !ok || snap.Status != FlowStatusPending {
+		t.Fatalf("expected pending flow after wrong state, got %+v", snap)
+	}
+
+	// Valid callback completes flow cleanly.
+	cbRes, err := http.Get(flow.RedirectURI + "?code=auth-code-1&state=" + url.QueryEscape(state) + "&client_id=oaiapp_ws_1")
+	if err != nil {
+		t.Fatalf("valid callback GET: %v", err)
+	}
+	cbRes.Body.Close()
+	if cbRes.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on callback, got %d", cbRes.StatusCode)
+	}
+
+	doneFlow, err := mgr.WaitFlow(context.Background(), flow.FlowID)
+	if err != nil || doneFlow.Status != FlowStatusCompleted || doneFlow.Account == nil {
+		t.Fatalf("WaitFlow failed: %+v err=%v", doneFlow, err)
+	}
+	if doneFlow.Account.ClientID != "oaiapp_ws_1" || doneFlow.Account.Status != StatusConnected || !doneFlow.Account.PlanUsageEnabled {
+		t.Fatalf("unexpected account state: %+v", doneFlow.Account)
+	}
+
+	// Second workspace under same email/sub stays separate because issued client_id differs.
+	flow2, err := mgr.StartFlow(context.Background(), StartFlowOptions{Mode: FlowModeNewAccount, Label: "Personal"})
+	if err != nil {
+		t.Fatalf("StartFlow 2: %v", err)
+	}
+	u2, _ := url.Parse(flow2.AuthorizeURL)
+	testNonceStore.Store("oaiapp_ws_2", u2.Query().Get("nonce"))
+	cb2, err := http.Get(flow2.RedirectURI + "?code=auth-code-2&state=" + url.QueryEscape(u2.Query().Get("state")) + "&client_id=oaiapp_ws_2")
+	if err != nil {
+		t.Fatalf("callback 2: %v", err)
+	}
+	cb2.Body.Close()
+	pubState, err := mgr.PublicState(context.Background(), true)
+	if err != nil || len(pubState.Accounts) != 2 {
+		t.Fatalf("expected 2 separate workspace accounts, got %d (%v)", len(pubState.Accounts), err)
+	}
+
+	// Ensure PublicState JSON never leaks tokens.
+	pubJSON, _ := json.Marshal(pubState)
+	if strings.Contains(string(pubJSON), "access-tok-1") || strings.Contains(string(pubJSON), "refresh-tok-1") {
+		t.Fatalf("public state leaked OAuth secrets!")
+	}
+
+	// DiscoverModels populates cached models filtering visibility=list.
+	modelsRes, acctUpdated, err := mgr.DiscoverModels(context.Background(), doneFlow.Account.ID)
+	if err != nil {
+		t.Fatalf("DiscoverModels: %v", err)
+	}
+	if len(modelsRes.Models) != 1 || modelsRes.Models[0].ID != "gpt-5.3-codex" || len(acctUpdated.CachedModels) != 1 {
+		t.Fatalf("unexpected discovered models: %+v", modelsRes)
+	}
+}
+
+func TestManagerConcurrentRefreshRotationAndErrors(t *testing.T) {
+	oidc := newFakeOIDC(t)
+	store := &memoryVaultStore{}
+	now := time.Now().UTC()
+	var currentNow atomic.Value
+	currentNow.Store(now)
+
+	mgr, err := NewManager(context.Background(), store, Config{
+		Issuer:       oidc.server.URL,
+		DiscoveryURL: oidc.server.URL + "/.well-known/openid-configuration",
+		HTTPClient:   oidc.server.Client(),
+		Clock:        func() time.Time { return currentNow.Load().(time.Time) },
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close()
+
+	// Seed an account whose access token is expired and verify 5 concurrent Bots trigger ONLY 1 refresh.
+	mgr.mu.Lock()
+	mgr.state.HostID, _ = GenerateHostID()
+	mgr.state.Accounts = []Account{{
+		ID:               "cgo_concurrent",
+		ClientID:         "oaiapp_c",
+		Issuer:           oidc.server.URL,
+		Subject:          "sub-user-1",
+		AccessToken:      "stale-tok",
+		RefreshToken:     "refresh-tok-0",
+		ExpiresAt:        now.Add(-time.Minute),
+		GrantedScopes:    strings.Fields(RequestedScopes),
+		PlanUsageEnabled: true,
+		Status:           StatusConnected,
+	}}
+	_ = mgr.saveLocked(context.Background())
+	mgr.mu.Unlock()
+
+	oidc.mu.Lock()
+	oidc.nextAccessToken = "rotated-access-1"
+	oidc.nextRefreshToken = "rotated-refresh-1"
+	oidc.mu.Unlock()
+
+	var wg sync.WaitGroup
+	tokens := make([]string, 6)
+	errs := make([]error, 6)
+	for i := range 6 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			tokens[idx], errs[idx] = mgr.EnsureAccessToken(context.Background(), "cgo_concurrent")
+		}(i)
+	}
+	wg.Wait()
+
+	for i := range 6 {
+		if errs[i] != nil || tokens[i] != "rotated-access-1" {
+			t.Fatalf("bot %d got token=%q err=%v", i, tokens[i], errs[i])
+		}
+	}
+	if calls := oidc.refreshCalls.Load(); calls != 1 {
+		t.Fatalf("expected exactly 1 single-flight refresh call, got %d", calls)
+	}
+
+	// Transient 503 during 401 refresh must NOT wipe the stored refresh_token.
+	oidc.mu.Lock()
+	oidc.tokenStatus = http.StatusServiceUnavailable
+	oidc.tokenErrCode = "server_error"
+	oidc.mu.Unlock()
+	if _, err := mgr.RefreshOnUnauthorized(context.Background(), "cgo_concurrent", "rotated-access-1"); err == nil {
+		t.Fatal("expected error on 503 refresh")
+	}
+	acct, err := mgr.accountSnapshot(context.Background(), "cgo_concurrent")
+	if err != nil || acct.RefreshToken != "rotated-refresh-1" || acct.Status != StatusConnected {
+		t.Fatalf("transient 503 must preserve refresh token, got acct=%+v err=%v", acct, err)
+	}
+
+	// Terminal invalid_grant MUST clear tokens cleanly and mark reauth_required.
+	oidc.mu.Lock()
+	oidc.tokenStatus = http.StatusBadRequest
+	oidc.tokenErrCode = "invalid_grant"
+	oidc.mu.Unlock()
+	_, err = mgr.RefreshOnUnauthorized(context.Background(), "cgo_concurrent", "rotated-access-1")
+	var oauthErr *Error
+	if !errors.As(err, &oauthErr) || !oauthErr.NonRetryable() {
+		t.Fatalf("expected non-retryable OAuth error on invalid_grant, got %v", err)
+	}
+	acct, _ = mgr.accountSnapshot(context.Background(), "cgo_concurrent")
+	if acct.EffectiveStatus() != StatusReauthRequired || acct.RefreshToken != "" || acct.AccessToken != "" {
+		t.Fatalf("expected cleared tokens and reauth_required status, got %+v", acct)
+	}
+}
+
+func TestManagerReauthMismatchSignOutAndVMImport(t *testing.T) {
+	oidc := newFakeOIDC(t)
+	store := &memoryVaultStore{}
+	mgr, err := NewManager(context.Background(), store, Config{
+		Issuer:       oidc.server.URL,
+		DiscoveryURL: oidc.server.URL + "/.well-known/openid-configuration",
+		HTTPClient:   oidc.server.Client(),
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close()
+
+	var openedLaunchURL string
+	mgr.cfg.OpenBrowser = func(_ context.Context, target string) error {
+		openedLaunchURL = target
+		return nil
+	}
+
+	vmHostID, _ := mgr.EnsureHostID(context.Background())
+	mgr.mu.Lock()
+	mgr.state.Accounts = []Account{{
+		ID:               "cgo_1",
+		ClientID:         "oaiapp_1",
+		Issuer:           oidc.server.URL,
+		Subject:          "sub-original",
+		Email:            "user@example.com",
+		AccessToken:      "tok1",
+		RefreshToken:     "ref1",
+		IDToken:          "secret-id-token-hint",
+		GrantedScopes:    []string{"openid", "profile"},
+		PlanUsageEnabled: false,
+		Status:           StatusPlanDisabled,
+	}}
+	_ = mgr.saveLocked(context.Background())
+	mgr.mu.Unlock()
+
+	// Plan-disabled account prompts consent when Mode=FlowModeEnablePlan, omits id_token_hint from JSON.
+	flow, err := mgr.StartFlow(context.Background(), StartFlowOptions{
+		Mode:      FlowModeEnablePlan,
+		AccountID: "cgo_1",
+		OpenLocal: true,
+	})
+	if err != nil {
+		t.Fatalf("StartFlow enable plan: %v", err)
+	}
+	if strings.Contains(flow.AuthorizeURL, "secret-id-token-hint") {
+		t.Fatalf("PublicFlow AuthorizeURL leaked id_token_hint!")
+	}
+	if !strings.Contains(openedLaunchURL, "id_token_hint=secret-id-token-hint") || !strings.Contains(openedLaunchURL, "prompt=consent") {
+		t.Fatalf("expected desktop launchURL to contain id_token_hint and prompt=consent, got %s", openedLaunchURL)
+	}
+	if strings.Contains(openedLaunchURL, "agent_name_hint=") {
+		t.Fatalf("reauthorization must omit agent_name_hint, got %s", openedLaunchURL)
+	}
+
+	// Returning a different user's subject MUST NOT overwrite original account.
+	oidc.mu.Lock()
+	oidc.nextSub = "sub-different-person"
+	oidc.mu.Unlock()
+	u, _ := url.Parse(flow.AuthorizeURL)
+	testNonceStore.Store("oaiapp_1", u.Query().Get("nonce"))
+	cbRes, err := http.Get(flow.RedirectURI + "?code=c2&state=" + url.QueryEscape(u.Query().Get("state")) + "&client_id=oaiapp_1")
+	if err != nil {
+		t.Fatalf("callback: %v", err)
+	}
+	cbRes.Body.Close()
+	snap, _ := mgr.WaitFlow(context.Background(), flow.FlowID)
+	if snap.Status != FlowStatusFailed || snap.ErrorCode != "identity_mismatch" {
+		t.Fatalf("expected identity_mismatch failure, got %+v", snap)
+	}
+	acct, _ := mgr.accountSnapshot(context.Background(), "cgo_1")
+	if acct.RefreshToken != "ref1" || acct.Subject != "sub-original" {
+		t.Fatalf("account was unexpectedly modified after mismatch: %+v", acct)
+	}
+
+	// Sign-out revokes refresh token and clears id_token_hint.
+	pubAfterSignOut, warn := mgr.RevokeAndSignOut(context.Background(), "cgo_1")
+	if warn != nil {
+		t.Fatalf("RevokeAndSignOut warning: %v", warn)
+	}
+	if pubAfterSignOut.Status != StatusSignedOut || len(oidc.revokeRequests) != 1 {
+		t.Fatalf("expected signed_out + 1 revoke call, got %+v revokes=%d", pubAfterSignOut, len(oidc.revokeRequests))
+	}
+
+	// Export + import onto a second VM manager preserves the second VM's existing host_id.
+	acctFull := Account{
+		ID:               "cgo_export",
+		ClientID:         "oaiapp_exp",
+		Issuer:           oidc.server.URL,
+		Subject:          "sub-exp",
+		AccessToken:      "exp-acc",
+		RefreshToken:     "exp-ref",
+		GrantedScopes:    strings.Fields(RequestedScopes),
+		PlanUsageEnabled: true,
+		Status:           StatusConnected,
+	}
+	bundleBytes, _ := json.Marshal(ExportBundle{Version: 1, HostID: vmHostID, Account: acctFull})
+
+	vm2Store := &memoryVaultStore{}
+	vm2Mgr, err := NewManager(context.Background(), vm2Store, Config{
+		Issuer:       oidc.server.URL,
+		DiscoveryURL: oidc.server.URL + "/.well-known/openid-configuration",
+	})
+	if err != nil {
+		t.Fatalf("vm2Mgr: %v", err)
+	}
+	defer vm2Mgr.Close()
+	vm2HostID, _ := vm2Mgr.EnsureHostID(context.Background())
+	imported, hostMismatch, err := vm2Mgr.ImportAccount(context.Background(), bundleBytes, false)
+	if err != nil || !hostMismatch || imported.ClientID != "oaiapp_exp" {
+		t.Fatalf("ImportAccount mismatch=%v imported=%+v err=%v", hostMismatch, imported, err)
+	}
+	vm2HostAfter, _ := vm2Mgr.EnsureHostID(context.Background())
+	if vm2HostAfter != vm2HostID {
+		t.Fatalf("target VM ext_agent_host_id must be preserved: before=%s after=%s", vm2HostID, vm2HostAfter)
+	}
+}
+
+func TestWriteCallbackHTMLCloseButtonAndCSP(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeCallbackHTML(rec, i18n.ZhCN, http.StatusOK, true, "ChatGPT 登录成功", "授权已完成，您可以关闭此页面并返回 Botora。")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `id="close-window-btn"`) || !strings.Contains(body, "关闭此页面") || !strings.Contains(body, "window.close()") {
+		t.Fatalf("expected close button and close script in callback HTML, got: %s", body)
+	}
+	csp := rec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "script-src 'nonce-") {
+		t.Fatalf("expected script-src nonce in CSP, got %q", csp)
+	}
+}

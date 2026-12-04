@@ -2,9 +2,12 @@
 import { onMounted, ref, useId, watch } from 'vue'
 import { listRoutineRuns } from '@/api'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
 import type { Routine, RoutineRun } from '@/types'
 import { formatErrorMessage, formatTaskState } from '@/utils/format'
 import { formatRoutineDate } from '@/utils/routines'
+
+const { t } = useLocale()
 
 const props = defineProps<{ routine: Routine; revision?: number }>()
 const emit = defineEmits<{
@@ -61,31 +64,31 @@ watch(() => props.revision, () => {
     <dialog ref="dialog" class="confirm-dialog action-dialog action-dialog--divided routine-history" :aria-labelledby="titleId" @cancel.prevent="close">
       <header class="action-dialog-title">
         <span class="modal-glyph"><Icon name="clock" :size="16" /></span>
-        <h2 :id="titleId">执行历史 · {{ routine.name }}</h2>
-        <button type="button" class="icon-button" aria-label="关闭" @click="close">
+        <h2 :id="titleId">{{ t('bot.history.title', { name: routine.name }) }}</h2>
+        <button type="button" class="icon-button" :aria-label="t('common.close')" @click="close">
           <Icon name="close" :size="17" />
         </button>
       </header>
       <div class="action-dialog-body routine-history-body">
         <p v-if="error" class="error" role="alert">{{ error }}</p>
-        <p v-else-if="!runs.length" class="muted" role="status">{{ loading ? '正在加载执行历史…' : '暂无执行记录' }}</p>
+        <p v-else-if="!runs.length" class="muted" role="status">{{ loading ? t('bot.history.loading') : t('bot.history.empty') }}</p>
         <ul v-else>
           <li v-for="run in runs" :key="run.task_id">
             <div class="routine-history-heading">
               <strong>{{ formatRoutineDate(run.scheduled_at, true) }}</strong>
-              <span class="badge" :data-state="run.state">{{ run.retry_at ? '等待重试' : formatTaskState(run) }}</span>
+              <span class="badge" :data-state="run.state">{{ run.retry_at ? t('bot.history.waitingRetry') : formatTaskState(run) }}</span>
             </div>
-            <p v-if="run.retry_at" class="small">下次尝试 {{ formatRoutineDate(run.retry_at) }}</p>
-            <p v-else-if="run.attempts > 1" class="small">第 {{ run.attempts }} 次尝试</p>
+            <p v-if="run.retry_at" class="small">{{ t('bot.history.nextAttempt', { time: formatRoutineDate(run.retry_at) }) }}</p>
+            <p v-else-if="run.attempts > 1" class="small">{{ t('bot.history.attemptCount', { count: run.attempts }) }}</p>
             <p v-if="run.message" class="muted small">{{ run.message }}</p>
-            <button type="button" class="text-button" @click="openTask(run.task_id)">查看任务</button>
+            <button type="button" class="text-button" @click="openTask(run.task_id)">{{ t('bot.history.viewTask') }}</button>
           </li>
         </ul>
-        <button v-if="hasMore" type="button" class="text-button" :disabled="loading" @click="load(runs.at(-1)?.scheduled_at)">加载更早的记录</button>
+        <button v-if="hasMore" type="button" class="text-button" :disabled="loading" @click="load(runs.at(-1)?.scheduled_at)">{{ t('bot.history.loadOlder') }}</button>
       </div>
       <footer class="action-dialog-actions">
-        <button type="button" class="secondary-action" :disabled="loading" @click="load()">刷新</button>
-        <button type="button" class="accent" autofocus @click="close">完成</button>
+        <button type="button" class="secondary-action" :disabled="loading" @click="load()">{{ t('common.refresh') }}</button>
+        <button type="button" class="accent" autofocus @click="close">{{ t('common.done') }}</button>
       </footer>
     </dialog>
   </Teleport>

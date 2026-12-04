@@ -1,5 +1,6 @@
 <script lang="ts">
 import { computed, defineComponent, h, onBeforeUnmount, ref, type PropType, type VNodeChild } from 'vue'
+import { useLocale } from '@/composables/useLocale'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import Icon from './Icon.vue'
 import {
@@ -61,6 +62,7 @@ export default defineComponent({
     },
   },
   setup(props) {
+    const { t } = useLocale()
     const copiedIndex = ref<number | null>(null)
     let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -82,18 +84,18 @@ export default defineComponent({
           const copied = copiedIndex.value === index
           return h('div', { key: index, class: 'code-block' }, [
             h('div', { class: 'code-block-head' }, [
-              h('span', { class: 'code-lang' }, block.lang || '代码'),
+              h('span', { class: 'code-lang' }, block.lang || t('common.code')),
               h(
                 'button',
                 {
                   type: 'button',
                   class: 'code-copy-btn',
-                  'aria-label': copied ? '已复制代码' : '复制代码',
+                  'aria-label': copied ? t('common.copiedCode') : t('common.copyCode'),
                   onClick: () => void copyCode(block.code, index),
                 },
                 [
                   h(Icon, { name: copied ? 'check' : 'copy', size: 12 }),
-                  h('span', copied ? '已复制' : '复制'),
+                  h('span', copied ? t('common.copied') : t('common.copy')),
                 ],
               ),
             ]),

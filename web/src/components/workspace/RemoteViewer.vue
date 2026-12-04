@@ -3,8 +3,11 @@ import BotAvatar from '@/components/bot/BotAvatar.vue'
 import Icon from '@/components/common/Icon.vue'
 import type { ComponentPublicInstance, UnwrapNestedRefs } from 'vue'
 import type { useBrowserControl } from '@/composables/useBrowserControl'
+import { useLocale } from '@/composables/useLocale'
 import type { Bot, SessionInfo, TaskDetail } from '@/types'
 import WebsiteDialog from './WebsiteDialog.vue'
+
+const { t } = useLocale()
 
 export type ReactiveBrowserControl = UnwrapNestedRefs<
   ReturnType<typeof useBrowserControl>
@@ -57,30 +60,30 @@ function toggleCredentialCard(): void {
           @click="control.cancelGesture(); control.wideViewer ? emit('back') : control.wideViewer = true"
         >
           <Icon :name="control.wideViewer ? 'left' : 'external'" :size="16" />
-          {{ control.wideViewer ? '返回对话' : control.hostDesktop ? '全屏桌面' : '全屏浏览器' }}
+          {{ control.wideViewer ? t('viewer.backToChat') : control.hostDesktop ? t('viewer.fullscreenDesktop') : t('viewer.fullscreenBrowser') }}
         </button>
-        <button v-else class="viewer-back" type="button" aria-label="返回对话" @click="emit('back')">
+        <button v-else class="viewer-back" type="button" :aria-label="t('viewer.backToChat')" @click="emit('back')">
           <Icon name="left" :size="16" />
         </button>
         <div class="viewer-identity">
           <BotAvatar v-if="bot" :id="bot.id" :appearance="bot.appearance" static />
-          <span>{{ isNarrow ? (control.hostDesktop ? '电脑桌面' : '浏览器') : bot?.name || (control.hostDesktop ? '电脑桌面' : '浏览器') }}</span>
+          <span>{{ isNarrow ? (control.hostDesktop ? t('workspace.titleDesktop') : t('viewer.browser')) : bot?.name || (control.hostDesktop ? t('workspace.titleDesktop') : t('viewer.browser')) }}</span>
         </div>
         <strong class="viewer-control-state" role="status">
           {{
             control.controllable && (control.hostDesktop || control.interactiveWeb)
-              ? '人工控制'
+              ? t('workspace.screenManual')
               : control.controlState
           }}
-          <span v-if="control.controllable && (control.hostDesktop || control.interactiveWeb)" class="sr-only">由你控制 · Bot 已暂停</span>
+          <span v-if="control.controllable && (control.hostDesktop || control.interactiveWeb)" class="sr-only">{{ t('viewer.inControlSr') }}</span>
         </strong>
         <span
           v-if="control.hostDesktop"
           class="host-security-badge"
-          title="宿主机桌面画面"
+          :title="t('viewer.hostDesktopTitle')"
         >
           <Icon name="screen" :size="11" />
-          <span>宿主机桌面<span v-if="control.hasFrame && !control.desktopVideo"> · 兼容画面</span></span>
+          <span>{{ t('viewer.hostDesktopBadge') }}<span v-if="control.hasFrame && !control.desktopVideo"> · {{ t('viewer.compatStream') }}</span></span>
         </span>
         <span
           v-else-if="control.interactiveWeb || control.currentPage?.url"
@@ -89,7 +92,7 @@ function toggleCredentialCard(): void {
           :title="control.currentPage?.url || control.browserHost"
         >
           <Icon :name="(control.currentPage?.url || '').startsWith('https://') ? 'lock' : 'globe'" :size="11" />
-          <span>{{ control.browserHost || '未打开网页' }}</span>
+          <span>{{ control.browserHost || t('viewer.noPageOpen') }}</span>
         </span>
       </div>
       <div class="view-head-actions">
@@ -105,7 +108,7 @@ function toggleCredentialCard(): void {
           "
         >
           <Icon name="keyboard" :size="14" />
-          输入文字
+          {{ t('viewer.inputText') }}
         </button>
         <button
           v-if="control.socketActive"
@@ -119,13 +122,13 @@ function toggleCredentialCard(): void {
           "
         >
           <Icon name="more" :size="14" />
-          更多
+          {{ t('viewer.more') }}
         </button>
         <slot name="actions" />
       </div>
     </div>
 
-    <nav v-if="control.pages.length" class="workspace-tabs" aria-label="切换接管页面">
+    <nav v-if="control.pages.length" class="workspace-tabs" :aria-label="t('viewer.switchPageAria')">
       <span v-for="p in control.pages" :key="p.id">
         <button
           type="button"
@@ -140,7 +143,7 @@ function toggleCredentialCard(): void {
         <button
           v-if="p.shared_browser"
           type="button"
-          :aria-label="`关闭标签 ${p.title || '浏览器页面'}`"
+          :aria-label="t('viewer.closeTabAria', { title: p.title || t('browserControl.defaultPageTitle') })"
           :disabled="
             control.pages.length <= 1 ||
             !control.controllable ||
@@ -161,8 +164,8 @@ function toggleCredentialCard(): void {
       <div class="browser-buttons">
         <button
           type="button"
-          title="后退"
-          aria-label="后退"
+          :title="t('viewer.back')"
+          :aria-label="t('viewer.back')"
           :disabled="!control.controllable || !!control.webState?.dialog"
           @click="control.send('back')"
         >
@@ -170,8 +173,8 @@ function toggleCredentialCard(): void {
         </button>
         <button
           type="button"
-          title="前进"
-          aria-label="前进"
+          :title="t('viewer.forward')"
+          :aria-label="t('viewer.forward')"
           :disabled="!control.controllable || !!control.webState?.dialog"
           @click="control.send('forward')"
         >
@@ -179,8 +182,8 @@ function toggleCredentialCard(): void {
         </button>
         <button
           type="button"
-          title="刷新"
-          aria-label="刷新"
+          :title="t('viewer.refresh')"
+          :aria-label="t('viewer.refresh')"
           :disabled="!control.controllable || !!control.webState?.dialog"
           @click="control.send('reload')"
         >
@@ -191,7 +194,7 @@ function toggleCredentialCard(): void {
         <Icon :name="control.address.startsWith('https://') ? 'lock' : 'globe'" :size="15" />
         <input
           v-model="control.address"
-          aria-label="浏览器地址"
+          :aria-label="t('viewer.addressAria')"
           inputmode="url"
           autocomplete="off"
           spellcheck="false"
@@ -199,15 +202,15 @@ function toggleCredentialCard(): void {
           :disabled="!control.controllable || !!control.webState?.dialog"
           placeholder="https://"
         >
-        <button :disabled="!control.controllable || !!control.webState?.dialog">打开</button>
+        <button :disabled="!control.controllable || !!control.webState?.dialog">{{ t('viewer.openUrl') }}</button>
       </div>
     </form>
 
     <p v-if="control.interactiveWeb && control.moreControls" class="muted small workspace-address">
-      当前站点：<strong>{{ control.browserHost || '未打开 HTTPS 页面' }}</strong>。{{
+      {{ t('viewer.currentSiteLabel') }}<strong>{{ control.browserHost || t('viewer.noHttpsOpen') }}</strong>. {{
         control.currentPage?.shared_browser
-          ? '你与 Bot 操作同一页面；交还后 Bot 可使用此浏览器的登录状态。请勿在对话中发送密码。'
-          : '登录、表单和浏览状态不会随交还传给 Bot。'
+          ? t('viewer.sharedSessionHint')
+          : t('viewer.isolatedSessionHint')
       }}
     </p>
 
@@ -216,21 +219,21 @@ function toggleCredentialCard(): void {
       class="credential-card panel"
     >
       <header>
-        <h2><Icon name="lock" :size="16" /> 网页账号或密码</h2>
-        <button type="button" class="icon-button" aria-label="关闭账号密码输入" @click="toggleCredentialCard">
+        <h2><Icon name="lock" :size="16" /> {{ t('viewer.credentialTitle') }}</h2>
+        <button type="button" class="icon-button" :aria-label="t('viewer.closeCredential')" @click="toggleCredentialCard">
           <Icon name="close" :size="15" />
         </button>
       </header>
       <p class="muted small">
-        在可信网页中选中输入框后发送。网页可读取输入内容，交还后 Bot 可能看到页面或登录状态。账号密码不会写入对话。
+        {{ t('viewer.credentialNotice') }}
       </p>
-      <label for="control-username">账号</label>
+      <label for="control-username">{{ t('viewer.username') }}</label>
       <div class="input-row">
         <input
           id="control-username"
           v-model="control.credentialUser"
           autocomplete="off"
-          placeholder="输入账号"
+          :placeholder="t('viewer.usernamePlaceholder')"
           maxlength="160"
         >
         <button
@@ -238,17 +241,17 @@ function toggleCredentialCard(): void {
           :disabled="!control.controllable || !control.credentialUser || !!control.webState?.dialog"
           @click="control.sendCredential('user')"
         >
-          发送账号
+          {{ t('viewer.sendUsername') }}
         </button>
       </div>
-      <label for="control-password">密码</label>
+      <label for="control-password">{{ t('viewer.password') }}</label>
       <div class="input-row">
         <input
           id="control-password"
           v-model="control.credentialPassword"
           type="password"
           autocomplete="off"
-          placeholder="输入密码"
+          :placeholder="t('viewer.passwordPlaceholder')"
           maxlength="160"
         >
         <button
@@ -256,7 +259,7 @@ function toggleCredentialCard(): void {
           :disabled="!control.controllable || !control.credentialPassword || !!control.webState?.dialog"
           @click="control.sendCredential('password')"
         >
-          发送密码
+          {{ t('viewer.sendPassword') }}
         </button>
       </div>
     </div>
@@ -268,20 +271,20 @@ function toggleCredentialCard(): void {
       {{ control.currentPage.url }}
     </p>
 
-    <p v-if="control.switchingPage" role="status" class="muted small">正在切换页面…</p>
+    <p v-if="control.switchingPage" role="status" class="muted small">{{ t('viewer.switchingPage') }}</p>
 
     <div class="screen">
       <section v-if="!control.socketActive && control.controlHint" class="viewer-reconnect-card panel">
-        <h2><Icon name="refresh" :size="17" /> 接管连接中断</h2>
+        <h2><Icon name="refresh" :size="17" /> {{ t('viewer.disconnectedTitle') }}</h2>
         <p class="muted">{{ control.controlHint }}</p>
         <div>
           <button type="button" :disabled="control.locking" @click="control.closeViewer()">
-            返回工作区
+            {{ t('task.backToWorkspace') }}
           </button>
-          <button class="accent reconnect-button" type="button" @click="control.connect()">重连</button>
+          <button class="accent reconnect-button" type="button" @click="control.connect()">{{ t('viewer.reconnect') }}</button>
         </div>
       </section>
-      <p v-else-if="!control.hasFrame && !control.switchingPage" class="muted">等待画面…</p>
+      <p v-else-if="!control.hasFrame && !control.switchingPage" class="muted">{{ t('viewer.waitingFrame') }}</p>
       <textarea
         v-if="control.hasFrame && !control.switchingPage && (control.interactiveWeb || control.hostDesktop) && !control.isReadOnly(task)"
         :ref="bindImeInput"
@@ -307,7 +310,7 @@ function toggleCredentialCard(): void {
         :muted="control.desktopVideo || undefined"
         :width="control.desktopVideo ? 960 : 520"
         :height="control.desktopVideo ? 540 : 760"
-        aria-label="当前接管画面"
+        :aria-label="t('viewer.surfaceAria')"
         :tabindex="control.interactiveWeb || control.hostDesktop ? 0 : undefined"
         @loadeddata="control.desktopPlaybackReady"
         @playing="control.desktopPlaybackReady"
@@ -343,12 +346,12 @@ function toggleCredentialCard(): void {
       <header>
         <h2>
           <Icon :name="control.moreControls ? 'more' : 'keyboard'" :size="15" />
-          {{ control.moreControls ? '更多控制' : '输入文字' }}
+          {{ control.moreControls ? t('viewer.moreControls') : t('viewer.inputText') }}
         </h2>
         <button
           class="icon-button"
           type="button"
-          aria-label="关闭工具面板"
+          :aria-label="t('viewer.closePanel')"
           @click="control.moreControls = false; control.textControls = false"
         >
           <Icon name="close" :size="15" />
@@ -363,13 +366,13 @@ function toggleCredentialCard(): void {
         <input
           v-model="control.typed"
           type="text"
-          aria-label="发送到页面的文字"
-          placeholder="点选页面输入框后在此输入"
+          :aria-label="t('viewer.textToSendAria')"
+          :placeholder="t('viewer.textToSendPlaceholder')"
           autocomplete="off"
           maxlength="160"
         >
         <button class="accent" :disabled="!control.controllable || !control.typed || !!control.webState?.dialog">
-          发送文字
+          {{ t('viewer.sendText') }}
         </button>
       </form>
       <div v-if="control.moreControls" class="control-row">
@@ -383,7 +386,7 @@ function toggleCredentialCard(): void {
           class="save-frame"
           @click="control.saveFrame()"
         >
-          <Icon name="download" :size="14" /> 保存截图
+          <Icon name="download" :size="14" /> {{ t('viewer.saveScreenshot') }}
         </button>
         <button
           v-if="!control.isReadOnly(task) && (control.hostDesktop || !control.interactiveWeb || !isNarrow)"
@@ -391,7 +394,7 @@ function toggleCredentialCard(): void {
           :aria-pressed="control.scrolling"
           @click="control.scrolling = !control.scrolling; control.cancelGesture()"
         >
-          {{ control.scrolling ? '手势：滚动' : '手势：点击 / 拖动' }}
+          {{ control.scrolling ? t('viewer.gestureScroll') : t('viewer.gestureDrag') }}
         </button>
         <button
           v-if="!control.isReadOnly(task)"
@@ -399,7 +402,7 @@ function toggleCredentialCard(): void {
           :disabled="!control.controllable || !!control.webState?.dialog"
           @click="control.send('enter')"
         >
-          <Icon name="keyboard" :size="14" /> 回车
+          <Icon name="keyboard" :size="14" /> {{ t('viewer.keyEnter') }}
         </button>
         <button
           v-if="!control.isReadOnly(task) && (control.interactiveWeb || control.hostDesktop)"
@@ -407,14 +410,14 @@ function toggleCredentialCard(): void {
           :disabled="!control.controllable || !!control.webState?.dialog"
           @click="control.send('backspace')"
         >
-          <Icon name="left" :size="14" /> 退格
+          <Icon name="left" :size="14" /> {{ t('viewer.keyBackspace') }}
         </button>
         <button
           v-if="control.interactiveWeb && !control.credentialCard"
           type="button"
           @click="control.moreControls = false; toggleCredentialCard()"
         >
-          <Icon name="lock" :size="14" /> 输入账号或密码
+          <Icon name="lock" :size="14" /> {{ t('viewer.enterCredentials') }}
         </button>
         <template v-if="control.hostDesktop">
           <template v-if="control.hostOS === 'darwin'">
@@ -423,21 +426,21 @@ function toggleCredentialCard(): void {
               :disabled="!control.controllable"
               @click="control.moreControls = false; control.send('key', { key: 'Cmd' })"
             >
-              <Icon name="keyboard" :size="14" /> 发送 Cmd 键
+              <Icon name="keyboard" :size="14" /> {{ t('viewer.sendCmd') }}
             </button>
             <button
               type="button"
               :disabled="!control.controllable"
               @click="control.moreControls = false; control.send('key', { key: 'Cmd+Tab' })"
             >
-              <Icon name="keyboard" :size="14" /> 切换应用 (Cmd+Tab)
+              <Icon name="keyboard" :size="14" /> {{ t('viewer.switchAppMac') }}
             </button>
             <button
               type="button"
               :disabled="!control.controllable"
               @click="control.moreControls = false; control.send('key', { key: 'Cmd+Space' })"
             >
-              <Icon name="search" :size="14" /> 聚焦搜索 (Cmd+Space)
+              <Icon name="search" :size="14" /> {{ t('viewer.spotlightMac') }}
             </button>
           </template>
           <template v-else>
@@ -446,14 +449,14 @@ function toggleCredentialCard(): void {
               :disabled="!control.controllable"
               @click="control.moreControls = false; control.send('key', { key: 'Win' })"
             >
-              <Icon name="keyboard" :size="14" /> 发送 Win 键
+              <Icon name="keyboard" :size="14" /> {{ t('viewer.sendWin') }}
             </button>
             <button
               type="button"
               :disabled="!control.controllable"
               @click="control.moreControls = false; control.send('key', { key: 'Alt+Tab' })"
             >
-              <Icon name="keyboard" :size="14" /> 切换窗口 (Alt+Tab)
+              <Icon name="keyboard" :size="14" /> {{ t('viewer.switchWindowWin') }}
             </button>
           </template>
           <button
@@ -461,28 +464,28 @@ function toggleCredentialCard(): void {
             :disabled="!control.controllable"
             @click="control.moreControls = false; control.send('key', { key: 'Escape' })"
           >
-            <Icon name="keyboard" :size="14" /> 发送 Esc
+            <Icon name="keyboard" :size="14" /> {{ t('viewer.sendEsc') }}
           </button>
           <button
             type="button"
             :disabled="!control.controllable"
             @click="control.moreControls = false; control.send('key', { key: 'Tab' })"
           >
-            <Icon name="keyboard" :size="14" /> 发送 Tab
+            <Icon name="keyboard" :size="14" /> {{ t('viewer.sendTab') }}
           </button>
           <button
             type="button"
             :disabled="!control.controllable"
             @click="control.moreControls = false; control.send('key', { key: control.hostOS === 'darwin' ? 'Cmd+c' : 'Ctrl+c' })"
           >
-            <Icon name="copy" :size="14" /> {{ control.hostOS === 'darwin' ? '复制 (Cmd+C)' : '复制 (Ctrl+C)' }}
+            <Icon name="copy" :size="14" /> {{ control.hostOS === 'darwin' ? t('viewer.copyMac') : t('viewer.copyWin') }}
           </button>
           <button
             type="button"
             :disabled="!control.controllable"
             @click="control.moreControls = false; control.send('key', { key: control.hostOS === 'darwin' ? 'Cmd+v' : 'Ctrl+v' })"
           >
-            <Icon name="edit" :size="14" /> {{ control.hostOS === 'darwin' ? '粘贴 (Cmd+V)' : '粘贴 (Ctrl+V)' }}
+            <Icon name="edit" :size="14" /> {{ control.hostOS === 'darwin' ? t('viewer.pasteMac') : t('viewer.pasteWin') }}
           </button>
         </template>
       </div>

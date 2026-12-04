@@ -66,6 +66,8 @@ import { useEventSync } from '@/composables/useEventSync'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import { useMessageSubmissions } from '@/composables/useMessageSubmissions'
 import { useModelCatalog } from '@/composables/useModelCatalog'
+import { useLocale } from '@/composables/useLocale'
+import { CHATGPT_USAGE_MANAGE_URL, normalizeAuthType } from '@/utils/settings'
 import { useSystemUpdate } from '@/composables/useSystemUpdate'
 import { useToast } from '@/composables/useToast'
 import { normalizeAppearance, randomAppearance } from '@/utils/avatarSvg'
@@ -101,11 +103,11 @@ type BotDialogTab = 'profile' | 'appearance' | 'permissions'
 
 const SkillDraftDialog = defineAsyncComponent(() => import('@/components/settings/SkillDraftDialog.vue'))
 
-const inspectorTabs = [
-  { id: 'screen', name: '画面', icon: 'screen' },
-  { id: 'files', name: '文件', icon: 'folder' },
-  { id: 'manage', name: '管理', icon: 'sliders' },
-] as const
+const inspectorTabs = computed(() => [
+  { id: 'screen', name: t('app.tabScreen'), icon: 'screen' },
+  { id: 'files', name: t('app.tabFiles'), icon: 'folder' },
+  { id: 'manage', name: t('app.tabManage'), icon: 'sliders' },
+] as const)
 
 const auth = ref<SessionInfo | null>(null)
 setCsrfProvider(() => auth.value?.csrf)
@@ -212,11 +214,28 @@ const {
   modelProviders,
   availableMCPServers,
   availableSkills,
+  defaultProviderId,
   defaultModelLabel,
   headerModelOptions,
+  chatGPTOAuthState,
   loadModelProviders,
   resetModelCatalog,
 } = useModelCatalog(auth)
+
+const { t } = useLocale()
+
+const activeChatGPTProvider = computed(() => {
+  const pid = currentBot.value?.model_provider_id || defaultProviderId.value
+  if (!pid) return undefined
+  const prov = modelProviders.value.find((p) => p.id === pid)
+  return prov && normalizeAuthType(prov.auth_type) === 'chatgpt_oauth' ? prov : undefined
+})
+
+const activeChatGPTAccount = computed(() => {
+  const id = activeChatGPTProvider.value?.oauth_account_id
+  if (!id || !chatGPTOAuthState.value) return undefined
+  return chatGPTOAuthState.value.accounts.find((a) => a.id === id)
+})
 
 const {
   systemUpdate,
@@ -255,7 +274,7 @@ const syncState = useEventSync({
   onReminder: (text) => {
     const chars = Array.from(text)
     const summary = chars.length > 80 ? `${chars.slice(0, 80).join('')}…` : text
-    notify(`定时提醒：${summary}`)
+    notify(t('app.reminderToast', { summary }))
   },
   onRoutineFailure: (text) => notify(text),
   onRoutineChange: () => { routineRevision.value += 1 },
@@ -392,18 +411,18 @@ const attentionAction = computed(() => {
     const hasHostDesktop = workspace.value.pages?.some((p) => p.host_desktop)
     const hasWebPage = workspace.value.pages?.some((p) => !p.host_desktop)
     if (hasHostDesktop && !hasWebPage) {
-      return activeTask.value?.state === 'manual' ? '重新接管桌面' : '接管桌面'
+      return activeTask.value?.state === 'manual' ? t('app.reTakeoverDesktop') : t('chat.takeoverDesktop')
     }
-    return activeTask.value?.state === 'manual' ? '重新接管 Bot' : '接管 Bot'
+    return activeTask.value?.state === 'manual' ? t('app.reTakeoverBot') : t('app.takeoverBot')
   }
-  return activeTask.value?.state === 'manual' ? '查看接管状态' : '查看画面'
+  return activeTask.value?.state === 'manual' ? t('app.viewTakeoverStatus') : t('app.viewScreen')
 })
 const botStatus = computed(() =>
   [
     ['running', 'pausing', 'waiting_user', 'manual'].includes(activeTask.value?.state ?? '')
       ? formatTaskState(activeTask.value)
       : '',
-    currentBot.value?.queued ? `${currentBot.value.queued} 项排队` : '',
+    currentBot.value?.queued ? t('app.queuedCount', { count: currentBot.value.queued }) : '',
   ]
     .filter(Boolean)
     .join(' · '),
@@ -414,8 +433,8 @@ const groupStatus = computed(() => {
   if (!g) return ''
   if (g.active_run?.state === 'running') {
     return g.active_run.max_rounds > 0
-      ? `互聊进行中 · 第 ${g.active_run.current_round}/${g.active_run.max_rounds} 轮`
-      : `互聊进行中 · 第 ${g.active_run.current_round} 轮`
+      ? t('app.groupDiscussingProgress', { current: g.active_run.current_round, max: g.active_run.max_rounds })
+      : t('app.groupDiscussingRound', { current: g.active_run.current_round })
   }
   return ''
 })
@@ -437,24 +456,24 @@ function fileDraftBeforeUnload(event: BeforeUnloadEvent): void {
 function botActions(bot: Bot, fromChat = false): ContextMenuItem[] {
   return [
     ...(fromChat && isNarrow.value && modelProviders.value.length
-      ? [{ id: 'model', label: '切换对话模型', icon: 'sparkle' as const }]
+      ? [{ id: 'model', label: t('app.menu.switchModel'), icon: 'sparkle' as const }]
       : []),
-    { id: 'pin', label: bot.pinned ? '取消置顶' : '置顶', icon: 'pin' },
-    { id: 'rename', label: '编辑 Bot', icon: 'rename' },
-    { id: 'workspace', label: '打开工作区', icon: 'workspace' },
-    { id: 'settings', label: 'Bot 设置', icon: 'settings' },
-    { id: 'routines', label: '定时例程', icon: 'routines' },
+    { id: 'pin', label: bot.pinned ? t('app.menu.unpin') : t('app.menu.pin'), icon: 'pin' },
+    { id: 'rename', label: t('app.menu.editBot'), icon: 'rename' },
+    { id: 'workspace', label: t('app.menu.openWorkspace'), icon: 'workspace' },
+    { id: 'settings', label: t('bot.form.titleSettings'), icon: 'settings' },
+    { id: 'routines', label: t('bot.manage.tabRoutines'), icon: 'routines' },
     ...(fromChat && isNarrow.value
-      ? [{ id: 'logout', label: '退出登录', icon: 'logout' as const }]
+      ? [{ id: 'logout', label: t('app.menu.logout'), icon: 'logout' as const }]
       : []),
     { separator: true },
     {
       id: 'delete',
-      label: '删除 Bot',
+      label: t('app.menu.deleteBot'),
       icon: 'delete',
       danger: true,
       disabled: isBusyBot(bot) || view.value === 'control',
-      hint: isBusyBot(bot) ? '工作中' : '',
+      hint: isBusyBot(bot) ? t('sidebar.botWorking') : '',
     },
   ]
 }
@@ -606,7 +625,7 @@ async function removeBot(): Promise<void> {
       bumpSelection()
     }
     deleteTarget.value = null
-    notify('Bot 已删除')
+    notify(t('app.botDeleted'))
     void sync()
   } catch (err) {
     deleteError.value = formatErrorMessage(err)
@@ -618,20 +637,20 @@ async function removeBot(): Promise<void> {
 function groupActions(group: ChatGroup, fromChat = false): ContextMenuItem[] {
   const running = group.active_run?.state === 'running'
   return [
-    { id: 'pin', label: group.pinned ? '取消置顶' : '置顶群聊', icon: 'pin' },
-    { id: 'edit', label: '编辑成员与话题', icon: 'edit' },
-    ...(running ? [{ id: 'stop', label: '停止当前讨论', icon: 'stop' as const }] : []),
+    { id: 'pin', label: group.pinned ? t('app.menu.unpin') : t('app.menu.pinGroup'), icon: 'pin' },
+    { id: 'edit', label: t('app.menu.editGroupMembersTopic'), icon: 'edit' },
+    ...(running ? [{ id: 'stop', label: t('groupInspector.stopDiscussion'), icon: 'stop' as const }] : []),
     ...(fromChat && isNarrow.value
-      ? [{ id: 'logout', label: '退出登录', icon: 'logout' as const }]
+      ? [{ id: 'logout', label: t('app.menu.logout'), icon: 'logout' as const }]
       : []),
     { separator: true },
     {
       id: 'delete',
-      label: '删除群聊',
+      label: t('app.menu.deleteGroup'),
       icon: 'delete',
       danger: true,
       disabled: running || view.value === 'control',
-      hint: running ? '讨论中' : '',
+      hint: running ? t('group.discussing') : '',
     },
   ]
 }
@@ -653,7 +672,7 @@ async function handleGroupMenuAction(id: string): Promise<void> {
     }
     if (id === 'stop') {
       await stopGroupRun(group.id)
-      notify('已停止群聊讨论')
+      notify(t('group.stoppedDiscussion'))
       void sync()
       return
     }
@@ -694,7 +713,7 @@ async function removeGroup(): Promise<void> {
       }
     }
     groupDeleteTarget.value = null
-    notify('群聊已删除')
+    notify(t('app.groupDeleted'))
     void sync()
   } catch (err) {
     groupDeleteError.value = formatErrorMessage(err)
@@ -715,7 +734,7 @@ function navigateGlobal(page: GlobalPage): void {
 }
 
 function openAccountMenu(event: MouseEvent): void {
-  accountMenu.open(event, [{ id: 'logout', label: '退出登录', icon: 'logout' }], '账户操作', null)
+  accountMenu.open(event, [{ id: 'logout', label: t('app.menu.logout'), icon: 'logout' }], t('sidebar.accountActions'), null)
 }
 
 function handleAccountMenuAction(id: string): void {
@@ -829,7 +848,7 @@ async function handleLogin(payload: AuthSubmitPayload): Promise<void> {
   try {
     const first = Boolean(setup.value?.required)
     if (first && payload.newPassword !== payload.confirmPassword) {
-      throw new Error('两次输入的密码不一致')
+      throw new Error(t('auth.passwordsMismatch'))
     }
     const nextAuth = first
       ? await setupAdmin({
@@ -980,24 +999,24 @@ async function logout(): Promise<void> {
   if (draft) {
     const fileName = draft.name || draft.path.split('/').at(-1) || draft.path
     const confirmed = await requestConfirmation({
-      title: isNarrow.value ? '退出并丢弃草稿' : '退出登录？',
+      title: isNarrow.value ? t('app.logoutDiscardTitleNarrow') : t('app.logoutConfirmTitle'),
       text: isNarrow.value
-        ? '退出登录会丢弃未保存的文件编辑。'
+        ? t('app.logoutDiscardTextNarrow')
         : otherDrafts.length
-          ? '有多个文件包含未保存的更改，退出后会丢失。'
-          : `「${fileName}」有未保存的更改，退出后会丢失。`,
-      confirm: '退出登录',
+          ? t('app.logoutDiscardMultiple')
+          : t('app.logoutDiscardSingle', { name: fileName }),
+      confirm: t('app.menu.logout'),
       icon: 'logout',
     })
     if (!confirmed || cycle !== sessionCycle) return
   }
   if (hasPendingSend()) {
     const confirmed = await requestConfirmation({
-      title: isNarrow.value ? '退出待确认的会话' : '退出登录？',
+      title: isNarrow.value ? t('app.logoutPendingTitleNarrow') : t('app.logoutConfirmTitle'),
       text: isNarrow.value
-        ? '退出后无法确认消息发送结果。\n再次发送可能重复执行。'
-        : '退出后将无法继续确认已发出的消息。再次发送可能重复执行。',
-      confirm: '退出登录',
+        ? t('app.logoutPendingTextNarrow')
+        : t('app.logoutPendingTextWide'),
+      confirm: t('app.menu.logout'),
       icon: 'logout',
     })
     if (!confirmed || cycle !== sessionCycle) return
@@ -1223,7 +1242,7 @@ function toggleInspector(): void {
 function showGroupDialog(edit = false): void {
   if (edit && !currentGroup.value) return
   if (!edit && bots.value.length < 2) {
-    notify('至少需要 2 个活跃 Bot 才能创建群聊')
+    notify(t('sidebar.needTwoBots'))
     return
   }
   groupEditing.value = edit
@@ -1296,7 +1315,7 @@ async function stopCurrentGroupRun(): Promise<void> {
   if (!currentGroup.value) return
   try {
     await stopGroupRun(currentGroup.value.id)
-    notify('已停止群聊讨论')
+    notify(t('group.stoppedDiscussion'))
     void sync()
   } catch (err) {
     notify(formatErrorMessage(err))
@@ -1398,7 +1417,7 @@ async function switchBotModel(val: string): Promise<void> {
   try {
     const updatedBot = await updateBotUI(bot.id, { model_provider_id, model_id })
     bots.value = bots.value.map((b) => (b.id === bot.id ? { ...b, ...updatedBot } : b))
-    notify(model_id ? `已切换为 ${model_id}` : '已恢复使用全局默认模型')
+    notify(model_id ? t('app.modelSwitched', { model: model_id }) : t('app.modelRestoredDefault'))
   } catch (err) {
     notify(formatErrorMessage(err))
   }
@@ -1411,7 +1430,7 @@ async function switchBotReasoningEffort(val: string): Promise<void> {
     const updatedBot = await updateBotUI(bot.id, { reasoning_effort: val as ReasoningEffort })
     bots.value = bots.value.map((b) => (b.id === bot.id ? { ...b, ...updatedBot } : b))
     const label = formatReasoningEffortLabel(val)
-    notify(label ? `已设为${label}` : '已恢复默认思考程度')
+    notify(label ? t('app.effortSet', { label }) : t('app.effortRestoredDefault'))
   } catch (err) {
     notify(formatErrorMessage(err))
   }
@@ -1429,11 +1448,11 @@ async function restoreWorkspace(candidates: WorkspaceRestore): Promise<void> {
   const bot = activeBot.value
   const marker = selection.value
   const confirmed = await requestConfirmation({
-    title: isNarrow.value ? '重新访问站点' : '重新打开已保存页面？',
+    title: isNarrow.value ? t('app.restoreTitleNarrow') : t('app.restoreTitleWide'),
     text: isNarrow.value
-      ? '将重新打开已保存的站点。\n表单、历史和页面状态无法恢复。'
-      : '将重新访问这些网站。网页表单、历史记录和页面状态无法恢复。',
-    confirm: '重新打开',
+      ? t('app.restoreTextNarrow')
+      : t('app.restoreTextWide'),
+    confirm: t('app.restoreConfirm'),
     icon: isNarrow.value ? 'globe' : 'refresh',
     tone: 'primary',
   })
@@ -1524,8 +1543,8 @@ onBeforeUnmount(() => {
 
 <template>
   <main v-if="sessionCheck !== 'ready'" class="session-status">
-    <p v-if="sessionCheck === 'checking'" role="status">正在连接 Botora…</p>
-    <p v-else role="alert">无法连接到工作台，请刷新重试。</p>
+    <p v-if="sessionCheck === 'checking'" role="status">{{ t('app.connectingBotora') }}</p>
+    <p v-else role="alert">{{ t('app.connectFailedRefresh') }}</p>
   </main>
 
   <AuthScreen
@@ -1627,14 +1646,16 @@ onBeforeUnmount(() => {
       <TokenUsageView
         v-else-if="globalPage === 'usage'"
         :bots="bots"
+        :providers="modelProviders"
+        :chatgpt-oauth="chatGPTOAuthState"
       />
       <template v-else>
       <header class="chat-head" :class="{ 'group-chat-head': activeMode === 'group' }">
         <button
           class="icon-button mobile-only"
           type="button"
-          aria-label="返回 Bot 列表"
-          title="会话列表"
+          :aria-label="t('app.backToBotList')"
+          :title="t('app.sessionList')"
           :disabled="view === 'control' || control.locking"
           @click="mobilePane = 'list'"
         >
@@ -1658,7 +1679,7 @@ onBeforeUnmount(() => {
           <div class="chat-heading">
             <h1 id="chat-title" tabindex="-1">{{ currentGroup.name }}</h1>
             <span class="chat-context">
-              {{ currentGroupMembers.length }} 位成员
+              {{ t('sidebar.groupMembersCount', { count: currentGroupMembers.length }) }}
             </span>
           </div>
           <div class="chat-head-actions">
@@ -1671,24 +1692,24 @@ onBeforeUnmount(() => {
               type="button"
               @click="mobilePane = 'inspector'"
             >
-              返回接管
+              {{ t('app.returnTakeover') }}
             </button>
             <button
               v-else
               class="header-inspector"
               type="button"
-              aria-label="群协作与工作区"
+              :aria-label="t('app.groupWorkspaceAria')"
               aria-controls="bot-inspector"
               :aria-expanded="inspectorVisible"
               @click="toggleInspector"
             >
-              <Icon name="panel" :size="17" /><span>群协作</span>
+              <Icon name="panel" :size="17" /><span>{{ t('app.groupCollab') }}</span>
             </button>
             <button
               v-if="view !== 'control'"
               class="icon-button"
               type="button"
-              aria-label="群聊更多操作"
+              :aria-label="t('app.groupMoreActions')"
               @click="groupMenu.open($event, groupActions(currentGroup, true), currentGroup.name, currentGroup)"
             >
               <Icon name="more" :size="16" />
@@ -1711,7 +1732,7 @@ onBeforeUnmount(() => {
               class="group-return-pill"
               @click="selectGroup(returnGroupId)"
             >
-              <Icon name="left" :size="12" /> 返回群协作
+              <Icon name="left" :size="12" /> {{ t('app.backToGroupCollab') }}
             </button>
             <span v-if="botStatus" class="badge" :data-state="activeTask?.state">
               {{ botStatus }}
@@ -1726,8 +1747,12 @@ onBeforeUnmount(() => {
                 :model-value="currentBot.model_provider_id && currentBot.model_id ? `${currentBot.model_provider_id}\0${currentBot.model_id}` : ''"
                 :effort="currentBot.reasoning_effort || ''"
                 :effort-disabled="control.locking"
+                :using-chatgpt-plan="Boolean(activeChatGPTProvider)"
+                :chatgpt-account-status="activeChatGPTAccount?.status || ''"
+                :usage-manage-url="chatGPTOAuthState?.usage_manage_url || CHATGPT_USAGE_MANAGE_URL"
                 @change-model="switchBotModel"
                 @change-effort="switchBotReasoningEffort"
+                @open-settings="openSettings('general', 'chat')"
               />
             </div>
             <span
@@ -1735,7 +1760,7 @@ onBeforeUnmount(() => {
               class="chat-context"
               :class="{ attention: needsAttention }"
             >
-              {{ botStatus || 'Bot 对话' }}
+              {{ botStatus || t('app.botChat') }}
             </span>
           </div>
           <div class="chat-head-actions">
@@ -1745,24 +1770,24 @@ onBeforeUnmount(() => {
               type="button"
               @click="mobilePane = 'inspector'"
             >
-              返回接管
+              {{ t('app.returnTakeover') }}
             </button>
             <button
               v-else-if="currentBot"
               class="header-inspector"
               type="button"
-              aria-label="Bot 工作区"
+              :aria-label="t('app.botWorkspace')"
               aria-controls="bot-inspector"
               :aria-expanded="inspectorVisible"
               @click="toggleInspector"
             >
-              <Icon name="panel" :size="17" /><span>工作区</span>
+              <Icon name="panel" :size="17" /><span>{{ t('app.workspaceLabel') }}</span>
             </button>
             <button
               v-if="currentBot && view !== 'control'"
               class="icon-button"
               type="button"
-              aria-label="Bot 更多操作"
+              :aria-label="t('app.botMoreActions')"
               @click="botMenu.open($event, botActions(currentBot, true), currentBot.name, currentBot)"
             >
               <Icon name="more" :size="16" />
@@ -1777,9 +1802,9 @@ onBeforeUnmount(() => {
         role="status"
       >
         <Icon name="refresh" :size="15" />
-        <span>{{ syncError || '实时连接断开' }}</span>
+        <span>{{ syncError || t('app.realtimeDisconnected') }}</span>
         <button type="button" @click="startEvents">
-          重试
+          {{ t('task.retry') }}
         </button>
       </div>
 
@@ -1790,8 +1815,8 @@ onBeforeUnmount(() => {
       >
         <Icon name="download" :size="15" />
         <span>
-          <strong>新版本 v{{ systemUpdate?.staged_version }} 已就绪</strong>
-          <small>已通过完整性校验，点击后将自动备份数据并重启</small>
+          <strong>{{ t('app.updateReadyTitle', { version: systemUpdate?.staged_version ?? '' }) }}</strong>
+          <small>{{ t('app.updateReadyHint') }}</small>
         </span>
         <div class="update-banner-actions">
           <button
@@ -1800,18 +1825,18 @@ onBeforeUnmount(() => {
             :disabled="updateApplying"
             @click="triggerBannerUpdate"
           >
-            {{ updateApplying ? '正在准备…' : '更新并重启' }}
+            {{ updateApplying ? t('app.updatePreparing') : t('app.updateAndRestart') }}
           </button>
           <button
             type="button"
             @click="openSettings('general', 'chat', 'update')"
           >
-            详情
+            {{ t('app.details') }}
           </button>
           <button
             type="button"
             class="icon-button"
-            aria-label="暂不提示此版本"
+            :aria-label="t('app.dismissVersion')"
             @click="updateBannerDismissed = systemUpdate?.staged_version || ''"
           >
             <Icon name="close" :size="12" />
@@ -1904,13 +1929,13 @@ onBeforeUnmount(() => {
       v-if="currentBot || (activeMode === 'group' && currentGroup)"
       id="bot-inspector"
       class="inspector"
-      :aria-label="activeMode === 'group' ? '群协作与工作区' : 'Bot 工作区'"
+      :aria-label="activeMode === 'group' ? t('app.groupWorkspaceAria') : t('app.botWorkspace')"
     >
       <header v-if="view !== 'control'" class="inspector-head">
         <button
           class="icon-button mobile-only"
           type="button"
-          :aria-label="view === 'detail' && detailReturnTarget !== 'chat' ? '返回工作区' : '返回对话'"
+          :aria-label="view === 'detail' && detailReturnTarget !== 'chat' ? t('task.backToWorkspace') : t('app.backToChat')"
           @click="view === 'detail' ? closeTaskDetail() : returnToChat()"
         >
           <Icon name="back" />
@@ -1919,14 +1944,14 @@ onBeforeUnmount(() => {
           <h2 id="workspace-title" tabindex="-1">
             {{
               view === 'detail' && isNarrow
-                ? '任务详情'
+                ? t('app.taskDetail')
                 : activeMode === 'group' && currentGroup
                   ? fullWorkspace
-                    ? `${currentGroup.name} · ${groupInspectorView === 'overview' ? '群协作' : currentBot?.name || '成员工作区'}`
-                    : '群协作'
+                    ? `${currentGroup.name} · ${groupInspectorView === 'overview' ? t('app.groupCollab') : currentBot?.name || t('app.memberWorkspace')}`
+                    : t('app.groupCollab')
                   : fullWorkspace && currentBot
-                    ? `${currentBot.name} · ${inspectorTabs.find((t) => t.id === inspectorTab)?.name}`
-                    : '工作区'
+                    ? `${currentBot.name} · ${inspectorTabs.find((tabItem) => tabItem.id === inspectorTab)?.name}`
+                    : t('app.workspaceLabel')
             }}
           </h2>
         </div>
@@ -1934,7 +1959,7 @@ onBeforeUnmount(() => {
           v-if="view === 'dashboard'"
           class="icon-button mobile-only"
           type="button"
-          aria-label="工作区更多操作"
+          :aria-label="t('app.workspaceMoreActions')"
           @click="openAccountMenu"
         >
           <Icon name="more" :size="16" />
@@ -1943,16 +1968,16 @@ onBeforeUnmount(() => {
           v-if="fullWorkspace"
           class="text-button desktop-only inspector-back-btn"
           type="button"
-          title="退出全屏工作区（Esc）"
+          :title="t('app.exitFullscreenTitle')"
           @click="fullWorkspace = false"
         >
-          <Icon name="back" :size="13" /> 返回对话
+          <Icon name="back" :size="13" /> {{ t('app.backToChat') }}
         </button>
         <button
           class="icon-button desktop-only"
           type="button"
-          :title="fullWorkspace ? '缩小工作区' : '展开工作区'"
-          :aria-label="fullWorkspace ? '缩小工作区' : '展开工作区'"
+          :title="fullWorkspace ? t('app.shrinkWorkspace') : t('app.expandWorkspace')"
+          :aria-label="fullWorkspace ? t('app.shrinkWorkspace') : t('app.expandWorkspace')"
           @click="fullWorkspace = !fullWorkspace"
         >
           <Icon name="expand" :size="15" />
@@ -1960,15 +1985,15 @@ onBeforeUnmount(() => {
         <button
           class="icon-button desktop-only"
           type="button"
-          title="收起工作区"
-          aria-label="收起工作区"
+          :title="t('app.collapseWorkspace')"
+          :aria-label="t('app.collapseWorkspace')"
           @click="returnToChat"
         >
           <Icon name="close" />
         </button>
       </header>
 
-      <nav v-if="view !== 'control' && !(view === 'detail' && isNarrow) && activeMode === 'group' && currentGroup && (groupInspectorView === 'member' || view === 'detail' || isNarrow)" class="inspector-tabs" aria-label="群工作区分区">
+      <nav v-if="view !== 'control' && !(view === 'detail' && isNarrow) && activeMode === 'group' && currentGroup && (groupInspectorView === 'member' || view === 'detail' || isNarrow)" class="inspector-tabs" :aria-label="t('app.groupWorkspaceSectionsAria')">
         <button
           data-tab="group"
           type="button"
@@ -1976,7 +2001,7 @@ onBeforeUnmount(() => {
           :disabled="control.locking"
           @click="showGroupInspectorOverview"
         >
-          <Icon name="users" :size="16" />群协作
+          <Icon name="users" :size="16" />{{ t('app.groupCollab') }}
         </button>
         <button
           data-tab="screen"
@@ -1985,7 +2010,7 @@ onBeforeUnmount(() => {
           :disabled="control.locking || !currentBot"
           @click="home('screen')"
         >
-          <Icon name="screen" :size="16" />成员画面
+          <Icon name="screen" :size="16" />{{ t('app.memberScreen') }}
         </button>
         <button
           data-tab="files"
@@ -1994,10 +2019,10 @@ onBeforeUnmount(() => {
           :disabled="control.locking || !currentBot"
           @click="home('files')"
         >
-          <Icon name="folder" :size="16" />成员文件
+          <Icon name="folder" :size="16" />{{ t('app.memberFiles') }}
         </button>
       </nav>
-      <nav v-else-if="view !== 'control' && !(view === 'detail' && isNarrow) && activeMode !== 'group'" class="inspector-tabs" aria-label="工作区分区">
+      <nav v-else-if="view !== 'control' && !(view === 'detail' && isNarrow) && activeMode !== 'group'" class="inspector-tabs" :aria-label="t('app.workspaceSectionsAria')">
         <button
           v-for="tab in inspectorTabs"
           :key="tab.id"
@@ -2094,7 +2119,7 @@ onBeforeUnmount(() => {
           :locking="control.locking"
           :message="message"
           :is-narrow="isNarrow"
-          :back-label="detailReturnTarget === 'chat' ? '返回对话' : '返回工作区'"
+          :back-label="detailReturnTarget === 'chat' ? t('app.backToChat') : t('task.backToWorkspace')"
           @back="closeTaskDetail"
           @retry="message = ''; sync()"
           @refresh="sync"
@@ -2122,7 +2147,7 @@ onBeforeUnmount(() => {
                 :disabled="control.locking"
                 @click="action('cancel')"
               >
-                取消任务
+                {{ t('app.cancelTask') }}
               </button>
               <button
                 type="button"
@@ -2131,7 +2156,7 @@ onBeforeUnmount(() => {
                 @click="action('release')"
               >
                 <Icon name="play" :size="14" />
-                {{ control.locking ? '处理中…' : '交还 Bot' }}
+                {{ control.locking ? t('common.processing') : t('task.releaseToBot') }}
               </button>
             </footer>
           </template>
@@ -2213,8 +2238,8 @@ onBeforeUnmount(() => {
 
     <ConfirmDialog
       v-if="deleteTarget"
-      title="删除 Bot"
-      :text="`删除「${deleteTarget.name}」？\n它将从列表移除，定时例程会停止。`"
+      :title="t('app.menu.deleteBot')"
+      :text="t('app.deleteBotConfirmText', { name: deleteTarget.name })"
       :icon="isNarrow ? 'bot' : 'delete'"
       :busy="deleteBusy"
       :error="deleteError"
@@ -2224,8 +2249,8 @@ onBeforeUnmount(() => {
 
     <ConfirmDialog
       v-if="groupDeleteTarget"
-      title="删除群聊"
-      :text="`删除「${groupDeleteTarget.name}」？\n群内协作记录将从列表移除。`"
+      :title="t('app.menu.deleteGroup')"
+      :text="t('app.deleteGroupConfirmText', { name: groupDeleteTarget.name })"
       icon="users"
       :busy="groupDeleteBusy"
       :error="groupDeleteError"
@@ -2263,6 +2288,7 @@ onBeforeUnmount(() => {
       @update-status="systemUpdate = $event"
       @restarting="handleRestartForUpdate"
       @skill-draft="openSkillDraft($event, false)"
+      @oauth-state="chatGPTOAuthState = $event"
       @expired="signedOut"
     />
 
@@ -2285,9 +2311,9 @@ onBeforeUnmount(() => {
       <div class="update-restarting-card">
         <Icon name="refresh" :size="22" />
         <h3>
-          正在备份并更新 Botora{{ restartingUpdate.version ? `（v${restartingUpdate.version}）` : '' }}…
+          {{ restartingUpdate.version ? t('app.restartingVersionTitle', { version: restartingUpdate.version }) : t('app.restartingTitle') }}
         </h3>
-        <p class="muted small">服务正在安全停机、替换程序并重新启动，完成后将自动刷新页面。</p>
+        <p class="muted small">{{ t('app.restartingDesc') }}</p>
       </div>
     </div>
   </div>

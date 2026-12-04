@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"botora/internal/i18n"
+
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
@@ -313,8 +315,35 @@ func DropOldestConversationTurn(messages []*schema.Message) ([]*schema.Message, 
 	return nil, false
 }
 
+func runtimeLanguageLabel(loc i18n.Locale) string {
+	switch loc {
+	case i18n.ZhTW:
+		return "Traditional Chinese (zh-TW / 繁體中文)"
+	case i18n.En:
+		return "English (en)"
+	case i18n.Ja:
+		return "Japanese (ja / 日本語)"
+	default:
+		return "Simplified Chinese (zh-CN / 简体中文)"
+	}
+}
+
+func runtimeLanguageHint(ctx context.Context) string {
+	switch i18n.FromContext(ctx) {
+	case i18n.ZhTW:
+		return "默認回覆語言：繁體中文（zh-TW）。如用戶當前訊息明確使用其他語言，請使用用戶的語言回覆；若語言線索不明確或為定時／系統觸發，請使用繁體中文。"
+	case i18n.En:
+		return "Default reply language: English (en). Always reply in the user's current message language if clear; use English when language cues are unclear or when triggered by schedule/system."
+	case i18n.Ja:
+		return "既定の返信言語：日本語（ja）。ユーザーのメッセージ言語が明確な場合はその言語で返信し、言語の手がかりが不明瞭な場合やスケジュール／システム起動時は日本語を使用してください。"
+	default:
+		return "默认回复语言：简体中文（zh-CN）。如用户当前消息明确使用其他语言，请使用用户的语言回复；若语言线索不明确或为定时/系统触发，请使用简体中文。"
+	}
+}
+
 func RunChat(ctx context.Context, m model.ToolCallingChatModel, c Conversation, prompt string) (string, error) {
-	text, err := execute(ctx, m, nil, c.messages(prompt), 2, c.systemInstruction(chatCorePrompt))
+	msgs := c.messagesWithRuntime(prompt, runtimeLanguageHint(ctx))
+	text, err := execute(ctx, m, nil, msgs, 2, c.systemInstruction(chatCorePrompt))
 	if err != nil {
 		return "", err
 	}
@@ -353,6 +382,7 @@ func RunAssistantWithProgress(ctx context.Context, m model.ToolCallingChatModel,
 		"用户说定时任务、定时例程或稍后提醒时，默认指 Botora 应用内的定时任务。查询当前 Bot 已有定时任务时调用 list_botora_schedules，以返回结果为准。把要执行的完整任务说明填入 goal，保留用户提供的网址和交付要求，届时 Bot 按说明执行。仅需发送固定文字时使用 reminder，并保留用户要收到的原文。已明确要创建且参数齐全时调用 create_botora_schedule，按成功回执告知任务已保存到「定时任务」及触发时间。缺少必要参数时询问用户，工具不可用或失败时说明实际情况。禁止用等待、桌面弹窗、后台脚本、Windows 计划任务、cron 或外部服务替代应用内的查询或创建。只有用户明确要求管理某个操作系统的计划任务时，才按宿主机操作及审批规则处理。",
 	}
 	var extraRuntime []string
+	extraRuntime = append(extraRuntime, runtimeLanguageHint(ctx))
 	if hasTool["create_botora_schedule"] || hasTool["list_botora_schedules"] {
 		policies = append(policies, "Botora 服务当前时间见 <runtime>。用户指定的时区优先。像‘30 秒后’这样的倒计时直接使用 delay_seconds；理解‘明早’或‘下周一’时以当前时间为依据，时区有歧义时请询问。")
 		extraRuntime = append(extraRuntime, "当前服务时间："+time.Now().Format(time.RFC3339))
@@ -428,12 +458,13 @@ type BotProfileDraft struct {
 	Greeting string `json:"greeting"`
 }
 
-// GenerateBotProfile asks the model to draft a concise Chinese role description
+// GenerateBotProfile asks the model to draft a concise role description
 // (when role is empty) and a warm opening greeting for a newly created Bot.
 func GenerateBotProfile(ctx context.Context, m model.ToolCallingChatModel, name, role string) (BotProfileDraft, error) {
 	payload, _ := json.Marshal(map[string]string{
-		"name": strings.TrimSpace(name),
-		"role": strings.TrimSpace(role),
+		"name":             strings.TrimSpace(name),
+		"role":             strings.TrimSpace(role),
+		"default_language": runtimeLanguageLabel(i18n.FromContext(ctx)),
 	})
 	raw, err := execute(ctx, m, nil, []*schema.Message{schema.UserMessage(string(payload))}, 2, botProfilePrompt)
 	if err != nil {

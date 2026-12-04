@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
 import type { PendingImageItem } from '@/composables/useComposerImages'
 import { formatFileSize, getFileBadgeInfo } from '@/utils/fileTypes'
+
+const { t } = useLocale()
 
 defineProps<{
   items: PendingImageItem[]
@@ -23,7 +26,7 @@ const emit = defineEmits<{
         <button
           type="button"
           class="composer-image-remove"
-          aria-label="移除图片"
+          :aria-label="t('chat.removeImage')"
           @click="emit('remove', item.localId)"
         >
           <Icon name="close" :size="11" />
@@ -45,14 +48,14 @@ const emit = defineEmits<{
         </span>
         <div class="composer-file-meta">
           <span class="composer-file-name" :title="item.name">{{ item.name }}</span>
-          <span v-if="item.uploading" class="composer-file-state">上传中…</span>
-          <span v-else-if="item.error" class="composer-file-state error">上传失败</span>
+          <span v-if="item.uploading" class="composer-file-state">{{ t('chat.uploading') }}</span>
+          <span v-else-if="item.error" class="composer-file-state error">{{ t('chat.uploadFailed') }}</span>
           <span v-else class="composer-file-state">{{ formatFileSize(item.size) }}</span>
         </div>
         <button
           type="button"
           class="composer-file-remove"
-          :aria-label="`移除附件 ${item.name}`"
+          :aria-label="t('chat.removeAttachment', { name: item.name })"
           @click="emit('remove', item.localId)"
         >
           <Icon name="close" :size="11" />

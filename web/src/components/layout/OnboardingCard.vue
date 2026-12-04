@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
+
+const { t } = useLocale()
 
 defineProps<{
   canManageSettings: boolean
@@ -26,12 +29,12 @@ defineExpose({ focusAction })
     <span class="no-bots-icon">
       <Icon :name="needsModelSetup ? 'sparkle' : 'bot'" :size="24" />
     </span>
-    <p v-if="canManageSettings" class="no-bots-step">第 {{ needsModelSetup ? 1 : 2 }} 步，共 2 步</p>
-    <h2 id="first-bot-title">{{ needsModelSetup ? '配置模型 API' : '创建第一个 Bot' }}</h2>
+    <p v-if="canManageSettings" class="no-bots-step">{{ t('onboarding.step', { step: needsModelSetup ? 1 : 2 }) }}</p>
+    <h2 id="first-bot-title">{{ needsModelSetup ? t('onboarding.setupApiTitle') : t('onboarding.createBotTitle') }}</h2>
     <p v-if="canManageSettings">
       {{ needsModelSetup
-        ? '填写 API 地址和密钥，然后选择模型。'
-        : '给 Bot 起个名字，就可以开始对话。' }}
+        ? t('onboarding.setupApiHint')
+        : t('onboarding.createBotHint') }}
     </p>
     <button
       v-if="needsModelSetup"
@@ -40,7 +43,7 @@ defineExpose({ focusAction })
       class="accent"
       @click="emit('setupModel')"
     >
-      <Icon name="arrowRight" :size="14" />配置 API
+      <Icon name="arrowRight" :size="14" />{{ t('sidebar.configureApi') }}
     </button>
     <button
       v-else
@@ -49,7 +52,7 @@ defineExpose({ focusAction })
       class="accent"
       @click="emit('createBot')"
     >
-      <Icon name="plus" :size="14" />新建 Bot
+      <Icon name="plus" :size="14" />{{ t('sidebar.newBot') }}
     </button>
   </section>
 </template>

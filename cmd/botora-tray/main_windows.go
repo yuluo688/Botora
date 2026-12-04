@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"botora/internal/i18n"
 	"botora/internal/launcher"
 	"botora/internal/platform"
 	"fyne.io/systray"
@@ -28,6 +29,7 @@ const trayEventName = `Local\Botora.Tray.OpenPanel`
 
 type startup struct {
 	origin string
+	locale string
 	err    error
 }
 
@@ -80,6 +82,8 @@ func main() {
 }
 
 func run() error {
+	i18n.ConfigurePreference(i18n.PreferenceSystem)
+	loc := i18n.DefaultLocale()
 	flags := flag.NewFlagSet("botora-tray", flag.ContinueOnError)
 	config := flags.String("config", "", "JSON 配置路径")
 	openOnStart := flags.Bool("open", false, "启动后打开本机网页")
@@ -87,10 +91,10 @@ func run() error {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
-		return fmt.Errorf("无法读取启动参数: %w", err)
+		return fmt.Errorf(i18n.Localize(loc, "无法读取启动参数")+": %w", err)
 	}
 	if flags.NArg() != 0 {
-		return errors.New("Botora 托盘启动器不接受位置参数")
+		return errors.New(i18n.Localize(loc, "Botora 托盘启动器不接受位置参数"))
 	}
 	if *config != "" {
 		absolute, err := filepath.Abs(*config)
@@ -107,13 +111,13 @@ func run() error {
 	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
 		if *openOnStart {
 			if err := windows.SetEvent(event); err != nil {
-				return fmt.Errorf("无法打开正在运行的 Botora: %w", err)
+				return fmt.Errorf(i18n.Localize(loc, "无法打开正在运行的 Botora")+": %w", err)
 			}
 		}
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("无法初始化 Botora 托盘: %w", err)
+		return fmt.Errorf(i18n.Localize(loc, "无法初始化 Botora 托盘")+": %w", err)
 	}
 
 	executable, err := os.Executable()
@@ -150,16 +154,16 @@ func run() error {
 	systray.SetOnTapped(requestOpen)
 	systray.Run(func() {
 		if err := systray.SetIconFromFilePath(filepath.Join(directory, "botora.ico")); err != nil {
-			result <- fmt.Errorf("无法加载 Botora 托盘图标: %w", err)
+			result <- fmt.Errorf(i18n.Localize(loc, "无法加载 Botora 托盘图标")+": %w", err)
 			systray.Quit()
 			return
 		}
-		systray.SetTooltip("Botora 正在启动")
-		openItem := systray.AddMenuItem("打开 Botora", "在默认浏览器中打开 Botora")
+		systray.SetTooltip(i18n.Localize(loc, "Botora 正在启动"))
+		openItem := systray.AddMenuItem(i18n.Localize(loc, "打开 Botora"), i18n.Localize(loc, "在默认浏览器中打开 Botora"))
 		openItem.Disable()
-		updateItem := systray.AddMenuItem("检查更新…", "检查 Botora 新版本")
+		updateItem := systray.AddMenuItem(i18n.Localize(loc, "检查更新…"), i18n.Localize(loc, "检查 Botora 新版本"))
 		updateItem.Disable()
-		exitItem := systray.AddMenuItem("退出 Botora", "停止本地服务")
+		exitItem := systray.AddMenuItem(i18n.Localize(loc, "退出 Botora"), i18n.Localize(loc, "停止本地服务"))
 		go func() {
 			server, err := startBackend(directory, *config)
 			if err == nil {
@@ -174,7 +178,7 @@ func run() error {
 	case err := <-result:
 		return err
 	case <-time.After(15 * time.Second):
-		return errors.New("Botora 托盘已关闭，后台服务正在退出")
+		return errors.New(i18n.Localize(i18n.DefaultLocale(), "Botora 托盘已关闭，后台服务正在退出"))
 	}
 }
 
@@ -203,7 +207,7 @@ func startBackend(directory, config string) (*backend, error) {
 	if err := cmd.Start(); err != nil {
 		stdout.Close()
 		input.Close()
-		return nil, fmt.Errorf("无法启动 Botora 服务: %w", err)
+		return nil, fmt.Errorf(i18n.Localize(i18n.DefaultLocale(), "无法启动 Botora 服务")+": %w", err)
 	}
 
 	started := make(chan startup, 1)
@@ -223,10 +227,10 @@ func startBackend(directory, config string) (*backend, error) {
 			err := json.Unmarshal([]byte(line), &msg)
 			if first {
 				first = false
-				started <- startup{origin: msg.Origin, err: err}
+				started <- startup{origin: msg.Origin, locale: msg.Locale, err: err}
 				continue
 			}
-			if err == nil && msg.Type == "update_status" {
+			if err == nil && (msg.Type == "update_status" || msg.Type == "locale") {
 				select {
 				case updates <- msg:
 				default:
@@ -256,19 +260,76 @@ func overseeBackend(ctx context.Context, server *backend, requests <-chan struct
 	}()
 	var origin string
 	var startupErr error
+	loc := i18n.DefaultLocale()
 	stopping := false
 	readyToInstall := false
+	var lastUpdate launcher.Ready
 	shutdown := ctx.Done()
 	ready := server.ready
 	updates := server.updates
+	applyUpdateUI := func(st launcher.Ready) {
+		switch st.State {
+		case "checking":
+			updateItem.SetTitle(i18n.Localize(loc, "正在检查更新…"))
+			updateItem.Disable()
+		case "downloading":
+			updateItem.SetTitle(i18n.Localize(loc, "正在下载更新…"))
+			updateItem.Disable()
+		case "applying":
+			updateItem.SetTitle(i18n.Localize(loc, "正在更新并重启…"))
+			updateItem.Disable()
+		case "ready":
+			if st.Version != "" {
+				updateItem.SetTitle(i18n.Localize(loc, "安装更新 v"+st.Version+" 并重启"))
+				systray.SetTooltip(i18n.Localize(loc, "Botora 正在运行（新版本 v"+st.Version+" 已就绪）"))
+			} else {
+				updateItem.SetTitle(i18n.Localize(loc, "安装更新并重启"))
+			}
+			updateItem.Enable()
+		case "available":
+			if st.Version != "" {
+				updateItem.SetTitle(i18n.Localize(loc, "发现新版本 v"+st.Version+"…"))
+			} else {
+				updateItem.SetTitle(i18n.Localize(loc, "发现新版本…"))
+			}
+			updateItem.Enable()
+		default:
+			updateItem.SetTitle(i18n.Localize(loc, "检查更新…"))
+			updateItem.Enable()
+			if origin != "" {
+				systray.SetTooltip(i18n.Localize(loc, "Botora 正在运行"))
+			}
+		}
+	}
+	applyLocale := func(raw string) {
+		if parsed, ok := i18n.ParseLocale(raw); ok {
+			loc = parsed
+			i18n.SetDefaultLocale(parsed)
+		}
+		if stopping {
+			exitItem.SetTitle(i18n.Localize(loc, "正在退出 Botora"))
+			systray.SetTooltip(i18n.Localize(loc, "Botora 正在退出"))
+			return
+		}
+		openItem.SetTitle(i18n.Localize(loc, "打开 Botora"))
+		openItem.SetTooltip(i18n.Localize(loc, "在默认浏览器中打开 Botora"))
+		updateItem.SetTooltip(i18n.Localize(loc, "检查 Botora 新版本"))
+		exitItem.SetTitle(i18n.Localize(loc, "退出 Botora"))
+		exitItem.SetTooltip(i18n.Localize(loc, "停止本地服务"))
+		if origin == "" {
+			systray.SetTooltip(i18n.Localize(loc, "Botora 正在启动"))
+			return
+		}
+		applyUpdateUI(lastUpdate)
+	}
 	stop := func() {
 		stopping = true
 		shutdown = nil
 		openItem.Disable()
 		updateItem.Disable()
 		exitItem.Disable()
-		exitItem.SetTitle("正在退出 Botora")
-		systray.SetTooltip("Botora 正在退出")
+		exitItem.SetTitle(i18n.Localize(loc, "正在退出 Botora"))
+		systray.SetTooltip(i18n.Localize(loc, "Botora 正在退出"))
 		server.inputMu.Lock()
 		if server.input != nil {
 			_ = server.input.Close()
@@ -284,7 +345,7 @@ func overseeBackend(ctx context.Context, server *backend, requests <-chan struct
 			return
 		}
 		if err := platform.OpenBrowser(ctx, origin+"/"); err != nil {
-			showError("无法打开浏览器。请访问 " + origin)
+			showError(i18n.Localize(loc, "无法打开浏览器。请访问 ") + origin)
 		}
 	}
 	for {
@@ -294,13 +355,16 @@ func overseeBackend(ctx context.Context, server *backend, requests <-chan struct
 			if stopping {
 				continue
 			}
+			if update.locale != "" {
+				applyLocale(update.locale)
+			}
 			if update.err != nil || !validOrigin(update.origin) {
-				startupErr = errors.New("Botora 服务未能就绪")
+				startupErr = errors.New(i18n.Localize(loc, "Botora 服务未能就绪"))
 				stop()
 				continue
 			}
 			origin = update.origin
-			systray.SetTooltip("Botora 正在运行")
+			systray.SetTooltip(i18n.Localize(loc, "Botora 正在运行"))
 			openItem.Enable()
 			updateItem.Enable()
 			if openWhenReady {
@@ -314,39 +378,13 @@ func overseeBackend(ctx context.Context, server *backend, requests <-chan struct
 			if stopping {
 				continue
 			}
-			readyToInstall = st.Ready && st.Version != ""
-			switch st.State {
-			case "checking":
-				updateItem.SetTitle("正在检查更新…")
-				updateItem.Disable()
-			case "downloading":
-				updateItem.SetTitle("正在下载更新…")
-				updateItem.Disable()
-			case "applying":
-				updateItem.SetTitle("正在更新并重启…")
-				updateItem.Disable()
-			case "ready":
-				if st.Version != "" {
-					updateItem.SetTitle("安装更新 v" + st.Version + " 并重启")
-					systray.SetTooltip("Botora 正在运行（新版本 v" + st.Version + " 已就绪）")
-				} else {
-					updateItem.SetTitle("安装更新并重启")
-				}
-				updateItem.Enable()
-			case "available":
-				if st.Version != "" {
-					updateItem.SetTitle("发现新版本 v" + st.Version + "…")
-				} else {
-					updateItem.SetTitle("发现新版本…")
-				}
-				updateItem.Enable()
-			default:
-				updateItem.SetTitle("检查更新…")
-				updateItem.Enable()
-				if origin != "" {
-					systray.SetTooltip("Botora 正在运行")
-				}
+			if st.Type == "locale" {
+				applyLocale(st.Locale)
+				continue
 			}
+			lastUpdate = st
+			readyToInstall = st.Ready && st.Version != ""
+			applyUpdateUI(st)
 		case <-requests:
 			open()
 		case <-openItem.ClickedCh:
@@ -378,15 +416,15 @@ func overseeBackend(ctx context.Context, server *backend, requests <-chan struct
 				return nil
 			}
 			if message := strings.TrimSpace(strings.ToValidUTF8(string(server.stderr.data), "")); message != "" {
-				return fmt.Errorf("Botora 服务已停止。\n\n%s", message)
+				return fmt.Errorf("%s\n\n%s", i18n.Localize(loc, "Botora 服务已停止"), message)
 			}
 			if err != nil {
-				return fmt.Errorf("Botora 服务已停止: %w", err)
+				return fmt.Errorf("%s: %w", i18n.Localize(loc, "Botora 服务已停止"), err)
 			}
 			if startupErr != nil {
 				return startupErr
 			}
-			return errors.New("Botora 服务已停止")
+			return errors.New(i18n.Localize(loc, "Botora 服务已停止"))
 		}
 	}
 }

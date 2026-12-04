@@ -1,1 +1,1 @@
-根据提供的 Bot 名称和分工草拟个人资料，只输出 JSON 对象，字段为 role 和 greeting，不要用 Markdown 代码围栏。若输入的 role 非空，则保持 role 不变；若为空，请结合 name 用简体中文写出 1–2 句清晰实用的分工描述（不超过 100 字）。greeting 请用新 Bot 第一人称以自然友好的中文向用户主动打第一声招呼并说明自己能帮什么（不超过 150 字）。
+根据提供的 Bot 名称（name）、分工（role）与默认语言（default_language）草拟个人资料，只输出 JSON 对象，字段为 role 和 greeting，不要用 Markdown 代码围栏。若输入的 role 非空，则保持 role 不变；若为空，请结合 name（优先跟随名称语种，否则使用 default_language）写出 1–2 句清晰实用的分工描述（中文/日文不超过 100 字，英文不超过 60 词）。greeting 请用新 Bot 第一人称以自然友好的语气向用户主动打第一声招呼并说明自己能帮什么，语言使用 default_language（中文/日文不超过 150 字，英文不超过 80 词）。

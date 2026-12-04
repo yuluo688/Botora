@@ -715,15 +715,15 @@
   overflow-wrap: anywhere;
 }
 
-:is(.chat-bubble.reply, .chat-bubble.bot-progress-bubble) .markdown-text > :first-child {
+:is(.chat-bubble.reply, .chat-bubble.bot-progress-bubble, .bot-exchange-reply) .markdown-text > :first-child {
   margin-top: 0;
 }
 
-:is(.chat-bubble.reply, .chat-bubble.bot-progress-bubble) .markdown-text > :last-child {
+:is(.chat-bubble.reply, .chat-bubble.bot-progress-bubble, .bot-exchange-reply) .markdown-text > :last-child {
   margin-bottom: 0;
 }
 
-:is(.chat-bubble.reply, .chat-bubble.bot-progress-bubble) .markdown-text p {
+:is(.chat-bubble.reply, .chat-bubble.bot-progress-bubble, .bot-exchange-reply) .markdown-text p {
   margin: 0 0 8px;
 }
 
@@ -1998,6 +1998,7 @@ button.send-button.is-stop:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 .bot-exchange-head {
@@ -2021,17 +2022,55 @@ button.send-button.is-stop:hover:not(:disabled) {
 .bot-exchange-reply {
   margin: 0;
   font-size: 13px;
-  line-height: 1.5;
-  white-space: pre-wrap;
+  line-height: 1.55;
   overflow-wrap: anywhere;
 }
 
 .bot-exchange-prompt {
   color: var(--muted);
+  white-space: pre-wrap;
 }
 
 .bot-exchange-reply {
   color: var(--text);
+  min-width: 0;
+}
+
+.bot-exchange-reply .markdown-text :is(h2, h3, h4, h5, h6) {
+  margin: 12px 0 6px;
+  line-height: 1.45;
+}
+
+.bot-exchange-reply .markdown-text h2 {
+  font-size: 15px;
+}
+
+.bot-exchange-reply .markdown-text h3 {
+  font-size: 14px;
+}
+
+.bot-exchange-reply .markdown-text :is(h4, h5, h6) {
+  font-size: 13px;
+}
+
+.bot-exchange-reply .markdown-text ul,
+.bot-exchange-reply .markdown-text ol {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+
+.bot-exchange-reply .markdown-text li {
+  margin: 3px 0;
+}
+
+.bot-exchange-reply .markdown-text blockquote {
+  margin: 8px 0;
+  padding-left: 10px;
+}
+
+.bot-exchange-reply .markdown-text .code-block {
+  margin: 8px 0;
+  max-width: 100%;
 }
 
 /* @mention popover & lightbox controls */
@@ -2251,7 +2290,7 @@ button.send-button.is-stop:hover:not(:disabled) {
   white-space: nowrap;
 }
 
-.group-chat :is(.chat-bubble.reply, .chat-bubble.bot-progress-bubble) .markdown-text p:not(:last-child) {
+.group-chat :is(.chat-bubble.reply, .chat-bubble.bot-progress-bubble, .bot-exchange-reply) .markdown-text p:not(:last-child) {
   margin: 0 0 8px;
 }
 

@@ -372,6 +372,67 @@ describe('Vue components', () => {
     expect(wrapper.emitted('submitted')).toHaveLength(1)
   })
 
+  it('submits UserInputCard on Enter when valid while ignoring IME composition and incomplete required fields', async () => {
+    setCsrfProvider(() => 'csrf-enter')
+    const submittedPayloads: unknown[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        submittedPayloads.push(JSON.parse(String(init?.body)))
+        return new Response(JSON.stringify({ id: 't2', state: 'running', version: 2 }), {
+          status: 200,
+        })
+      }),
+    )
+
+    const wrapper = mount(UserInputCard, {
+      attachTo: document.body,
+      props: {
+        taskId: 't2',
+        taskVersion: 1,
+        prompt: {
+          prompt_id: 'p-enter',
+          title: '输入登录信息',
+          fields: [
+            { name: 'username', label: '账号', type: 'text', required: true },
+            { name: 'password', label: '密码', type: 'password', required: true },
+          ],
+        },
+      },
+    })
+
+    const userInput = wrapper.find('#input-p-enter-username')
+    const pwInput = wrapper.find('#input-p-enter-password')
+    await userInput.setValue('alice')
+    ;(userInput.element as HTMLInputElement).focus()
+
+    // Pressing Enter while required password is empty advances focus instead of submitting.
+    await userInput.trigger('keydown.enter')
+    expect(document.activeElement).toBe(pwInput.element)
+    expect(submittedPayloads).toHaveLength(0)
+
+    await pwInput.setValue('secret-pw')
+    // Pressing Enter during IME composition must not submit.
+    await pwInput.trigger('keydown.enter', { isComposing: true })
+    expect(submittedPayloads).toHaveLength(0)
+
+    // Normal Enter submits immediately.
+    await pwInput.trigger('keydown.enter')
+    await flushPromises()
+    expect(submittedPayloads).toEqual([
+      {
+        version: 1,
+        prompt_id: 'p-enter',
+        skipped: false,
+        selected_options: [],
+        custom_text: '',
+        values: { username: 'alice', password: 'secret-pw' },
+      },
+    ])
+    expect(wrapper.emitted('submitted')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
   it('directs users to Bot chat without offering manual routine creation', async () => {
     const fetchMock = vi.fn(async () => Response.json([]))
     vi.stubGlobal('fetch', fetchMock)

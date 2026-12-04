@@ -17,6 +17,7 @@ import (
 	"botora/internal/agent"
 	"botora/internal/browser"
 	"botora/internal/bus"
+	"botora/internal/i18n"
 	"botora/internal/provider"
 	"botora/internal/sites"
 	"botora/internal/store"
@@ -758,129 +759,149 @@ func (s *Service) botReasoningEffort(botID, fallback string) string {
 
 func (s *Service) finishAssistantGeneration(a *assistantRun, gen uint64, reply string, modelErr error) bool {
 	r := a.r
-	// Wait for a cancelled tool invocation to leave the gate before reading
-	// its evidence. Always acquire the locks in the same order as the tools.
-	r.gate.Lock()
-	defer r.gate.Unlock()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r.stepCancel = nil
-	if r.ctx.Err() != nil {
-		s.interruptOnExit(r)
-		return true
-	}
-	if gen != r.gen || r.t.State != "running" {
-		return false
-	}
-	blocked := a.blocked
-	if blocked == "" {
-		blocked = a.gateError
-	}
-	if modelErr != nil && blocked == "" {
-		blocked = modelFailure(modelErr, "模型未返回有效回复")
-		if s.retryRoutine(r, modelErr, "模型服务暂时不可用。") {
+	var (
+		updated         store.Task
+		redactedReply   string
+		redactedBlocked string
+		hadTakeover     bool
+		saved           bool
+	)
+	done := func() bool {
+		// Wait for a cancelled tool invocation to leave the gate before reading
+		// its evidence. Always acquire the locks in the same order as the tools.
+		r.gate.Lock()
+		defer r.gate.Unlock()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		r.stepCancel = nil
+		if r.ctx.Err() != nil {
+			s.interruptOnExit(r)
 			return true
 		}
-	}
-	if strings.TrimSpace(reply) == "" && blocked == "" {
-		blocked = "模型未返回有效回复"
-	}
-	shot := a.screenshot
-	attachment := a.attachment
-	extras := a.extraAttachments
-	if modelErr != nil || strings.TrimSpace(reply) == "" {
-		shot = nil
-		attachment = nil
-		extras = nil
-	}
-	if blocked != "" {
-		attachment = nil
-		extras = nil
-	}
-	if blocked == "" && a.browserOpenAttempted && shot == nil && a.workspaceSession == nil {
-		blocked = "网页操作未完成核对，未生成浏览回执"
-	}
-	if blocked == "" && a.browserOpenAttempted && a.workspaceSession != nil && !a.workspaceObserved {
-		blocked = "浏览器已打开，但未能读取页面；无法确认任务完成"
-	}
-	if blocked != "" {
-		attachment = nil
-		extras = nil
-	}
-	files := []*store.ChatAttachment{attachment}
-	if attachment != nil {
-		files = append(files, extras...)
-	}
-	maxTextRedact := s.Limits().BotTextAttachmentMaxBytes
-	for i, file := range files {
-		if file == nil || len(a.noticeSecrets) == 0 || file.ByteSize() > maxTextRedact {
-			continue
+		if gen != r.gen || r.t.State != "running" {
+			return false
 		}
-		raw := file.Data
-		if file.Staged != nil {
-			f, openErr := file.Staged.Open()
-			if openErr != nil {
+		blocked := a.blocked
+		if blocked == "" {
+			blocked = a.gateError
+		}
+		if modelErr != nil && blocked == "" {
+			blocked = modelFailureCtx(r.ctx, modelErr, "模型未返回有效回复")
+			if s.retryRoutine(r, modelErr, i18n.Tr(i18n.FromContext(r.ctx), "模型服务暂时不可用。")) {
+				return true
+			}
+		}
+		if strings.TrimSpace(reply) == "" && blocked == "" {
+			blocked = i18n.Tr(i18n.FromContext(r.ctx), "模型未返回有效回复")
+		}
+		shot := a.screenshot
+		attachment := a.attachment
+		extras := a.extraAttachments
+		if modelErr != nil || strings.TrimSpace(reply) == "" {
+			shot = nil
+			attachment = nil
+			extras = nil
+		}
+		if blocked != "" {
+			attachment = nil
+			extras = nil
+		}
+		if blocked == "" && a.browserOpenAttempted && shot == nil && a.workspaceSession == nil {
+			blocked = "网页操作未完成核对，未生成浏览回执"
+		}
+		if blocked == "" && a.browserOpenAttempted && a.workspaceSession != nil && !a.workspaceObserved {
+			blocked = "浏览器已打开，但未能读取页面；无法确认任务完成"
+		}
+		if blocked != "" {
+			attachment = nil
+			extras = nil
+		}
+		files := []*store.ChatAttachment{attachment}
+		if attachment != nil {
+			files = append(files, extras...)
+		}
+		maxTextRedact := s.Limits().BotTextAttachmentMaxBytes
+		for i, file := range files {
+			if file == nil || len(a.noticeSecrets) == 0 || file.ByteSize() > maxTextRedact {
 				continue
 			}
-			b, readErr := io.ReadAll(io.LimitReader(f, maxTextRedact+1))
-			_ = f.Close()
-			if readErr != nil || int64(len(b)) > maxTextRedact {
-				continue
-			}
-			raw = b
-		}
-		if !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
-			continue
-		}
-		if content := a.redactOutput(string(raw)); content != string(raw) {
+			raw := file.Data
 			if file.Staged != nil {
-				file.Staged.Remove()
+				f, openErr := file.Staged.Open()
+				if openErr != nil {
+					continue
+				}
+				b, readErr := io.ReadAll(io.LimitReader(f, maxTextRedact+1))
+				_ = f.Close()
+				if readErr != nil || int64(len(b)) > maxTextRedact {
+					continue
+				}
+				raw = b
 			}
-			files[i] = &store.ChatAttachment{Name: file.Name, Size: int64(len(content)), Data: []byte(content)}
+			if !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
+				continue
+			}
+			if content := a.redactOutput(string(raw)); content != string(raw) {
+				if file.Staged != nil {
+					file.Staged.Remove()
+				}
+				files[i] = &store.ChatAttachment{Name: file.Name, Size: int64(len(content)), Data: []byte(content)}
+			}
 		}
-	}
-	updated, err := s.db.FinishAssistant(r.t.ID, r.t.Version, a.redactOutput(reply), a.redactOutput(blocked), shot, files...)
-	if err != nil {
-		_ = s.change(r, "interrupted", "未能保存结果；未自动重试")
-	} else {
+		redactedReply = a.redactOutput(reply)
+		redactedBlocked = a.redactOutput(blocked)
+		var err error
+		updated, err = s.db.FinishAssistant(r.t.ID, r.t.Version, redactedReply, redactedBlocked, shot, files...)
+		if err != nil {
+			_ = s.change(r, "interrupted", "未能保存结果；未自动重试")
+			return true
+		}
 		r.t = updated
 		s.clearLiveLocked(r)
-		var groupID string
-		if a.isGroup && s.db != nil {
-			if info, gerr := s.db.GroupTaskContext(updated, 0); gerr == nil {
-				groupID = info.Group.ID
-			}
-		}
-		if s.eventBus != nil {
-			topic := bus.TopicTaskCompleted
-			if updated.State != "succeeded" {
-				topic = bus.TopicTaskFailed
-			}
-			s.eventBus.Publish(bus.Event{
-				Topic:   topic,
-				BotID:   updated.BotID,
-				GroupID: groupID,
-				TaskID:  updated.ID,
-				Source:  "assistant",
-				Payload: map[string]any{
-					"state":   updated.State,
-					"goal":    updated.Goal,
-					"message": updated.Message,
-					"blocked": blocked,
-				},
-			})
-		}
-		if r.opt.AutoMemoryExtract && updated.State == "succeeded" && s.memExt != nil && strings.TrimSpace(reply) != "" {
-			if m := a.botModel(); m != nil {
-				s.memExt.ScheduleAsync(s.ctx, m, updated.BotID, groupID, updated.ID, updated.Goal, a.redactOutput(reply))
-			}
-		}
-		botModelProv, botModelID := "", ""
-		if b, berr := s.db.Bot(updated.BotID); berr == nil {
-			botModelProv, botModelID = b.ModelProviderID, b.ModelID
-		}
-		s.RecordTaskEvolution(updated, blocked, r.workspaceHandbacks > 0, modelErr, r.opt.AutoEvolution, botModelProv, botModelID)
+		hadTakeover = r.workspaceHandbacks > 0
+		saved = true
+		return true
+	}()
+	if !saved {
+		return done
 	}
+	// Release r.gate and s.mu before publishing events or recording evolution,
+	// because RecordTaskEvolution acquires s.mu to schedule async evolution.
+	var groupID string
+	if a.isGroup && s.db != nil {
+		if info, gerr := s.db.GroupTaskContext(updated, 0); gerr == nil {
+			groupID = info.Group.ID
+		}
+	}
+	if s.eventBus != nil {
+		topic := bus.TopicTaskCompleted
+		if updated.State != "succeeded" {
+			topic = bus.TopicTaskFailed
+		}
+		s.eventBus.Publish(bus.Event{
+			Topic:   topic,
+			BotID:   updated.BotID,
+			GroupID: groupID,
+			TaskID:  updated.ID,
+			Source:  "assistant",
+			Payload: map[string]any{
+				"state":   updated.State,
+				"goal":    updated.Goal,
+				"message": updated.Message,
+				"blocked": redactedBlocked,
+			},
+		})
+	}
+	if r.opt.AutoMemoryExtract && updated.State == "succeeded" && s.memExt != nil && strings.TrimSpace(reply) != "" {
+		if m := a.botModel(); m != nil {
+			s.memExt.ScheduleAsync(s.ctx, m, updated.BotID, groupID, updated.ID, updated.Goal, redactedReply)
+		}
+	}
+	botModelProv, botModelID := "", ""
+	if b, berr := s.db.Bot(updated.BotID); berr == nil {
+		botModelProv, botModelID = b.ModelProviderID, b.ModelID
+	}
+	s.RecordTaskEvolution(updated, redactedBlocked, hadTakeover, modelErr, r.opt.AutoEvolution, botModelProv, botModelID)
 	return true
 }
 

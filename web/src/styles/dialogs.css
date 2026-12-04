@@ -49,6 +49,10 @@
   font-weight: 700;
 }
 
+.auth-locale-select {
+  margin-left: auto;
+}
+
 .signin .login h1 {
   margin: 16px 0 22px;
   font-size: 25px;
@@ -1977,22 +1981,25 @@ button.danger-button:hover:not(:disabled) {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
-  min-height: 48px;
-  padding: 0 16px;
+  gap: 8px 16px;
+  min-height: 52px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--line);
 }
 
 .provider-card-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
+  flex: 1 1 240px;
   min-width: 0;
 }
 
 .provider-card-title strong {
   font-size: 15px;
   font-weight: 700;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2165,9 +2172,10 @@ button.danger-button:hover:not(:disabled) {
 
 
 .provider-proto-label {
-  color: var(--text);
-  font-size: 15px;
-  font-weight: 650;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
 }
 
 .provider-proto-label::before {
@@ -2176,6 +2184,15 @@ button.danger-button:hover:not(:disabled) {
 
 .provider-mobile-icon {
   display: none;
+}
+
+.provider-card-head .provider-card-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  flex: none;
+  margin-left: auto;
 }
 
 .provider-card-head .provider-card-actions button {
@@ -2856,7 +2873,8 @@ button.danger-button:hover:not(:disabled) {
 
 .app-settings-page .provider-card-title {
   display: grid;
-  gap: 2px;
+  justify-items: start;
+  gap: 4px;
 }
 
 .app-settings-page .provider-mobile-icon {
@@ -3792,4 +3810,292 @@ button.danger-button:hover:not(:disabled) {
   justify-content: space-between;
   gap: 10px;
   padding-top: 4px;
+}
+
+.auth-type-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chatgpt-oauth-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.chatgpt-oauth-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.chatgpt-oauth-banner p {
+  margin: 0;
+}
+
+.chatgpt-oauth-banner.is-warn {
+  border-color: var(--warn-border);
+  background: var(--warn-surface);
+  color: var(--warn-text);
+}
+
+.chatgpt-oauth-actions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.chatgpt-siwc-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chatgpt-usage-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.chatgpt-usage-link:hover {
+  text-decoration: underline;
+}
+
+.chatgpt-oauth-flow-card,
+.chatgpt-welcome-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+
+.chatgpt-oauth-flow-head,
+.chatgpt-welcome-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.chatgpt-welcome-head {
+  justify-content: flex-start;
+}
+
+.chatgpt-welcome-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.chatgpt-oauth-manual-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.chatgpt-account-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chatgpt-account-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--main);
+}
+
+.chatgpt-account-card.is-selected {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 1px var(--accent-ring);
+}
+
+.chatgpt-account-select {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  font-size: inherit;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.chatgpt-account-select > input[type="radio"] {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  margin: 3px 0 0;
+  padding: 0;
+  flex: none;
+  border-radius: 50%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.chatgpt-account-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.chatgpt-account-meta p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.chatgpt-account-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.chatgpt-account-title strong {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.chatgpt-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: var(--tile);
+  color: var(--muted);
+  border: 1px solid var(--line-strong);
+}
+
+.chatgpt-status-pill[data-status="connected"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+
+.chatgpt-status-pill[data-status="reauth_required"],
+.chatgpt-status-pill[data-status="plan_disabled"] {
+  background: var(--warn-surface);
+  color: var(--warn-text);
+  border-color: var(--warn-border);
+}
+
+.chatgpt-rename-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 26px;
+}
+
+.chatgpt-rename-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.chatgpt-account-ops {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding-left: 22px;
+}
+
+.chatgpt-account-ops .text-button {
+  white-space: nowrap;
+}
+
+.danger-text {
+  color: var(--danger-text);
+}
+
+.chatgpt-models-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.bot-model-plan-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.bot-model-plan-label {
+  color: var(--muted);
+}
+
+.chatgpt-usage-plan-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--main);
+}
+
+.bot-terminal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.bot-quota-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
 }

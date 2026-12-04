@@ -156,3 +156,52 @@ func TestResponsesDeadlineExtendsOnlyForSuccessfulSSEHeaders(t *testing.T) {
 		})
 	}
 }
+
+func TestResponsesAcceptsSSEWithoutContentTypeHeader(t *testing.T) {
+	const ssePayload = "event: response.output_text.delta\ndata: {\"delta\":\"OK\"}\n\n" + completedResponseFrame
+	for _, ct := range []string{"", "text/plain; charset=utf-8"} {
+		t.Run("ct="+ct, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if ct != "" {
+					w.Header().Set("Content-Type", ct)
+				} else {
+					w.Header()["Content-Type"] = nil
+				}
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, ssePayload)
+			}))
+			defer server.Close()
+
+			m, err := NewResponses(probeConfig(server))
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg, err := m.Generate(t.Context(), []*schema.Message{schema.UserMessage("hello")})
+			if err != nil || msg.Content != "OK" {
+				t.Fatalf("Generate got %+v, %v", msg, err)
+			}
+
+			sr, err := m.Stream(t.Context(), []*schema.Message{schema.UserMessage("hello")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sr.Close()
+			var got strings.Builder
+			for {
+				chunk, err := sr.Recv()
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if chunk != nil {
+					got.WriteString(chunk.Content)
+				}
+			}
+			if got.String() != "OK" {
+				t.Fatalf("Stream got %q, want OK", got.String())
+			}
+		})
+	}
+}

@@ -119,6 +119,22 @@ func TestBotCanCreateBotAndGroupWithAutoRoleRandomAppearanceAndWelcome(t *testin
 	if err != nil || len(groups) != 1 || groups[0].Name != "研发评审组" || len(groups[0].MemberIDs) != 2 {
 		t.Fatalf("expected created group with 2 members, got %+v err=%v", groups, err)
 	}
+	events, err := db.Events(task.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawBotsChanged, sawGroupsChanged bool
+	for _, ev := range events {
+		switch ev.Type {
+		case "bots_changed":
+			sawBotsChanged = true
+		case "groups_changed":
+			sawGroupsChanged = true
+		}
+	}
+	if !sawBotsChanged || !sawGroupsChanged {
+		t.Fatalf("expected bots_changed and groups_changed events, got %+v", events)
+	}
 
 	// Ensure bot cannot escalate privileges by passing host_control=full.
 	a := &assistantRun{s: svc, r: &run{t: finalTask, ctx: t.Context(), opt: svc.opt.Load(), gen: 1}, runID: finalTask.ID, hostControl: store.HostControlStandard}

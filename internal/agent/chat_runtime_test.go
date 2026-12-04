@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"botora/internal/i18n"
+
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
@@ -64,7 +66,8 @@ func TestRuntimeFollowsOriginalGoal(t *testing.T) {
 }
 
 type recordMessagesModel struct {
-	seen *[][]*schema.Message
+	seen  *[][]*schema.Message
+	reply string
 }
 
 func (m recordMessagesModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
@@ -81,7 +84,11 @@ func (m recordMessagesModel) Stream(ctx context.Context, messages []*schema.Mess
 
 func (m recordMessagesModel) Generate(_ context.Context, messages []*schema.Message, _ ...model.Option) (*schema.Message, error) {
 	*m.seen = append(*m.seen, append([]*schema.Message(nil), messages...))
-	return schema.AssistantMessage("ok", nil), nil
+	reply := m.reply
+	if reply == "" {
+		reply = "ok"
+	}
+	return schema.AssistantMessage(reply, nil), nil
 }
 
 func TestSingleSystemPromptAndCacheablePrefix(t *testing.T) {
@@ -213,5 +220,73 @@ func TestBuiltInBrowserDefaultPolicyWithHostControl(t *testing.T) {
 	hostSys := hostOnly[0][0].Content
 	if strings.Contains(hostSys, "默认用 Bot 内置浏览器") || strings.Contains(hostSys, "request_browser_takeover") {
 		t.Fatalf("host-only prompt unexpectedly referenced built-in browser tools:\n%s", hostSys)
+	}
+}
+
+func TestLocaleRuntimeHintPreservesSystemPromptPrefix(t *testing.T) {
+	conv := Conversation{
+		Role:   "Architecture Assistant",
+		Memory: "Concise replies",
+	}
+	locales := []struct {
+		loc  i18n.Locale
+		hint string
+		lang string
+	}{
+		{i18n.ZhCN, "默认回复语言：简体中文（zh-CN）", "Simplified Chinese (zh-CN / 简体中文)"},
+		{i18n.ZhTW, "默認回覆語言：繁體中文（zh-TW）", "Traditional Chinese (zh-TW / 繁體中文)"},
+		{i18n.En, "Default reply language: English (en)", "English (en)"},
+		{i18n.Ja, "既定の返信言語：日本語（ja）", "Japanese (ja / 日本語)"},
+	}
+
+	var chatSystemPrefix string
+	var assistantSystemPrefix string
+	for _, tc := range locales {
+		ctx := i18n.WithLocale(t.Context(), tc.loc)
+
+		var chatMsgs [][]*schema.Message
+		if _, err := RunChat(ctx, recordMessagesModel{seen: &chatMsgs}, conv, "Check status"); err != nil {
+			t.Fatalf("RunChat(%s) failed: %v", tc.loc, err)
+		}
+		if len(chatMsgs) != 1 || len(chatMsgs[0]) < 2 {
+			t.Fatalf("RunChat(%s) unexpected messages: %+v", tc.loc, chatMsgs)
+		}
+		if chatSystemPrefix == "" {
+			chatSystemPrefix = chatMsgs[0][0].Content
+		} else if chatMsgs[0][0].Content != chatSystemPrefix {
+			t.Fatalf("RunChat(%s) altered static system prompt prefix", tc.loc)
+		}
+		if !strings.Contains(chatMsgs[0][1].Content, tc.hint) {
+			t.Fatalf("RunChat(%s) runtime missing hint %q in %q", tc.loc, tc.hint, chatMsgs[0][1].Content)
+		}
+
+		var assistantMsgs [][]*schema.Message
+		if _, err := RunAssistant(ctx, recordMessagesModel{seen: &assistantMsgs}, conv, "Check status", nil); err != nil {
+			t.Fatalf("RunAssistant(%s) failed: %v", tc.loc, err)
+		}
+		if len(assistantMsgs) != 1 || len(assistantMsgs[0]) < 2 {
+			t.Fatalf("RunAssistant(%s) unexpected messages: %+v", tc.loc, assistantMsgs)
+		}
+		if assistantSystemPrefix == "" {
+			assistantSystemPrefix = assistantMsgs[0][0].Content
+		} else if assistantMsgs[0][0].Content != assistantSystemPrefix {
+			t.Fatalf("RunAssistant(%s) altered static system prompt prefix", tc.loc)
+		}
+		if !strings.Contains(assistantMsgs[0][1].Content, tc.hint) {
+			t.Fatalf("RunAssistant(%s) runtime missing hint %q in %q", tc.loc, tc.hint, assistantMsgs[0][1].Content)
+		}
+
+		var draftMsgs [][]*schema.Message
+		draftModel := recordMessagesModel{seen: &draftMsgs, reply: `{"role":"Helper role","greeting":"Hello!"}`}
+		draft, err := GenerateBotProfile(ctx, draftModel, "Alpha", "")
+		if err != nil {
+			t.Fatalf("GenerateBotProfile(%s) failed: %v", tc.loc, err)
+		}
+		if draft.Role != "Helper role" || draft.Greeting != "Hello!" {
+			t.Fatalf("GenerateBotProfile(%s) unexpected draft: %+v", tc.loc, draft)
+		}
+		if len(draftMsgs) != 1 || len(draftMsgs[0]) < 2 || !strings.Contains(draftMsgs[0][1].Content, tc.lang) {
+			t.Fatalf("GenerateBotProfile(%s) missing default_language %q in %+v", tc.loc, tc.lang, draftMsgs)
+		}
 	}
 }

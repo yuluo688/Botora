@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 
+	"botora/internal/i18n"
+
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
@@ -18,8 +20,9 @@ type SkillDraftDefinition struct {
 
 func GenerateSkillDraft(ctx context.Context, m model.ToolCallingChatModel, goal, result string) (SkillDraftDefinition, error) {
 	payload, _ := json.Marshal(map[string]string{
-		"任务目标": clip(goal, 1800),
-		"任务结果": clip(result, 4500),
+		"任务目标":             clip(goal, 1800),
+		"任务结果":             clip(result, 4500),
+		"default_language": runtimeLanguageLabel(i18n.FromContext(ctx)),
 	})
 	raw, err := execute(ctx, m, nil, []*schema.Message{schema.UserMessage(string(payload))}, 2, skillDraftPrompt)
 	if err != nil {

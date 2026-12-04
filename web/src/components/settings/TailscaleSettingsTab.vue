@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getTailscaleStatus, logoutTailscaleTSNet } from '@/api'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
 import {
   ApiError,
   type AppSettings,
@@ -40,29 +41,31 @@ const emit = defineEmits<{
   expired: []
 }>()
 
+const { t } = useLocale()
+
 const HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 
-const MODE_OPTIONS: {
+const modeOptions = computed<{
   id: TailscaleMode
   title: string
   subtitle: string
-}[] = [
+}[]>(() => [
   {
     id: 'off',
-    title: '不使用 Tailscale',
-    subtitle: '通过配置的 IP 或域名直接访问 Botora。',
+    title: t('tailscale.mode.offTitle'),
+    subtitle: t('tailscale.mode.offSub'),
   },
   {
     id: 'client',
-    title: '本机 Tailscale 客户端（推荐）',
-    subtitle: '复用 Windows / macOS / Linux 已安装的 Tailscale，支持私网 HTTP 直连与 Tailscale Serve HTTPS。',
+    title: t('tailscale.mode.clientTitle'),
+    subtitle: t('tailscale.mode.clientSub'),
   },
   {
     id: 'tsnet',
-    title: '内置 tsnet 节点（免装客户端）',
-    subtitle: '无需安装桌面版 Tailscale，由 Botora 作为独立设备直接加入 Tailnet 并支持 HTTPS 证书。',
+    title: t('tailscale.mode.tsnetTitle'),
+    subtitle: t('tailscale.mode.tsnetSub'),
   },
-]
+])
 
 const status = ref<TailscaleStatus | null>(null)
 const loadingStatus = ref(false)
@@ -180,19 +183,19 @@ watch(isDirty, (dirty) => emit('dirtyChange', dirty), { immediate: true })
 const statusBadge = computed(() => {
   switch (status.value?.state) {
     case 'running':
-      return { label: '运行中', tone: 'ok' as const }
+      return { label: t('tailscale.state.running'), tone: 'ok' as const }
     case 'needs_login':
-      return { label: '等待登录', tone: 'warn' as const }
+      return { label: t('tailscale.state.needsLogin'), tone: 'warn' as const }
     case 'needs_approval':
-      return { label: '等待管理员批准', tone: 'warn' as const }
+      return { label: t('tailscale.state.needsApproval'), tone: 'warn' as const }
     case 'starting':
-      return { label: '启动中', tone: 'info' as const }
+      return { label: t('tailscale.state.starting'), tone: 'info' as const }
     case 'unavailable':
-      return { label: '未就绪', tone: 'warn' as const }
+      return { label: t('tailscale.state.notReady'), tone: 'warn' as const }
     case 'error':
-      return { label: '异常', tone: 'warn' as const }
+      return { label: t('tailscale.state.error'), tone: 'warn' as const }
     default:
-      return { label: '未启用', tone: 'muted' as const }
+      return { label: t('tailscale.state.disabled'), tone: 'muted' as const }
   }
 })
 
@@ -232,7 +235,7 @@ async function copyText(key: string, text: string): Promise<void> {
   feedbackError.value = ''
   if (!(await copyTextToClipboard(text))) {
     copiedTarget.value = ''
-    feedbackError.value = '无法复制到剪贴板，请手动选中复制'
+    feedbackError.value = t('tailscale.copyFailedManual')
     return
   }
   copiedTarget.value = key
@@ -254,7 +257,7 @@ function saveChanges(): void {
         listen: listen.value.trim(),
         origins: originsInput.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
       }
-  const notice = '远程访问配置已保存并应用'
+  const notice = t('tailscale.savedApplied')
   if (localOnly.value || isConfigManaged.value) {
     emit('persist', access, undefined, notice)
     return
@@ -262,17 +265,17 @@ function saveChanges(): void {
   const payload: TailscaleConfig = { mode: mode.value }
   if (mode.value === 'client') {
     if (!clientDirect.value && !clientServe.value) {
-      feedbackError.value = '本机客户端模式至少需要开启「网段直连 HTTP」或「Tailscale Serve」之一'
+      feedbackError.value = t('tailscale.errClientNeedOption')
       return
     }
     const cPort = parsePort(clientPortInput.value, 0)
     if (cPort === null) {
-      feedbackError.value = '直连监听端口须在 1 至 65535 之间（留空表示复用当前主端口）'
+      feedbackError.value = t('tailscale.errDirectPort')
       return
     }
     const sPort = parsePort(servePortInput.value, 443)
     if (sPort === null) {
-      feedbackError.value = 'Tailscale Serve 端口须在 1 至 65535 之间（默认 443）'
+      feedbackError.value = t('tailscale.errServePort')
       return
     }
     payload.client_direct = clientDirect.value
@@ -282,16 +285,16 @@ function saveChanges(): void {
   } else if (mode.value === 'tsnet') {
     const cleanHost = hostname.value.trim().toLowerCase() || 'botora'
     if (!HOSTNAME_RE.test(cleanHost)) {
-      feedbackError.value = '节点名称须为 1 至 63 位小写字母、数字或连字符，且不能以连字符开头或结尾'
+      feedbackError.value = t('tailscale.errHostname')
       return
     }
     if (!tsnetHttp.value && !tsnetHttps.value) {
-      feedbackError.value = '内置 tsnet 模式至少需要启用 HTTP (:80) 或 HTTPS (:443) 访问之一'
+      feedbackError.value = t('tailscale.errTsnetNeedScheme')
       return
     }
     const trimmedControl = controlUrl.value.trim()
     if (trimmedControl && !trimmedControl.startsWith('https://') && !trimmedControl.startsWith('http://')) {
-      feedbackError.value = '控制服务器地址必须是有效的 HTTP(S) URL'
+      feedbackError.value = t('tailscale.errControlUrl')
       return
     }
     payload.hostname = cleanHost
@@ -321,7 +324,7 @@ async function handleLogoutTSNet(): Promise<void> {
   try {
     const res = await logoutTailscaleTSNet()
     status.value = res
-    feedbackNotice.value = '已注销内置节点状态，可重新登录接入'
+    feedbackNotice.value = t('tailscale.loggedOutTsnet')
     schedulePolling(res)
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) emit('expired')
@@ -351,7 +354,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="tailscale-tab">
     <div class="settings-panel-head">
-      <h3>远程访问</h3>
+      <h3>{{ t('tailscale.title') }}</h3>
       <button
         id="refresh-tailscale-btn"
         type="button"
@@ -360,17 +363,17 @@ onBeforeUnmount(() => {
         @click="refreshStatus"
       >
         <Icon name="refresh" :size="13" />
-        {{ loadingStatus ? '刷新中…' : '刷新状态' }}
+        {{ loadingStatus ? t('tailscale.refreshing') : t('tailscale.refreshStatus') }}
       </button>
     </div>
 
     <section class="modal-card">
-      <h4>访问策略</h4>
+      <h4>{{ t('tailscale.policySection') }}</h4>
       <div class="modal-card-content settings-fields">
         <div class="settings-toggle-card">
           <div class="settings-toggle-copy">
-            <label for="remote-local-only" class="settings-toggle-title">仅本机访问</label>
-            <p class="muted small">开启时只允许本机回环地址访问。关闭后可配置 IP、域名或 Tailscale 入口。</p>
+            <label for="remote-local-only" class="settings-toggle-title">{{ t('tailscale.localOnlyTitle') }}</label>
+            <p class="muted small">{{ t('tailscale.localOnlyDesc') }}</p>
           </div>
           <input
             id="remote-local-only"
@@ -384,8 +387,8 @@ onBeforeUnmount(() => {
         </div>
         <div class="settings-toggle-card">
           <div class="settings-toggle-copy">
-            <label for="remote-require-https" class="settings-toggle-title">远程强制 HTTPS</label>
-            <p class="muted small">关闭时允许 HTTP。开启后远程访问使用 HTTPS 反代或 Tailscale HTTPS，本机入口仍可使用 HTTP。</p>
+            <label for="remote-require-https" class="settings-toggle-title">{{ t('tailscale.requireHttpsTitle') }}</label>
+            <p class="muted small">{{ t('tailscale.requireHttpsDesc') }}</p>
           </div>
           <input
             id="remote-require-https"
@@ -399,7 +402,7 @@ onBeforeUnmount(() => {
         </div>
         <template v-if="!localOnly">
           <div class="settings-field">
-            <label for="remote-listen">HTTP 直连监听地址</label>
+            <label for="remote-listen">{{ t('tailscale.listenLabel') }}</label>
             <input
               id="remote-listen"
               v-model="listen"
@@ -409,10 +412,10 @@ onBeforeUnmount(() => {
               :disabled="anyBusy || requireHTTPS"
               @input="clearFeedback"
             >
-            <p id="remote-listen-help" class="muted small settings-field-help">需要另开直连端口时填写本机网卡 IP 和端口。使用默认端口、反向代理或 Tailscale 时可留空。</p>
+            <p id="remote-listen-help" class="muted small settings-field-help">{{ t('tailscale.listenHelp') }}</p>
           </div>
           <div class="settings-field">
-            <label for="remote-origins">允许访问的 IP 或域名</label>
+            <label for="remote-origins">{{ t('tailscale.originsLabel') }}</label>
             <textarea
               id="remote-origins"
               v-model="originsInput"
@@ -423,7 +426,7 @@ onBeforeUnmount(() => {
               :disabled="anyBusy"
               @input="clearFeedback"
             />
-            <p id="remote-origins-help" class="muted small settings-field-help">默认部署留空时允许通过任意 IP 或域名访问。需要限制访问地址时，每行填写一个带协议和端口的完整地址。</p>
+            <p id="remote-origins-help" class="muted small settings-field-help">{{ t('tailscale.originsHelp') }}</p>
           </div>
         </template>
         <p v-if="accessError" class="error small" role="alert">{{ accessError }}</p>
@@ -433,11 +436,11 @@ onBeforeUnmount(() => {
     <section class="modal-card">
       <div class="update-status-head">
         <div>
-          <h4>Tailscale 连接状态</h4>
-          <p class="muted small">{{ status?.summary || '正在读取 Tailscale 运行状态…' }}</p>
+          <h4>{{ t('tailscale.statusHeading') }}</h4>
+          <p class="muted small">{{ status?.summary || t('tailscale.statusLoading') }}</p>
         </div>
         <div class="tailscale-badges">
-          <span v-if="isConfigManaged" class="badge">配置文件托管</span>
+          <span v-if="isConfigManaged" class="badge">{{ t('tailscale.configManagedBadge') }}</span>
           <span
             class="settings-key-status"
             :data-tone="statusBadge.tone === 'ok' ? 'ok' : (statusBadge.tone === 'warn' ? 'warn' : undefined)"
@@ -452,8 +455,8 @@ onBeforeUnmount(() => {
 
         <div v-if="status?.auth_url" class="tailscale-auth-banner">
           <div class="tailscale-auth-copy">
-            <strong>需要完成 Tailscale 节点登录授权</strong>
-            <span class="muted small">在新窗口打开授权页面并使用 Tailscale 账号批准当前设备即可上线。</span>
+            <strong>{{ t('tailscale.needsLoginHeading') }}</strong>
+            <span class="muted small">{{ t('tailscale.needsLoginDesc') }}</span>
           </div>
           <div class="tailscale-url-actions">
             <a
@@ -462,7 +465,7 @@ onBeforeUnmount(() => {
               target="_blank"
               rel="noopener noreferrer"
             >
-              <Icon name="external" :size="13" /> 打开授权链接
+              <Icon name="external" :size="13" /> {{ t('tailscale.openAuthLink') }}
             </a>
             <button
               type="button"
@@ -470,13 +473,13 @@ onBeforeUnmount(() => {
               @click="copyText('auth_url', status.auth_url)"
             >
               <Icon :name="copiedTarget === 'auth_url' ? 'check' : 'copy'" :size="13" />
-              {{ copiedTarget === 'auth_url' ? '已复制' : '复制' }}
+              {{ copiedTarget === 'auth_url' ? t('common.copied') : t('common.copy') }}
             </button>
           </div>
         </div>
 
         <div v-if="status?.access_urls?.length" class="tailscale-endpoints">
-          <span class="muted small">可用远程访问地址</span>
+          <span class="muted small">{{ t('tailscale.availableUrls') }}</span>
           <div class="tailscale-url-list">
             <div v-for="url in status.access_urls" :key="url" class="tailscale-url-row">
               <a :href="url" target="_blank" rel="noopener noreferrer" class="tailscale-url-text">{{ url }}</a>
@@ -486,9 +489,9 @@ onBeforeUnmount(() => {
                   target="_blank"
                   rel="noopener noreferrer"
                   class="settings-compact-btn tailscale-open-link"
-                  aria-label="在新标签页打开"
+                  :aria-label="t('tailscale.openNewTabAria')"
                 >
-                  <Icon name="external" :size="13" /> 打开
+                  <Icon name="external" :size="13" /> {{ t('tailscale.open') }}
                 </a>
                 <button
                   type="button"
@@ -496,7 +499,7 @@ onBeforeUnmount(() => {
                   @click="copyText(url, url)"
                 >
                   <Icon :name="copiedTarget === url ? 'check' : 'copy'" :size="13" />
-                  {{ copiedTarget === url ? '已复制' : '复制' }}
+                  {{ copiedTarget === url ? t('common.copied') : t('common.copy') }}
                 </button>
               </div>
             </div>
@@ -505,21 +508,21 @@ onBeforeUnmount(() => {
 
         <div class="update-meta-grid">
           <div class="update-meta-item">
-            <span class="muted small">本机入口</span>
+            <span class="muted small">{{ t('tailscale.localEndpoint') }}</span>
             <strong>{{ status?.local_url || '-' }}</strong>
           </div>
           <div class="update-meta-item">
-            <span class="muted small">本机客户端</span>
+            <span class="muted small">{{ t('tailscale.localClient') }}</span>
             <strong>
               {{
                 status?.client_installed
-                  ? (status?.client_state || '已检测到')
-                  : '未检测到安装'
+                  ? (status?.client_state || t('tailscale.clientDetected'))
+                  : t('tailscale.clientNotInstalled')
               }}
             </strong>
           </div>
           <div class="update-meta-item">
-            <span class="muted small">私网 IP</span>
+            <span class="muted small">{{ t('tailscale.tailnetIp') }}</span>
             <strong>
               {{
                 (mode === 'tsnet' ? status?.tsnet_ips : status?.client_ips)?.join(', ') || '-'
@@ -531,8 +534,8 @@ onBeforeUnmount(() => {
             <strong>
               {{
                 mode === 'tsnet'
-                  ? (status?.tsnet_cert_ready ? 'HTTPS 证书就绪' : (status?.tsnet_dns_name || '未启用 HTTPS 证书'))
-                  : (status?.client_https_ready ? 'HTTPS 证书就绪' : (status?.client_dns_name || '仅 IP 直连'))
+                  ? (status?.tsnet_cert_ready ? t('tailscale.httpsCertReady') : (status?.tsnet_dns_name || t('tailscale.httpsCertDisabled')))
+                  : (status?.client_https_ready ? t('tailscale.httpsCertReady') : (status?.client_dns_name || t('tailscale.directIpOnly')))
               }}
             </strong>
           </div>
@@ -540,17 +543,17 @@ onBeforeUnmount(() => {
 
         <div v-if="isConfigManaged" class="settings-disabled-card">
           <p class="small">
-            当前 Tailscale 设置由启动配置文件（<code>tailscale</code> 字段）托管。如需在网页端直接编辑，请移除配置文件中的 <code>tailscale</code> 项后重启服务。
+            {{ t('tailscale.configManagedPrefix') }}<code>tailscale</code>{{ t('tailscale.configManagedMid') }}<code>tailscale</code>{{ t('tailscale.configManagedSuffix') }}
           </p>
         </div>
       </div>
     </section>
 
     <section v-if="!localOnly" class="modal-card">
-      <h4>Tailscale 接入方式</h4>
+      <h4>{{ t('tailscale.methodSection') }}</h4>
       <div class="modal-card-content tailscale-mode-list">
         <label
-          v-for="opt in MODE_OPTIONS"
+          v-for="opt in modeOptions"
           :key="opt.id"
           class="tailscale-mode-card"
           :class="{ active: mode === opt.id, disabled: anyBusy || isConfigManaged }"
@@ -572,13 +575,13 @@ onBeforeUnmount(() => {
     </section>
 
     <section v-if="!localOnly && mode === 'client'" class="modal-card">
-      <h4>本机客户端选项</h4>
+      <h4>{{ t('tailscale.clientOptionsSection') }}</h4>
       <div class="modal-card-content settings-fields">
         <div class="settings-toggle-card">
           <div class="settings-toggle-copy">
-            <label for="tailscale-client-direct" class="settings-toggle-title">网段直连 HTTP（100.x.y.z）</label>
+            <label for="tailscale-client-direct" class="settings-toggle-title">{{ t('tailscale.clientDirectTitle') }}</label>
             <p class="muted small">
-              直接在 Tailscale 虚拟网卡 IP 上开放访问。流量经 WireGuard 端到端加密，无需申请证书或管理员权限。
+              {{ t('tailscale.clientDirectDesc') }}
             </p>
           </div>
           <input
@@ -593,13 +596,13 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="clientDirect" class="settings-field">
-          <label for="tailscale-client-port">直连监听端口（可选）</label>
+          <label for="tailscale-client-port">{{ t('tailscale.clientPortLabel') }}</label>
           <input
             id="tailscale-client-port"
             v-model="clientPortInput"
             type="text"
             inputmode="numeric"
-            placeholder="留空则自动复用本机主端口"
+            :placeholder="t('tailscale.clientPortPlaceholder')"
             :disabled="anyBusy || isConfigManaged"
             @input="clearFeedback"
           >
@@ -607,9 +610,9 @@ onBeforeUnmount(() => {
 
         <div class="settings-toggle-card">
           <div class="settings-toggle-copy">
-            <label for="tailscale-client-serve" class="settings-toggle-title">自动配置 Tailscale Serve (HTTPS)</label>
+            <label for="tailscale-client-serve" class="settings-toggle-title">{{ t('tailscale.clientServeTitle') }}</label>
             <p class="muted small">
-              通过本机 Tailscale 提供 <code>https://*.ts.net</code> 访问入口（需在 Tailscale 控制台启用 MagicDNS 与 HTTPS Certificates）。
+              {{ t('tailscale.clientServeDescPrefix') }}<code>https://*.ts.net</code>{{ t('tailscale.clientServeDescSuffix') }}
             </p>
           </div>
           <input
@@ -624,13 +627,13 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="clientServe" class="settings-field">
-          <label for="tailscale-serve-port">Tailscale Serve 对外 HTTPS 端口</label>
+          <label for="tailscale-serve-port">{{ t('tailscale.servePortLabel') }}</label>
           <input
             id="tailscale-serve-port"
             v-model="servePortInput"
             type="text"
             inputmode="numeric"
-            placeholder="默认 443"
+            :placeholder="t('tailscale.servePortPlaceholder')"
             :disabled="anyBusy || isConfigManaged"
             @input="clearFeedback"
           >
@@ -638,14 +641,14 @@ onBeforeUnmount(() => {
 
         <div v-if="clientServe && status?.client_serve_cmd" class="tailscale-cmd-box">
           <div class="tailscale-cmd-head">
-            <span class="muted small">手工 Serve 命令参考（若本机权限受限可在终端执行）</span>
+            <span class="muted small">{{ t('tailscale.manualServeCmdHint') }}</span>
             <button
               type="button"
               class="settings-compact-btn"
               @click="copyText('serve_cmd', status.client_serve_cmd)"
             >
               <Icon :name="copiedTarget === 'serve_cmd' ? 'check' : 'copy'" :size="13" />
-              {{ copiedTarget === 'serve_cmd' ? '已复制' : '复制命令' }}
+              {{ copiedTarget === 'serve_cmd' ? t('common.copied') : t('tailscale.copyCmd') }}
             </button>
           </div>
           <code>{{ status.client_serve_cmd }}</code>
@@ -654,11 +657,11 @@ onBeforeUnmount(() => {
     </section>
 
     <section v-if="!localOnly && mode === 'tsnet'" class="modal-card">
-      <h4>内置 tsnet 节点选项</h4>
+      <h4>{{ t('tailscale.tsnetOptionsSection') }}</h4>
       <div class="modal-card-content settings-fields">
         <div class="settings-grid-2">
           <div class="settings-field">
-            <label for="tailscale-hostname">节点主机名（Hostname）</label>
+            <label for="tailscale-hostname">{{ t('tailscale.hostnameLabel') }}</label>
             <input
               id="tailscale-hostname"
               v-model="hostname"
@@ -671,16 +674,16 @@ onBeforeUnmount(() => {
 
           <div class="settings-field">
             <div class="tailscale-field-label-row">
-              <label for="tailscale-auth-key">Auth Key（可选）</label>
+              <label for="tailscale-auth-key">{{ t('tailscale.authKeyOptional') }}</label>
               <span
                 v-if="hasSavedAuthKey && !clearAuthKey"
                 class="settings-key-status"
                 data-tone="ok"
               >
-                已加密保存
+                {{ t('tailscale.authKeySavedBadge') }}
               </span>
               <span v-else-if="clearAuthKey" class="settings-key-status" data-tone="warn">
-                保存后将清除
+                {{ t('tailscale.authKeyClearBadge') }}
               </span>
             </div>
             <div class="input-with-action">
@@ -689,7 +692,7 @@ onBeforeUnmount(() => {
                 v-model="authKey"
                 :type="showAuthKey ? 'text' : 'password'"
                 autocomplete="off"
-                :placeholder="hasSavedAuthKey && !clearAuthKey ? '已保存 Auth Key，留空保持不变' : '留空将生成网页授权链接登录'"
+                :placeholder="hasSavedAuthKey && !clearAuthKey ? t('tailscale.authKeyKeepPlaceholder') : t('tailscale.authKeyWebPlaceholder')"
                 :disabled="anyBusy || isConfigManaged"
                 @input="clearAuthKey = false; clearFeedback()"
               >
@@ -698,7 +701,7 @@ onBeforeUnmount(() => {
                 class="input-visibility-btn"
                 @click="showAuthKey = !showAuthKey"
               >
-                {{ showAuthKey ? '隐藏' : '显示' }}
+                {{ showAuthKey ? t('auth.hide') : t('auth.show') }}
               </button>
             </div>
             <button
@@ -708,15 +711,15 @@ onBeforeUnmount(() => {
               :disabled="anyBusy"
               @click="clearAuthKey = true; authKey = ''; clearFeedback()"
             >
-              清除已保存的 Auth Key
+              {{ t('tailscale.clearAuthKey') }}
             </button>
           </div>
         </div>
 
         <div class="settings-toggle-card">
           <div class="settings-toggle-copy">
-            <label for="tailscale-tsnet-http" class="settings-toggle-title">启用私网 HTTP (:80)</label>
-            <p class="muted small">允许在 Tailnet 内直接通过 http://{{ hostname || 'botora' }} 或私网 IP 访问（无需 HTTPS 证书）。</p>
+            <label for="tailscale-tsnet-http" class="settings-toggle-title">{{ t('tailscale.tsnetHttpTitle') }}</label>
+            <p class="muted small">{{ t('tailscale.tsnetHttpDesc', { host: hostname || 'botora' }) }}</p>
           </div>
           <input
             id="tailscale-tsnet-http"
@@ -731,8 +734,8 @@ onBeforeUnmount(() => {
 
         <div class="settings-toggle-card">
           <div class="settings-toggle-copy">
-            <label for="tailscale-tsnet-https" class="settings-toggle-title">启用 MagicDNS HTTPS (:443)</label>
-            <p class="muted small">节点上线且 Tailnet 开启 HTTPS Certificates 后自动申请并监听 443 端口证书。</p>
+            <label for="tailscale-tsnet-https" class="settings-toggle-title">{{ t('tailscale.tsnetHttpsTitle') }}</label>
+            <p class="muted small">{{ t('tailscale.tsnetHttpsDesc') }}</p>
           </div>
           <input
             id="tailscale-tsnet-https"
@@ -746,19 +749,19 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="settings-field">
-          <label for="tailscale-control-url">自定义控制服务器（可选，Headscale）</label>
+          <label for="tailscale-control-url">{{ t('tailscale.controlUrlLabel') }}</label>
           <input
             id="tailscale-control-url"
             v-model="controlUrl"
             type="url"
-            placeholder="官方 Tailscale 请留空；自建 Headscale 如 https://hs.example.com"
+            :placeholder="t('tailscale.controlUrlPlaceholder')"
             :disabled="anyBusy || isConfigManaged"
             @input="clearFeedback"
           >
         </div>
 
         <div v-if="status?.tsnet_state" class="tailscale-logout-row">
-          <span class="muted small">如需切换 Tailnet 账号或重新分配设备名称，可注销并清除本地 tsnet 状态。</span>
+          <span class="muted small">{{ t('tailscale.logoutTsnetHint') }}</span>
           <button
             id="tailscale-tsnet-logout"
             type="button"
@@ -766,7 +769,7 @@ onBeforeUnmount(() => {
             :disabled="anyBusy"
             @click="confirmLogout = true"
           >
-            注销并重连
+            {{ t('tailscale.logoutAndReconnect') }}
           </button>
         </div>
       </div>
@@ -786,9 +789,9 @@ onBeforeUnmount(() => {
           :disabled="anyBusy"
           @click="resetChanges"
         >
-          还原
+          {{ t('sysUpdate.revert') }}
         </button>
-        <button v-else-if="!page" type="button" :disabled="anyBusy" @click="emit('close')">关闭</button>
+        <button v-else-if="!page" type="button" :disabled="anyBusy" @click="emit('close')">{{ t('common.close') }}</button>
         <button
           id="save-tailscale-btn"
           type="button"
@@ -796,17 +799,17 @@ onBeforeUnmount(() => {
           :disabled="anyBusy || !isDirty"
           @click="saveChanges"
         >
-          {{ anyBusy ? '应用中…' : '保存并应用' }}
+          {{ anyBusy ? t('tailscale.applying') : t('tailscale.saveAndApply') }}
         </button>
       </div>
     </div>
 
     <ConfirmDialog
       v-if="confirmLogout"
-      title="注销内置 Tailscale 节点？"
-      text="将断开当前 tsnet 连接并清理本地节点状态，随后会重新生成登录授权链接（原有加密 Auth Key 设置仍保留）。"
-      confirm="注销并重连"
-      cancel="取消"
+      :title="t('tailscale.logoutDialogTitle')"
+      :text="t('tailscale.logoutDialogText')"
+      :confirm="t('tailscale.logoutAndReconnect')"
+      :cancel="t('common.cancel')"
       icon="info"
       @confirm="handleLogoutTSNet"
       @close="confirmLogout = false"

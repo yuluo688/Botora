@@ -31,6 +31,7 @@ import (
 	"botora/internal/config"
 	"botora/internal/host"
 	"botora/internal/httpapi"
+	"botora/internal/i18n"
 	"botora/internal/launcher"
 	"botora/internal/limits"
 	"botora/internal/platform"
@@ -50,6 +51,7 @@ func (e exitCodeError) Error() string {
 }
 
 func main() {
+	i18n.ConfigurePreference(i18n.PreferenceSystem)
 	if runDesktopApp() {
 		return
 	}
@@ -75,6 +77,9 @@ func run(ctx context.Context, onReady func(origin, setupToken string)) error {
 	if len(args) > 0 && args[0] == "update-helper" {
 		return runUpdateHelperCLI(args[1:])
 	}
+	if len(args) > 0 && args[0] == "chatgpt-oauth" {
+		return runChatGPTOAuthCLI(ctx, args[1:])
+	}
 	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' {
 		action, args = args[0], args[1:]
 	}
@@ -94,7 +99,7 @@ func run(ctx context.Context, onReady func(origin, setupToken string)) error {
 	}
 	checkFlags := *checkBot != "" || *checkModule != "" || *checkInput != ""
 	if fs.NArg() != 0 || (action != "serve" && action != "doctor" && action != "backup" && action != "workspace-check") || (action == "backup") != (*backupTo != "") || (action == "workspace-check") != checkFlags || (*openPanel && action != "serve") {
-		return errors.New("用法: botora [serve|doctor|backup|workspace-check|update] -help，或 botora version；管理员密码在网页设置")
+		return errors.New("用法: botora [serve|doctor|backup|workspace-check|update|chatgpt-oauth] -help，或 botora version；管理员密码在网页设置")
 	}
 	if *launcherPipe && (action != "serve" || *openPanel) {
 		return errors.New("启动器管道只能用于独立启动服务")
@@ -221,6 +226,11 @@ func serveInstance(ctx context.Context, cfg config.Config, cfgPath, updGitHubTok
 		return nil, false, err
 	}
 	defer db.Close()
+	uiLocalePref, err := db.UILocale()
+	if err != nil {
+		slog.Warn("读取界面语言设置失败", "error", err)
+	}
+	activeLocale := i18n.ConfigurePreference(uiLocalePref)
 	if err := db.ReconcileMedia(ctx); err != nil {
 		slog.Warn("附件存储清理未完成", "error", err)
 	}
@@ -265,6 +275,7 @@ func serveInstance(ctx context.Context, cfg config.Config, cfgPath, updGitHubTok
 	if err != nil {
 		return nil, false, err
 	}
+	defer settings.Close()
 	tsMgr := tailscale.NewManager(ctx, cfg.DataDir, listenAddr, cfg.PublicOrigin, cfg.Tailscale != nil)
 	defer tsMgr.Close()
 	settings.SetTailscale(tsMgr)
@@ -404,13 +415,22 @@ func serveInstance(ctx context.Context, cfg config.Config, cfgPath, updGitHubTok
 	updMgr.StartBackground(envDuration(30*time.Second, "BOTORA_UPDATE_STARTUP_DELAY"), envDuration(6*time.Hour, "BOTORA_UPDATE_CHECK_INTERVAL"))
 
 	var stdoutMu sync.Mutex
+	var onLocaleChange func(i18n.Locale)
 	if launcherPipe {
 		stdoutMu.Lock()
-		if err := json.NewEncoder(os.Stdout).Encode(launcher.Ready{Origin: cfg.PublicOrigin}); err != nil {
+		if err := json.NewEncoder(os.Stdout).Encode(launcher.Ready{Origin: cfg.PublicOrigin, Locale: string(activeLocale)}); err != nil {
 			stdoutMu.Unlock()
 			return nil, false, fmt.Errorf("无法向启动器报告服务地址: %w", err)
 		}
 		stdoutMu.Unlock()
+		onLocaleChange = func(loc i18n.Locale) {
+			stdoutMu.Lock()
+			_ = json.NewEncoder(os.Stdout).Encode(launcher.Ready{
+				Type:   "locale",
+				Locale: string(loc),
+			})
+			stdoutMu.Unlock()
+		}
 
 		updateEvents, unsub := updMgr.Subscribe()
 		defer unsub()
@@ -467,6 +487,7 @@ func serveInstance(ctx context.Context, cfg config.Config, cfgPath, updGitHubTok
 			StartupTailscale:    cfg.Tailscale,
 			StartupRemoteAccess: cfg.RemoteAccess,
 			Server:              server,
+			OnLocaleChange:      onLocaleChange,
 		})
 	stopped := make(chan struct{})
 	go func() {

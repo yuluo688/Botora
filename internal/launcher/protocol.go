@@ -12,6 +12,7 @@ type Ready struct {
 	State   string `json:"state,omitempty"`
 	Version string `json:"version,omitempty"`
 	Ready   bool   `json:"ready,omitempty"`
+	Locale  string `json:"locale,omitempty"`
 }
 
 type Command struct {

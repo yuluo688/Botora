@@ -10,15 +10,18 @@ import RoutineHistoryDialog from '@/components/bot/RoutineHistoryDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
 import { formatErrorMessage } from '@/utils/format'
 import {
   formatRoutineDate,
+  getScheduleOptions,
   routineExpired,
   routineScheduleLabel,
   routineStatus,
-  scheduleOptions,
 } from '@/utils/routines'
 import type { Bot, Routine } from '@/types'
+
+const { t } = useLocale()
 
 const props = defineProps<{
   bots: Bot[]
@@ -43,7 +46,10 @@ const historyTarget = ref<Routine | null>(null)
 const deleteError = ref('')
 let listRequest = 0
 
-const scheduleFilters = [{ value: '', label: '全部触发方式' }, ...scheduleOptions]
+const scheduleFilters = computed(() => [
+  { value: '', label: t('globalRoutines.allSchedules') },
+  ...getScheduleOptions(),
+])
 const hasFilters = computed(() => search.value.trim() || filterBotId.value || filterSchedule.value)
 
 watch(
@@ -141,20 +147,20 @@ watch(() => props.revision, () => void load())
         <button
           class="icon-button mobile-only"
           type="button"
-          aria-label="返回列表"
+          :aria-label="t('globalFiles.backToList')"
           @click="emit('back')"
         >
           <Icon name="back" />
         </button>
-        <h2 id="global-routines-title">全部定时任务</h2>
+        <h2 id="global-routines-title">{{ t('globalRoutines.title') }}</h2>
       </div>
 
       <div class="global-hub-actions">
         <button
           class="icon-button"
           type="button"
-          title="刷新定时任务"
-          aria-label="刷新定时任务"
+          :title="t('globalRoutines.refresh')"
+          :aria-label="t('globalRoutines.refresh')"
           :disabled="loading || busy"
           @click="error = ''; load()"
         >
@@ -170,8 +176,8 @@ watch(() => props.revision, () => void load())
           <input
             v-model="search"
             type="search"
-            placeholder="搜索任务或 Bot"
-            aria-label="搜索全部定时任务"
+            :placeholder="t('globalRoutines.searchPlaceholder')"
+            :aria-label="t('globalRoutines.searchAria')"
           >
         </div>
 
@@ -180,10 +186,10 @@ watch(() => props.revision, () => void load())
           v-model="filterSchedule"
           :options="scheduleFilters"
           variant="compact"
-          aria-label="按触发方式筛选"
+          :aria-label="t('globalRoutines.filterScheduleAria')"
         />
 
-        <div v-if="bots.length" class="global-hub-pills" role="tablist" aria-label="按 Bot 筛选">
+        <div v-if="bots.length" class="global-hub-pills" role="tablist" :aria-label="t('globalRoutines.filterBotAria')">
           <button
             type="button"
             role="tab"
@@ -191,7 +197,7 @@ watch(() => props.revision, () => void load())
             :aria-selected="filterBotId === ''"
             @click="filterBotId = ''"
           >
-            全部 ({{ items.length }})
+            {{ t('common.all') }} ({{ items.length }})
           </button>
           <button
             v-for="b in bots"
@@ -210,22 +216,22 @@ watch(() => props.revision, () => void load())
       <p v-if="error" class="error small" role="alert">{{ error }}</p>
 
       <div v-if="loading && !items.length" class="global-hub-empty">
-        <p class="muted">正在加载全部定时任务…</p>
+        <p class="muted">{{ t('globalRoutines.loading') }}</p>
       </div>
 
       <div v-else-if="!filteredItems.length" class="global-hub-empty">
         <Icon name="clock" :size="24" class="muted" />
-        <p>{{ hasFilters ? '没有匹配的定时任务' : '尚未创建任何定时任务' }}</p>
-        <p v-if="!hasFilters" class="muted">在 Bot 对话中说明要做的事和触发时间。</p>
+        <p>{{ hasFilters ? t('globalRoutines.emptyMatched') : t('globalRoutines.empty') }}</p>
+        <p v-if="!hasFilters" class="muted">{{ t('globalRoutines.emptyHint') }}</p>
       </div>
 
-      <div v-else class="global-routine-grid" role="table" aria-label="定时任务">
+      <div v-else class="global-routine-grid" role="table" :aria-label="t('globalRoutines.tableAria')">
         <div class="global-routine-head" role="row">
-          <span role="columnheader">任务</span>
-          <span role="columnheader">执行 Bot</span>
-          <span role="columnheader">计划</span>
-          <span role="columnheader">状态</span>
-          <span role="columnheader">操作</span>
+          <span role="columnheader">{{ t('globalRoutines.colTask') }}</span>
+          <span role="columnheader">{{ t('globalRoutines.colBot') }}</span>
+          <span role="columnheader">{{ t('globalRoutines.colSchedule') }}</span>
+          <span role="columnheader">{{ t('globalRoutines.colStatus') }}</span>
+          <span role="columnheader">{{ t('globalRoutines.colActions') }}</span>
         </div>
         <article v-for="item in filteredItems" :key="item.id" class="global-routine-card" role="row">
           <div class="global-routine-main" role="cell">
@@ -236,7 +242,7 @@ watch(() => props.revision, () => void load())
             <button
               type="button"
               class="global-bot-chip"
-              :title="'进入 ' + (botMap.get(item.bot_id)?.name || item.bot_id) + ' 对话'"
+              :title="t('globalRoutines.openBotTitle', { name: botMap.get(item.bot_id)?.name || item.bot_id })"
               @click="emit('open-bot', item.bot_id)"
             >
               <BotAvatar :id="item.bot_id" :appearance="botMap.get(item.bot_id)?.appearance" static />
@@ -246,7 +252,7 @@ watch(() => props.revision, () => void load())
           </div>
           <div class="global-routine-schedule" role="cell">
             <span>{{ routineScheduleLabel(item) }} <small v-if="item.zone">{{ item.zone }}</small></span>
-            <span v-if="item.enabled && item.next_at && item.schedule !== 'once'">下次 {{ formatRoutineDate(item.next_at) }}</span>
+            <span v-if="item.enabled && item.next_at && item.schedule !== 'once'">{{ t('globalRoutines.nextRun', { date: formatRoutineDate(item.next_at) }) }}</span>
           </div>
           <div class="global-routine-status" role="cell">
             <span
@@ -258,7 +264,7 @@ watch(() => props.revision, () => void load())
           </div>
           <footer class="global-routine-foot" role="cell">
             <button v-if="!routineExpired(item)" type="button" :class="{ accent: !item.enabled }" :disabled="busy" @click="toggle(item)">
-              {{ item.enabled ? '暂停' : '启用' }}
+              {{ item.enabled ? t('common.pause') : t('common.enable') }}
             </button>
             <button
               v-if="item.last_task"
@@ -266,14 +272,14 @@ watch(() => props.revision, () => void load())
               class="text-button"
               @click="emit('task', { id: item.last_task, bot_id: item.bot_id })"
             >
-              <Icon name="external" :size="14" /> 上次结果
+              <Icon name="external" :size="14" /> {{ t('bot.routines.lastResult') }}
             </button>
             <button
               v-if="item.last_task"
               type="button"
               class="icon-button"
-              aria-label="执行历史"
-              title="执行历史"
+              :aria-label="t('bot.routines.history')"
+              :title="t('bot.routines.history')"
               @click="historyTarget = item"
             >
               <Icon name="clock" :size="15" />
@@ -281,8 +287,8 @@ watch(() => props.revision, () => void load())
             <button
               type="button"
               class="icon-button global-routine-del"
-              aria-label="删除定时任务"
-              title="删除定时任务"
+              :aria-label="t('globalRoutines.deleteTitle')"
+              :title="t('globalRoutines.deleteTitle')"
               :disabled="busy"
               @click="deleteTarget = item; deleteError = ''"
             >
@@ -302,10 +308,10 @@ watch(() => props.revision, () => void load())
     />
     <ConfirmDialog
       v-if="deleteTarget"
-      title="删除定时任务"
-      :text="`删除「${deleteTarget.name}」？\n已经派发的任务会继续。`"
+      :title="t('globalRoutines.deleteTitle')"
+      :text="t('bot.routines.deleteConfirmText', { name: deleteTarget.name })"
       icon="clock"
-      confirm="删除"
+      :confirm="t('common.delete')"
       :busy="busy"
       :error="deleteError"
       @confirm="confirmDelete"

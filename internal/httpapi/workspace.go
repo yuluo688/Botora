@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 
+	"botora/internal/i18n"
 	"botora/internal/store"
 	"botora/internal/tasks"
 )
@@ -15,6 +16,7 @@ func (a *API) bots(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		a.fail(w, r, err, "")
 		return
 	}
+	localizeBots(i18n.FromRequest(r), b)
 	jsonOut(w, 200, b)
 }
 
@@ -98,6 +100,9 @@ func (a *API) task(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		}
 		canDraftSkill = err == nil
 	}
+	loc := i18n.FromRequest(r)
+	localizeTask(loc, &t)
+	localizeEvents(loc, e)
 	jsonOut(w, 200, struct {
 		store.Task
 		Events        []store.Event              `json:"recent_events"`
@@ -169,6 +174,7 @@ func (a *API) action(kind string) authenticated {
 			a.fail(w, r, err, id)
 			return
 		}
+		localizeTask(i18n.FromRequest(r), &t)
 		jsonOut(w, 200, struct {
 			store.Task
 			Token string `json:"token,omitempty"`
@@ -184,6 +190,7 @@ func (a *API) workspace(w http.ResponseWriter, r *http.Request, info authInfo) {
 			a.fail(w, r, err, "")
 			return
 		}
+		localizeWorkspaceView(i18n.FromRequest(r), &view)
 		jsonOut(w, 200, view)
 	}
 }

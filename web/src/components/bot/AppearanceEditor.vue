@@ -6,15 +6,24 @@ import {
   BOT_EYES,
   BOT_SHAPES,
   BOT_STATES,
+  getBotColorName,
+  getBotEffectName,
+  getBotEyeName,
+  getBotMotionStateName,
+  getBotShapeName,
 } from '@/constants/appearance'
 import { normalizeAppearance } from '@/utils/avatarSvg'
 import type { BotAppearance, BotMotionState, NormalizedBotAppearance } from '@/types'
 import BotAvatar from './BotAvatar.vue'
 import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 
-const previewStateOptions = BOT_STATES.map((st) => ({ value: st.id, label: st.name }))
+const { t } = useLocale()
+const previewStateOptions = computed(() =>
+  BOT_STATES.map((st) => ({ value: st.id, label: getBotMotionStateName(st.id) })),
+)
 
 const props = withDefaults(
   defineProps<{
@@ -48,9 +57,9 @@ watch(
 )
 
 const appearanceSummary = computed(() => [
-  BOT_COLORS.find(({ id }) => id === appearance.value.color)?.name,
-  BOT_SHAPES.find(({ id }) => id === appearance.value.shape)?.name,
-  BOT_EYES.find(({ id }) => id === appearance.value.eyes)?.name,
+  getBotColorName(appearance.value.color),
+  getBotShapeName(appearance.value.shape),
+  getBotEyeName(appearance.value.eyes),
 ].filter(Boolean).join(' · '))
 
 function update<K extends keyof NormalizedBotAppearance>(
@@ -100,18 +109,18 @@ defineExpose({ randomizeSelection })
 <template>
   <div class="appearance-editor">
     <section class="modal-card appearance-preview">
-      <h3>头像预览</h3>
+      <h3>{{ t('bot.avatarPreview') }}</h3>
       <div class="modal-card-content">
         <div class="appearance-stage">
           <BotAvatar :appearance="appearance" :state="preview" />
           <small>{{ appearanceSummary }}</small>
         </div>
         <div class="modal-field">
-          <label for="appearance-preview-state">预览状态</label>
-          <DarkSelect id="appearance-preview-state" v-model="preview" :options="previewStateOptions" aria-label="预览状态" />
+          <label for="appearance-preview-state">{{ t('bot.previewState') }}</label>
+          <DarkSelect id="appearance-preview-state" v-model="preview" :options="previewStateOptions" :aria-label="t('bot.previewState')" />
         </div>
         <label v-if="!mobile" class="follow-state">
-          <span>表情随状态</span>
+          <span>{{ t('bot.expressionFollowsState') }}</span>
           <input type="checkbox" role="switch" :checked="appearance.followState" :disabled="disabled" @change="handleFollowStateChange">
           <span class="switch-track" aria-hidden="true" />
         </label>
@@ -121,35 +130,35 @@ defineExpose({ randomizeSelection })
     <div class="appearance-choices">
 
       <fieldset class="effect-fieldset">
-        <legend>效果</legend>
+        <legend>{{ t('bot.appearance.effect') }}</legend>
         <div class="effect-options">
           <label v-for="effect in BOT_EFFECTS" :key="effect.id">
             <input
               type="radio"
               name="bot-effect"
-              :aria-label="effect.name"
+              :aria-label="getBotEffectName(effect.id)"
               :checked="appearance.style === effect.id"
               :disabled="disabled"
               @change="update('style', effect.id)"
             >
-            <span>{{ effect.name }}</span>
+            <span>{{ getBotEffectName(effect.id) }}</span>
           </label>
         </div>
       </fieldset>
 
       <fieldset class="color-fieldset">
-        <legend>颜色</legend>
+        <legend>{{ t('bot.appearance.color') }}</legend>
         <div class="color-options">
           <label
             v-for="color in BOT_COLORS"
             :key="color.id"
             class="color-choice"
-            :title="color.name"
+            :title="getBotColorName(color.id)"
           >
             <input
               type="radio"
               name="bot-color"
-              :aria-label="color.name"
+              :aria-label="getBotColorName(color.id)"
               :checked="appearance.color === color.id"
               :disabled="disabled"
               @change="update('color', color.id)"
@@ -160,13 +169,13 @@ defineExpose({ randomizeSelection })
       </fieldset>
 
       <fieldset class="visual-fieldset">
-        <legend class="sr-only">形状与眼神</legend>
+        <legend class="sr-only">{{ t('bot.appearance.shapeAndEyes') }}</legend>
         <div class="visual-heading">
-          <div class="visual-tabs" role="tablist" aria-label="外观选项" @keydown="switchTab">
+          <div class="visual-tabs" role="tablist" :aria-label="t('bot.appearance.optionsAria')" @keydown="switchTab">
             <button
               v-for="item in [
-                { id: 'shape', name: '形状' },
-                { id: 'eyes', name: '眼神' },
+                { id: 'shape', name: t('bot.appearance.shape') },
+                { id: 'eyes', name: t('bot.appearance.eyes') },
               ] as const"
               :id="`appearance-${item.id}`"
               :key="item.id"
@@ -185,12 +194,12 @@ defineExpose({ randomizeSelection })
             v-if="!mobile"
             type="button"
             class="random-eyes"
-            :aria-label="tab === 'shape' ? '随机形状' : '随机眼神'"
-            :title="tab === 'shape' ? '随机形状' : '随机眼神'"
+            :aria-label="tab === 'shape' ? t('bot.appearance.randomShape') : t('bot.appearance.randomEyes')"
+            :title="tab === 'shape' ? t('bot.appearance.randomShape') : t('bot.appearance.randomEyes')"
             :disabled="disabled"
             @click="randomizeSelection"
           >
-            <Icon name="rotate" :size="14" />{{ tab === 'shape' ? '随机形状' : '随机眼神' }}
+            <Icon name="rotate" :size="14" />{{ tab === 'shape' ? t('bot.appearance.randomShape') : t('bot.appearance.randomEyes') }}
           </button>
         </div>
 
@@ -205,18 +214,18 @@ defineExpose({ randomizeSelection })
             v-for="item in BOT_SHAPES"
             :key="item.id"
             class="shape-choice"
-            :title="item.name"
+            :title="getBotShapeName(item.id)"
           >
             <input
               type="radio"
               name="bot-shape"
-              :aria-label="item.name"
+              :aria-label="getBotShapeName(item.id)"
               :checked="appearance.shape === item.id"
               :disabled="disabled"
               @change="update('shape', item.id)"
             >
             <BotAvatar :appearance="{ ...appearance, shape: item.id, style: 'flat' }" state="idle" static />
-            <span>{{ item.name }}</span>
+            <span>{{ getBotShapeName(item.id) }}</span>
           </label>
         </div>
 
@@ -231,24 +240,24 @@ defineExpose({ randomizeSelection })
             v-for="item in BOT_EYES"
             :key="item.id"
             class="shape-choice eye-choice"
-            :title="item.name"
+            :title="getBotEyeName(item.id)"
           >
             <input
               type="radio"
               name="bot-eyes"
-              :aria-label="item.name"
+              :aria-label="getBotEyeName(item.id)"
               :checked="appearance.eyes === item.id"
               :disabled="disabled"
               @change="update('eyes', item.id)"
             >
             <BotAvatar :appearance="{ ...appearance, eyes: item.id, style: 'flat', followState: false }" state="idle" static />
-            <span>{{ item.name }}</span>
+            <span>{{ getBotEyeName(item.id) }}</span>
           </label>
         </div>
       </fieldset>
     </div>
     <label v-if="mobile" class="follow-state">
-      <span>随状态切换眼神</span>
+      <span>{{ t('bot.appearance.followStateEyes') }}</span>
       <input type="checkbox" role="switch" :checked="appearance.followState" :disabled="disabled" @change="handleFollowStateChange">
       <span class="switch-track" aria-hidden="true" />
     </label>

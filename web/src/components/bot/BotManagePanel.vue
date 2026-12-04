@@ -3,14 +3,17 @@ import { computed, ref, watch } from 'vue'
 import { updateBotProfile } from '@/api'
 import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
 import { formatErrorMessage } from '@/utils/format'
-import { HOST_CONTROL_OPTIONS, buildModelSelectOptions } from '@/utils/settings'
+import { getHostControlOptions, buildModelSelectOptions } from '@/utils/settings'
 import BotAvatar from './BotAvatar.vue'
 import BotExtensionsPicker from './BotExtensionsPicker.vue'
 import BotPreferences from './BotPreferences.vue'
 import BotRoutines from './BotRoutines.vue'
 import BotEventRules from './BotEventRules.vue'
 import type { Bot, HostControlLevel, MCPServer, ModelProvider, SkillItem, TaskState } from '@/types'
+
+const { t } = useLocale()
 
 const props = withDefaults(
   defineProps<{
@@ -51,19 +54,21 @@ const profileSkillIds = ref<string[]>([])
 const profileBusy = ref(false)
 const profileNotice = ref('')
 
-const hostControlOptions = HOST_CONTROL_OPTIONS.map(({ value, label }) => ({
-  value,
-  label,
-  triggerLabel: label.split('（', 1)[0],
-}))
+const hostControlOptions = computed(() =>
+  getHostControlOptions().map(({ value, label }) => ({
+    value,
+    label,
+    triggerLabel: label.split(/[（(]/, 1)[0].trim(),
+  })),
+)
 const permissionNote = computed(() => ({
-  standard: '桌面键鼠与敏感操作需确认',
-  full: '常规桌面、文件和应用操作免确认',
-  off: '禁止宿主机控制',
+  standard: t('bot.manage.hostNote.standard'),
+  full: t('bot.manage.hostNote.full'),
+  off: t('bot.manage.hostNote.off'),
 })[profileHostControl.value])
 
 const profileModelOptions = computed(() =>
-  buildModelSelectOptions(props.providers, props.defaultModelLabel, '使用全局默认'),
+  buildModelSelectOptions(props.providers, props.defaultModelLabel, t('settingsUtil.defaultModelPrefix')),
 )
 
 const profileModelKey = computed({
@@ -138,7 +143,7 @@ async function saveProfile(): Promise<void> {
       skills: [...profileSkillIds.value],
     })
     emit('updated', saved)
-    profileNotice.value = '已保存'
+    profileNotice.value = t('bot.manage.saved')
   } catch (err) {
     profileNotice.value = formatErrorMessage(err)
   } finally {
@@ -149,7 +154,7 @@ async function saveProfile(): Promise<void> {
 
 <template>
   <div class="manage-panels">
-    <nav class="manage-nav" aria-label="Bot 管理">
+    <nav class="manage-nav" :aria-label="t('bot.manage.navAria')">
       <BotAvatar :id="bot.id" :appearance="bot.appearance" :state="taskState" />
       <strong>{{ bot.name }}</strong>
       <button
@@ -157,21 +162,21 @@ async function saveProfile(): Promise<void> {
         :aria-pressed="section === 'profile'"
         @click="section = 'profile'"
       >
-        <Icon name="bot" :size="15" />资料
+        <Icon name="bot" :size="15" />{{ t('bot.form.tabProfile') }}
       </button>
       <button
         type="button"
         :aria-pressed="section === 'preferences'"
         @click="section = 'preferences'"
       >
-        <Icon name="sparkle" :size="15" />长期偏好
+        <Icon name="sparkle" :size="15" />{{ t('bot.manage.tabPreferences') }}
       </button>
       <button
         type="button"
         :aria-pressed="section === 'routines'"
         @click="section = 'routines'"
       >
-        <Icon name="repeat" :size="15" />定时例程
+        <Icon name="repeat" :size="15" />{{ t('bot.manage.tabRoutines') }}
       </button>
     </nav>
 
@@ -180,24 +185,24 @@ async function saveProfile(): Promise<void> {
         <div class="profile-heading">
           <BotAvatar :id="bot.id" :appearance="bot.appearance" :state="taskState" />
           <h3>{{ bot.name }}</h3>
-          <button type="button" @click="emit('appearance')"><Icon name="edit" :size="15" />外观设置</button>
+          <button type="button" @click="emit('appearance')"><Icon name="edit" :size="15" />{{ t('bot.manage.appearanceSettings') }}</button>
         </div>
         <form @submit.prevent="saveProfile">
           <label class="modal-field">
-            <span>名称</span>
+            <span>{{ t('bot.form.name') }}</span>
             <input id="profile-name" v-model="profileName" maxlength="40" required>
           </label>
           <div v-if="providers.length" class="modal-field">
-            <label for="profile-model">使用模型</label>
-            <DarkSelect id="profile-model" v-model="profileModelKey" :options="profileModelOptions" aria-label="使用模型" />
+            <label for="profile-model">{{ t('bot.form.model') }}</label>
+            <DarkSelect id="profile-model" v-model="profileModelKey" :options="profileModelOptions" :aria-label="t('bot.form.model')" />
           </div>
           <label class="modal-field">
-            <span>分工</span>
+            <span>{{ t('bot.form.role') }}</span>
             <textarea id="profile-role" v-model="profileRole" maxlength="500" rows="3" />
           </label>
           <div class="modal-field">
-            <label for="profile-host-control">电脑控制权限</label>
-            <DarkSelect id="profile-host-control" v-model="profileHostControl" :options="hostControlOptions" aria-label="电脑控制权限" />
+            <label for="profile-host-control">{{ t('bot.form.sectionPermissions') }}</label>
+            <DarkSelect id="profile-host-control" v-model="profileHostControl" :options="hostControlOptions" :aria-label="t('bot.form.sectionPermissions')" />
             <small>{{ permissionNote }}</small>
           </div>
           <BotExtensionsPicker
@@ -209,7 +214,7 @@ async function saveProfile(): Promise<void> {
           />
           <footer>
             <span role="status">{{ profileNotice }}</span>
-            <button class="accent" :disabled="profileBusy">保存设置</button>
+            <button class="accent" :disabled="profileBusy">{{ t('bot.form.saveSettings') }}</button>
           </footer>
         </form>
       </section>

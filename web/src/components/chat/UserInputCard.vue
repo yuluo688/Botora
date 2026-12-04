@@ -2,8 +2,11 @@
 import { computed, reactive, ref } from 'vue'
 import { submitTaskInput } from '@/api'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
 import { formatErrorMessage } from '@/utils/format'
 import type { UserInputPrompt, UserInputReceipt } from '@/types'
+
+const { t } = useLocale()
 
 const props = withDefaults(
   defineProps<{
@@ -111,21 +114,43 @@ async function submit(skipped: boolean): Promise<void> {
     customActive.value = false
     emit('submitted')
   } catch (err) {
-    errorMessage.value = formatErrorMessage(err, '提交失败，请重试')
+    errorMessage.value = formatErrorMessage(err, t('chat.submitFailedRetry'))
   } finally {
     submitting.value = false
+  }
+}
+
+function onInputEnter(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229 || event.shiftKey || event.altKey) {
+    return
+  }
+  event.preventDefault()
+  if (canSubmit.value) {
+    void submit(false)
+    return
+  }
+  const current = event.currentTarget as HTMLInputElement | null
+  const container = current?.closest('.user-input-card')
+  if (!container) return
+  const inputs = Array.from(
+    container.querySelectorAll<HTMLInputElement>('.user-input-fields input:not(:disabled)'),
+  )
+  const idx = current ? inputs.indexOf(current) : -1
+  if (idx >= 0) {
+    const next = inputs.slice(idx + 1).find((el) => !el.value.trim()) ?? inputs[idx + 1]
+    next?.focus()
   }
 }
 </script>
 
 <template>
-  <section v-if="prompt" class="user-input-card" aria-label="交互输入卡片">
+  <section v-if="prompt" class="user-input-card" :aria-label="t('chat.userInputCardAria')">
     <div class="user-input-head">
       <div class="user-input-title-wrap">
         <strong>{{ prompt.title }}</strong>
         <p v-if="prompt.description" class="muted small">{{ prompt.description }}</p>
       </div>
-      <span v-if="prompt.multi_select" class="provider-proto-tag">可多选</span>
+      <span v-if="prompt.multi_select" class="provider-proto-tag">{{ t('chat.multiSelect') }}</span>
     </div>
 
     <div v-if="prompt.options?.length || prompt.allow_custom" class="user-input-options">
@@ -158,16 +183,17 @@ async function submit(skipped: boolean): Promise<void> {
           @click="toggleCustom"
         >
           <span class="user-input-badge">{{ customBadge }}</span>
-          <span>{{ prompt.custom_label || '其他 / 自定义输入' }}</span>
+          <span>{{ prompt.custom_label || t('chat.otherCustomInput') }}</span>
         </button>
         <input
           v-if="customActive"
           v-model="customText"
           class="user-input-custom-input"
-          placeholder="输入自定义内容…"
+          :placeholder="t('chat.customInputPlaceholder')"
           maxlength="1000"
           :disabled="submitting || disabled"
           @input="errorMessage = ''"
+          @keydown.enter="onInputEnter"
         >
       </div>
     </div>
@@ -179,17 +205,18 @@ async function submit(skipped: boolean): Promise<void> {
             {{ field.label }}
             <span v-if="field.required" class="required-mark">*</span>
           </label>
-          <span v-if="field.type === 'password'" class="muted small">仅在当前任务中使用，历史中隐藏</span>
+          <span v-if="field.type === 'password'" class="muted small">{{ t('chat.passwordScopedHint') }}</span>
         </div>
         <div class="input-with-action">
           <input
             :id="`input-${prompt.prompt_id}-${field.name}`"
             v-model="fieldValues[field.name]"
             :type="field.type === 'password' && !revealedFields[field.name] ? 'password' : field.type === 'number' ? 'number' : 'text'"
-            :placeholder="field.placeholder || `请输入${field.label}`"
+            :placeholder="field.placeholder || t('chat.pleaseEnterField', { label: field.label })"
             :disabled="submitting || disabled"
             autocomplete="off"
             @input="errorMessage = ''"
+            @keydown.enter="onInputEnter"
           >
           <button
             v-if="field.type === 'password'"
@@ -197,7 +224,7 @@ async function submit(skipped: boolean): Promise<void> {
             class="input-visibility-btn"
             @click="revealedFields[field.name] = !revealedFields[field.name]"
           >
-            {{ revealedFields[field.name] ? '隐藏' : '显示' }}
+            {{ revealedFields[field.name] ? t('auth.hide') : t('auth.show') }}
           </button>
         </div>
       </div>
@@ -212,7 +239,7 @@ async function submit(skipped: boolean): Promise<void> {
         :disabled="submitting || disabled"
         @click="submit(true)"
       >
-        跳过
+        {{ t('chat.skip') }}
       </button>
       <button
         type="button"
@@ -220,7 +247,7 @@ async function submit(skipped: boolean): Promise<void> {
         :disabled="!canSubmit"
         @click="submit(false)"
       >
-        {{ submitting ? '提交中…' : '完成' }}
+        {{ submitting ? t('chat.submitting') : t('chat.done') }}
       </button>
     </div>
   </section>
@@ -228,7 +255,7 @@ async function submit(skipped: boolean): Promise<void> {
   <div v-else-if="receipt" class="user-input-receipt">
     <Icon name="check" :size="12" />
     <span class="receipt-title">{{ receipt.title }}：</span>
-    <span v-if="receipt.skipped" class="muted">已跳过</span>
+    <span v-if="receipt.skipped" class="muted">{{ t('chat.skipped') }}</span>
     <template v-else>
       <span v-for="label in receipt.selected_labels" :key="label" class="receipt-chip">
         {{ label }}

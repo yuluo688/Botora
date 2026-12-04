@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
 import { LIVE_WORKSPACE_REVISION } from '@/constants/taskStates'
 import type { Bot, Task, Workspace, WorkspaceRestore } from '@/types'
+
+const { t } = useLocale()
 
 const props = withDefaults(
   defineProps<{
@@ -50,22 +53,28 @@ const entry = computed<ScreenEntry>(() =>
 )
 
 const status = computed(() => {
-  if (live.value) return props.workspace?.can_release ? '人工控制' : '浏览器已打开'
-  if (task.value?.state === 'manual') return '人工控制'
-  if (task.value?.state === 'pausing') return '正在移交控制权'
+  if (live.value) return props.workspace?.can_release ? t('workspace.screenManual') : t('workspace.browserOpen')
+  if (task.value?.state === 'manual') return t('workspace.screenManual')
+  if (task.value?.state === 'pausing') return t('workspace.handingControl')
   if (task.value?.state === 'waiting_user') {
-    return props.workspace?.can_takeover ? '等待人工' : '等待回复'
+    return props.workspace?.can_takeover ? t('state.waiting_user') : t('workspace.waitingReply')
   }
-  if (task.value) return '运行中'
-  return '空闲'
+  if (task.value) return t('state.running')
+  return t('state.idle')
 })
 
 const takeoverLabel = computed(() => {
-  if (props.opening) return '正在连接…'
-  if (props.locked) return '处理中…'
-  if (live.value) return '接管浏览器'
-  const target = hostDesktopOnly.value ? '桌面' : hasWebPages.value ? '浏览器' : 'Bot'
-  return `${task.value?.state === 'manual' ? '重新' : ''}接管${target === 'Bot' ? ' Bot' : target}`
+  if (props.opening) return t('workspace.connecting')
+  if (props.locked) return t('common.processing')
+  if (live.value) return t('chat.takeoverBrowser')
+  const target = hostDesktopOnly.value
+    ? t('workspace.takeoverTargetDesktop')
+    : hasWebPages.value
+      ? t('workspace.takeoverTargetBrowser')
+      : t('common.bot')
+  return task.value?.state === 'manual'
+    ? t('workspace.reTakeover', { target: target === t('common.bot') ? ` ${target}` : target })
+    : t('workspace.takeoverTarget', { target: target === t('common.bot') ? ` ${target}` : target })
 })
 
 const syncVisibility = (): void => {
@@ -148,12 +157,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="bot-screen" :aria-label="`${bot.name}的工作区`">
+  <section class="bot-screen" :aria-label="t('workspace.ariaLabel', { name: bot.name })">
     <section v-if="workspace?.restore_candidates" class="panel">
-      <strong>上次浏览器的恢复候选</strong>
+      <strong>{{ t('workspace.restoreTitle') }}</strong>
       <p class="muted small">
-        可重新打开 {{ workspace.restore_candidates.origins?.length || 0 }} 个站点根地址；
-        {{ workspace.restore_candidates.omitted }} 个其他页面未保存。重新打开会访问网站，表单、历史和实时状态不会恢复。
+        {{ t('workspace.restoreSummary', { origins: workspace.restore_candidates.origins?.length || 0, omitted: workspace.restore_candidates.omitted }) }}
       </p>
       <ul>
         <li v-for="(url, i) in workspace.restore_candidates.origins" :key="i">
@@ -167,13 +175,13 @@ onBeforeUnmount(() => {
         :disabled="locked || !!task"
         @click="emit('restore', workspace.restore_candidates)"
       >
-        重新打开这些标签
+        {{ t('workspace.reopenTabs') }}
       </button>
     </section>
 
     <div class="screen-layout">
       <header class="section-header screen-status">
-        <h2>{{ hasHostDesktop ? (hasWebPages ? '工作区画面' : '电脑桌面') : '浏览器画面' }}</h2>
+        <h2>{{ hasHostDesktop ? (hasWebPages ? t('workspace.titleMixed') : t('workspace.titleDesktop')) : t('workspace.titleBrowser') }}</h2>
         <span v-if="workspace" class="badge" :data-state="task?.state || 'idle'">
           {{ status }}
         </span>
@@ -182,25 +190,25 @@ onBeforeUnmount(() => {
       <div v-if="pages.length" class="screen-preview">
         <header class="screen-address">
           <Icon :name="selectedHostDesktop ? 'screen' : 'globe'" :size="14" />
-          <span>{{ pages.find((p) => p.id === workspace?.selected_page)?.url || pages[0]?.title || '浏览器画面' }}</span>
+          <span>{{ pages.find((p) => p.id === workspace?.selected_page)?.url || pages[0]?.title || t('workspace.titleBrowser') }}</span>
         </header>
         <div class="screen-tile">
-          <img v-if="image" :src="image" alt="当前浏览器画面（只读预览）">
+          <img v-if="image" :src="image" :alt="t('workspace.readonlyPreviewAlt')">
           <p v-else class="muted small">
             <Icon name="screen" :size="20" />
             {{
               live
-                ? '接管后可见当前页面'
+                ? t('workspace.visibleAfterTakeover')
                 : task?.state === 'manual'
-                  ? '接管后可见'
-                  : '暂无预览'
+                  ? t('workspace.visibleOnTakeover')
+                  : t('workspace.noPreview')
             }}
           </p>
         </div>
       </div>
       <div v-else class="workspace-placeholder">
         <Icon name="screen" :size="26" />
-        <strong>{{ workspace ? '暂无可接管的画面' : '正在同步画面…' }}</strong>
+        <strong>{{ workspace ? t('workspace.noControllableScreen') : t('workspace.syncingScreen') }}</strong>
       </div>
 
       <div
@@ -223,7 +231,7 @@ onBeforeUnmount(() => {
           type="button"
           @click="emit('release', entry)"
         >
-          交还 Bot
+          {{ t('task.releaseToBot') }}
         </button>
         <button
           v-if="task"
@@ -232,12 +240,12 @@ onBeforeUnmount(() => {
           type="button"
           @click="emit('task', task)"
         >
-          <Icon name="arrowRight" :size="12" /> 当前任务
+          <Icon name="arrowRight" :size="12" /> {{ t('workspace.currentTask') }}
         </button>
       </div>
 
-      <aside v-if="pages.length" class="screen-pages" aria-label="可控页面">
-        <h3>{{ hostDesktopOnly ? '电脑桌面' : '浏览器标签页' }}</h3>
+      <aside v-if="pages.length" class="screen-pages" :aria-label="t('workspace.controllablePagesAria')">
+        <h3>{{ hostDesktopOnly ? t('workspace.titleDesktop') : t('workspace.browserTabs') }}</h3>
         <ul class="workspace-pages">
           <li
             v-for="p in pages"
@@ -265,7 +273,7 @@ onBeforeUnmount(() => {
           :href="image"
           download="botora-host-screen.jpg"
         >
-          保存预览截图
+          {{ t('workspace.savePreviewScreenshot') }}
         </a>
       </footer>
     </div>

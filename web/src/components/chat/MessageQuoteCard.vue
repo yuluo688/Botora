@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
 import type { MessageQuote } from '@/types'
 import { formatQuotePreview, formatQuoteSender } from '@/utils/quote'
+
+const { t } = useLocale()
 
 const props = withDefaults(
   defineProps<{
@@ -41,7 +44,7 @@ function handleClick(): void {
     class="message-quote-card"
     :class="{ expanded }"
     :aria-expanded="expanded"
-    :title="expanded ? '收起引用内容' : '定位原消息或展开引用内容'"
+    :title="expanded ? t('chat.collapseQuote') : t('chat.expandOrJumpQuote')"
     @click.stop="handleClick"
   >
     <Icon name="quote" :size="12" class="message-quote-icon" />

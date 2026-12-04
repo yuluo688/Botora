@@ -2,8 +2,11 @@
 import BotAvatar from '@/components/bot/BotAvatar.vue'
 import Icon from '@/components/common/Icon.vue'
 import { BUSY_BOT_STATES } from '@/constants/taskStates'
+import { useLocale } from '@/composables/useLocale'
 import { formatTaskState } from '@/utils/format'
 import type { Bot, ChatGroup } from '@/types'
+
+const { t } = useLocale()
 
 const props = withDefaults(
   defineProps<{
@@ -35,15 +38,15 @@ function isBusy(bot: Bot): boolean {
 </script>
 
 <template>
-  <section class="group-inspector" :aria-label="`${group.name} 群协作`">
+  <section class="group-inspector" :aria-label="t('groupInspector.ariaLabel', { name: group.name })">
     <div class="panel group-summary-card">
       <header class="section-header">
         <div class="group-summary-meta">
-          <span>{{ group.mode === 'discuss' ? '自由互聊' : '仅 @ 触发' }}</span>
-          <span v-if="group.active_run" class="badge" data-state="running">讨论中</span>
+          <span>{{ group.mode === 'discuss' ? t('groupForm.mode.discussTrigger') : t('groupForm.mode.mentionTrigger') }}</span>
+          <span v-if="group.active_run" class="badge" data-state="running">{{ t('group.discussing') }}</span>
         </div>
         <button type="button" class="text-button" @click="emit('edit-group')">
-          <Icon name="edit" :size="14" /> 编辑群聊
+          <Icon name="edit" :size="14" /> {{ t('groupInspector.edit') }}
         </button>
       </header>
       <p v-if="group.topic" class="muted small preserve">{{ group.topic }}</p>
@@ -54,20 +57,20 @@ function isBusy(bot: Bot): boolean {
           class="stop-task-btn"
           @click="emit('stop-run')"
         >
-          <Icon name="stop" :size="13" /> 停止当前讨论
+          <Icon name="stop" :size="13" /> {{ t('groupInspector.stopDiscussion') }}
         </button>
         <button
           v-else
           type="button"
           @click="emit('continue-run')"
         >
-          <Icon name="play" :size="13" /> 继续讨论
+          <Icon name="play" :size="13" /> {{ t('groupInspector.resumeDiscussion') }}
         </button>
       </div>
     </div>
 
     <div class="group-members-head">
-      <h3>成员</h3>
+      <h3>{{ t('groupInspector.members') }}</h3>
     </div>
 
     <ul class="group-member-list">
@@ -104,21 +107,21 @@ function isBusy(bot: Bot): boolean {
             class="text-button"
             @click="emit('open-bot-workspace', member.id, 'screen')"
           >
-            <Icon name="screen" :size="12" /> 画面
+            <Icon name="screen" :size="12" /> {{ t('groupInspector.screen') }}
           </button>
           <button
             type="button"
             class="text-button"
             @click="emit('open-bot-workspace', member.id, 'files')"
           >
-            <Icon name="folder" :size="12" /> 文件
+            <Icon name="folder" :size="12" /> {{ t('groupInspector.files') }}
           </button>
           <button
             type="button"
             class="text-button"
             @click="emit('select-member', member.id)"
           >
-            <Icon name="chat" :size="12" /> 单独对话
+            <Icon name="chat" :size="12" /> {{ t('groupInspector.directChat') }}
           </button>
         </div>
       </li>

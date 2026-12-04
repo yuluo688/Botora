@@ -3,8 +3,11 @@ import { computed, ref, watch } from 'vue'
 import { testMCPServer } from '@/api'
 import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
 import { formatErrorMessage } from '@/utils/format'
 import type { MCPServer, MCPTransport, TestMCPServerResponse } from '@/types'
+
+const { t } = useLocale()
 
 const props = withDefaults(
   defineProps<{
@@ -33,11 +36,11 @@ interface KeyValRow {
   hadSavedValue?: boolean
 }
 
-const TRANSPORT_OPTIONS = [
+const transportOptions = computed(() => [
   { value: 'streamable_http', label: 'Streamable HTTP' },
   { value: 'sse', label: 'HTTP SSE' },
-  { value: 'stdio', label: '本地 Stdio 命令' },
-] as const
+  { value: 'stdio', label: t('mcp.transport.stdio') },
+] as const)
 
 const page = ref<'list' | 'edit'>('list')
 const editingIndex = ref(-1)
@@ -61,8 +64,7 @@ const anyBusy = computed(() => props.busy || testBusy.value)
 
 watch([page, editingIndex, draftTransport], () => {
   const transport = transportLabel(draftTransport.value).replace('Streamable ', '')
-  const action = editingIndex.value < 0 ? '添加' : '编辑'
-  emit('subpage', page.value === 'edit' ? `${action} MCP · ${transport}` : '')
+  emit('subpage', page.value === 'edit' ? t(editingIndex.value < 0 ? 'mcp.subpageAdd' : 'mcp.subpageEdit', { transport }) : '')
 })
 
 function makeMCPId(): string {
@@ -148,13 +150,13 @@ function cancelEdit(): void {
 function buildDraftPayload(): MCPServer | null {
   const name = draftName.value.trim()
   if (!name) {
-    localError.value = '请填写 MCP 服务名称'
+    localError.value = t('mcp.errNameRequired')
     return null
   }
   if (draftTransport.value === 'stdio') {
     const command = draftCommand.value.trim()
     if (!command) {
-      localError.value = 'Stdio 模式必须填写启动命令'
+      localError.value = t('mcp.errCommandRequired')
       return null
     }
     const args = draftArgsText.value
@@ -174,7 +176,7 @@ function buildDraftPayload(): MCPServer | null {
   }
   const url = draftUrl.value.trim()
   if (!url) {
-    localError.value = '请填写 MCP 服务地址'
+    localError.value = t('mcp.errUrlRequired')
     return null
   }
   return {
@@ -214,21 +216,21 @@ function saveDraft(): void {
   }
   page.value = 'list'
   emit('dirtyChange', false)
-  emit('persist', next, 'MCP 服务配置已保存')
+  emit('persist', next, t('mcp.savedNotice'))
 }
 
 function toggleEnabled(idx: number): void {
   const next = props.servers.map((srv, i) =>
     i === idx ? { ...srv, enabled: !srv.enabled } : srv,
   )
-  emit('persist', next, next[idx].enabled ? '已启用 MCP 服务' : '已停用 MCP 服务')
+  emit('persist', next, next[idx].enabled ? t('mcp.enabledNotice') : t('mcp.disabledNotice'))
 }
 
 function removeServer(idx: number): void {
   const next = props.servers.filter((_, i) => i !== idx)
   page.value = 'list'
   emit('dirtyChange', false)
-  emit('persist', next, '已删除 MCP 服务')
+  emit('persist', next, t('mcp.deletedNotice'))
 }
 
 function addRow(target: 'env' | 'headers'): void {
@@ -247,18 +249,18 @@ defineExpose({ cancelEdit })
 <template>
   <template v-if="page === 'list'">
     <div class="settings-panel-head">
-      <h3>MCP 服务</h3>
+      <h3>{{ t('mcp.title') }}</h3>
       <button id="add-mcp-btn" type="button" class="accent settings-compact-btn" :disabled="anyBusy" @click="openCreate">
-        <Icon name="plus" :size="14" />添加 MCP 服务
+        <Icon name="plus" :size="14" />{{ t('mcp.addBtn') }}
       </button>
     </div>
     <div v-if="servers.length === 0" class="provider-empty-card">
       <Icon name="settings" :size="22" />
-      <p>尚未添加 MCP 服务</p>
+      <p>{{ t('mcp.empty') }}</p>
     </div>
     <div v-else class="settings-table">
-      <table aria-label="MCP 服务列表">
-        <thead><tr><th>服务名称</th><th>地址或启动方式</th><th>状态</th><th>操作</th></tr></thead>
+      <table :aria-label="t('mcp.tableAria')">
+        <thead><tr><th>{{ t('mcp.colName') }}</th><th>{{ t('mcp.colEndpointOrCommand') }}</th><th>{{ t('mcp.colStatus') }}</th><th>{{ t('mcp.colActions') }}</th></tr></thead>
         <tbody>
           <tr v-for="(srv, idx) in servers" :key="srv.id">
             <th scope="row">{{ srv.name }}</th>
@@ -266,10 +268,10 @@ defineExpose({ cancelEdit })
               <span class="settings-cell-text">{{ srv.transport === 'stdio' ? [srv.command, ...(srv.args ?? [])].filter(Boolean).join(' ') : srv.url }}</span>
               <small class="muted">{{ transportLabel(srv.transport) }}</small>
             </td>
-            <td><span class="provider-default-badge" :class="{ 'is-muted': !srv.enabled }">{{ srv.enabled ? '已启用' : '已停用' }}</span></td>
+            <td><span class="provider-default-badge" :class="{ 'is-muted': !srv.enabled }">{{ srv.enabled ? t('routines.status.enabled') : t('mcp.statusDisabled') }}</span></td>
             <td class="settings-table-controls">
-              <button type="button" class="text-button" :disabled="anyBusy" @click="toggleEnabled(idx)">{{ srv.enabled ? '停用' : '启用' }}</button>
-              <button type="button" :disabled="anyBusy" @click="openEdit(idx)">编辑</button>
+              <button type="button" class="text-button" :disabled="anyBusy" @click="toggleEnabled(idx)">{{ srv.enabled ? t('mcp.disable') : t('common.enable') }}</button>
+              <button type="button" :disabled="anyBusy" @click="openEdit(idx)">{{ t('common.edit') }}</button>
             </td>
           </tr>
         </tbody>
@@ -277,46 +279,46 @@ defineExpose({ cancelEdit })
     </div>
     <footer v-if="!page" class="settings-footer">
       <div class="settings-footer-actions">
-        <button type="button" :disabled="anyBusy" @click="emit('close')">完成</button>
+        <button type="button" :disabled="anyBusy" @click="emit('close')">{{ t('common.done') }}</button>
       </div>
     </footer>
   </template>
 
   <template v-else>
     <div class="settings-subpage-head">
-      <button type="button" class="icon-button settings-back-btn" aria-label="返回 MCP 列表" :disabled="anyBusy" @click="cancelEdit">
+      <button type="button" class="icon-button settings-back-btn" :aria-label="t('mcp.backAria')" :disabled="anyBusy" @click="cancelEdit">
         <Icon name="left" :size="18" />
       </button>
-      <h3>{{ editingIndex >= 0 ? '编辑 MCP 服务' : '添加 MCP 服务' }}</h3>
+      <h3>{{ editingIndex >= 0 ? t('mcp.editHeading') : t('mcp.addBtn') }}</h3>
     </div>
 
     <div class="settings-form-columns">
       <section class="modal-card">
-        <h4>连接配置</h4>
+        <h4>{{ t('mcp.sectionConnection') }}</h4>
         <div class="modal-card-content">
           <div class="settings-grid-2">
             <label class="modal-field">
-              <span>服务名称</span>
+              <span>{{ t('mcp.colName') }}</span>
               <input id="mcp-name" v-model="draftName" maxlength="80" :disabled="anyBusy" @input="clearFeedback">
             </label>
             <div class="modal-field">
-              <label for="mcp-transport">传输方式</label>
-              <DarkSelect id="mcp-transport" v-model="draftTransport" :options="TRANSPORT_OPTIONS" aria-label="传输方式" :disabled="anyBusy" @change="clearFeedback" />
+              <label for="mcp-transport">{{ t('mcp.transportLabel') }}</label>
+              <DarkSelect id="mcp-transport" v-model="draftTransport" :options="[...transportOptions]" :aria-label="t('mcp.transportLabel')" :disabled="anyBusy" @change="clearFeedback" />
             </div>
           </div>
 
           <div v-if="draftTransport === 'stdio'" class="settings-grid-2">
             <label class="modal-field">
-              <span>启动命令</span>
-              <input id="mcp-command" v-model="draftCommand" maxlength="512" placeholder="输入命令" :disabled="anyBusy" @input="clearFeedback">
+              <span>{{ t('mcp.commandLabel') }}</span>
+              <input id="mcp-command" v-model="draftCommand" maxlength="512" :placeholder="t('mcp.commandPlaceholder')" :disabled="anyBusy" @input="clearFeedback">
             </label>
             <label class="modal-field">
-              <span>启动参数（每行一项）</span>
-              <textarea id="mcp-args" v-model="draftArgsText" rows="2" placeholder="输入参数" :disabled="anyBusy" @input="clearFeedback" />
+              <span>{{ t('mcp.argsLabel') }}</span>
+              <textarea id="mcp-args" v-model="draftArgsText" rows="2" :placeholder="t('mcp.argsPlaceholder')" :disabled="anyBusy" @input="clearFeedback" />
             </label>
           </div>
           <label v-else class="modal-field">
-            <span>服务地址</span>
+            <span>{{ t('mcp.urlLabel') }}</span>
             <input
               id="mcp-url"
               v-model="draftUrl"
@@ -330,53 +332,53 @@ defineExpose({ cancelEdit })
 
           <div v-if="draftTransport === 'stdio'" class="settings-field">
             <div class="settings-label-row">
-              <span>环境变量</span>
+              <span>{{ t('mcp.envLabel') }}</span>
               <button type="button" class="text-button" :disabled="anyBusy" @click="addRow('env')">
-                <Icon name="plus" :size="14" />添加变量
+                <Icon name="plus" :size="14" />{{ t('mcp.addEnv') }}
               </button>
             </div>
             <div v-for="(row, index) in envRows" :key="index" class="kv-row">
-              <input v-model="row.key" aria-label="变量名称" placeholder="变量名称" :disabled="anyBusy">
-              <input v-model="row.value" aria-label="变量值" type="password" autocomplete="off" :placeholder="row.hadSavedValue ? '已保存，留空保留' : '变量值'" :disabled="anyBusy">
-              <button type="button" class="icon-button" aria-label="移除变量" :disabled="anyBusy" @click="removeRow('env', index)"><Icon name="delete" :size="16" /></button>
+              <input v-model="row.key" :aria-label="t('mcp.envKeyLabel')" :placeholder="t('mcp.envKeyLabel')" :disabled="anyBusy">
+              <input v-model="row.value" :aria-label="t('mcp.envValueLabel')" type="password" autocomplete="off" :placeholder="row.hadSavedValue ? t('mcp.savedKeepPlaceholder') : t('mcp.envValueLabel')" :disabled="anyBusy">
+              <button type="button" class="icon-button" :aria-label="t('mcp.removeEnvAria')" :disabled="anyBusy" @click="removeRow('env', index)"><Icon name="delete" :size="16" /></button>
             </div>
           </div>
           <div v-else class="settings-field">
             <div class="settings-label-row">
-              <span>自定义请求头</span>
+              <span>{{ t('mcp.headersLabel') }}</span>
               <button type="button" class="text-button" :disabled="anyBusy" @click="addRow('headers')">
-                <Icon name="plus" :size="14" />添加请求头
+                <Icon name="plus" :size="14" />{{ t('mcp.addHeader') }}
               </button>
             </div>
             <div v-for="(row, index) in headerRows" :key="index" class="kv-row">
-              <input v-model="row.key" aria-label="请求头名称" placeholder="请求头名称" :disabled="anyBusy">
-              <input v-model="row.value" aria-label="请求头值" type="password" autocomplete="off" :placeholder="row.hadSavedValue ? '已保存，留空保留' : '请求头值'" :disabled="anyBusy">
-              <button type="button" class="icon-button" aria-label="移除请求头" :disabled="anyBusy" @click="removeRow('headers', index)"><Icon name="delete" :size="16" /></button>
+              <input v-model="row.key" :aria-label="t('mcp.headerKeyLabel')" :placeholder="t('mcp.headerKeyLabel')" :disabled="anyBusy">
+              <input v-model="row.value" :aria-label="t('mcp.headerValueLabel')" type="password" autocomplete="off" :placeholder="row.hadSavedValue ? t('mcp.savedKeepPlaceholder') : t('mcp.headerValueLabel')" :disabled="anyBusy">
+              <button type="button" class="icon-button" :aria-label="t('mcp.removeHeaderAria')" :disabled="anyBusy" @click="removeRow('headers', index)"><Icon name="delete" :size="16" /></button>
             </div>
           </div>
         </div>
       </section>
 
       <section class="modal-card">
-        <h4>执行设置</h4>
+        <h4>{{ t('mcp.sectionExecution') }}</h4>
         <div class="modal-card-content">
           <label class="settings-toggle-card">
-            <span>启用此 MCP 服务</span>
+            <span>{{ t('mcp.enableServer') }}</span>
             <input v-model="draftEnabled" class="settings-switch" type="checkbox" role="switch" :disabled="anyBusy">
           </label>
           <label class="settings-toggle-card">
-            <span>工具调用前无需确认</span>
+            <span>{{ t('mcp.skipConfirmation') }}</span>
             <input v-model="draftSkipConfirm" class="settings-switch" type="checkbox" role="switch" :disabled="anyBusy">
           </label>
           <div class="settings-connection-test">
             <button type="button" class="provider-probe-btn" :disabled="anyBusy" @click="runTest">
-              <Icon name="refresh" :size="14" />{{ testBusy ? '测试连接中…' : '测试连接并获取工具' }}
+              <Icon name="refresh" :size="14" />{{ testBusy ? t('mcp.testing') : t('mcp.testConnection') }}
             </button>
             <p v-if="testError" class="error small" role="alert">{{ testError }}</p>
             <div v-else-if="testResult" class="settings-notice small" role="status">
               <p class="settings-connection-feedback">
-                <span class="provider-default-badge">连接成功</span>
-                <span>发现 {{ testResult.tools.length }} 个工具 · {{ testResult.latency_ms }} ms</span>
+                <span class="provider-default-badge">{{ t('mcp.connectSuccess') }}</span>
+                <span>{{ t('mcp.discoveredTools', { count: testResult.tools.length, ms: testResult.latency_ms }) }}</span>
               </p>
               <div v-if="testResult.tools.length" class="provider-check-grid mcp-tool-tags">
                 <span v-for="tool in testResult.tools" :key="tool.safe_name" class="provider-proto-tag" :title="tool.description">{{ tool.name }}</span>
@@ -391,10 +393,10 @@ defineExpose({ cancelEdit })
       <p v-if="localError" class="settings-footer-status error small" role="alert">{{ localError }}</p>
       <div class="settings-footer-actions">
         <button v-if="editingIndex >= 0" type="button" class="settings-danger-action" :disabled="anyBusy" @click="removeServer(editingIndex)">
-          <Icon name="delete" :size="15" />删除服务
+          <Icon name="delete" :size="15" />{{ t('mcp.deleteServer') }}
         </button>
-        <button type="button" :disabled="anyBusy" @click="cancelEdit">取消</button>
-        <button type="button" class="accent" :disabled="anyBusy" @click="saveDraft">保存服务</button>
+        <button type="button" :disabled="anyBusy" @click="cancelEdit">{{ t('common.cancel') }}</button>
+        <button type="button" class="accent" :disabled="anyBusy" @click="saveDraft">{{ t('mcp.saveServer') }}</button>
       </div>
     </footer>
   </template>

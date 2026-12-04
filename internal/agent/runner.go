@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -342,6 +343,12 @@ func mergeStreamChunks(chunks []*schema.Message) *schema.Message {
 		out.ReasoningContent += c.ReasoningContent
 		if c.ResponseMeta != nil {
 			out.ResponseMeta = c.ResponseMeta
+		}
+		if len(c.Extra) > 0 {
+			if out.Extra == nil {
+				out.Extra = make(map[string]any, len(c.Extra))
+			}
+			maps.Copy(out.Extra, c.Extra)
 		}
 		for _, tc := range c.ToolCalls {
 			var acc *callAccum

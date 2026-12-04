@@ -1,6 +1,8 @@
 .workspace {
   --workspace-left-width: 244px;
   --workspace-inspector-width: 376px;
+  --toast-left-inset: var(--workspace-left-width);
+  --toast-right-inset: var(--workspace-inspector-width);
   display: grid;
   grid-template-columns: var(--workspace-left-width) minmax(0, 1fr) var(--workspace-inspector-width);
   height: 100dvh;
@@ -15,7 +17,12 @@
 
 .workspace.inspector-closed,
 .workspace.workspace-hub-mode {
+  --toast-right-inset: 0px;
   grid-template-columns: var(--workspace-left-width) minmax(0, 1fr);
+}
+
+.workspace.expanded-workspace {
+  --toast-right-inset: 0px;
 }
 
 .inspector-closed:not(.expanded-workspace) > .inspector,

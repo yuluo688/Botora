@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   createBotMemory,
   deleteBotMemoryItem,
@@ -8,12 +8,15 @@ import {
   updateBotMemory,
 } from '@/api'
 import DarkSelect, { type DarkSelectOption } from '@/components/common/DarkSelect.vue'
+import { useLocale } from '@/composables/useLocale'
 import { formatErrorMessage } from '@/utils/format'
 import type { BotMemoryItem, MemoryKind } from '@/types'
 
 const props = defineProps<{
   botId: string
 }>()
+
+const { t } = useLocale()
 
 const items = ref<BotMemoryItem[]>([])
 const loading = ref(false)
@@ -25,26 +28,26 @@ const newKind = ref<MemoryKind>('fact')
 const newPinned = ref(false)
 const notice = ref('')
 
-const KIND_LABELS: Record<string, string> = {
-  preference: '偏好',
-  fact: '事实',
-  procedural: '流程',
-  lesson: '教训',
-  episodic: '经历',
-}
+const kindLabels = computed<Record<string, string>>(() => ({
+  preference: t('memory.kind.preference'),
+  fact: t('memory.kind.fact'),
+  procedural: t('memory.kind.procedural'),
+  lesson: t('memory.kind.lesson'),
+  episodic: t('memory.kind.episodic'),
+}))
 
-const ADD_KIND_OPTIONS: DarkSelectOption[] = [
-  { value: 'fact', label: '事实' },
-  { value: 'preference', label: '偏好' },
-  { value: 'procedural', label: '流程' },
-  { value: 'lesson', label: '教训' },
-  { value: 'episodic', label: '经历' },
-]
+const addKindOptions = computed<DarkSelectOption[]>(() => [
+  { value: 'fact', label: t('memory.kind.fact') },
+  { value: 'preference', label: t('memory.kind.preference') },
+  { value: 'procedural', label: t('memory.kind.procedural') },
+  { value: 'lesson', label: t('memory.kind.lesson') },
+  { value: 'episodic', label: t('memory.kind.episodic') },
+])
 
-const FILTER_KIND_OPTIONS: DarkSelectOption[] = [
-  { value: '', label: '全部类别' },
-  ...ADD_KIND_OPTIONS,
-]
+const filterKindOptions = computed<DarkSelectOption[]>(() => [
+  { value: '', label: t('memory.filterAll') },
+  ...addKindOptions.value,
+])
 
 async function load(): Promise<void> {
   if (!props.botId) return
@@ -119,7 +122,9 @@ async function removeItem(item: BotMemoryItem): Promise<void> {
 async function runSweep(): Promise<void> {
   try {
     const res = await sweepBotMemories(props.botId)
-    notice.value = res.archived > 0 ? `已归档 ${res.archived} 条过期或低频记忆` : '暂无需要清理的记忆'
+    notice.value = res.archived > 0
+      ? t('memory.sweepArchived', { count: res.archived })
+      : t('memory.sweepEmpty')
     await load()
   } catch (err) {
     notice.value = formatErrorMessage(err)
@@ -131,12 +136,12 @@ async function runSweep(): Promise<void> {
   <div class="memory-inspector">
     <div class="memory-inspector-head">
       <div class="memory-head-top">
-        <h4>长期记忆</h4>
+        <h4>{{ t('memory.title') }}</h4>
         <button type="button" class="memory-sweep-btn" :disabled="loading" @click="runSweep">
-          清理衰减记忆
+          {{ t('memory.sweepBtn') }}
         </button>
       </div>
-      <p class="hint memory-subhint">自动记录跨会话偏好、长期事实与排错经验，敏感密钥自动脱敏。</p>
+      <p class="hint memory-subhint">{{ t('memory.subhint') }}</p>
     </div>
 
     <form class="memory-add-row" @submit.prevent="addItem">
@@ -144,22 +149,22 @@ async function runSweep(): Promise<void> {
         v-model="newContent"
         type="text"
         maxlength="600"
-        placeholder="新增记忆条（例如：部署统一使用 SQLite WAL）"
+        :placeholder="t('memory.addPlaceholder')"
       >
       <div class="memory-row-actions">
         <DarkSelect
           v-model="newKind"
           class="memory-kind-select"
           variant="compact"
-          :options="ADD_KIND_OPTIONS"
-          aria-label="记忆类型"
+          :options="addKindOptions"
+          :aria-label="t('memory.kindAria')"
         />
         <label class="memory-check-pill">
           <input v-model="newPinned" type="checkbox">
-          <span>置顶</span>
+          <span>{{ t('memory.pin') }}</span>
         </label>
         <button type="submit" class="accent memory-submit-btn" :disabled="!newContent.trim()">
-          添加
+          {{ t('memory.addBtn') }}
         </button>
       </div>
     </form>
@@ -169,24 +174,24 @@ async function runSweep(): Promise<void> {
         <input
           v-model="query"
           type="search"
-          placeholder="搜索长期记忆关键词…"
+          :placeholder="t('memory.searchPlaceholder')"
           @keyup.enter="load"
         >
-        <button type="button" class="memory-search-btn" @click="load">检索</button>
+        <button type="button" class="memory-search-btn" @click="load">{{ t('memory.searchBtn') }}</button>
       </div>
       <div class="memory-row-actions">
         <DarkSelect
           v-model="kindFilter"
           class="memory-kind-select"
           variant="compact"
-          :options="FILTER_KIND_OPTIONS"
-          aria-label="按类别筛选"
+          :options="filterKindOptions"
+          :aria-label="t('memory.filterKindAria')"
         />
         <label class="memory-check-pill">
           <input v-model="showArchived" type="checkbox">
-          <span>含已归档</span>
+          <span>{{ t('memory.includeArchived') }}</span>
         </label>
-        <span v-if="items.length" class="memory-count">{{ items.length }} 条</span>
+        <span v-if="items.length" class="memory-count">{{ t('memory.count', { count: items.length }) }}</span>
       </div>
     </div>
 
@@ -195,24 +200,24 @@ async function runSweep(): Promise<void> {
     <ul v-if="items.length" class="memory-card-list">
       <li v-for="item in items" :key="item.id" :class="['memory-card', { archived: !!item.archived_at }]">
         <div class="memory-card-meta">
-          <span class="memory-tag">{{ KIND_LABELS[item.kind] || item.kind }}</span>
-          <span v-if="item.pinned" class="memory-tag pin">置顶</span>
-          <span v-if="item.trust_level === 'untrusted'" class="memory-tag warn">外部参考</span>
-          <span class="memory-stat">检索 {{ item.access_count }} 次</span>
+          <span class="memory-tag">{{ kindLabels[item.kind] || item.kind }}</span>
+          <span v-if="item.pinned" class="memory-tag pin">{{ t('memory.pin') }}</span>
+          <span v-if="item.trust_level === 'untrusted'" class="memory-tag warn">{{ t('memory.untrustedBadge') }}</span>
+          <span class="memory-stat">{{ t('memory.accessCount', { count: item.access_count }) }}</span>
         </div>
         <p class="memory-card-body">{{ item.content }}</p>
         <div class="memory-card-actions">
           <button type="button" class="memory-action-btn" @click="togglePin(item)">
-            {{ item.pinned ? '取消置顶' : '置顶' }}
+            {{ item.pinned ? t('memory.unpin') : t('memory.pin') }}
           </button>
           <button type="button" class="memory-action-btn" @click="toggleArchive(item)">
-            {{ item.archived_at ? '恢复' : '归档' }}
+            {{ item.archived_at ? t('memory.restore') : t('memory.archive') }}
           </button>
-          <button type="button" class="memory-action-btn danger-link" @click="removeItem(item)">删除</button>
+          <button type="button" class="memory-action-btn danger-link" @click="removeItem(item)">{{ t('common.delete') }}</button>
         </div>
       </li>
     </ul>
-    <p v-else class="hint memory-empty">{{ loading ? '正在加载长期记忆…' : '暂无匹配的长期记忆条目。' }}</p>
+    <p v-else class="hint memory-empty">{{ loading ? t('memory.loading') : t('memory.empty') }}</p>
   </div>
 </template>
 

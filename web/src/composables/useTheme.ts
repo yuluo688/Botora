@@ -1,4 +1,5 @@
-import { readonly, ref } from 'vue'
+import { computed, readonly, ref } from 'vue'
+import { translate } from '@/composables/useLocale'
 
 export type ThemePreference = 'system' | 'light' | 'dark'
 export type ResolvedTheme = 'light' | 'dark'
@@ -10,6 +11,12 @@ export const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: strin
   { value: 'light', label: '浅色模式' },
   { value: 'dark', label: '深色模式' },
 ]
+
+export const themeOptions = computed<ReadonlyArray<{ value: ThemePreference; label: string }>>(() => [
+  { value: 'system', label: translate('theme.system') },
+  { value: 'light', label: translate('theme.light') },
+  { value: 'dark', label: translate('theme.dark') },
+])
 
 const LIGHT_THEME_COLOR = '#f7f8f4'
 const DARK_THEME_COLOR = '#131614'

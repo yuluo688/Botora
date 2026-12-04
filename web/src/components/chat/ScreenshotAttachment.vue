@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import ImageLightbox, { type LightboxImageItem } from '@/components/common/ImageLightbox.vue'
+import { useLocale } from '@/composables/useLocale'
 import { extractHostname, isHttpUrl } from '@/utils/url'
 import type { ScreenshotInfo } from '@/types'
+
+const { t } = useLocale()
 
 const props = defineProps<{
   botId: string
@@ -20,7 +23,7 @@ const height = computed(() => props.screenshot.height || 760)
 const landscape = computed(() => width.value > height.value)
 const isHostShot = computed(() => Boolean(props.screenshot.host))
 const host = computed(() => {
-  if (isHostShot.value) return '宿主机电脑桌面'
+  if (isHostShot.value) return t('chat.hostDesktop')
   return extractHostname(props.screenshot.url) || props.screenshot.url
 })
 const downloadName = computed(() =>
@@ -45,12 +48,12 @@ const lightboxItems = computed<LightboxImageItem[]>(() => [
       target="_blank"
       rel="noopener"
       class="screenshot-preview screenshot-preview-btn"
-      aria-label="放大查看截图"
+      :aria-label="t('chat.zoomScreenshot')"
       @click.prevent="lightboxOpen = true"
     >
       <img
         :src="path"
-        :alt="isHostShot ? '宿主机桌面截图' : 'Bot 浏览器视口截图'"
+        :alt="isHostShot ? t('chat.hostDesktopScreenshotAlt') : t('chat.browserViewportScreenshotAlt')"
         :width="width"
         :height="height"
         loading="lazy"
@@ -60,30 +63,30 @@ const lightboxItems = computed<LightboxImageItem[]>(() => [
       <p class="muted small">
         {{
           isHostShot
-            ? '本次任务截取 · 电脑屏幕'
+            ? t('chat.captureHostScreen')
             : screenshot.workspace && height > 810
-              ? '本次任务截取 · 整页'
-              : '本次任务截取 · 当前视口'
+              ? t('chat.captureFullPage')
+              : t('chat.captureViewport')
         }}
       </p>
       <p class="muted small">
         {{ host }} · {{ width }} × {{ height }} ·
-        {{ isHostShot ? '宿主机桌面截图' : 'Bot 浏览器，画面可能包含登录信息' }}
+        {{ isHostShot ? t('chat.hostDesktopScreenshotAlt') : t('chat.screenshotMayContainLogin') }}
       </p>
       <div class="screenshot-actions">
         <button type="button" class="text-button" @click="lightboxOpen = true">
-          放大查看
+          {{ t('chat.zoomView') }}
         </button>
-        <a :href="path" target="_blank" rel="noopener">打开原图 ↗</a>
+        <a :href="path" target="_blank" rel="noopener">{{ t('chat.openOriginalImage') }}</a>
         <a
           v-if="!isHostShot && isHttpUrl(screenshot.url)"
           :href="screenshot.url"
           target="_blank"
           rel="noreferrer"
         >
-          截图来源 ↗
+          {{ t('chat.screenshotSource') }}
         </a>
-        <a :href="`${path}?download=1`" :download="downloadName">下载截图 ↓</a>
+        <a :href="`${path}?download=1`" :download="downloadName">{{ t('chat.downloadScreenshot') }}</a>
       </div>
     </figcaption>
     <ImageLightbox

@@ -1,27 +1,47 @@
-import { TASK_STATE_LABELS } from '@/constants/taskStates'
+import { getTaskStateLabel } from '@/constants/taskStates'
+import { getResolvedLocale, translate } from '@/composables/useLocale'
 import type { AttachmentInfo, ChatTurn } from '@/types'
 
-const countFormatter = new Intl.NumberFormat('zh-CN')
+const countFormatters = new Map<string, Intl.NumberFormat>()
+const messageClockFormatters = new Map<string, Intl.DateTimeFormat>()
+
+function getCountFormatter(): Intl.NumberFormat {
+  const loc = getResolvedLocale()
+  let fmt = countFormatters.get(loc)
+  if (!fmt) {
+    fmt = new Intl.NumberFormat(loc)
+    countFormatters.set(loc, fmt)
+  }
+  return fmt
+}
+
+function getMessageClockFormatter(): Intl.DateTimeFormat {
+  const loc = getResolvedLocale()
+  let fmt = messageClockFormatters.get(loc)
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(loc, {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    })
+    messageClockFormatters.set(loc, fmt)
+  }
+  return fmt
+}
 
 export function formatCount(value: number): string {
-  return countFormatter.format(value)
+  return getCountFormatter().format(value)
 }
 
 export function formatTaskState(task?: { kind?: string; state?: string } | null): string {
-  if (!task) return TASK_STATE_LABELS.idle
-  if (task.kind === 'chat' && task.state === 'succeeded') return '已回复'
-  return TASK_STATE_LABELS[task.state ?? ''] ?? task.state ?? ''
+  if (!task) return getTaskStateLabel('idle')
+  if (task.kind === 'chat' && task.state === 'succeeded') return translate('state.replied')
+  return getTaskStateLabel(task.state)
 }
-
-const messageClock = new Intl.DateTimeFormat('zh-CN', {
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-})
 
 export function formatMessageClock(value: string): string {
   const date = new Date(value)
-  return Number.isNaN(date.valueOf()) ? '' : messageClock.format(date)
+  return Number.isNaN(date.valueOf()) ? '' : getMessageClockFormatter().format(date)
 }
 
 export function formatMessageDividerTime(value?: string, nowInput?: Date): string {
@@ -29,16 +49,35 @@ export function formatMessageDividerTime(value?: string, nowInput?: Date): strin
   const date = new Date(value)
   if (Number.isNaN(date.valueOf())) return ''
   const now = nowInput ?? new Date()
-  const time = messageClock.format(date)
+  const time = getMessageClockFormatter().format(date)
   const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).valueOf()
   const diffDays = Math.round((dayStart(now) - dayStart(date)) / 86_400_000)
 
-  if (diffDays === 0) return `今天 ${time}`
-  if (diffDays === 1) return `昨天 ${time}`
-  if (date.getFullYear() === now.getFullYear()) {
-    return `${date.getMonth() + 1}月${date.getDate()}日 ${time}`
+  if (diffDays === 0) return translate('format.todayTime', { time })
+  if (diffDays === 1) return translate('format.yesterdayTime', { time })
+  const loc = getResolvedLocale()
+  if (loc === 'en') {
+    const sameYear = date.getFullYear() === now.getFullYear()
+    const datePart = new Intl.DateTimeFormat('en', {
+      month: 'short',
+      day: 'numeric',
+      ...(sameYear ? {} : { year: 'numeric' }),
+    }).format(date)
+    return `${datePart} ${time}`
   }
-  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${time}`
+  if (date.getFullYear() === now.getFullYear()) {
+    return translate('format.monthDayTime', {
+      month: date.getMonth() + 1,
+      day: date.getDate(),
+      time,
+    })
+  }
+  return translate('format.fullDateTime', {
+    year: date.getFullYear(),
+    month: date.getMonth() + 1,
+    day: date.getDate(),
+    time,
+  })
 }
 
 export function shouldShowMessageTime(
@@ -61,7 +100,7 @@ export function formatSidebarTime(value?: string): string {
   if (Number.isNaN(date.valueOf())) return ''
   const today = date.toDateString() === new Date().toDateString()
   return date.toLocaleString(
-    'zh-CN',
+    getResolvedLocale(),
     today ? { hour: 'numeric', minute: '2-digit' } : { month: 'numeric', day: 'numeric' },
   )
 }
@@ -79,7 +118,9 @@ export function formatSidebarPreview(text?: string): string {
     .replace(/`{3,}[ \t]*(?:[a-zA-Z0-9_+#.-]+[ \t]*(?=\r?\n|$))?\s*/g, ' ')
     .replace(/`{3,}/g, ' ')
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, (_, alt: string) =>
-      alt.trim() ? `[图片: ${alt.trim()}]` : '[图片]',
+      alt.trim()
+        ? translate('format.previewImageWithAlt', { alt: alt.trim() })
+        : translate('format.previewImage'),
     )
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     .replace(/`([^`]*)`/g, '$1')
@@ -89,8 +130,8 @@ export function formatSidebarPreview(text?: string): string {
     .trim()
 }
 
-export function formatErrorMessage(err: unknown, fallback = '操作失败'): string {
+export function formatErrorMessage(err: unknown, fallback?: string): string {
   if (err instanceof Error && err.message) return err.message
   if (typeof err === 'string' && err) return err
-  return fallback
+  return fallback ?? translate('common.operationFailed')
 }

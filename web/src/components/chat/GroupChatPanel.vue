@@ -18,6 +18,7 @@ import {
   useMessageMenuController,
 } from '@/composables/useChatThread'
 import { useComposerImages } from '@/composables/useComposerImages'
+import { useLocale } from '@/composables/useLocale'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import { useToast } from '@/composables/useToast'
 import { formatErrorMessage, formatMessageClock, formatMessageDividerTime, shouldShowMessageTime } from '@/utils/format'
@@ -84,6 +85,7 @@ const emit = defineEmits<{
   refresh: []
 }>()
 
+const { t } = useLocale()
 const isCoarsePointer = useMediaQuery('(pointer: coarse)')
 const isNarrow = useMediaQuery('(max-width: 850px)')
 const isTouchActions = useMediaQuery('(max-width: 850px), (hover: none), (pointer: coarse)')
@@ -211,27 +213,31 @@ function buildActions(msg: GroupMessage): ContextMenuItem[] {
   return [
     ...(hasText
       ? [
-          { id: 'copy', label: '复制文本', icon: 'copy' as const },
-          { id: 'quote', label: '引用回复', icon: 'quote' as const },
+          { id: 'copy', label: t('chat.copyText'), icon: 'copy' as const },
+          { id: 'quote', label: t('chat.quoteReply'), icon: 'quote' as const },
         ]
       : []),
     ...(hasMention
-      ? [{ id: 'mention', label: `@ ${findBot(msg.sender_bot_id)?.name || '成员'}`, icon: 'at' as const }]
+      ? [{ id: 'mention', label: `@ ${findBot(msg.sender_bot_id)?.name || t('group.memberFallback')}`, icon: 'at' as const }]
       : []),
     ...(hasText || hasMention ? [{ separator: true as const }] : []),
     {
       id: 'delete',
-      label: '删除消息',
+      label: t('chat.deleteMessage'),
       icon: 'delete',
       danger: true,
       disabled: isDiscussing.value,
-      hint: isDiscussing.value ? '讨论中' : '',
+      hint: isDiscussing.value ? t('group.discussing') : '',
     },
   ]
 }
 
 function messageMenuTitle(msg: GroupMessage): string {
-  return msg.sender_type === 'user' ? '你的消息' : `${findBot(msg.sender_bot_id)?.name || '成员'} · 回复`
+  return msg.sender_type === 'user'
+    ? t('chat.yourMessageTitle')
+    : t('group.memberReplyTitle', {
+        name: findBot(msg.sender_bot_id)?.name || t('group.memberFallback'),
+      })
 }
 
 function messageAnchorKey(msg: GroupMessage): string {
@@ -301,8 +307,8 @@ async function runMessageAction(id: string, msg: GroupMessage): Promise<void> {
   if (id === 'quote') {
     const senderName =
       msg.sender_type === 'user'
-        ? '你'
-        : (findBot(msg.sender_bot_id)?.name || msg.sender_bot_id || 'Bot')
+        ? t('common.you')
+        : (findBot(msg.sender_bot_id)?.name || msg.sender_bot_id || t('common.bot'))
     quote.value = {
       text: msg.body,
       role: msg.sender_type === 'user' ? 'user' : 'bot',
@@ -347,7 +353,7 @@ async function handleStop(): Promise<void> {
   try {
     await stopGroupRun(props.group.id)
     emit('refresh')
-    showToast('已停止群聊讨论')
+    showToast(t('group.stoppedDiscussion'))
   } catch (err) {
     showToast(formatErrorMessage(err))
   } finally {
@@ -539,14 +545,14 @@ watch(
   >
     <div v-if="composerImages.dragging.value && session.chat" class="drop-overlay">
       <Icon name="attachment" :size="28" />
-      <strong>松开上传附件</strong>
+      <strong>{{ t('chat.dropToUpload') }}</strong>
     </div>
 
     <div
       ref="log"
       class="chat-log"
       role="log"
-      aria-label="群聊消息"
+      :aria-label="t('group.messagesAria')"
       tabindex="0"
       @scroll.passive="onScroll"
     >
@@ -555,7 +561,7 @@ watch(
         class="thread-flow"
         :class="{ 'thread-empty': conversation && !messages.length }"
       >
-        <p v-if="!conversation" class="muted">正在同步群聊…</p>
+        <p v-if="!conversation" class="muted">{{ t('group.syncing') }}</p>
         <div v-else-if="!messages.length" class="chat-empty">
           <div class="group-empty-avatars">
             <BotAvatar
@@ -569,8 +575,8 @@ watch(
           <h2>{{ group.name }}</h2>
           <p v-if="group.topic" class="muted preserve empty-role">{{ group.topic }}</p>
           <div v-if="session.chat" class="suggestions">
-            <button type="button" @click="suggest('请各位从各自角度讨论一下这个问题，并给出可落地的方案：')">
-              发起多角度讨论
+            <button type="button" @click="suggest(t('group.suggestDiscussPrompt'))">
+              {{ t('group.suggestDiscussBtn') }}
             </button>
             <button
               v-for="m in members.slice(0, 3)"
@@ -590,7 +596,7 @@ watch(
           :disabled="loadingOlder"
           @click="loadOlder"
         >
-          {{ loadingOlder ? '正在加载…' : '加载更早消息' }}
+          {{ loadingOlder ? t('chat.loading') : t('chat.loadOlder') }}
         </button>
         <p v-if="historyError" role="alert" class="error history-error">{{ historyError }}</p>
 
@@ -612,11 +618,11 @@ watch(
             v-if="msg.sender_type === 'user'"
             class="message-hover-wrap user"
           >
-            <div class="message-hover-actions" aria-label="快捷消息操作">
+            <div class="message-hover-actions" :aria-label="t('chat.quickUserActions')">
               <button
                 v-if="msg.body"
                 type="button"
-                title="复制"
+                :title="t('common.copy')"
                 @click.stop="runMessageAction('copy', msg)"
               >
                 <Icon name="copy" :size="13" />
@@ -624,14 +630,14 @@ watch(
               <button
                 v-if="msg.body"
                 type="button"
-                title="引用"
+                :title="t('chat.quote')"
                 @click.stop="runMessageAction('quote', msg)"
               >
                 <Icon name="quote" :size="13" />
               </button>
               <button
                 type="button"
-                title="删除"
+                :title="t('common.delete')"
                 :disabled="isDiscussing"
                 @click.stop="runMessageAction('delete', msg)"
               >
@@ -705,29 +711,29 @@ watch(
                   class="group-actions-toggle"
                   :data-message-menu-toggle="`bot:${msg.id}`"
                   :aria-expanded="messageMenu.isOpenFor(`bot:${msg.id}`)"
-                  aria-label="消息操作"
+                  :aria-label="t('common.messageActions')"
                   @click.stop="toggleBotMoreMenu($event, msg)"
                 >
                   <Icon name="more" :size="14" />
                 </button>
                 <div v-if="msg.body" class="message-hover-actions inline">
-                  <button type="button" title="复制" @click.stop="runMessageAction('copy', msg)">
+                  <button type="button" :title="t('common.copy')" @click.stop="runMessageAction('copy', msg)">
                     <Icon name="copy" :size="13" />
                   </button>
-                  <button type="button" title="引用" @click.stop="runMessageAction('quote', msg)">
+                  <button type="button" :title="t('chat.quote')" @click.stop="runMessageAction('quote', msg)">
                     <Icon name="quote" :size="13" />
                   </button>
                   <button
                     v-if="msg.sender_bot_id"
                     type="button"
-                    title="@追问"
+                    :title="t('group.mentionAsk')"
                     @click.stop="runMessageAction('mention', msg)"
                   >
                     <Icon name="at" :size="13" />
                   </button>
                   <button
                     type="button"
-                    title="删除"
+                    :title="t('common.delete')"
                     :disabled="isDiscussing"
                     @click.stop="runMessageAction('delete', msg)"
                   >
@@ -769,10 +775,10 @@ watch(
 
             <div v-if="isHttpsUrl(msg.browse_artifact_url)" class="chat-artifact">
               <a :href="msg.browse_artifact_url" target="_blank" rel="noreferrer">
-                {{ msg.browse_evidence ? '打开摘录来源 ↗' : '打开已访问的网页 ↗' }}
+                {{ msg.browse_evidence ? t('chat.openExcerptSource') : t('chat.openVisitedWebpage') }}
               </a>
               <p v-if="msg.browse_evidence" class="muted small browse-evidence">
-                核对摘录：{{ msg.browse_evidence }}
+                {{ t('chat.verifiedExcerpt', { excerpt: msg.browse_evidence }) }}
               </p>
             </div>
 
@@ -802,11 +808,11 @@ watch(
           type="button"
           @click="showLatest"
         >
-          <Icon name="down" :size="16" /> 回到最新
+          <Icon name="down" :size="16" /> {{ t('chat.jumpLatest') }}
         </button>
 
         <div v-if="!session.chat" class="model-offline">
-          <span>群聊协作需要先配置对话模型</span>
+          <span>{{ t('group.modelRequiredHint') }}</span>
           <button
             v-if="session.settings"
             type="button"
@@ -814,7 +820,7 @@ watch(
             :disabled="!controlsActive"
             @click="emit('settings')"
           >
-            配置模型 <Icon name="arrowRight" :size="12" />
+            {{ t('chat.configureModelBtn') }} <Icon name="arrowRight" :size="12" />
           </button>
         </div>
 
@@ -828,7 +834,7 @@ watch(
         />
 
         <div v-if="mentionOpen && filteredMentionBots.length" class="mention-popover">
-          <p :id="`${mentionListId}-title`">{{ isNarrow ? '选择群成员' : '点名成员' }}</p>
+          <p :id="`${mentionListId}-title`">{{ isNarrow ? t('group.selectMembersNarrow') : t('group.mentionMembers') }}</p>
           <div :id="mentionListId" role="listbox" :aria-labelledby="`${mentionListId}-title`">
             <button
               v-for="(m, idx) in filteredMentionBots"
@@ -851,9 +857,9 @@ watch(
         </div>
 
         <div v-if="isDiscussing && isNarrow" class="mobile-group-run">
-          <span class="badge" data-state="running">讨论中</span>
+          <span class="badge" data-state="running">{{ t('group.discussing') }}</span>
           <button type="button" :disabled="controlBusy || !controlsActive" @click="handleStop">
-            <Icon name="stop" :size="14" />{{ controlBusy ? '停止中…' : '停止讨论' }}
+            <Icon name="stop" :size="14" />{{ controlBusy ? t('group.stopping') : t('group.stopDiscussion') }}
           </button>
         </div>
 
@@ -866,14 +872,14 @@ watch(
           />
 
           <div class="composer-bar">
-            <label class="sr-only" for="group-chat-message">在 {{ group.name }} 发言</label>
+            <label class="sr-only" for="group-chat-message">{{ t('group.composerLabel', { name: group.name }) }}</label>
             <textarea
               id="group-chat-message"
               ref="composer"
               v-model="text"
               rows="1"
               :disabled="!session.chat"
-              :placeholder="isNarrow ? '发送消息…' : '输入消息，或用 @ 点名 Bot'"
+              :placeholder="isNarrow ? t('chat.placeholderMessage') : t('group.composerPlaceholderWide')"
               @input="handleInputUpdate"
               @keydown="onKeyDown"
               @paste="composerImages.onPaste"
@@ -891,8 +897,8 @@ watch(
             <button
               type="button"
               class="composer-tool-btn"
-              title="上传附件（支持图片与任意类型文件，可粘贴或拖放）"
-              aria-label="上传附件"
+              :title="t('chat.uploadAttachmentTitle')"
+              :aria-label="t('chat.uploadAttachment')"
               :disabled="!session.chat || composerImages.items.value.length >= composerImages.maxTotalItems.value"
               @click="imageInput?.click()"
             >
@@ -901,7 +907,7 @@ watch(
             <button
               type="button"
               class="composer-tool-btn mobile-mention-trigger"
-              aria-label="选择群成员"
+              :aria-label="t('group.selectMembersNarrow')"
               :aria-controls="mentionOpen && filteredMentionBots.length ? mentionListId : undefined"
               :aria-expanded="Boolean(mentionOpen && filteredMentionBots.length)"
               :disabled="!session.chat || !members.length"
@@ -916,19 +922,19 @@ watch(
               :class="{ 'is-stop': isStopMode }"
               :title="
                 isStopMode
-                  ? '停止当前讨论（输入文字或附件可插话）'
+                  ? t('group.stopDiscussionTitle')
                   : isDiscussing
-                    ? '发送群聊插话'
-                    : '发送群聊消息'
+                    ? t('group.sendInterject')
+                    : t('group.sendMessage')
               "
               :aria-label="
                 isStopMode
                   ? controlBusy
-                    ? '停止中'
-                    : '停止讨论'
+                    ? t('chat.stopping')
+                    : t('group.stopDiscussion')
                   : isDiscussing
-                    ? '发送群聊插话'
-                    : '发送群聊消息'
+                    ? t('group.sendInterject')
+                    : t('group.sendMessage')
               "
               :disabled="
                 isStopMode
@@ -968,8 +974,8 @@ watch(
   />
   <ConfirmDialog
     v-if="deleteTarget"
-    title="删除群聊消息"
-    text="从群聊记录中删除这条消息？之后的讨论上下文也会排除它。"
+    :title="t('group.deleteMessageTitle')"
+    :text="t('group.deleteMessageConfirm')"
     :busy="deleteBusy"
     :error="deleteError"
     @close="deleteTarget = null"

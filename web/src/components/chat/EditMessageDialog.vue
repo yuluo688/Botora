@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { onMounted, ref, useId } from 'vue'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
 import type { MessageQuote } from '@/types'
 import QuoteComposerStrip from './QuoteComposerStrip.vue'
+
+const { t } = useLocale()
 
 const props = withDefaults(
   defineProps<{
@@ -48,9 +51,9 @@ function submit(): void {
         <header class="modal-header">
           <div class="modal-title">
             <span class="modal-glyph"><Icon name="rename" :size="17" /></span>
-            <h2 :id="titleId">编辑消息</h2>
+            <h2 :id="titleId">{{ t('chat.editMessageTitle') }}</h2>
           </div>
-          <button class="icon-button" type="button" aria-label="关闭" @click="emit('close')">
+          <button class="icon-button" type="button" :aria-label="t('common.close')" @click="emit('close')">
             <Icon name="close" :size="16" />
           </button>
         </header>
@@ -62,12 +65,12 @@ function submit(): void {
             class="edit-message-quote"
             @clear="activeQuote = undefined"
           />
-          <textarea v-model="draft" autofocus aria-label="消息内容" />
-          <p :id="descriptionId">保存后将用这条消息重新生成回复。</p>
+          <textarea v-model="draft" autofocus :aria-label="t('chat.messageContentAria')" />
+          <p :id="descriptionId">{{ t('chat.editResendHint') }}</p>
         </div>
         <footer>
-          <button type="button" @click="emit('close')">取消</button>
-          <button type="submit" class="accent" :disabled="!canSend || !draft.trim()">保存并重发</button>
+          <button type="button" @click="emit('close')">{{ t('common.cancel') }}</button>
+          <button type="submit" class="accent" :disabled="!canSend || !draft.trim()">{{ t('chat.saveAndResend') }}</button>
         </footer>
       </form>
     </dialog>

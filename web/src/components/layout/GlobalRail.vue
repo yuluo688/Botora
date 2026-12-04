@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
+
+const { t } = useLocale()
 
 const props = withDefaults(defineProps<{
   globalPage: 'chat' | 'routines' | 'files' | 'usage' | 'settings'
@@ -12,25 +15,26 @@ const emit = defineEmits<{
   navigate: [page: 'chat' | 'routines' | 'files' | 'usage']
 }>()
 
-const routes = [
-  { id: 'chat', label: '对话', icon: 'chat' },
-  { id: 'routines', label: '定时任务', accessibleLabel: '全部定时任务', icon: 'repeat' },
-  { id: 'files', label: '文件', accessibleLabel: '全部文件', icon: 'folder' },
-  { id: 'usage', label: 'Token 用量', icon: 'list' },
-] as const
-
-const visibleRoutes = computed(() => routes.filter((route) => route.id !== 'usage' || props.tokenUsageEnabled !== false))
+const visibleRoutes = computed(() => {
+  const routes = [
+    { id: 'chat', label: t('nav.chat'), accessibleLabel: t('nav.chat'), icon: 'chat' },
+    { id: 'routines', label: t('sidebar.routines'), accessibleLabel: t('nav.allRoutines'), icon: 'repeat' },
+    { id: 'files', label: t('nav.files'), accessibleLabel: t('sidebar.allFiles'), icon: 'folder' },
+    { id: 'usage', label: t('nav.tokenUsage'), accessibleLabel: t('nav.tokenUsage'), icon: 'list' },
+  ] as const
+  return routes.filter((route) => route.id !== 'usage' || props.tokenUsageEnabled !== false)
+})
 </script>
 
 <template>
-  <nav class="global-rail" aria-label="主导航">
+  <nav class="global-rail" :aria-label="t('nav.mainAria')">
     <button
       v-for="route in visibleRoutes"
       :key="route.id"
       class="rail-button"
       type="button"
       :aria-current="globalPage === route.id ? 'page' : undefined"
-      :aria-label="'accessibleLabel' in route ? route.accessibleLabel : route.label"
+      :aria-label="route.accessibleLabel"
       :disabled="view === 'control'"
       @click="emit('navigate', route.id)"
     >

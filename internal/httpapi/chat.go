@@ -11,6 +11,7 @@ import (
 
 	"botora/internal/botid"
 	"botora/internal/browser"
+	"botora/internal/i18n"
 	"botora/internal/limits"
 	"botora/internal/skill"
 	"botora/internal/store"
@@ -120,14 +121,15 @@ func (a *API) createBot(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	if in.ModelProviderID != nil && in.ModelID != nil {
 		providerID, modelID = *in.ModelProviderID, *in.ModelID
 	}
+	loc := i18n.FromRequest(r)
 	effectiveRole, welcome := in.Role, ""
 	if a.tasks != nil {
-		effectiveRole, welcome = a.tasks.PrepareBotProfile(r.Context(), in.Name, in.Role, providerID, modelID)
+		effectiveRole, welcome = a.tasks.PrepareBotProfile(i18n.WithLocale(r.Context(), loc), in.Name, in.Role, providerID, modelID)
 	} else {
 		if effectiveRole == "" {
-			effectiveRole = store.GenerateDefaultRole(in.Name)
+			effectiveRole = store.GenerateDefaultRoleForLocale(in.Name, loc)
 		}
-		welcome = store.DefaultBotWelcome(in.Name, effectiveRole)
+		welcome = store.DefaultBotWelcomeForLocale(in.Name, effectiveRole, loc)
 	}
 
 	req.Role, req.Welcome = effectiveRole, welcome
@@ -173,6 +175,7 @@ func (a *API) conversation(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		a.chatError(w, r, err)
 		return
 	}
+	localizeConversation(i18n.FromRequest(r), &c)
 	jsonOut(w, 200, c)
 }
 
@@ -191,6 +194,7 @@ func (a *API) botHistory(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		a.fail(w, r, err, before)
 		return
 	}
+	localizeTaskHistoryPage(i18n.FromRequest(r), &page)
 	jsonOut(w, 200, page)
 }
 
@@ -252,6 +256,11 @@ func (a *API) submitMessage(w http.ResponseWriter, r *http.Request, info authInf
 		a.chatError(w, r, err)
 		return
 	}
+	loc := i18n.FromRequest(r)
+	if a.tasks != nil {
+		a.tasks.SetTaskLocale(t.ID, loc)
+	}
+	localizeTask(loc, &t)
 	jsonOut(w, 202, t)
 }
 
@@ -282,6 +291,11 @@ func (a *API) regenerateChatMessage(w http.ResponseWriter, r *http.Request, _ au
 	case err != nil:
 		a.fail(w, r, err, taskID)
 	default:
+		loc := i18n.FromRequest(r)
+		if a.tasks != nil {
+			a.tasks.SetTaskLocale(t.ID, loc)
+		}
+		localizeTask(loc, &t)
 		jsonOut(w, 202, t)
 	}
 }
@@ -349,5 +363,6 @@ func (a *API) submitTaskInput(w http.ResponseWriter, r *http.Request, _ authInfo
 		a.fail(w, r, err, id)
 		return
 	}
+	localizeTask(i18n.FromRequest(r), &t)
 	jsonOut(w, 200, t)
 }

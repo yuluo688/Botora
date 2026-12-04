@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"botora/internal/agent"
+	"botora/internal/chatgptoauth"
 	"botora/internal/mcp"
 	"botora/internal/provider"
 	"botora/internal/store"
@@ -212,6 +213,62 @@ func TestToolFailureReasonPreservesSafeErrorsAndClassifiesProtocols(t *testing.T
 		t.Run("mcp/"+tc.name, func(t *testing.T) {
 			if got := mcpFailureReason(tc.err); got != tc.want {
 				t.Fatalf("mcpFailureReason(%v) = %q, want %q", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestModelFailureChatGPTOAuthAndQuotaErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		err       error
+		want      string
+		transient bool
+	}{
+		{
+			name:      "quota exceeded",
+			err:       provider.HTTPError{Status: http.StatusTooManyRequests, Protocol: "Responses", Code: "subscription_sharing_usage_limit_exceeded", AuthType: provider.AuthTypeChatGPTOAuth},
+			want:      "chatgpt.com/settings/usage",
+			transient: false,
+		},
+		{
+			name:      "not eligible",
+			err:       provider.HTTPError{Status: http.StatusForbidden, Protocol: "Responses", Code: "subscription_sharing_user_not_eligible", AuthType: provider.AuthTypeChatGPTOAuth},
+			want:      "不符合订阅额度共享条件",
+			transient: false,
+		},
+		{
+			name:      "unsupported param",
+			err:       provider.HTTPError{Status: http.StatusBadRequest, Protocol: "Responses", Code: "subscription_sharing_unsupported_capability", Param: "max_output_tokens", AuthType: provider.AuthTypeChatGPTOAuth},
+			want:      "max_output_tokens",
+			transient: false,
+		},
+		{
+			name:      "usage unavailable transient",
+			err:       provider.HTTPError{Status: http.StatusServiceUnavailable, Protocol: "Responses", Code: "subscription_sharing_usage_unavailable", AuthType: provider.AuthTypeChatGPTOAuth},
+			want:      "暂不可用（HTTP 503）",
+			transient: true,
+		},
+		{
+			name:      "plan disabled",
+			err:       &chatgptoauth.Error{Code: "plan_disabled"},
+			want:      "启用套餐额度",
+			transient: false,
+		},
+		{
+			name:      "reauth required",
+			err:       &chatgptoauth.Error{Code: "reauth_required"},
+			want:      "重新登录授权",
+			transient: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := modelFailure(tc.err, "fallback")
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("modelFailure(%v) = %q, want substring %q", tc.err, got, tc.want)
+			}
+			if provider.IsTransient(tc.err) != tc.transient {
+				t.Fatalf("provider.IsTransient(%v) = %v, want %v", tc.err, provider.IsTransient(tc.err), tc.transient)
 			}
 		})
 	}

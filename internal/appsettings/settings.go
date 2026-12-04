@@ -24,19 +24,22 @@ import (
 
 type ProviderModel struct {
 	ID            string `json:"id"`
+	DisplayName   string `json:"display_name,omitempty"`
 	ContextTokens int    `json:"context_tokens,omitempty"`
 	Effort        string `json:"reasoning_effort,omitempty"`
 	Reason        bool   `json:"include_encrypted_reasoning,omitempty"`
 }
 
 type ModelProvider struct {
-	ID       string          `json:"id"`
-	Name     string          `json:"name"`
-	Protocol string          `json:"protocol"`
-	Endpoint string          `json:"endpoint"`
-	Key      string          `json:"api_key,omitempty"`
-	HasKey   bool            `json:"has_key,omitempty"`
-	Models   []ProviderModel `json:"models,omitempty"`
+	ID             string          `json:"id"`
+	Name           string          `json:"name"`
+	AuthType       string          `json:"auth_type,omitempty"`
+	OAuthAccountID string          `json:"oauth_account_id,omitempty"`
+	Protocol       string          `json:"protocol"`
+	Endpoint       string          `json:"endpoint"`
+	Key            string          `json:"api_key,omitempty"`
+	HasKey         bool            `json:"has_key,omitempty"`
+	Models         []ProviderModel `json:"models,omitempty"`
 }
 
 type MCPServer struct {
@@ -55,13 +58,15 @@ type MCPServer struct {
 }
 
 type Model struct {
-	Endpoint      string
-	Name          string
-	Protocol      string
-	Effort        string
-	Key           string
-	Reason        bool
-	ContextTokens int
+	Endpoint       string
+	Name           string
+	Protocol       string
+	AuthType       string
+	OAuthAccountID string
+	Effort         string
+	Key            string
+	Reason         bool
+	ContextTokens  int
 }
 
 type ModelReference struct {
@@ -133,13 +138,15 @@ func (s Settings) FindModel(providerID, modelID string) *Model {
 				continue
 			}
 			return &Model{
-				Endpoint:      p.Endpoint,
-				Name:          m.ID,
-				Protocol:      p.Protocol,
-				Effort:        m.Effort,
-				Reason:        m.Reason,
-				Key:           p.Key,
-				ContextTokens: m.ContextTokens,
+				Endpoint:       p.Endpoint,
+				Name:           m.ID,
+				Protocol:       p.Protocol,
+				AuthType:       p.AuthType,
+				OAuthAccountID: p.OAuthAccountID,
+				Effort:         m.Effort,
+				Reason:         m.Reason,
+				Key:            p.Key,
+				ContextTokens:  m.ContextTokens,
 			}
 		}
 		return nil
@@ -153,6 +160,9 @@ func (s Settings) Public() Settings {
 		for i, p := range s.Providers {
 			p.HasKey = p.Key != ""
 			p.Key = ""
+			if p.AuthType != "chatgpt_oauth" {
+				p.AuthType = ""
+			}
 			p.Models = slices.Clone(p.Models)
 			ps[i] = p
 		}

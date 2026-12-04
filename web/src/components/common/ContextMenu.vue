@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch, type CSSProperties } from 'vue'
+import { useLocale } from '@/composables/useLocale'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import type { ContextMenuState } from '@/types'
 import Icon from './Icon.vue'
+
+const { t } = useLocale()
 
 const props = defineProps<{
   menu: ContextMenuState
@@ -106,7 +109,7 @@ onBeforeUnmount(() => {
           class="icon-button menu-close"
           type="button"
           tabindex="-1"
-          aria-label="关闭菜单"
+          :aria-label="t('common.closeMenu')"
           @click="emit('close')"
         ><Icon name="close" :size="17" /></button>
       </div>

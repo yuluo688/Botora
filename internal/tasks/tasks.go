@@ -18,6 +18,7 @@ import (
 	"botora/internal/extensions"
 	"botora/internal/hooks"
 	"botora/internal/host"
+	"botora/internal/i18n"
 	"botora/internal/limits"
 	"botora/internal/mcp"
 	"botora/internal/memory"
@@ -41,9 +42,12 @@ func (b Busy) Error() string { return "接管名额已被 " + b.BotID + " 占用
 
 // ModelChoice describes an available provider/model pair without secrets.
 type ModelChoice struct {
-	ProviderID   string `json:"model_provider_id"`
-	ProviderName string `json:"provider_name,omitempty"`
-	ModelID      string `json:"model_id"`
+	ProviderID     string `json:"model_provider_id"`
+	ProviderName   string `json:"provider_name,omitempty"`
+	ModelID        string `json:"model_id"`
+	DisplayName    string `json:"display_name,omitempty"`
+	AuthType       string `json:"auth_type,omitempty"`
+	OAuthAccountID string `json:"oauth_account_id,omitempty"`
 }
 
 type Options struct {
@@ -141,6 +145,7 @@ type Service struct {
 	taskToolTrace   map[string][]string
 	taskSkillUsed   map[string]string
 	evolvingBots    map[string]bool
+	taskLocales     map[string]i18n.Locale
 }
 
 type hostApproval struct {
@@ -205,6 +210,7 @@ func New(ctx context.Context, db *store.Store, b *browser.Manager, opt Options) 
 		closingBrowsers: make(map[string]chan struct{}),
 		bg:              host.NewBgManager(),
 		wakeDispatch:    make(chan struct{}, 1),
+		taskLocales:     make(map[string]i18n.Locale),
 	}
 	if opt.Resources != nil {
 		res := opt.Resources
@@ -617,6 +623,26 @@ func (s *Service) claimNextAvailable() bool {
 	return true
 }
 
+// SetTaskLocale associates a user request locale with a queued or active task.
+func (s *Service) SetTaskLocale(taskID string, loc i18n.Locale) {
+	if s == nil || taskID == "" || loc == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.taskLocales == nil {
+		s.taskLocales = make(map[string]i18n.Locale)
+	}
+	if r := s.active[taskID]; r != nil {
+		r.ctx = i18n.WithLocale(r.ctx, loc)
+	} else {
+		if len(s.taskLocales) > 1024 {
+			clear(s.taskLocales)
+		}
+		s.taskLocales[taskID] = loc
+	}
+	s.mu.Unlock()
+}
+
 // Called under s.mu for both queued work and read-only interjections.
 func (s *Service) registerRun(t store.Task, opt *Options, interjection bool) *run {
 	internalTask := false
@@ -624,6 +650,12 @@ func (s *Service) registerRun(t store.Task, opt *Options, interjection bool) *ru
 		internalTask, _ = s.db.IsInternalTask(t.ID)
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
+	loc := s.taskLocales[t.ID]
+	delete(s.taskLocales, t.ID)
+	if loc == "" {
+		loc = i18n.DefaultLocale()
+	}
+	ctx = i18n.WithLocale(ctx, loc)
 	r := &run{
 		t:            t,
 		rootTaskID:   t.ID,

@@ -1,17 +1,19 @@
 import { ApiError, type ChatImageInfo, type ChatInputFileInfo } from '@/types'
 import { getCsrfToken } from '@/api/client'
+import { getResolvedLocale, translate, type MessageKey } from '@/composables/useLocale'
 
 async function uploadBinaryAttachment<T>(
   endpoint: string,
   blob: Blob,
   name: string,
   mimeType: string,
-  fallbackError: string,
+  actionKey: MessageKey,
 ): Promise<T> {
   const csrf = getCsrfToken()
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'Content-Type': mimeType || 'application/octet-stream',
+    'X-Botora-Locale': getResolvedLocale(),
   }
   if (csrf) {
     headers['X-CSRF-Token'] = csrf
@@ -28,7 +30,11 @@ async function uploadBinaryAttachment<T>(
       parsed = JSON.parse(raw)
     } catch {
       if (response.ok) {
-        throw new ApiError(`${fallbackError}返回无效响应`, response.status, 'invalid_response')
+        throw new ApiError(
+          translate('api.actionInvalidResponse', { action: translate(actionKey) }),
+          response.status,
+          'invalid_response',
+        )
       }
     }
   }
@@ -39,7 +45,11 @@ async function uploadBinaryAttachment<T>(
     message?: string
     code?: string
   }
-  throw new ApiError(problem.message || `${fallbackError}失败`, response.status, problem.code || '')
+  throw new ApiError(
+    problem.message || translate('api.actionFailed', { action: translate(actionKey) }),
+    response.status,
+    problem.code || '',
+  )
 }
 
 export function uploadChatImage(
@@ -47,7 +57,7 @@ export function uploadChatImage(
   name: string,
   mimeType: 'image/jpeg' | 'image/png' | 'image/webp',
 ): Promise<ChatImageInfo> {
-  return uploadBinaryAttachment<ChatImageInfo>('/api/chat-images', blob, name, mimeType, '图片上传')
+  return uploadBinaryAttachment<ChatImageInfo>('/api/chat-images', blob, name, mimeType, 'api.imageUploadLabel')
 }
 
 export function uploadChatFile(
@@ -60,6 +70,6 @@ export function uploadChatFile(
     blob,
     name,
     mimeType || blob.type || 'application/octet-stream',
-    '附件上传',
+    'api.fileUploadLabel',
   )
 }

@@ -1,3 +1,4 @@
+import { translate } from '@/composables/useLocale'
 import type { TaskState } from '@/types'
 
 const ACTIVE_STATES = new Set<string>(['queued', 'running', 'pausing', 'waiting_user', 'manual'])
@@ -26,15 +27,15 @@ export function formatLiveStatusLabel(state?: TaskState | string | null, message
   }
   switch (state) {
     case 'queued':
-      return '排队等待中'
+      return translate('chatTurn.queued')
     case 'pausing':
-      return '正在暂停处理'
+      return translate('chatTurn.pausing')
     case 'waiting_user':
-      return '等待你的确认'
+      return translate('chatTurn.waiting_user')
     case 'manual':
-      return '正在由你手动操作'
+      return translate('chatTurn.manual')
     case 'running':
-      return '等待任务报告进度'
+      return translate('chatTurn.running')
     default:
       return ''
   }
@@ -47,11 +48,11 @@ export function sanitizeTerminalMessage(state?: TaskState | string | null, messa
   }
   switch (state) {
     case 'cancelled':
-      return '已停止处理'
+      return translate('chatTurn.cancelled')
     case 'interrupted':
-      return '处理意外中断，请重试'
+      return translate('chatTurn.interrupted')
     case 'failed':
-      return '任务失败，未记录具体原因。'
+      return translate('chatTurn.failed')
     default:
       return clean
   }

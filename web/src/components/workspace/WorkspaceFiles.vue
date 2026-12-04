@@ -11,6 +11,7 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Icon from '@/components/common/Icon.vue'
 import MarkdownText from '@/components/common/MarkdownText.vue'
 import { useConfirmation } from '@/composables/useConfirmation'
+import { useLocale } from '@/composables/useLocale'
 import { formatFileSize, isVideoFileName } from '@/utils/fileTypes'
 import { formatErrorMessage, formatSidebarTime } from '@/utils/format'
 import { formatByteLimit, resolveCapacityLimits } from '@/utils/limits'
@@ -36,6 +37,8 @@ type FilePreview =
       folder: string
       src: string
     }
+
+const { t } = useLocale()
 
 const props = withDefaults(
   defineProps<{
@@ -252,7 +255,7 @@ async function upload(event: Event): Promise<void> {
   notice.value = ''
 
   if (file.size > activeLimits.value.workspace_file_max_bytes) {
-    error.value = `文件超过 ${formatByteLimit(activeLimits.value.workspace_file_max_bytes)}`
+    error.value = t('workspace.fileTooLarge', { limit: formatByteLimit(activeLimits.value.workspace_file_max_bytes) })
     if (input) input.value = ''
     return
   }
@@ -264,12 +267,12 @@ async function upload(event: Event): Promise<void> {
     if (marker === generation && props.bot.id === botId) {
       await load(folder)
       if (props.bot.id === botId && path.value === folder) {
-        notice.value = '上传完成，不会覆盖已有文件。'
+        notice.value = t('workspace.uploadDoneNoOverwrite')
       }
     }
   } catch (err) {
     if (marker === generation && props.bot.id === botId) {
-      error.value = formatErrorMessage(err, '上传失败')
+      error.value = formatErrorMessage(err, t('api.uploadFailed'))
     }
   } finally {
     uploading.value = false
@@ -293,12 +296,12 @@ async function createDirectory(): Promise<void> {
       directoryName.value = ''
       await load(folder)
       if (props.bot.id === botId && path.value === folder) {
-        notice.value = `已创建目录 ${name}。`
+        notice.value = t('workspace.folderCreated', { name })
       }
     }
   } catch (err) {
     if (marker === generation && props.bot.id === botId) {
-      error.value = formatErrorMessage(err, '创建失败')
+      error.value = formatErrorMessage(err, t('workspace.createFailed'))
     }
   } finally {
     creating.value = false
@@ -309,7 +312,7 @@ async function saveCopy(): Promise<void> {
   const currentDraft = draft.value
   if (editingBusy.value || !editingPath.value || !copyName.value || !currentDraft) return
   if (new Blob([currentDraft.text]).size > activeLimits.value.workspace_text_editor_max_bytes) {
-    error.value = `编辑文本不能超过 ${formatByteLimit(activeLimits.value.workspace_text_editor_max_bytes)}`
+    error.value = t('workspace.editTextTooLarge', { limit: formatByteLimit(activeLimits.value.workspace_text_editor_max_bytes) })
     return
   }
 
@@ -338,12 +341,12 @@ async function saveCopy(): Promise<void> {
     if (marker === generation && props.bot.id === botId) {
       await load(folder)
       if (props.bot.id === botId && path.value === folder) {
-        notice.value = '编辑副本已保存，原文件未覆盖。'
+        notice.value = t('workspace.copySavedNoOverwrite')
       }
     }
   } catch (err) {
     if (marker === generation && props.bot.id === botId) {
-      error.value = formatErrorMessage(err, '保存失败')
+      error.value = formatErrorMessage(err, t('workspace.saveFailed'))
     }
   } finally {
     editingBusy.value = false
@@ -354,9 +357,9 @@ async function closeEdit(): Promise<void> {
   const botId = props.bot.id
   const currentDraft = draft.value
   if (dirty.value && !(await requestConfirmation({
-    title: '丢弃文件草稿',
-    text: '关闭后会丢弃尚未保存的编辑。',
-    confirm: '丢弃草稿',
+    title: t('workspace.discardDraftTitle'),
+    text: t('workspace.discardDraftText'),
+    confirm: t('workspace.discardDraftConfirm'),
     icon: 'file',
   }))) return
   if (props.bot.id === botId && draft.value === currentDraft) {
@@ -382,9 +385,9 @@ function downloadDraft(): void {
     } finally {
       link.remove()
     }
-    notice.value = '已请求浏览器下载草稿；请检查下载结果。工作区未保存，草稿仍保留。'
+    notice.value = t('workspace.downloadDraftRequested')
   } catch {
-    error.value = '无法启动下载；草稿仍保留，可手动复制文本。'
+    error.value = t('workspace.downloadDraftFailed')
   } finally {
     if (url) {
       const revoked = url
@@ -395,11 +398,11 @@ function downloadDraft(): void {
 </script>
 
 <template>
-  <section class="panel workspace-files" aria-label="Bot 文件工作区">
+  <section class="panel workspace-files" :aria-label="t('workspace.filesAreaAria')">
     <div class="files-toolbar">
-      <nav class="file-breadcrumb" aria-label="文件路径">
+      <nav class="file-breadcrumb" :aria-label="t('workspace.filesPathAria')">
         <button type="button" :disabled="!!editingPath" @click="load(''); preview = null">
-          <Icon name="folder" :size="16" /> 根目录
+          <Icon name="folder" :size="16" /> {{ t('workspace.rootDir') }}
         </button>
         <template v-if="path">
           <Icon name="chevron" :size="13" />
@@ -415,12 +418,12 @@ function downloadDraft(): void {
           :disabled="isBusy || !!editingPath"
           @click="load(parentPath()); preview = null"
         >
-          上一级
+          {{ t('workspace.parentDir') }}
         </button>
         <button
           type="button"
           class="icon-button"
-          aria-label="刷新文件"
+          :aria-label="t('workspace.refreshFiles')"
           :disabled="isBusy || !!editingPath"
           @click="load()"
         >
@@ -429,18 +432,18 @@ function downloadDraft(): void {
         <button
           class="new-directory-button"
           type="button"
-          aria-label="新建目录"
-          title="新建目录"
+          :aria-label="t('workspace.newFolder')"
+          :title="t('workspace.newFolder')"
           :disabled="isBusy || !!editingPath"
           :aria-expanded="directoryForm"
           @click="toggleDirectoryForm"
         >
           <Icon name="plus" :size="15" />
-          <span>新建目录</span>
+          <span>{{ t('workspace.newFolder') }}</span>
         </button>
         <label class="upload-button" for="workspace-upload">
           <Icon name="upload" :size="13" />
-          上传
+          {{ t('workspace.upload') }}
         </label>
         <input
           id="workspace-upload"
@@ -459,8 +462,8 @@ function downloadDraft(): void {
       @submit.prevent="createDirectory"
     >
       <div class="directory-form-head">
-        <label for="workspace-new-directory"><Icon name="folder" :size="16" /> 新建目录</label>
-        <button class="icon-button" type="button" aria-label="关闭新建目录" @click="directoryForm = false">
+        <label for="workspace-new-directory"><Icon name="folder" :size="16" /> {{ t('workspace.newFolder') }}</label>
+        <button class="icon-button" type="button" :aria-label="t('workspace.closeNewFolder')" @click="directoryForm = false">
           <Icon name="close" :size="14" />
         </button>
       </div>
@@ -470,22 +473,22 @@ function downloadDraft(): void {
         v-model="directoryName"
         type="text"
         maxlength="80"
-        placeholder="例如 reports"
+        :placeholder="t('workspace.folderPlaceholder')"
         :disabled="isBusy || !!editingPath"
         required
       >
       <div class="directory-form-actions">
-        <button type="button" @click="directoryForm = false">取消</button>
+        <button type="button" @click="directoryForm = false">{{ t('common.cancel') }}</button>
         <button class="accent" type="submit" :disabled="isBusy || !!editingPath || !directoryName">
-          创建目录
+          {{ t('workspace.createFolder') }}
         </button>
       </div>
     </form>
 
-    <p v-if="uploading" role="status">正在上传…</p>
+    <p v-if="uploading" role="status">{{ t('workspace.uploading') }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
-    <p v-else-if="loading" role="status">正在加载…</p>
+    <p v-else-if="loading" role="status">{{ t('workspace.loading') }}</p>
 
     <div
       class="file-browser"
@@ -496,10 +499,10 @@ function downloadDraft(): void {
     >
       <div class="file-list-panel">
         <header>
-          <span>名称</span>
-          <span>大小</span>
+          <span>{{ t('workspace.colName') }}</span>
+          <span>{{ t('workspace.colSize') }}</span>
         </header>
-        <p v-if="!loading && !entries.length" class="file-empty muted">此目录为空</p>
+        <p v-if="!loading && !entries.length" class="file-empty muted">{{ t('workspace.emptyFolder') }}</p>
         <ul>
           <li
             v-for="entry in entries"
@@ -546,7 +549,7 @@ function downloadDraft(): void {
           </li>
         </ul>
         <div class="file-limit">
-          <strong><Icon name="info" :size="13" /> 每个文件最大 {{ formatByteLimit(activeLimits.workspace_file_max_bytes) }}</strong>
+          <strong><Icon name="info" :size="13" /> {{ t('workspace.fileMaxSize', { limit: formatByteLimit(activeLimits.workspace_file_max_bytes) }) }}</strong>
         </div>
       </div>
 
@@ -558,16 +561,16 @@ function downloadDraft(): void {
             class="text-button narrow-file-back"
             @click="preview = null"
           >
-            <Icon name="left" :size="13" /> 文件列表
+            <Icon name="left" :size="13" /> {{ t('workspace.fileListBack') }}
           </button>
-          <strong>{{ preview?.name || '文件预览' }}</strong>
+          <strong>{{ preview?.name || t('workspace.filePreviewTitle') }}</strong>
           <template v-if="preview">
             <button
               v-if="preview.kind === 'text'"
               type="button"
               class="icon-button preview-edit"
-              title="编辑副本"
-              aria-label="编辑副本"
+              :title="t('workspace.editCopy')"
+              :aria-label="t('workspace.editCopy')"
               :disabled="editingBusy"
               @click="editPreview"
             >
@@ -576,8 +579,8 @@ function downloadDraft(): void {
             <a
               class="icon-button preview-download"
               :href="`/api/bots/${bot.id}/files/download?path=${encodeURIComponent(preview.path)}`"
-              title="下载原文件"
-              aria-label="下载原文件"
+              :title="t('workspace.downloadOriginal')"
+              :aria-label="t('workspace.downloadOriginal')"
               download
             >
               <Icon name="download" :size="15" />
@@ -592,7 +595,7 @@ function downloadDraft(): void {
               controls
               playsinline
               preload="metadata"
-              :aria-label="`预览视频 ${preview.name}`"
+              :aria-label="t('workspace.previewVideoAria', { name: preview.name })"
             />
           </div>
           <MarkdownText
@@ -611,7 +614,7 @@ function downloadDraft(): void {
               @click="editPreview"
             >
               <Icon name="edit" :size="14" />
-              编辑副本
+              {{ t('workspace.editCopy') }}
             </button>
             <a
               class="button-link"
@@ -619,13 +622,13 @@ function downloadDraft(): void {
               download
             >
               <Icon name="download" :size="14" />
-              下载原文件
+              {{ t('workspace.downloadOriginal') }}
             </a>
           </footer>
         </template>
         <div v-else class="file-preview-empty">
           <Icon name="file" :size="30" />
-          <p>选择文件以预览</p>
+          <p>{{ t('workspace.selectFileToPreview') }}</p>
         </div>
       </div>
 
@@ -636,13 +639,13 @@ function downloadDraft(): void {
       >
         <header>
           <Icon name="edit" :size="16" />
-          <strong>编辑副本</strong>
-          <button type="button" class="icon-button" aria-label="关闭编辑" :disabled="editingBusy" @click="closeEdit">
+          <strong>{{ t('workspace.editCopy') }}</strong>
+          <button type="button" class="icon-button" :aria-label="t('workspace.closeEditor')" :disabled="editingBusy" @click="closeEdit">
             <Icon name="close" :size="16" />
-            <span class="sr-only">关闭编辑</span>
+            <span class="sr-only">{{ t('workspace.closeEditor') }}</span>
           </button>
         </header>
-        <label for="workspace-copy-name">副本名称</label>
+        <label for="workspace-copy-name">{{ t('workspace.copyName') }}</label>
         <input
           id="workspace-copy-name"
           v-model="copyName"
@@ -651,8 +654,8 @@ function downloadDraft(): void {
           required
         >
         <div class="workspace-edit-caption">
-          <label for="workspace-edit-text">文本内容</label>
-          <small v-if="dirty" role="status">有未保存的编辑</small>
+          <label for="workspace-edit-text">{{ t('workspace.textContent') }}</label>
+          <small v-if="dirty" role="status">{{ t('workspace.unsavedChanges') }}</small>
         </div>
         <div class="workspace-editor-content">
           <pre ref="editorGutter" aria-hidden="true">{{ lineNumbers }}</pre>
@@ -666,10 +669,10 @@ function downloadDraft(): void {
             @scroll="syncEditorGutter"
           />
         </div>
-        <p class="muted small">UTF-8 · 最多 {{ formatByteLimit(activeLimits.workspace_text_editor_max_bytes) }}</p>
+        <p class="muted small">{{ t('workspace.editorMaxSize', { limit: formatByteLimit(activeLimits.workspace_text_editor_max_bytes) }) }}</p>
         <footer>
-          <button type="button" @click="downloadDraft"><Icon name="download" :size="15" /> 下载草稿</button>
-          <button class="accent" type="submit" :disabled="editingBusy || !copyName">保存副本</button>
+          <button type="button" @click="downloadDraft"><Icon name="download" :size="15" /> {{ t('workspace.downloadDraft') }}</button>
+          <button class="accent" type="submit" :disabled="editingBusy || !copyName">{{ t('workspace.saveCopy') }}</button>
         </footer>
       </form>
     </div>

@@ -17,3 +17,8 @@ func OpenBrowser(ctx context.Context, url string) error {
 	}
 	return windows.ShellExecute(0, windows.StringToUTF16Ptr("open"), address, nil, nil, windows.SW_SHOWNORMAL)
 }
+
+// DesktopBrowserSupported reports whether this host can launch a desktop browser directly.
+func DesktopBrowserSupported() bool {
+	return true
+}

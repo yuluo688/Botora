@@ -1,8 +1,12 @@
 <script setup lang="ts">
-import { onMounted, ref, useId } from 'vue'
+import { computed, onMounted, ref, useId } from 'vue'
 import type { DarkSelectOption } from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
-import { CHAT_REASONING_EFFORT_OPTIONS } from '@/utils/settings'
+import { useLocale } from '@/composables/useLocale'
+import { getChatReasoningEffortOptions } from '@/utils/settings'
+
+const { t } = useLocale()
+const reasoningEffortOptions = computed(() => getChatReasoningEffortOptions())
 
 const props = withDefaults(
   defineProps<{
@@ -54,11 +58,11 @@ function closeOutside(event: MouseEvent): void {
     >
       <div class="chat-model-picker-content">
         <div class="chat-model-picker-head">
-          <h2 :id="titleId">选择对话模型</h2>
+          <h2 :id="titleId">{{ t('chat.chooseChatModel') }}</h2>
           <button
             type="button"
             class="chat-model-picker-close"
-            aria-label="关闭"
+            :aria-label="t('common.close')"
             @click="emit('close')"
           >
             <Icon name="close" :size="14" />
@@ -79,11 +83,11 @@ function closeOutside(event: MouseEvent): void {
           <Icon v-if="option.value === value" name="check" :size="15" />
         </button>
 
-        <div class="chat-model-picker-effort" role="group" aria-label="思考程度">
-          <p class="chat-model-picker-subhead">思考程度</p>
+        <div class="chat-model-picker-effort" role="group" :aria-label="t('chat.reasoningEffort')">
+          <p class="chat-model-picker-subhead">{{ t('chat.reasoningEffort') }}</p>
           <div class="chat-model-effort-grid">
             <button
-              v-for="opt in CHAT_REASONING_EFFORT_OPTIONS"
+              v-for="opt in reasoningEffortOptions"
               :key="opt.value || 'default'"
               type="button"
               class="chat-effort-chip"

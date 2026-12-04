@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, ref, toValue, type MaybeRefOrGetter } from 'vue'
 import { uploadChatFile, uploadChatImage } from '@/api'
+import { translate } from '@/composables/useLocale'
 import type { CapacityLimits, ChatImageInfo, ChatInputFileInfo } from '@/types'
 import { formatErrorMessage } from '@/utils/format'
 import { prepareImageForUpload } from '@/utils/imageUpload'
@@ -68,7 +69,7 @@ export function useComposerImages(
   async function addImageEntry(file: Blob): Promise<boolean> {
     const active = limits.value
     if (countByKind('image') >= active.chat_input_image_max_count) {
-      onToast?.(`单条消息最多附带 ${active.chat_input_image_max_count} 张图片`)
+      onToast?.(translate('composer.tooManyImages', { count: active.chat_input_image_max_count }))
       return false
     }
     const rawName = file instanceof File && file.name ? file.name : 'pasted-image.png'
@@ -80,18 +81,27 @@ export function useComposerImages(
         maxBytes: active.chat_input_image_max_bytes,
       })
     } catch (err) {
-      onToast?.(formatErrorMessage(err, '无法读取所选图片'))
+      onToast?.(formatErrorMessage(err, translate('composer.readImageFailed')))
       return true
     }
 
     if (prepared.blob.size > active.chat_input_image_max_bytes) {
       URL.revokeObjectURL(prepared.previewUrl)
-      onToast?.(`${rawName} 超过 ${formatByteLimit(active.chat_input_image_max_bytes)} 图片大小限制`)
+      onToast?.(
+        translate('composer.imageTooLarge', {
+          name: rawName,
+          limit: formatByteLimit(active.chat_input_image_max_bytes),
+        }),
+      )
       return true
     }
     if (totalPendingBytes() + prepared.blob.size > active.chat_message_max_total_bytes) {
       URL.revokeObjectURL(prepared.previewUrl)
-      onToast?.(`单条消息附件与图片合计不能超过 ${formatByteLimit(active.chat_message_max_total_bytes)}`)
+      onToast?.(
+        translate('composer.totalTooLarge', {
+          limit: formatByteLimit(active.chat_message_max_total_bytes),
+        }),
+      )
       return false
     }
 
@@ -118,7 +128,7 @@ export function useComposerImages(
         const current = items.value.find((i) => i.localId === localId)
         if (!current) return
         current.uploading = false
-        current.error = formatErrorMessage(err, '图片上传失败')
+        current.error = formatErrorMessage(err, translate('composer.imageUploadFailed'))
         onToast?.(current.error)
       })
     return true
@@ -127,16 +137,25 @@ export function useComposerImages(
   function addGenericFileEntry(file: Blob): boolean {
     const active = limits.value
     if (countByKind('file') >= active.chat_input_file_max_count) {
-      onToast?.(`单条消息最多附带 ${active.chat_input_file_max_count} 个文件`)
+      onToast?.(translate('composer.tooManyFiles', { count: active.chat_input_file_max_count }))
       return false
     }
     const rawName = file instanceof File && file.name ? file.name : 'attachment.bin'
     if (file.size > active.chat_input_file_max_bytes) {
-      onToast?.(`${rawName} 超过 ${formatByteLimit(active.chat_input_file_max_bytes)} 大小限制`)
+      onToast?.(
+        translate('composer.fileTooLarge', {
+          name: rawName,
+          limit: formatByteLimit(active.chat_input_file_max_bytes),
+        }),
+      )
       return true
     }
     if (totalPendingBytes() + file.size > active.chat_message_max_total_bytes) {
-      onToast?.(`单条消息附件与图片合计不能超过 ${formatByteLimit(active.chat_message_max_total_bytes)}`)
+      onToast?.(
+        translate('composer.totalTooLarge', {
+          limit: formatByteLimit(active.chat_message_max_total_bytes),
+        }),
+      )
       return false
     }
     const localId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
@@ -164,7 +183,7 @@ export function useComposerImages(
         const current = items.value.find((i) => i.localId === localId)
         if (!current) return
         current.uploading = false
-        current.error = formatErrorMessage(err, '附件上传失败')
+        current.error = formatErrorMessage(err, translate('composer.fileUploadFailed'))
         onToast?.(current.error)
       })
     return true
@@ -181,7 +200,7 @@ export function useComposerImages(
       if (isVisionImageFile(file)) {
         if (countByKind('image') >= active.chat_input_image_max_count) {
           if (!warnImageLimit) {
-            onToast?.(`单条消息最多附带 ${active.chat_input_image_max_count} 张图片`)
+            onToast?.(translate('composer.tooManyImages', { count: active.chat_input_image_max_count }))
             warnImageLimit = true
           }
           continue
@@ -190,7 +209,7 @@ export function useComposerImages(
       } else {
         if (countByKind('file') >= active.chat_input_file_max_count) {
           if (!warnFileLimit) {
-            onToast?.(`单条消息最多附带 ${active.chat_input_file_max_count} 个文件`)
+            onToast?.(translate('composer.tooManyFiles', { count: active.chat_input_file_max_count }))
             warnFileLimit = true
           }
           continue
@@ -242,15 +261,24 @@ export function useComposerImages(
   async function addExistingImage(info: ChatImageInfo): Promise<void> {
     const active = limits.value
     if (countByKind('image') >= active.chat_input_image_max_count) {
-      onToast?.(`单条消息最多附带 ${active.chat_input_image_max_count} 张图片`)
+      onToast?.(translate('composer.tooManyImages', { count: active.chat_input_image_max_count }))
       return
     }
     if (info.size > active.chat_input_image_max_bytes) {
-      onToast?.(`${info.name || '图片'} 超过 ${formatByteLimit(active.chat_input_image_max_bytes)} 图片大小限制`)
+      onToast?.(
+        translate('composer.imageTooLarge', {
+          name: info.name || translate('common.image'),
+          limit: formatByteLimit(active.chat_input_image_max_bytes),
+        }),
+      )
       return
     }
     if (totalPendingBytes() + Math.max(0, info.size) > active.chat_message_max_total_bytes) {
-      onToast?.(`单条消息附件与图片合计不能超过 ${formatByteLimit(active.chat_message_max_total_bytes)}`)
+      onToast?.(
+        translate('composer.totalTooLarge', {
+          limit: formatByteLimit(active.chat_message_max_total_bytes),
+        }),
+      )
       return
     }
     const localId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
@@ -266,7 +294,7 @@ export function useComposerImages(
     items.value = [...items.value, entry]
     try {
       const resp = await fetch(previewUrl)
-      if (!resp.ok) throw new Error('无法读取原图')
+      if (!resp.ok) throw new Error(translate('composer.fetchOriginalImageFailed'))
       const blob = await resp.blob()
       const rawMime = info.mime_type || blob.type
       const mimeType: 'image/jpeg' | 'image/png' | 'image/webp' =
@@ -286,7 +314,7 @@ export function useComposerImages(
       const current = items.value.find((i) => i.localId === localId)
       if (!current) return
       current.uploading = false
-      current.error = formatErrorMessage(err, '引用图片失败')
+      current.error = formatErrorMessage(err, translate('composer.quoteImageFailed'))
       onToast?.(current.error)
     }
   }

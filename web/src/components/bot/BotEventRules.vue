@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { auditEventRules, deleteEventRule, listEventRules, saveEventRule } from '@/api'
 import DarkSelect, { type DarkSelectOption } from '@/components/common/DarkSelect.vue'
+import { useLocale } from '@/composables/useLocale'
 import { formatErrorMessage } from '@/utils/format'
 import type { EventRuleItem, RuleActionType, RuleAuditItem, RuleLogicType } from '@/types'
 
 const props = defineProps<{
   botId: string
 }>()
+
+const { t } = useLocale()
 
 const rules = ref<EventRuleItem[]>([])
 const audits = ref<Record<string, RuleAuditItem>>({})
@@ -21,27 +24,27 @@ const conditionExpr = ref('payload["state"] == "succeeded"')
 const actionType = ref<RuleActionType>('enqueue_task')
 const actionGoal = ref('')
 
-const TOPIC_OPTIONS: DarkSelectOption[] = [
-  { value: 'task.completed', label: '任务完成 (task.completed)' },
-  { value: 'task.failed', label: '任务失败 (task.failed)' },
-  { value: 'memory.updated', label: '记忆更新 (memory.updated)' },
-  { value: 'skill.updated', label: '技能进化 (skill.updated)' },
-  { value: 'workspace.changed', label: '工作区文件变化 (workspace.changed)' },
-  { value: 'browser.event', label: '浏览器事件 (browser.event)' },
-]
+const topicOptions = computed<DarkSelectOption[]>(() => [
+  { value: 'task.completed', label: t('eventRules.topic.taskCompleted') },
+  { value: 'task.failed', label: t('eventRules.topic.taskFailed') },
+  { value: 'memory.updated', label: t('eventRules.topic.memoryUpdated') },
+  { value: 'skill.updated', label: t('eventRules.topic.skillUpdated') },
+  { value: 'workspace.changed', label: t('eventRules.topic.workspaceChanged') },
+  { value: 'browser.event', label: t('eventRules.topic.browserEvent') },
+])
 
-const LOGIC_OPTIONS: DarkSelectOption[] = [
-  { value: 'single', label: '单事件触发' },
-  { value: 'or', label: '任一满足 (OR)' },
-  { value: 'and', label: '窗口汇合 (AND)' },
-  { value: 'chain', label: '有序链式 (CHAIN)' },
-]
+const logicOptions = computed<DarkSelectOption[]>(() => [
+  { value: 'single', label: t('eventRules.logic.single') },
+  { value: 'or', label: t('eventRules.logic.or') },
+  { value: 'and', label: t('eventRules.logic.and') },
+  { value: 'chain', label: t('eventRules.logic.chain') },
+])
 
-const ACTION_OPTIONS: DarkSelectOption[] = [
-  { value: 'enqueue_task', label: '派发 Bot 任务' },
-  { value: 'save_memory', label: '写入长期记忆' },
-  { value: 'emit_event', label: '转发新事件' },
-]
+const actionOptions = computed<DarkSelectOption[]>(() => [
+  { value: 'enqueue_task', label: t('eventRules.action.enqueueTask') },
+  { value: 'save_memory', label: t('eventRules.action.saveMemory') },
+  { value: 'emit_event', label: t('eventRules.action.emitEvent') },
+])
 
 async function load(): Promise<void> {
   if (!props.botId) return
@@ -74,8 +77,8 @@ async function createRule(): Promise<void> {
   notice.value = ''
   const actionConfig: Record<string, unknown> =
     actionType.value === 'save_memory'
-      ? { content: actionGoal.value.trim() || '事件规则自动记录' }
-      : { goal: actionGoal.value.trim() || '处理自动触发的事件规则' }
+      ? { content: actionGoal.value.trim() || t('eventRules.defaultMemoryContent') }
+      : { goal: actionGoal.value.trim() || t('eventRules.defaultGoal') }
 
   try {
     await saveEventRule({
@@ -121,9 +124,9 @@ async function removeRule(id?: string): Promise<void> {
 <template>
   <div class="event-rules-box">
     <div class="event-rules-head">
-      <h4>事件驱动触发规则</h4>
+      <h4>{{ t('eventRules.title') }}</h4>
       <p class="event-rules-hint">
-        基于沙盒化 <code>expr</code> 表达式监听任务、记忆、工作区与浏览器事件并自动串联后续流程。
+        {{ t('eventRules.descPrefix') }}<code>expr</code>{{ t('eventRules.descSuffix') }}
       </p>
     </div>
 
@@ -133,16 +136,16 @@ async function removeRule(id?: string): Promise<void> {
         class="event-rule-name"
         type="text"
         maxlength="60"
-        placeholder="规则名称（如：任务失败自动复盘）"
+        :placeholder="t('eventRules.namePlaceholder')"
       >
-      <DarkSelect v-model="topic" :options="TOPIC_OPTIONS" aria-label="监听事件" />
-      <DarkSelect v-model="logicType" :options="LOGIC_OPTIONS" aria-label="逻辑模式" />
-      <input v-model="conditionExpr" type="text" placeholder="expr 条件表达式（默认 true）">
-      <DarkSelect v-model="actionType" :options="ACTION_OPTIONS" aria-label="触发动作" />
+      <DarkSelect v-model="topic" :options="topicOptions" :aria-label="t('eventRules.listenEventAria')" />
+      <DarkSelect v-model="logicType" :options="logicOptions" :aria-label="t('eventRules.logicModeAria')" />
+      <input v-model="conditionExpr" type="text" :placeholder="t('eventRules.conditionPlaceholder')">
+      <DarkSelect v-model="actionType" :options="actionOptions" :aria-label="t('eventRules.actionAria')" />
       <div class="event-rule-submit-row">
-        <input v-model="actionGoal" type="text" maxlength="300" placeholder="执行目标 / 记忆正文">
+        <input v-model="actionGoal" type="text" maxlength="300" :placeholder="t('eventRules.goalPlaceholder')">
         <button type="submit" class="accent event-rule-submit" :disabled="!name.trim() || loading">
-          新增规则
+          {{ t('eventRules.addRule') }}
         </button>
       </div>
     </form>
@@ -154,24 +157,24 @@ async function removeRule(id?: string): Promise<void> {
         <div class="event-rule-meta">
           <strong>{{ rule.name }}</strong>
           <span class="rule-badge">{{ rule.logic_type.toUpperCase() }}</span>
-          <span class="rule-badge">{{ rule.enabled ? '启用' : '暂停' }}</span>
-          <span v-if="rule.id && audits[rule.id]?.status === 'dead'" class="rule-badge warn">长期未命中</span>
-          <span class="rule-stat">命中 {{ rule.hit_count || 0 }} · 放行 {{ rule.pass_count || 0 }} · 抑制 {{ rule.inhibited_count || 0 }}</span>
+          <span class="rule-badge">{{ rule.enabled ? t('common.enable') : t('common.pause') }}</span>
+          <span v-if="rule.id && audits[rule.id]?.status === 'dead'" class="rule-badge warn">{{ t('eventRules.deadBadge') }}</span>
+          <span class="rule-stat">{{ t('eventRules.ruleStats', { hit: rule.hit_count || 0, pass: rule.pass_count || 0, inhibited: rule.inhibited_count || 0 }) }}</span>
         </div>
         <div class="event-rule-summary">
-          监听: {{ (rule.triggers || []).map(t => t.topic).join(' -> ') }} · 条件: <code>{{ rule.condition_expr }}</code>
+          {{ t('eventRules.triggerPrefix') }}{{ (rule.triggers || []).map(tr => tr.topic).join(' -> ') }}{{ t('eventRules.conditionPrefix') }}<code>{{ rule.condition_expr }}</code>
         </div>
         <div class="event-rule-actions">
           <button type="button" class="event-rule-action-btn" @click="toggleRule(rule)">
-            {{ rule.enabled ? '暂停' : '启用' }}
+            {{ rule.enabled ? t('common.pause') : t('common.enable') }}
           </button>
           <button type="button" class="event-rule-action-btn danger-link" @click="removeRule(rule.id)">
-            删除
+            {{ t('common.delete') }}
           </button>
         </div>
       </li>
     </ul>
-    <p v-else class="event-rules-empty">暂无事件驱动规则。</p>
+    <p v-else class="event-rules-empty">{{ t('eventRules.empty') }}</p>
   </div>
 </template>
 

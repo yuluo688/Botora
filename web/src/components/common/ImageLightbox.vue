@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useLocale } from '@/composables/useLocale'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import type { ChatGroup, ChatImageInfo } from '@/types'
 import DarkSelect, { type DarkSelectOption } from './DarkSelect.vue'
 import Icon from './Icon.vue'
+
+const { t } = useLocale()
 
 export interface LightboxImageItem {
   src: string
@@ -45,7 +48,7 @@ const isVideo = computed(() => current.value?.kind === 'video')
 const forwardGroupOptions = computed<DarkSelectOption[]>(() => props.groups.map((group) => ({
   value: group.id,
   label: group.name,
-  group: mobile.value ? '转发图片到群聊' : '转发到群聊',
+  group: mobile.value ? t('lightbox.forwardGroupTitleMobile') : t('lightbox.forwardGroupTitle'),
   icon: 'users',
 })))
 
@@ -90,12 +93,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
       class="lightbox-backdrop"
       role="dialog"
       aria-modal="true"
-      :aria-label="isVideo ? '视频预览' : '图片预览'"
+      :aria-label="isVideo ? t('lightbox.videoPreview') : t('lightbox.imagePreview')"
       @click.self="emit('close')"
     >
       <header class="lightbox-bar">
         <div class="lightbox-meta">
-          <strong>{{ current?.name || (isVideo ? '视频预览' : '图片预览') }}</strong>
+          <strong>{{ current?.name || (isVideo ? t('lightbox.videoPreview') : t('lightbox.imagePreview')) }}</strong>
           <small v-if="current?.caption">{{ current.caption }}</small>
           <small v-else-if="images.length > 1" class="lightbox-mobile-count">{{ index + 1 }} / {{ images.length }}</small>
         </div>
@@ -106,7 +109,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
             target="_blank"
             rel="noreferrer"
             class="icon-button lightbox-mobile-link"
-            aria-label="原网页"
+            :aria-label="t('common.sourceWebpage')"
           >
             <Icon name="external" :size="17" />
           </a>
@@ -115,14 +118,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
             :href="current?.downloadUrl || current?.src"
             :download="current?.name || 'image'"
             class="icon-button lightbox-mobile-link"
-            aria-label="下载"
+            :aria-label="t('common.download')"
           >
             <Icon name="download" :size="17" />
           </a>
           <button
             type="button"
             class="icon-button lightbox-close"
-            aria-label="关闭预览"
+            :aria-label="t('lightbox.closePreview')"
             @click="emit('close')"
           >
             <Icon name="close" :size="17" />
@@ -143,7 +146,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
         <img
           v-else-if="current"
           :src="current.src"
-          :alt="current.name || '图片'"
+          :alt="current.name || t('common.image')"
           @click="zoomed = !zoomed"
         >
       </div>
@@ -151,7 +154,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
         <button
           type="button"
           class="lightbox-nav prev"
-          aria-label="上一张"
+          :aria-label="t('lightbox.prevImage')"
           @click="prev"
         >
           <Icon name="left" :size="17" />
@@ -159,7 +162,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
         <button
           type="button"
           class="lightbox-nav next"
-          aria-label="下一张"
+          :aria-label="t('lightbox.nextImage')"
           @click="next"
         >
           <Icon name="chevron" :size="17" />
@@ -175,8 +178,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
             @click="emit('reuse', current.chatImage); emit('close')"
           >
             <Icon :name="mobile ? 'quote' : 'image'" :size="15" />
-            <span class="lightbox-desktop-label">引用到输入栏</span>
-            <span class="lightbox-mobile-label">引用图片</span>
+            <span class="lightbox-desktop-label">{{ t('lightbox.reuseInComposer') }}</span>
+            <span class="lightbox-mobile-label">{{ t('lightbox.reuseMobile') }}</span>
           </button>
           <DarkSelect
             v-if="current?.chatImage && groups.length"
@@ -185,13 +188,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
             class="lightbox-forward"
             variant="compact"
             align="right"
-            aria-label="转发图片到群聊"
+            :aria-label="t('lightbox.forwardGroupTitleMobile')"
             trigger-icon="users"
             @change="handleGroupSelect"
           >
             <template #trigger-label>
-              <span class="lightbox-desktop-label">转发到群聊</span>
-              <span class="lightbox-mobile-label">转发群聊</span>
+              <span class="lightbox-desktop-label">{{ t('lightbox.forwardGroupTitle') }}</span>
+              <span class="lightbox-mobile-label">{{ t('lightbox.forwardMobile') }}</span>
             </template>
           </DarkSelect>
           <button
@@ -200,7 +203,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
             class="lightbox-btn lightbox-zoom"
             @click="zoomed = !zoomed"
           >
-            <Icon name="expand" :size="15" /> {{ zoomed ? '适应窗口' : '放大查看' }}
+            <Icon name="expand" :size="15" /> {{ zoomed ? t('lightbox.fitWindow') : t('lightbox.zoomIn') }}
           </button>
           <a
             v-if="current?.sourceUrl"
@@ -209,7 +212,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
             rel="noreferrer"
             class="lightbox-btn lightbox-desktop-link"
           >
-            <Icon name="external" :size="15" /> 原网页
+            <Icon name="external" :size="15" /> {{ t('common.sourceWebpage') }}
           </a>
           <a
             v-if="current?.downloadUrl || current?.src"
@@ -217,7 +220,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKey))
             :download="current?.name || 'image'"
             class="lightbox-btn lightbox-desktop-link lightbox-download"
           >
-            <Icon name="download" :size="15" /> 下载
+            <Icon name="download" :size="15" /> {{ t('common.download') }}
           </a>
       </div>
     </div>

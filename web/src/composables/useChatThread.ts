@@ -10,6 +10,7 @@ import {
 import type { LightboxImageItem } from '@/components/common/ImageLightbox.vue'
 import type { ChatImageInfo, ContextMenuItem, MessageSubmissionState } from '@/types'
 import { useContextMenu } from '@/composables/useContextMenu'
+import { translate } from '@/composables/useLocale'
 import { syncChatLogScrollbarVar } from '@/utils/chatTurn'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import { formatErrorMessage } from '@/utils/format'
@@ -27,10 +28,10 @@ function buildLightboxItems(images: ChatImageInfo[]): LightboxImageItem[] {
 export async function copyMessageToClipboard(
   value: string,
   showToast: (msg: string) => void,
-  errorText = '无法访问剪贴板，请长按文本选择复制。',
+  errorText = translate('common.clipboardUnavailable'),
 ): Promise<void> {
   if (await copyTextToClipboard(value)) {
-    showToast('已复制到剪贴板')
+    showToast(translate('common.copiedToClipboard'))
   } else {
     showToast(errorText)
   }
@@ -375,7 +376,7 @@ export function useChatThread<T extends { id: number }>(options: {
         onScroll()
       }
     } catch (err) {
-      historyError.value = formatErrorMessage(err, '加载失败，请重试。')
+      historyError.value = formatErrorMessage(err, translate('common.loadingFailedRetry'))
     } finally {
       loadingOlder.value = false
     }

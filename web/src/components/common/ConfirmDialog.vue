@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref, useId } from 'vue'
+import { computed, onMounted, ref, useId } from 'vue'
+import { useLocale } from '@/composables/useLocale'
 import Icon from './Icon.vue'
+
+const { t } = useLocale()
 
 const props = withDefaults(
   defineProps<{
@@ -14,8 +17,6 @@ const props = withDefaults(
     error?: string
   }>(),
   {
-    confirm: '删除',
-    cancel: '取消',
     icon: 'delete',
     tone: 'danger',
     busy: false,
@@ -31,6 +32,8 @@ const emit = defineEmits<{
 const dialog = ref<HTMLDialogElement | null>(null)
 const titleId = useId()
 const descriptionId = useId()
+const confirmLabel = computed(() => props.confirm || t('common.delete'))
+const cancelLabel = computed(() => props.cancel || t('common.cancel'))
 
 function handleCancel(event: Event): void {
   if (props.busy) {
@@ -60,7 +63,7 @@ onMounted(() => {
           <Icon :name="icon" :size="16" />
         </span>
         <h2 :id="titleId">{{ title }}</h2>
-        <button type="button" class="icon-button" aria-label="关闭" :disabled="busy" @click="emit('close')">
+        <button type="button" class="icon-button" :aria-label="t('common.close')" :disabled="busy" @click="emit('close')">
           <Icon name="close" :size="17" />
         </button>
       </header>
@@ -69,9 +72,9 @@ onMounted(() => {
         <p v-if="error" class="error" role="alert">{{ error }}</p>
       </div>
       <footer class="action-dialog-actions">
-        <button type="button" class="secondary-action" :disabled="busy" autofocus @click="emit('close')">{{ cancel }}</button>
+        <button type="button" class="secondary-action" :disabled="busy" autofocus @click="emit('close')">{{ cancelLabel }}</button>
         <button type="button" :class="tone === 'primary' ? 'accent' : 'danger-button'" :disabled="busy" @click="emit('confirm')">
-          {{ busy ? '处理中…' : confirm }}
+          {{ busy ? t('common.processing') : confirmLabel }}
         </button>
       </footer>
     </dialog>

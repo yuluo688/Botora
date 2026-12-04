@@ -1,8 +1,10 @@
 package provider
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -168,13 +170,22 @@ var sharedNoRedirectTransport = sync.OnceValue(func() *http.Transport {
 	return tr
 })
 
-func newNoRedirectClient() *http.Client {
-	return &http.Client{
+// NewProxyHTTPClient returns an HTTP client sharing Botora's proxy-aware transport.
+func NewProxyHTTPClient(timeout time.Duration, followRedirects bool) *http.Client {
+	client := &http.Client{
 		Transport: sharedNoRedirectTransport(),
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
+		Timeout:   timeout,
 	}
+	if !followRedirects {
+		client.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+	}
+	return client
+}
+
+func newNoRedirectClient() *http.Client {
+	return NewProxyHTTPClient(0, false)
 }
 
 func validateBaseConfig(c *Config, expectedProtocol, requiredSuffix, suffixErr string) error {
@@ -199,7 +210,16 @@ func validateBaseConfig(c *Config, expectedProtocol, requiredSuffix, suffixErr s
 	if requiredSuffix != "" && !strings.HasSuffix(u.Path, requiredSuffix) {
 		return errors.New(suffixErr)
 	}
-	if strings.TrimSpace(c.Model) == "" || strings.TrimSpace(c.APIKey) == "" {
+	if c.AuthType == AuthTypeChatGPTOAuth {
+		if expectedProtocol != "responses" {
+			return errors.New("ChatGPT 订阅授权仅支持 Responses 协议")
+		}
+		if strings.TrimSpace(c.Model) == "" || (c.TokenSource == nil && strings.TrimSpace(c.APIKey) == "") {
+			return errors.New("缺少模型 ID 或 ChatGPT 授权凭据")
+		}
+	} else if c.AuthType != "" && c.AuthType != AuthTypeAPIKey {
+		return errors.New("不支持的模型认证方式")
+	} else if strings.TrimSpace(c.Model) == "" || strings.TrimSpace(c.APIKey) == "" {
 		return errors.New("缺少模型 ID 或 API Key")
 	}
 	if c.ContextTokens != 0 && (c.ContextTokens < 16384 || c.ContextTokens > 1048576) {
@@ -303,7 +323,13 @@ func jsonRequest(ctx context.Context, endpoint, apiKey string, payload []byte) (
 	return req, nil
 }
 
+const maxErrorBodyBytes = 64 << 10
+
 func statusError(res *http.Response, protocol string) HTTPError {
+	return statusErrorWithBody(res, protocol, "", false)
+}
+
+func statusErrorWithBody(res *http.Response, protocol, authType string, readBody bool) HTTPError {
 	value := strings.TrimSpace(res.Header.Get("Retry-After"))
 	var delay time.Duration
 	if seconds, err := strconv.ParseInt(value, 10, 32); err == nil && seconds > 0 {
@@ -311,10 +337,52 @@ func statusError(res *http.Response, protocol string) HTTPError {
 	} else if until, err := http.ParseTime(value); err == nil {
 		delay = max(0, time.Until(until))
 	}
-	return HTTPError{Status: res.StatusCode, Protocol: protocol, RetryAfter: delay}
+	out := HTTPError{
+		Status:     res.StatusCode,
+		Protocol:   protocol,
+		RetryAfter: delay,
+		RequestID:  strings.TrimSpace(res.Header.Get("X-Request-Id")),
+		AuthType:   authType,
+	}
+	if readBody && res.Body != nil {
+		raw, err := io.ReadAll(io.LimitReader(res.Body, maxErrorBodyBytes))
+		if err == nil && len(raw) > 0 {
+			var parsed struct {
+				Code  string `json:"code"`
+				Error *struct {
+					Code  string `json:"code"`
+					Param string `json:"param"`
+				} `json:"error"`
+			}
+			if json.Unmarshal(raw, &parsed) == nil {
+				if parsed.Error != nil {
+					out.Code = strings.TrimSpace(parsed.Error.Code)
+					out.Param = strings.TrimSpace(parsed.Error.Param)
+				}
+				if out.Code == "" {
+					out.Code = strings.TrimSpace(parsed.Code)
+				}
+			}
+		}
+	}
+	return out
 }
 
-func doModelPostOnce(ctx context.Context, client *http.Client, endpoint, apiKey, protocol, accept string, payload []byte, readResponse func(*http.Response) ([]byte, error)) ([]byte, bool, error) {
+func resolveConfigToken(ctx context.Context, cfg Config) (string, error) {
+	if cfg.TokenSource != nil {
+		return cfg.TokenSource.Token(ctx)
+	}
+	return cfg.APIKey, nil
+}
+
+func refreshConfigTokenOnUnauthorized(ctx context.Context, cfg Config, failedToken string) (string, error) {
+	if cfg.TokenSource == nil {
+		return "", nil
+	}
+	return cfg.TokenSource.RefreshOnUnauthorized(ctx, failedToken)
+}
+
+func doModelPostOnce(ctx context.Context, client *http.Client, endpoint, apiKey, protocol, authType, accept string, payload []byte, readResponse func(*http.Response) ([]byte, error)) ([]byte, bool, error) {
 	req, err := jsonRequest(ctx, endpoint, apiKey, payload)
 	if err != nil {
 		return nil, false, ErrInvalidRequest
@@ -333,7 +401,7 @@ func doModelPostOnce(ctx context.Context, client *http.Client, endpoint, apiKey,
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, false, statusError(res, protocol)
+		return nil, false, statusErrorWithBody(res, protocol, authType, true)
 	}
 	data, err := readResponse(res)
 	return data, false, err
@@ -358,18 +426,82 @@ func isEventStreamResponse(res *http.Response) bool {
 	return mediaType == "text/event-stream"
 }
 
+type peekedResponseBody struct {
+	*bufio.Reader
+	io.Closer
+}
+
+func isEventStreamBody(res *http.Response) bool {
+	if res == nil {
+		return false
+	}
+	if isEventStreamResponse(res) {
+		return true
+	}
+	mediaType, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
+	if mediaType != "" && mediaType != "text/plain" && mediaType != "application/octet-stream" {
+		return false
+	}
+	if res.Body == nil {
+		return false
+	}
+	pb, ok := res.Body.(peekedResponseBody)
+	if !ok {
+		pb = peekedResponseBody{
+			Reader: bufio.NewReaderSize(res.Body, 4096),
+			Closer: res.Body,
+		}
+		res.Body = pb
+	}
+	ssePrefixes := [...][]byte{
+		[]byte("event:"),
+		[]byte("data:"),
+		[]byte("id:"),
+		[]byte("retry:"),
+	}
+	for n := 1; n <= 32; n++ {
+		peeked, err := pb.Peek(n)
+		trimmed := bytes.TrimPrefix(peeked, []byte("\xef\xbb\xbf"))
+		trimmed = bytes.TrimLeft(trimmed, " \t\r\n")
+		if len(trimmed) > 0 {
+			if trimmed[0] == '{' || trimmed[0] == '[' {
+				return false
+			}
+			if trimmed[0] == ':' {
+				return true
+			}
+			possible := false
+			for _, prefix := range ssePrefixes {
+				if bytes.HasPrefix(trimmed, prefix) {
+					return true
+				}
+				if len(trimmed) < len(prefix) && bytes.HasPrefix(prefix, trimmed) {
+					possible = true
+				}
+			}
+			if !possible {
+				return false
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	return false
+}
+
 type modelResponseReader struct {
 	accept        string
 	streamTimeout time.Duration
 	read          func(*http.Response) ([]byte, error)
 }
 
-func startModelRequest(ctx context.Context, endpoint, protocol string, timeout, streamTimeout time.Duration) (context.Context, context.CancelFunc, *requestTiming, func(*http.Response) error) {
+func startModelRequest(ctx context.Context, endpoint, protocol string, timeout, streamTimeout time.Duration) (context.Context, context.CancelFunc, *requestTiming, func(*http.Response, bool) error) {
 	request, timing := trackRequest(ctx, endpoint, protocol)
 	timing.timeout = timeout
 	if timeout <= 0 || streamTimeout <= timeout {
 		request, cancel := requestContext(request, timeout)
-		return request, cancel, timing, func(*http.Response) error { return nil }
+		return request, cancel, timing, func(*http.Response, bool) error { return nil }
 	}
 	// Only a successful event stream can extend the initial deadline. Both
 	// deadlines are relative to when the request started.
@@ -381,11 +513,11 @@ func startModelRequest(ctx context.Context, endpoint, protocol string, timeout, 
 			initial.Stop()
 			cancelInitial(nil)
 			cancel()
-		}, timing, func(res *http.Response) error {
+		}, timing, func(res *http.Response, isSSE bool) error {
 			if !time.Now().Before(initialDeadline) {
 				return context.DeadlineExceeded
 			}
-			if isEventStreamResponse(res) {
+			if isSSE || isEventStreamResponse(res) {
 				if !initial.Stop() {
 					return context.DeadlineExceeded
 				}
@@ -400,10 +532,37 @@ func doJSONPost(ctx context.Context, client *http.Client, endpoint, apiKey, prot
 }
 
 func doModelPost(ctx context.Context, client *http.Client, endpoint, apiKey, protocol string, timeout time.Duration, payload []byte, reader modelResponseReader) ([]byte, error) {
-	request, cancel, timing, beginResponse := startModelRequest(ctx, endpoint, protocol, timeout, reader.streamTimeout)
+	return doModelPostWithAuth(ctx, client, Config{Endpoint: endpoint, APIKey: apiKey, Timeout: timeout, StreamTimeout: reader.streamTimeout}, protocol, payload, reader)
+}
+
+func (t *requestTiming) recordError(err error, attrs ...any) {
+	switch {
+	case errors.Is(err, ErrReadResponse):
+		t.failure("response_read", attrs...)
+	case errors.Is(err, ErrResponseTooLarge):
+		t.failure("response_too_large", attrs...)
+	case errors.Is(err, ErrInvalidResponse):
+		t.failure("response_format", attrs...)
+	case errors.Is(err, ErrIncompleteResponse):
+		t.failure("response_incomplete", attrs...)
+	case errors.Is(err, ErrInvalidRequest):
+		t.failure("request_format", attrs...)
+	default:
+		t.failure("connection", attrs...)
+	}
+}
+
+func doModelPostWithAuth(ctx context.Context, client *http.Client, cfg Config, protocol string, payload []byte, reader modelResponseReader) ([]byte, error) {
+	token, err := resolveConfigToken(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	authRetried := false
+	request, cancel, timing, beginResponse := startModelRequest(ctx, cfg.Endpoint, protocol, cfg.Timeout, reader.streamTimeout)
 	defer cancel()
 	readResponse := func(res *http.Response) ([]byte, error) {
-		if err := beginResponse(res); err != nil {
+		streamed := isEventStreamBody(res)
+		if err := beginResponse(res, streamed); err != nil {
 			return nil, err
 		}
 		data, err := reader.read(res)
@@ -413,7 +572,7 @@ func doModelPost(ctx context.Context, client *http.Client, endpoint, apiKey, pro
 		return data, err
 	}
 	for attempt := 1; ; attempt++ {
-		if attempt > 1 {
+		if attempt > 1 && !authRetried {
 			timer := time.NewTimer(200 * time.Millisecond)
 			select {
 			case <-request.Done():
@@ -422,13 +581,25 @@ func doModelPost(ctx context.Context, client *http.Client, endpoint, apiKey, pro
 			case <-timer.C:
 			}
 		}
-		data, retry, err := doModelPostOnce(request, client, endpoint, apiKey, protocol, reader.accept, payload, readResponse)
+		data, retry, err := doModelPostOnce(request, client, cfg.Endpoint, token, protocol, cfg.AuthType, reader.accept, payload, readResponse)
 		if err == nil {
 			timing.completed()
 			return data, nil
 		}
 		var status HTTPError
 		if errors.As(err, &status) {
+			if status.Status == http.StatusUnauthorized && cfg.TokenSource != nil && !authRetried {
+				refreshed, refreshErr := refreshConfigTokenOnUnauthorized(ctx, cfg, token)
+				if refreshErr != nil {
+					timing.failure("oauth_refresh")
+					return nil, refreshErr
+				}
+				if refreshed != "" {
+					token = refreshed
+					authRetried = true
+					continue
+				}
+			}
 			timing.failure("http_status", "status", status.Status)
 			return nil, err
 		}
@@ -438,20 +609,7 @@ func doModelPost(ctx context.Context, client *http.Client, endpoint, apiKey, pro
 		if retry && attempt < 3 && ctx.Value(managedRetriesKey{}) == nil {
 			continue
 		}
-		switch {
-		case errors.Is(err, ErrReadResponse):
-			timing.failure("response_read")
-		case errors.Is(err, ErrResponseTooLarge):
-			timing.failure("response_too_large")
-		case errors.Is(err, ErrInvalidResponse):
-			timing.failure("response_format")
-		case errors.Is(err, ErrIncompleteResponse):
-			timing.failure("response_incomplete")
-		case errors.Is(err, ErrInvalidRequest):
-			timing.failure("request_format")
-		default:
-			timing.failure("connection", "attempts", attempt)
-		}
+		timing.recordError(err, "attempts", attempt)
 		return data, err
 	}
 }

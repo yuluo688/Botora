@@ -2,9 +2,11 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { DarkSelectOption } from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
 import {
-  CHAT_REASONING_EFFORT_OPTIONS,
+  CHATGPT_USAGE_MANAGE_URL,
   formatReasoningEffortLabel,
+  getChatReasoningEffortOptions,
   groupSelectOptions,
 } from '@/utils/settings'
 
@@ -15,18 +17,27 @@ const props = withDefaults(
     modelValue: string
     effort?: string
     effortDisabled?: boolean
+    usingChatgptPlan?: boolean
+    chatgptAccountStatus?: string
+    usageManageUrl?: string
   }>(),
   {
     id: undefined,
     effort: '',
     effortDisabled: false,
+    usingChatgptPlan: false,
+    chatgptAccountStatus: '',
+    usageManageUrl: CHATGPT_USAGE_MANAGE_URL,
   },
 )
 
 const emit = defineEmits<{
   'change-model': [value: string]
   'change-effort': [value: string]
+  'open-settings': []
 }>()
+
+const { t } = useLocale()
 
 const root = ref<HTMLDivElement | null>(null)
 const trigger = ref<HTMLButtonElement | null>(null)
@@ -39,20 +50,22 @@ const selectedOption = computed(() =>
 
 const groupedSections = computed(() => groupSelectOptions(props.options))
 
+const reasoningEffortOptions = computed(() => getChatReasoningEffortOptions())
+
 const modelLabel = computed(() => {
   const opt = selectedOption.value
   if (opt) return opt.triggerLabel || opt.label
   const sep = props.modelValue.indexOf('\0')
   const rawModel = sep >= 0 ? props.modelValue.slice(sep + 1) : props.modelValue
-  return rawModel || '选择模型'
+  return rawModel || t('chat.selectModel')
 })
 
 const effortLabel = computed(
-  () => formatReasoningEffortLabel(props.effort) || '思考: 默认',
+  () => formatReasoningEffortLabel(props.effort) || t('settingsUtil.effortTrigger.default'),
 )
 
-const triggerAriaLabel = computed(
-  () => `切换模型与思考程度，当前模型 ${modelLabel.value}，${effortLabel.value}`,
+const triggerAriaLabel = computed(() =>
+  t('chat.modelPillAria', { model: modelLabel.value, effort: effortLabel.value }),
 )
 
 function updatePlacement(): void {
@@ -165,11 +178,11 @@ onBeforeUnmount(() => {
       v-if="open"
       class="bot-model-menu"
       role="dialog"
-      aria-label="选择模型与思考程度"
+      :aria-label="t('chat.modelDialogAria')"
       @keydown.esc.stop.prevent="closeMenu(true)"
     >
-      <div class="bot-model-menu-head">对话模型</div>
-      <div class="bot-model-menu-list" role="listbox" aria-label="对话模型">
+      <div class="bot-model-menu-head">{{ t('chat.chatModelHeading') }}</div>
+      <div class="bot-model-menu-list" role="listbox" :aria-label="t('chat.chatModelHeading')">
         <div
           v-for="(section, sIdx) in groupedSections"
           :key="`g-${section.group}-${sIdx}`"
@@ -198,11 +211,11 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="bot-model-effort-section" role="group" aria-label="思考程度">
-        <div class="bot-model-menu-head">思考程度</div>
+      <div class="bot-model-effort-section" role="group" :aria-label="t('chat.reasoningEffort')">
+        <div class="bot-model-menu-head">{{ t('chat.reasoningEffort') }}</div>
         <div class="bot-model-effort-grid">
           <button
-            v-for="opt in CHAT_REASONING_EFFORT_OPTIONS"
+            v-for="opt in reasoningEffortOptions"
             :key="opt.value || 'default'"
             type="button"
             class="bot-effort-chip"
@@ -213,6 +226,30 @@ onBeforeUnmount(() => {
             {{ opt.label }}
           </button>
         </div>
+      </div>
+
+      <div v-if="usingChatgptPlan" class="bot-model-plan-footer">
+        <span class="bot-model-plan-label">
+          {{ t('chat.usingChatgptPlan') }}
+        </span>
+        <button
+          v-if="chatgptAccountStatus && chatgptAccountStatus !== 'connected'"
+          type="button"
+          class="text-button danger-text"
+          @click="open = false; emit('open-settings')"
+        >
+          {{ chatgptAccountStatus === 'plan_disabled' ? t('chat.enablePlanUsage') : t('chat.reauthorizeRequired') }}
+        </button>
+        <a
+          v-else
+          class="chatgpt-usage-link small"
+          :href="usageManageUrl || CHATGPT_USAGE_MANAGE_URL"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <span>{{ t('chat.manageUsage') }}</span>
+          <Icon name="external" :size="12" />
+        </a>
       </div>
     </div>
   </div>

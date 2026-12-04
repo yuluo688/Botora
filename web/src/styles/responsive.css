@@ -1,9 +1,12 @@
 @media (min-width: 851px) {
   .workspace.in-control {
+    --toast-right-inset: max(360px, 42vw);
     grid-template-columns: var(--workspace-left-width) minmax(0, 1fr) minmax(360px, 42vw);
   }
 
   .workspace.viewer-wide {
+    --toast-left-inset: 0px;
+    --toast-right-inset: 0px;
     display: block;
   }
 

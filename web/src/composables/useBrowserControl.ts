@@ -1,6 +1,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import { cancelTask, runWorkspaceAction } from '@/api'
 import type { ConfirmationRequest } from '@/composables/useConfirmation'
+import { translate } from '@/composables/useLocale'
 import { formatErrorMessage } from '@/utils/format'
 import { extractHostname } from '@/utils/url'
 import type {
@@ -144,7 +145,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
   const webState = ref<WebDialogState | null>(null)
   const address = ref('')
   const dialogText = ref('')
-  const controlState = ref('连接中')
+  const controlState = ref(translate('browserControl.connecting'))
   const controlHint = ref('')
   const canvas = ref<HTMLCanvasElement | null>(null)
   const video = ref<HTMLVideoElement | null>(null)
@@ -352,7 +353,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     element.style.setProperty('--frame-width', `${Math.min(element.videoWidth, 960)}px`)
     hasFrame.value = true
     controllable.value = true
-    controlState.value = '由你控制'
+    controlState.value = translate('browserControl.inControl')
     if (videoTimer !== null) clearTimeout(videoTimer)
     videoTimer = null
   }
@@ -364,7 +365,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     frame = null
     hasFrame.value = false
     controllable.value = false
-    controlState.value = '正在连接兼容画面'
+    controlState.value = translate('browserControl.connectingCompat')
     socket.send(JSON.stringify({ kind: 'desktop_video_fallback', video_id: videoID }))
   }
 
@@ -390,7 +391,9 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     const id = ++videoID
     videoRetry = retry
     desktopVideo.value = true
-    controlState.value = retry ? '正在重连桌面视频' : '正在连接桌面视频'
+    controlState.value = retry
+      ? translate('browserControl.reconnectingDesktop')
+      : translate('browserControl.connectingDesktop')
     let current: RTCPeerConnection
     try {
       current = new RTCPeerConnection({ iceServers })
@@ -511,7 +514,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
         frame = packet
         hasFrame.value = true
         controllable.value = true
-        controlState.value = '由你控制'
+        controlState.value = translate('browserControl.inControl')
       }
     } finally {
       painting = false
@@ -531,7 +534,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     webState.value = null
     latest = null
     paintEpoch += 1
-    controlState.value = '正在取得控制权'
+    controlState.value = translate('browserControl.acquiringControl')
     controlHint.value = ''
 
     const taskID = options.selectedTaskId.value
@@ -562,7 +565,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
           frame = null
           hasFrame.value = false
           controllable.value = false
-          controlState.value = '桌面尚未授权'
+          controlState.value = translate('browserControl.desktopUnauthorized')
           controlHint.value = packet.desktop_video_blocked
         } else if (packet.desktop_video_unavailable) {
           recoverDesktopVideo(socket, desktopVideoICE)
@@ -638,7 +641,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
       const wasDesktop = hostDesktop.value
       stopDesktopVideo()
       const priorHint = controlHint.value.trim()
-      const defaultDisconnectHint = '短时间内可重连，超时请回到工作区重新接管。'
+      const defaultDisconnectHint = translate('browserControl.defaultDisconnectHint')
       clearPassiveTimers()
       ws = null
       socketActive.value = false
@@ -657,16 +660,16 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
       address.value = ''
       dialogText.value = ''
       controlState.value = savedReview.value
-        ? '连接中断 · Bot 浏览器'
+        ? translate('browserControl.disconnectedBotBrowser')
         : hadFrame
-          ? '连接中断 · 任务仍暂停'
-          : '无法开启接管画面'
+          ? translate('browserControl.disconnectedTaskPaused')
+          : translate('browserControl.unableToOpenStream')
       controlHint.value =
         priorHint && priorHint !== defaultDisconnectHint
           ? priorHint
           : hadFrame
             ? defaultDisconnectHint
-            : '未能获取接管画面，请确认桌面会话或页面状态后重试。'
+            : translate('browserControl.streamRetryHint')
       options.scheduleSync()
       if (wasDesktop && hadFrame) reconnectCount = 0
       if ((wasDesktop || reconnectCount > 0) && event.code !== 1008 && reconnectCount < 3 && controlToken.value) {
@@ -752,12 +755,15 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
       !locking.value
     if (!socket || !canClose()) return
     cancelGesture()
+    const pageTitle = page.title || translate('browserControl.defaultPageTitle')
     const confirmed = await options.requestConfirmation({
-      title: options.isNarrow.value ? '关闭浏览器标签' : `关闭「${page.title || '浏览器页面'}」？`,
+      title: options.isNarrow.value
+        ? translate('browserControl.closeTabTitleNarrow')
+        : translate('browserControl.closeTabTitleWide', { title: pageTitle }),
       text: options.isNarrow.value
-        ? `关闭「${page.title || '浏览器页面'}」？\n未保存的页面内容可能丢失。`
-        : '此标签页中未保存的内容可能丢失。',
-      confirm: '关闭标签',
+        ? translate('browserControl.closeTabTextNarrow', { title: pageTitle })
+        : translate('browserControl.closeTabTextWide'),
+      confirm: translate('browserControl.closeTabConfirm'),
       icon: 'close',
     })
     if (!confirmed || !canClose()) return
@@ -787,11 +793,13 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     }
     cancelGesture()
     const confirmed = await options.requestConfirmation({
-      title: desktop ? '保存桌面截图' : '保存浏览器截图',
+      title: desktop
+        ? translate('browserControl.saveDesktopScreenshotTitle')
+        : translate('browserControl.saveBrowserScreenshotTitle'),
       text: desktop
-        ? '截图包含当前电脑桌面。\n文件仅保存到本机。'
-        : '截图可能含个人信息。\n文件仅保存到本机。',
-      confirm: '保存截图',
+        ? translate('browserControl.saveDesktopScreenshotText')
+        : translate('browserControl.saveBrowserScreenshotText'),
+      confirm: translate('browserControl.saveScreenshotConfirm'),
       icon: 'download',
       tone: 'primary',
     })
@@ -1097,9 +1105,9 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
     if (kind === 'cancel') {
       cancelGesture()
       const confirmed = await options.requestConfirmation({
-        title: '取消任务',
-        text: '任务会停止，已完成的操作保留。\n未保存的网页内容可能丢失。',
-        confirm: '取消任务',
+        title: translate('browserControl.cancelTaskTitle'),
+        text: translate('browserControl.cancelTaskText'),
+        confirm: translate('browserControl.cancelTaskConfirm'),
         icon: 'stop',
       })
       const currentTask = options.task.value?.id === targetEntry?.id
@@ -1141,7 +1149,12 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
       }
 
       if (kind === 'takeover') {
-        credentialCard.value = Boolean(targetEntry?.message?.includes('需要人工登录'))
+        const targetMsg = targetEntry?.message ?? ''
+        credentialCard.value =
+          targetMsg.includes('需要人工登录') ||
+          targetMsg.includes('需要人工登入') ||
+          targetMsg.includes('Manual login') ||
+          targetMsg.includes('手動ログイン')
         savedReview.value = revision
         options.selectedTaskId.value = revision ? '' : (targetEntry?.id ?? '')
         options.task.value = revision
@@ -1160,7 +1173,7 @@ export function useBrowserControl(options: UseBrowserControlOptions) {
         options.view.value = 'control'
         options.mobilePane.value = 'inspector'
         options.sidebarOpen.value = true
-        controlState.value = '正在取得控制权'
+        controlState.value = translate('browserControl.acquiringControl')
         await nextTick()
         connect()
       } else if (

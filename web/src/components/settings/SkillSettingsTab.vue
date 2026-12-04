@@ -12,12 +12,15 @@ import {
 } from '@/api'
 import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
+import { useLocale } from '@/composables/useLocale'
 import { formatErrorMessage } from '@/utils/format'
 import { formatByteLimit, resolveCapacityLimits } from '@/utils/limits'
 import type { CapacityLimits, SkillDraftSummary, SkillItem, SkillTelemetryItem } from '@/types'
 
 const props = defineProps<{ page?: boolean; draftRefresh?: number; limits?: Partial<CapacityLimits> }>()
 const activeLimits = computed(() => resolveCapacityLimits(props.limits))
+
+const { t } = useLocale()
 
 const emit = defineEmits<{
   close: []
@@ -28,11 +31,11 @@ const emit = defineEmits<{
   skillDraft: [taskId: string]
 }>()
 
-const CONTEXT_OPTIONS = [
-  { value: '', label: '默认（内联加载到当前对话）' },
-  { value: 'fork', label: 'Fork（独立子任务执行）' },
-  { value: 'fork_with_context', label: 'Fork + 历史（携带对话子任务执行）' },
-] as const
+const contextOptions = computed(() => [
+  { value: '', label: t('skills.context.default') },
+  { value: 'fork', label: t('skills.context.fork') },
+  { value: 'fork_with_context', label: t('skills.context.forkContext') },
+] as const)
 
 const skills = ref<SkillItem[]>([])
 const taskSkills = ref<SkillDraftSummary[]>([])
@@ -55,7 +58,7 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const anyBusy = computed(() => loading.value || busy.value)
 
 watch([page, isNew], () => {
-  emit('subpage', page.value === 'edit' ? (isNew.value ? '新建 Skill' : '编辑 Skill') : '')
+  emit('subpage', page.value === 'edit' ? (isNew.value ? t('skills.newTitle') : t('skills.editTitle')) : '')
 })
 
 async function refresh(): Promise<void> {
@@ -133,8 +136,8 @@ async function runSecurityScan(id: string): Promise<void> {
   try {
     const rep = await scanSkill(id)
     evoNotice.value = rep.safe
-      ? `安全扫描通过（风险分 ${rep.risk_score}）`
-      : `安全告警：${rep.findings?.[0]?.detail ?? '存在高风险片段'}`
+      ? t('skills.scanPassed', { score: rep.risk_score })
+      : t('skills.scanAlert', { detail: rep.findings?.[0]?.detail ?? t('skills.scanFallbackDetail') })
   } catch (err) {
     evoNotice.value = formatErrorMessage(err)
   }
@@ -145,8 +148,8 @@ async function runStaticVerification(id: string): Promise<void> {
   try {
     const rep = await verifySkill(id)
     evoNotice.value = rep.ok
-      ? `静态验证通过（${rep.checks_passed}/${rep.checks_total}）`
-      : `静态验证未通过（${rep.checks_passed}/${rep.checks_total}）：${rep.output}`
+      ? t('skills.verifyPassed', { passed: rep.checks_passed, total: rep.checks_total })
+      : t('skills.verifyFailed', { passed: rep.checks_passed, total: rep.checks_total, output: rep.output })
     await refreshTelemetry()
   } catch (err) {
     evoNotice.value = formatErrorMessage(err)
@@ -179,16 +182,16 @@ async function submitSkill(): Promise<void> {
   notice.value = ''
   const id = (draftId.value || draftName.value).trim()
   if (!id || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(id)) {
-    error.value = 'Skill ID 仅支持英文、数字、点、下划线和连字符（如 code-review）'
+    error.value = t('skills.errInvalidId')
     return
   }
   const desc = draftDescription.value.trim()
   if (!desc) {
-    error.value = '请填写 Skill 描述（模型据此判断是否加载该技能）'
+    error.value = t('skills.errDescRequired')
     return
   }
   if (new Blob([draftContent.value]).size > activeLimits.value.skill_max_bytes) {
-    error.value = `Skill 正文不能超过 ${formatByteLimit(activeLimits.value.skill_max_bytes)}`
+    error.value = t('skills.errContentMax', { limit: formatByteLimit(activeLimits.value.skill_max_bytes) })
     return
   }
   busy.value = true
@@ -205,7 +208,7 @@ async function submitSkill(): Promise<void> {
     page.value = 'list'
     emit('dirtyChange', false)
     emit('changed')
-    notice.value = `已保存 Skill「${id}」`
+    notice.value = t('skills.saved', { id })
   } catch (err) {
     error.value = formatErrorMessage(err)
   } finally {
@@ -243,7 +246,7 @@ async function removeSkill(id: string): Promise<void> {
     page.value = 'list'
     emit('dirtyChange', false)
     emit('changed')
-    notice.value = `已删除 Skill「${id}」`
+    notice.value = t('skills.deleted', { id })
   } catch (err) {
     error.value = formatErrorMessage(err)
   } finally {
@@ -262,7 +265,7 @@ async function handleImportFile(event: Event): Promise<void> {
   if (!file) return
   error.value = ''
   if (file.size > activeLimits.value.skill_max_bytes) {
-    error.value = `SKILL.md 文件不能超过 ${formatByteLimit(activeLimits.value.skill_max_bytes)}`
+    error.value = t('skills.errFileMax', { limit: formatByteLimit(activeLimits.value.skill_max_bytes) })
     return
   }
   try {
@@ -316,37 +319,37 @@ defineExpose({ cancelEdit })
 
   <template v-if="page === 'list'">
     <div class="settings-panel-head">
-      <h3>Skill 技能</h3>
+      <h3>{{ t('bot.ext.skills') }}</h3>
       <div class="provider-card-actions">
-        <button type="button" :disabled="anyBusy" @click="triggerImport"><Icon name="upload" :size="14" />导入 SKILL.md</button>
-        <button id="add-skill-btn" type="button" class="accent" :disabled="anyBusy" @click="openCreate"><Icon name="plus" :size="14" />新建 Skill</button>
+        <button type="button" :disabled="anyBusy" @click="triggerImport"><Icon name="upload" :size="14" />{{ t('skills.importMd') }}</button>
+        <button id="add-skill-btn" type="button" class="accent" :disabled="anyBusy" @click="openCreate"><Icon name="plus" :size="14" />{{ t('skills.newTitle') }}</button>
       </div>
     </div>
 
     <p v-if="error" class="error small" role="alert">{{ error }}</p>
     <p v-else-if="notice" class="settings-notice small" role="status"><Icon name="check" :size="13" />{{ notice }}</p>
-    <div v-if="loading && skills.length === 0" class="settings-state-card"><p class="muted">正在读取 Skill 列表…</p></div>
-    <div v-else-if="skills.length === 0" class="provider-empty-card"><Icon name="file" :size="22" /><p>尚未添加任何 SKILL.md</p></div>
+    <div v-if="loading && skills.length === 0" class="settings-state-card"><p class="muted">{{ t('skills.loading') }}</p></div>
+    <div v-else-if="skills.length === 0" class="provider-empty-card"><Icon name="file" :size="22" /><p>{{ t('skills.empty') }}</p></div>
     <div v-else class="settings-table">
-      <table aria-label="技能列表">
-        <thead><tr><th>技能名称</th><th>简介</th><th>状态</th><th>操作</th></tr></thead>
+      <table :aria-label="t('skills.tableAria')">
+        <thead><tr><th>{{ t('skills.colName') }}</th><th>{{ t('skills.colSummary') }}</th><th>{{ t('mcp.colStatus') }}</th><th>{{ t('mcp.colActions') }}</th></tr></thead>
         <tbody>
           <tr v-for="item in skills" :key="item.id">
             <th scope="row" :title="item.id">
               {{ item.name || item.id }}
               <small v-if="telemetryMap[item.id]" class="muted">
-                · 置信度 {{ Math.round(telemetryMap[item.id].confidence * 100) }}%
-                <template v-if="telemetryMap[item.id].user_locked"> · 已锁定</template>
+                {{ t('skills.confidence', { pct: Math.round(telemetryMap[item.id].confidence * 100) }) }}
+                <template v-if="telemetryMap[item.id].user_locked">{{ t('skills.lockedBadge') }}</template>
               </small>
             </th>
             <td><span class="settings-cell-text" :title="item.description">{{ item.description }}</span></td>
-            <td><span class="provider-default-badge" :class="{ 'is-muted': !item.enabled }">{{ item.enabled ? '已启用' : '已停用' }}</span></td>
+            <td><span class="provider-default-badge" :class="{ 'is-muted': !item.enabled }">{{ item.enabled ? t('routines.status.enabled') : t('mcp.statusDisabled') }}</span></td>
             <td class="settings-table-controls">
-              <button type="button" class="text-button" :disabled="anyBusy" @click="runSecurityScan(item.id)">扫描</button>
-              <button type="button" class="text-button" :disabled="anyBusy" @click="runStaticVerification(item.id)">静态验证</button>
-              <button type="button" class="text-button" :disabled="anyBusy" @click="toggleSkillLock(item.id)">{{ telemetryMap[item.id]?.user_locked ? '解锁' : '锁定' }}</button>
-              <button type="button" class="text-button" :disabled="anyBusy" @click="toggleSkill(item)">{{ item.enabled ? '停用' : '启用' }}</button>
-              <button type="button" :disabled="anyBusy" @click="openEdit(item)">编辑</button>
+              <button type="button" class="text-button" :disabled="anyBusy" @click="runSecurityScan(item.id)">{{ t('skills.scanBtn') }}</button>
+              <button type="button" class="text-button" :disabled="anyBusy" @click="runStaticVerification(item.id)">{{ t('skills.verifyBtn') }}</button>
+              <button type="button" class="text-button" :disabled="anyBusy" @click="toggleSkillLock(item.id)">{{ telemetryMap[item.id]?.user_locked ? t('skills.unlockBtn') : t('skills.lockBtn') }}</button>
+              <button type="button" class="text-button" :disabled="anyBusy" @click="toggleSkill(item)">{{ item.enabled ? t('mcp.disable') : t('common.enable') }}</button>
+              <button type="button" :disabled="anyBusy" @click="openEdit(item)">{{ t('common.edit') }}</button>
             </td>
           </tr>
         </tbody>
@@ -354,61 +357,61 @@ defineExpose({ cancelEdit })
       <p v-if="evoNotice" class="hint small" style="margin-top:8px">{{ evoNotice }}</p>
     </div>
     <section v-if="taskSkills.length || draftError" class="skill-draft-library">
-      <h3>从任务保存的 Skill</h3>
+      <h3>{{ t('skills.savedFromTasksHeading') }}</h3>
       <p v-if="draftError" class="error small" role="alert">{{ draftError }}</p>
       <ul v-else>
         <li v-for="item in taskSkills" :key="item.task_id">
           <div>
             <strong>{{ item.name }}</strong>
             <span class="muted small">
-              {{ item.latest_version ? `已发布 v${item.latest_version}` : '未发布草稿' }}
-              {{ item.latest_version && item.published_revision !== item.revision ? ' · 有新草稿' : '' }}
+              {{ item.latest_version ? t('skills.publishedVersion', { version: item.latest_version }) : t('skills.unpublishedDraft') }}
+              {{ item.latest_version && item.published_revision !== item.revision ? t('skills.hasNewDraft') : '' }}
             </span>
           </div>
-          <button type="button" @click="emit('skillDraft', item.task_id)">打开</button>
+          <button type="button" @click="emit('skillDraft', item.task_id)">{{ t('skills.open') }}</button>
         </li>
       </ul>
     </section>
     <footer v-if="!page" class="settings-footer">
-      <div class="settings-footer-actions"><button type="button" :disabled="anyBusy" @click="emit('close')">完成</button></div>
+      <div class="settings-footer-actions"><button type="button" :disabled="anyBusy" @click="emit('close')">{{ t('common.done') }}</button></div>
     </footer>
   </template>
 
   <template v-else>
     <div class="settings-subpage-head">
-      <button type="button" class="icon-button settings-back-btn" aria-label="返回 Skill 列表" :disabled="anyBusy" @click="cancelEdit"><Icon name="left" :size="18" /></button>
-      <h3>{{ isNew ? '新建 Skill' : '编辑 · ' + (draftName || draftId) }}</h3>
+      <button type="button" class="icon-button settings-back-btn" :aria-label="t('skills.backAria')" :disabled="anyBusy" @click="cancelEdit"><Icon name="left" :size="18" /></button>
+      <h3>{{ isNew ? t('skills.newTitle') : t('skills.editNamedTitle', { name: draftName || draftId }) }}</h3>
     </div>
 
     <div class="settings-form-columns settings-skill-columns">
       <section class="modal-card">
-        <h4>技能资料</h4>
+        <h4>{{ t('skills.sectionProfile') }}</h4>
         <div class="modal-card-content">
           <label class="modal-field">
-            <span>Skill ID（目录名）</span>
-            <input id="skill-id" v-model="draftId" maxlength="64" placeholder="输入目录名" :disabled="anyBusy || !isNew">
+            <span>{{ t('skills.idLabel') }}</span>
+            <input id="skill-id" v-model="draftId" maxlength="64" :placeholder="t('skills.idPlaceholder')" :disabled="anyBusy || !isNew">
           </label>
           <label class="modal-field">
-            <span>名称</span>
-            <input id="skill-name" v-model="draftName" maxlength="80" placeholder="输入名称" :disabled="anyBusy">
+            <span>{{ t('bot.form.name') }}</span>
+            <input id="skill-name" v-model="draftName" maxlength="80" :placeholder="t('skills.namePlaceholder')" :disabled="anyBusy">
           </label>
           <label class="modal-field">
-            <span>简介</span>
-            <input id="skill-desc" v-model="draftDescription" maxlength="400" placeholder="输入简介" :disabled="anyBusy">
+            <span>{{ t('skills.colSummary') }}</span>
+            <input id="skill-desc" v-model="draftDescription" maxlength="400" :placeholder="t('skills.descPlaceholder')" :disabled="anyBusy">
           </label>
           <div class="modal-field">
-            <label for="skill-context">执行模式</label>
-            <DarkSelect id="skill-context" v-model="draftContext" :options="CONTEXT_OPTIONS" aria-label="执行模式" :disabled="anyBusy" />
+            <label for="skill-context">{{ t('skills.contextLabel') }}</label>
+            <DarkSelect id="skill-context" v-model="draftContext" :options="[...contextOptions]" :aria-label="t('skills.contextLabel')" :disabled="anyBusy" />
           </div>
-          <label class="skill-enable-option"><input v-model="draftEnabled" type="checkbox" :disabled="anyBusy">启用此 Skill</label>
+          <label class="skill-enable-option"><input v-model="draftEnabled" type="checkbox" :disabled="anyBusy">{{ t('skills.enableSkill') }}</label>
         </div>
       </section>
 
       <section class="modal-card skill-editor-card">
-        <h4>Skill 正文 <span class="provider-proto-tag">Markdown</span></h4>
+        <h4>{{ t('skills.contentHeading') }}<span class="provider-proto-tag">Markdown</span></h4>
         <div class="modal-card-content">
-          <label for="skill-content" class="skill-mobile-content-label">Skill 正文（Markdown）</label>
-          <textarea id="skill-content" v-model="draftContent" aria-label="Skill 正文（Markdown）" rows="9" placeholder="# 使用说明" :disabled="anyBusy" />
+          <label for="skill-content" class="skill-mobile-content-label">{{ t('skills.contentLabelMobile') }}</label>
+          <textarea id="skill-content" v-model="draftContent" :aria-label="t('skills.contentLabelMobile')" rows="9" :placeholder="t('skills.contentPlaceholder')" :disabled="anyBusy" />
         </div>
       </section>
     </div>
@@ -416,9 +419,9 @@ defineExpose({ cancelEdit })
     <footer class="settings-footer">
       <p v-if="error" class="settings-footer-status error small" role="alert">{{ error }}</p>
       <div class="settings-footer-actions">
-        <button v-if="!isNew" type="button" class="settings-danger-action" :disabled="anyBusy" @click="removeSkill(draftId)"><Icon name="delete" :size="15" />删除 Skill</button>
-        <button type="button" :disabled="anyBusy" @click="cancelEdit">取消</button>
-        <button type="button" class="accent" :disabled="anyBusy" @click="submitSkill">{{ busy ? '保存中…' : '保存 Skill' }}</button>
+        <button v-if="!isNew" type="button" class="settings-danger-action" :disabled="anyBusy" @click="removeSkill(draftId)"><Icon name="delete" :size="15" />{{ t('skills.deleteSkill') }}</button>
+        <button type="button" :disabled="anyBusy" @click="cancelEdit">{{ t('common.cancel') }}</button>
+        <button type="button" class="accent" :disabled="anyBusy" @click="submitSkill">{{ busy ? t('vault.saving') : t('skills.saveSkill') }}</button>
       </div>
     </footer>
   </template>

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"botora/internal/appsettings"
+	"botora/internal/i18n"
 	"botora/internal/store"
 	"botora/internal/tailscale"
 	"botora/internal/tasks"
@@ -39,6 +40,7 @@ type API struct {
 	settings         *ApplicationSettings
 	updater          *updater.Manager
 	access           accessRuntime
+	onLocaleChange   func(i18n.Locale)
 }
 
 func NewApplication(db *store.Store, svc *tasks.Service, origin, setupToken string, settings *ApplicationSettings, options ...ApplicationOptions) http.Handler {
@@ -61,6 +63,7 @@ func NewApplication(db *store.Store, svc *tasks.Service, origin, setupToken stri
 		a.access.server = options[0].Server
 		a.access.startupTS = options[0].StartupTailscale
 		a.access.startupAccess = options[0].StartupRemoteAccess
+		a.onLocaleChange = options[0].OnLocaleChange
 	}
 	base := make([]string, 0, 1+len(extraOrigins))
 	if origin != "" {
@@ -107,6 +110,7 @@ type ApplicationOptions struct {
 	StartupTailscale    *tailscale.Config
 	StartupRemoteAccess *appsettings.RemoteAccess
 	Server              *http.Server
+	OnLocaleChange      func(i18n.Locale)
 }
 
 func (a *API) rebuildOrigins() {
@@ -227,6 +231,7 @@ func (a *API) authRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/setup", a.setupStatus)
 	m.HandleFunc("POST /api/setup", a.setup)
 	m.HandleFunc("PUT /api/password", a.auth(a.changePassword))
+	m.HandleFunc("PUT /api/locale", a.auth(a.updateLocale))
 }
 
 func (a *API) botChatRoutes(m *http.ServeMux) {
@@ -311,6 +316,15 @@ func (a *API) settingsRoutes(m *http.ServeMux) {
 		m.HandleFunc("PUT /api/settings/password-vault/personal/{id}", a.auth(a.savePersonalVaultEntry))
 		m.HandleFunc("DELETE /api/settings/password-vault/personal/{id}", a.auth(a.deletePersonalVaultEntry))
 		m.HandleFunc("POST /api/settings/provider/test", a.auth(a.testProvider))
+		m.HandleFunc("GET /api/settings/chatgpt-oauth", a.auth(a.chatgptOAuthState))
+		m.HandleFunc("POST /api/settings/chatgpt-oauth/welcome-ack", a.auth(a.chatgptOAuthWelcomeAck))
+		m.HandleFunc("POST /api/settings/chatgpt-oauth/flows", a.auth(a.chatgptOAuthStartFlow))
+		m.HandleFunc("GET /api/settings/chatgpt-oauth/flows/{id}", a.auth(a.chatgptOAuthFlowStatus))
+		m.HandleFunc("DELETE /api/settings/chatgpt-oauth/flows/{id}", a.auth(a.chatgptOAuthCancelFlow))
+		m.HandleFunc("POST /api/settings/chatgpt-oauth/accounts/{id}/models", a.auth(a.chatgptOAuthDiscoverModels))
+		m.HandleFunc("PATCH /api/settings/chatgpt-oauth/accounts/{id}", a.auth(a.chatgptOAuthRenameAccount))
+		m.HandleFunc("POST /api/settings/chatgpt-oauth/accounts/{id}/logout", a.auth(a.chatgptOAuthLogoutAccount))
+		m.HandleFunc("DELETE /api/settings/chatgpt-oauth/accounts/{id}", a.auth(a.chatgptOAuthRemoveAccount))
 		m.HandleFunc("POST /api/settings/mcp/test", a.auth(a.testMCPServer))
 		m.HandleFunc("GET /api/skills", a.auth(a.listSkills))
 		m.HandleFunc("POST /api/skills", a.auth(a.saveSkill))

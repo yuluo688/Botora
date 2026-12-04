@@ -306,6 +306,7 @@ func (s *Service) popTaskTrace(taskID string) ([]string, string) {
 }
 
 // RecordTaskEvolution records task outcome and triggers optional async skill evolution when enabled.
+// Callers must not hold s.mu.
 func (s *Service) RecordTaskEvolution(t store.Task, blocked string, hadTakeover bool, err error, autoEvolve bool, botModelProviderID, botModelID string) {
 	if s == nil || s.evoEng == nil {
 		return

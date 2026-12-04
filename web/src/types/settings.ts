@@ -1,5 +1,61 @@
 export type ModelProtocol = 'responses' | 'chat_completions' | 'anthropic' | 'gemini' | (string & {})
 
+export type ProviderAuthType = '' | 'api_key' | 'chatgpt_oauth'
+
+export type ChatGPTOAuthStatus = 'connected' | 'reauth_required' | 'plan_disabled' | 'signed_out'
+
+export interface ChatGPTModelSummary {
+  id: string
+  display_name?: string
+}
+
+export interface ChatGPTOAuthAccount {
+  id: string
+  label?: string
+  issuer: string
+  subject: string
+  email?: string
+  name?: string
+  client_id: string
+  has_refresh_token: boolean
+  plan_usage_enabled: boolean
+  status: ChatGPTOAuthStatus | (string & {})
+  expires_at?: string
+  saved_at?: string
+  granted_scopes?: string[]
+  last_error_code?: string
+  last_error_message?: string
+  cached_models?: ChatGPTModelSummary[]
+  models_synced_at?: string
+}
+
+export interface ChatGPTOAuthFlow {
+  flow_id: string
+  mode: 'new_account' | 'reauthorize' | 'enable_plan' | (string & {})
+  account_id?: string
+  redirect_uri: string
+  authorize_url?: string
+  browser_opened: boolean
+  manual_required: boolean
+  status: 'pending' | 'completed' | 'failed' | 'cancelled' | 'expired' | (string & {})
+  error_code?: string
+  error_message?: string
+  account?: ChatGPTOAuthAccount
+  expires_at: string
+}
+
+export interface ChatGPTOAuthState {
+  ext_agent_host_id: string
+  welcome_acked: boolean
+  usage_manage_url: string
+  desktop_browser_supported: boolean
+  loopback_request: boolean
+  can_start_oauth: boolean
+  start_block_reason?: string
+  accounts: ChatGPTOAuthAccount[]
+  active_flow?: ChatGPTOAuthFlow
+}
+
 export type MCPTransport = 'stdio' | 'streamable_http' | 'sse' | (string & {})
 
 export interface MCPServer {
@@ -55,6 +111,7 @@ export type ReasoningEffort =
 
 export interface ProviderModel {
   id: string
+  display_name?: string
   context_tokens?: number
   reasoning_effort?: ReasoningEffort
   include_encrypted_reasoning?: boolean
@@ -63,6 +120,8 @@ export interface ProviderModel {
 export interface ModelProvider {
   id: string
   name: string
+  auth_type?: ProviderAuthType
+  oauth_account_id?: string
   protocol: ModelProtocol
   endpoint: string
   api_key?: string
@@ -151,6 +210,8 @@ export interface AppSettings {
 
 export interface ProbeProviderPayload {
   provider_id?: string
+  auth_type?: ProviderAuthType
+  oauth_account_id?: string
   protocol: ModelProtocol
   endpoint: string
   api_key?: string
@@ -160,7 +221,9 @@ export interface ProbeProviderResponse {
   ok: boolean
   normalized_endpoint: string
   models: string[]
+  model_items?: ChatGPTModelSummary[]
   latency_ms: number
+  account?: ChatGPTOAuthAccount
 }
 
 export interface SettingsResponse {
@@ -172,6 +235,7 @@ export interface SettingsResponse {
   remote_access?: RemoteAccessConfig
   remote_access_error?: string
   notice?: string
+  chatgpt_oauth?: ChatGPTOAuthState
 }
 
 export interface WebsiteLogin {
