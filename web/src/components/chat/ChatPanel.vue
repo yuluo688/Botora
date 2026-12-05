@@ -1,6 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { cancelTask, deleteChatMessage, getConversation, regenerateChatMessage } from '@/api'
+import { computed, nextTick, ref, watch } from 'vue'
+import {
+  cancelTask,
+  deleteChatMessage,
+  deleteQueuedChatMessage,
+  dequeueChatMessage,
+  getConversation,
+  regenerateChatMessage,
+  sendQueuedChatMessageNow,
+} from '@/api'
 import BotAvatar from '@/components/bot/BotAvatar.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import ContextMenu from '@/components/common/ContextMenu.vue'
@@ -10,13 +18,13 @@ import MessageActionPopover from '@/components/common/MessageActionPopover.vue'
 import ToastNotification from '@/components/common/ToastNotification.vue'
 import {
   copyMessageToClipboard,
-  isTouchContextMenu,
   useChatThread,
   useMessageMenuController,
 } from '@/composables/useChatThread'
 import { useComposerImages } from '@/composables/useComposerImages'
 import { useLocale } from '@/composables/useLocale'
 import { useMediaQuery } from '@/composables/useMediaQuery'
+import { useSendLongPressPopover } from '@/composables/useSendLongPressPopover'
 import { useToast } from '@/composables/useToast'
 import { BUSY_BOT_STATES } from '@/constants/taskStates'
 import {
@@ -37,6 +45,7 @@ import ChatArtifactList from './ChatArtifactList.vue'
 import ComposerAttachmentBar from './ComposerAttachmentBar.vue'
 import EditMessageDialog from './EditMessageDialog.vue'
 import MessageQuoteCard from './MessageQuoteCard.vue'
+import QueuedMessagesBar, { type QueuedMessageEntry } from './QueuedMessagesBar.vue'
 import QuoteComposerStrip from './QuoteComposerStrip.vue'
 import ScreenshotAttachment from './ScreenshotAttachment.vue'
 import SubmissionWarning from './SubmissionWarning.vue'
@@ -94,7 +103,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   task: [target: { id: string; bot_id: string }]
   skillDraft: [taskId: string]
-  send: [payload: { imageIds: string[]; fileIds: string[]; quote?: MessageQuote; newTask?: boolean }]
+  send: [payload: { imageIds: string[]; fileIds: string[]; quote?: MessageQuote; newTask?: boolean; direct?: boolean }]
   'retry-send': []
   'abandon-send': []
   settings: []
@@ -567,6 +576,46 @@ function isDeleted(turn: ChatTurn, role: MessageRole): boolean {
   return deleted.value.has(`${turn.task_id}/${role}`)
 }
 
+const hasNonQueuedActiveTurn = computed(() =>
+  turns.value.some((turn) =>
+    ['running', 'waiting_user', 'manual', 'pausing'].includes(turn.state),
+  ),
+)
+const hasActiveOrIdleSession = computed(() =>
+  hasNonQueuedActiveTurn.value ||
+  ['running', 'waiting_user', 'manual', 'pausing'].includes(props.bot?.task?.state ?? '') ||
+  Boolean(props.workspace?.saved_revision),
+)
+const trailingQueuedStart = computed(() => {
+  const list = turns.value
+  let idx = list.length
+  while (idx > 0 && list[idx - 1]!.state === 'queued') {
+    idx -= 1
+  }
+  return idx
+})
+const queuedTurns = computed<ChatTurn[]>(() => {
+  const trailing = turns.value.slice(trailingQueuedStart.value)
+  if (!trailing.length) return []
+  if (hasActiveOrIdleSession.value) return trailing
+  return trailing.length > 1 ? trailing.slice(1) : []
+})
+const queuedTurnIds = computed(() => new Set(queuedTurns.value.map((turn) => turn.task_id)))
+const visibleTurns = computed(() =>
+  turns.value.filter((turn) => !queuedTurnIds.value.has(turn.task_id)),
+)
+const queuedBarItems = computed<QueuedMessageEntry[]>(() =>
+  queuedTurns.value.map((turn) => ({
+    id: turn.task_id,
+    text: turn.prompt,
+    imageCount: turn.input_images?.length ?? 0,
+    fileCount: turn.input_files?.length ?? 0,
+    hasQuote: Boolean(turn.quote),
+  })),
+)
+const queueBusyId = ref('')
+const replaceDraftTaskId = ref('')
+
 const canSubmitDraft = computed(() =>
   Boolean(text.value.trim() || uploadedImageIds.value.length || uploadedFileIds.value.length) &&
   !hasUploadingImage.value &&
@@ -577,94 +626,39 @@ const canSubmitDraft = computed(() =>
   !props.submission?.error,
 )
 
-const canQueueDraft = computed(() =>
-  Boolean(props.session.chat && botBusy.value && canSubmitDraft.value),
+const canDirectDraft = computed(() =>
+  Boolean((botBusy.value || props.workspace?.saved_revision) && canSubmitDraft.value),
 )
 
-const queuePopover = ref<HTMLButtonElement | null>(null)
+const directPopover = ref<HTMLButtonElement | null>(null)
 const sendButton = ref<HTMLButtonElement | null>(null)
-const queuePopoverOpen = ref(false)
-const SEND_LONG_PRESS_MS = 450
-const SEND_LONG_PRESS_MOVE_PX = 12
-let sendPress: { x: number; y: number; timer: ReturnType<typeof setTimeout> } | null = null
-let suppressSendClick = false
-let suppressClearTimer: ReturnType<typeof setTimeout> | null = null
 
-function clearSendPress(): void {
-  if (sendPress) {
-    clearTimeout(sendPress.timer)
-    sendPress = null
-  }
-}
-
-function clearSuppressReset(): void {
-  if (suppressClearTimer) {
-    clearTimeout(suppressClearTimer)
-    suppressClearTimer = null
-  }
-}
-
-function removeSuppressReleaseListeners(): void {
-  if (typeof document === 'undefined') return
-  document.removeEventListener('pointerup', scheduleSuppressReset, true)
-  document.removeEventListener('pointercancel', scheduleSuppressReset, true)
-}
-
-function scheduleSuppressReset(): void {
-  removeSuppressReleaseListeners()
-  clearSuppressReset()
-  suppressClearTimer = setTimeout(() => {
-    suppressSendClick = false
-    suppressClearTimer = null
-  }, 400)
-}
-
-function closeQueuePopover(): void {
-  queuePopoverOpen.value = false
-}
-
-function onDocumentPointerDown(event: PointerEvent): void {
-  if (!queuePopoverOpen.value) return
-  const target = event.target as Node | null
-  if (
-    target &&
-    !queuePopover.value?.contains(target) &&
-    !sendButton.value?.contains(target)
-  ) {
-    closeQueuePopover()
-  }
-}
-
-function onDocumentKeyDown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && queuePopoverOpen.value) {
-    closeQueuePopover()
-  }
-}
-
-watch(queuePopoverOpen, (open) => {
-  if (typeof document === 'undefined') return
-  if (open) {
-    document.addEventListener('pointerdown', onDocumentPointerDown, true)
-    document.addEventListener('keydown', onDocumentKeyDown, true)
-  } else {
-    document.removeEventListener('pointerdown', onDocumentPointerDown, true)
-    document.removeEventListener('keydown', onDocumentKeyDown, true)
-  }
-})
-
-watch(canQueueDraft, (enabled) => {
-  if (!enabled) {
-    clearSendPress()
-    closeQueuePopover()
-  }
+const {
+  popoverOpen: directPopoverOpen,
+  closePopover: closeDirectPopover,
+  reset: resetDirectPopover,
+  onPointerDown: onSendPointerDown,
+  onPointerMove: onSendPointerMove,
+  onPointerEnd: onSendPointerEnd,
+  onButtonClick: onSendButtonClick,
+  onButtonContextMenu: onSendButtonContextMenu,
+  triggerPopoverAction: sendDirectDraftMessage,
+} = useSendLongPressPopover({
+  enabled: canDirectDraft,
+  triggerButton: sendButton,
+  popoverEl: directPopover,
+  isStopMode,
+  onStop: () => void stopActiveTask(activeTaskForStop.value),
+  onPopoverAction: () => send({ direct: true }),
 })
 
 watch(() => props.bot.id, () => {
-  clearSendPress()
-  closeQueuePopover()
+  resetDirectPopover()
   regeneratingTaskId.value = ''
   watchingOlderTurn.value = null
   olderRefreshSeq += 1
+  queueBusyId.value = ''
+  replaceDraftTaskId.value = ''
 })
 
 watch(
@@ -676,87 +670,17 @@ watch(
   },
 )
 
-onBeforeUnmount(() => {
-  clearSendPress()
-  clearSuppressReset()
-  removeSuppressReleaseListeners()
-  if (typeof document !== 'undefined') {
-    document.removeEventListener('pointerdown', onDocumentPointerDown, true)
-    document.removeEventListener('keydown', onDocumentKeyDown, true)
-  }
-})
-
-function onSendPointerDown(event: PointerEvent): void {
-  clearSendPress()
-  clearSuppressReset()
-  removeSuppressReleaseListeners()
-  suppressSendClick = false
-  if (!canQueueDraft.value) return
-  if (event.isPrimary === false) return
-  if (event.pointerType === 'mouse' && event.button !== 0) return
-  const startX = event.clientX
-  const startY = event.clientY
-  sendPress = {
-    x: startX,
-    y: startY,
-    timer: setTimeout(() => {
-      sendPress = null
-      if (!canQueueDraft.value) return
-      queuePopoverOpen.value = true
-      suppressSendClick = true
-      if (typeof document !== 'undefined') {
-        document.addEventListener('pointerup', scheduleSuppressReset, true)
-        document.addEventListener('pointercancel', scheduleSuppressReset, true)
-      }
-    }, SEND_LONG_PRESS_MS),
-  }
-}
-
-function onSendPointerMove(event: PointerEvent): void {
-  if (!sendPress) return
-  if (Math.hypot(event.clientX - sendPress.x, event.clientY - sendPress.y) > SEND_LONG_PRESS_MOVE_PX) {
-    clearSendPress()
-  }
-}
-
-function onSendPointerEnd(): void {
-  clearSendPress()
-}
-
-function onSendButtonClick(event: MouseEvent): void {
-  if (suppressSendClick) {
-    suppressSendClick = false
-    clearSuppressReset()
-    removeSuppressReleaseListeners()
-    event.preventDefault()
-    event.stopPropagation()
-    return
-  }
-  closeQueuePopover()
-  if (isStopMode.value) {
-    stopActiveTask(activeTaskForStop.value)
-  }
-}
-
-function onSendButtonContextMenu(event: MouseEvent): void {
-  if (isTouchContextMenu(event) || sendPress !== null || queuePopoverOpen.value) {
-    event.preventDefault()
-  }
-}
-
-function queueDraftMessage(): void {
-  closeQueuePopover()
-  send(true)
-}
-
-function send(newTask = false): void {
+function send(mode: { newTask?: boolean; direct?: boolean } = {}): void {
   if (!canSubmitDraft.value) return
-  closeQueuePopover()
+  closeDirectPopover()
+  const direct = Boolean(mode.direct && (botBusy.value || props.workspace?.saved_revision))
+  const newTask = !direct && Boolean(mode.newTask ?? botBusy.value)
   emit('send', {
     imageIds: uploadedImageIds.value,
     fileIds: uploadedFileIds.value,
     ...(quote.value ? { quote: quote.value } : {}),
     ...(newTask ? { newTask: true } : {}),
+    ...(direct ? { direct: true } : {}),
   })
 }
 
@@ -764,10 +688,80 @@ function onEnter(event: KeyboardEvent): void {
   if (event.isComposing || event.keyCode === 229 || event.shiftKey || event.altKey) {
     return
   }
-  const queueRequested = event.ctrlKey || event.metaKey
-  if (!queueRequested && isCoarsePointer.value) return
+  const directRequested = event.ctrlKey || event.metaKey
+  if (!directRequested && isCoarsePointer.value) return
   event.preventDefault()
-  send(queueRequested && Boolean(props.session.chat && botBusy.value))
+  if (directRequested) {
+    send({ direct: true })
+  } else {
+    send({ newTask: botBusy.value })
+  }
+}
+
+async function sendQueuedNow(taskId: string): Promise<void> {
+  if (queueBusyId.value || !props.controlsActive) return
+  const botId = props.bot.id
+  queueBusyId.value = taskId
+  try {
+    await sendQueuedChatMessageNow(botId, taskId)
+    emit('refresh')
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) emit('refresh')
+    showToast(formatErrorMessage(err))
+  } finally {
+    if (queueBusyId.value === taskId) queueBusyId.value = ''
+  }
+}
+
+async function performEditQueued(taskId: string): Promise<void> {
+  if (queueBusyId.value || !props.controlsActive) return
+  const botId = props.bot.id
+  queueBusyId.value = taskId
+  try {
+    const res = await dequeueChatMessage(botId, taskId)
+    if (props.bot.id !== botId) return
+    text.value = res.text ?? ''
+    quote.value = res.quote ?? null
+    composerImages.restoreUploadedMedia(res.images, res.files)
+    emit('refresh')
+    await nextTick()
+    composer.value?.focus()
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) emit('refresh')
+    showToast(formatErrorMessage(err))
+  } finally {
+    if (queueBusyId.value === taskId) queueBusyId.value = ''
+  }
+}
+
+function editQueued(taskId: string): void {
+  if (queueBusyId.value || !props.controlsActive) return
+  if (hasDraftInput.value || Boolean(quote.value)) {
+    replaceDraftTaskId.value = taskId
+    return
+  }
+  void performEditQueued(taskId)
+}
+
+function confirmReplaceDraftWithQueued(): void {
+  const taskId = replaceDraftTaskId.value
+  replaceDraftTaskId.value = ''
+  if (taskId) void performEditQueued(taskId)
+}
+
+async function deleteQueued(taskId: string): Promise<void> {
+  if (queueBusyId.value || !props.controlsActive) return
+  const botId = props.bot.id
+  queueBusyId.value = taskId
+  try {
+    await deleteQueuedChatMessage(botId, taskId)
+    emit('refresh')
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) emit('refresh')
+    showToast(formatErrorMessage(err))
+  } finally {
+    if (queueBusyId.value === taskId) queueBusyId.value = ''
+  }
 }
 </script>
 
@@ -800,7 +794,7 @@ function onEnter(event: KeyboardEvent): void {
         :class="{ 'thread-empty': conversation && !turns.length }"
       >
         <p v-if="!conversation" class="muted">{{ t('chat.syncingConversation') }}</p>
-        <div v-else-if="!turns.length" class="chat-empty">
+        <div v-else-if="!visibleTurns.length && !queuedBarItems.length" class="chat-empty">
           <BotAvatar :id="bot.id" :appearance="bot.appearance" :state="bot.task?.state" />
           <h2>{{ session.chat ? bot.name : urlOnly ? t('chat.openWebpage') : t('chat.configureModel') }}</h2>
         </div>
@@ -816,9 +810,9 @@ function onEnter(event: KeyboardEvent): void {
         </button>
         <p v-if="historyError" role="alert" class="error history-error">{{ historyError }}</p>
 
-        <article v-for="(turn, idx) in turns" :key="turn.id" class="chat-turn">
+        <article v-for="(turn, idx) in visibleTurns" :key="turn.id" class="chat-turn">
           <time
-            v-if="shouldShowMessageTime(turns[idx - 1]?.created_at, turn.created_at)"
+            v-if="shouldShowMessageTime(visibleTurns[idx - 1]?.created_at, turn.created_at)"
             class="message-time"
             :datetime="turn.created_at"
           >
@@ -1074,7 +1068,7 @@ function onEnter(event: KeyboardEvent): void {
     <div class="composer-wrap">
       <div class="composer-inner">
         <button
-          v-if="!following && turns.length && !(queuePopoverOpen && canQueueDraft)"
+          v-if="!following && visibleTurns.length && !(directPopoverOpen && canDirectDraft)"
           class="jump-latest"
           type="button"
           @click="showLatest"
@@ -1106,18 +1100,28 @@ function onEnter(event: KeyboardEvent): void {
           {{ t('chat.messageSubmittedSyncing') }}
         </p>
 
+        <QueuedMessagesBar
+          :items="queuedBarItems"
+          :subtitle="t('queued.afterTask')"
+          :busy-id="queueBusyId"
+          :disabled="!controlsActive"
+          @send-now="sendQueuedNow"
+          @edit="editQueued"
+          @delete="deleteQueued"
+        />
+
         <div class="composer-compose-shell">
           <button
-            v-if="queuePopoverOpen && canQueueDraft"
-            ref="queuePopover"
+            v-if="directPopoverOpen && canDirectDraft"
+            ref="directPopover"
             type="button"
             class="send-queue-popover"
-            :title="t('chat.queueSendTitle')"
-            :aria-label="t('chat.queueSend')"
-            @click="queueDraftMessage"
+            :title="t('chat.directSendTitle')"
+            :aria-label="t('chat.directSend')"
+            @click="sendDirectDraftMessage"
           >
-            <Icon name="clock" :size="15" />
-            <span>{{ t('chat.queueSend') }}</span>
+            <Icon name="arrowRight" :size="15" />
+            <span>{{ t('chat.directSend') }}</span>
           </button>
 
           <form class="chat-compose" @submit.prevent="send()">
@@ -1146,7 +1150,9 @@ function onEnter(event: KeyboardEvent): void {
                   : isApprovalPending
                     ? t('chat.placeholderApprovalPending')
                     : botBusy
-                      ? t('chat.placeholderInterject')
+                      ? isTouchActions
+                        ? t('chat.placeholderBusyTouch')
+                        : t('chat.placeholderBusy')
                       : t('chat.placeholderMessage')
               "
               aria-describedby="composer-help"
@@ -1182,24 +1188,20 @@ function onEnter(event: KeyboardEvent): void {
               :title="
                 isStopMode
                   ? t('chat.stopTaskTitle')
-                  : isApprovalPending
-                    ? t('chat.sendAfterApproval')
-                    : botBusy
-                      ? isTouchActions
-                        ? t('chat.sendInterjectLongPress')
-                        : t('chat.sendInterjectCtrlEnter')
-                      : t('chat.sendMessage')
+                  : botBusy
+                    ? isTouchActions
+                      ? t('chat.sendQueueLongPress')
+                      : t('chat.sendQueueCtrlEnter')
+                    : t('chat.sendMessage')
               "
               :aria-label="
                 isStopMode
                   ? stoppingTask
                     ? t('chat.stopping')
                     : t('chat.stopTask')
-                  : isApprovalPending
-                    ? t('chat.sendAfterApproval')
-                    : botBusy
-                      ? t('chat.sendInterject')
-                      : t('chat.sendMessage')
+                  : botBusy
+                    ? t('chat.queueSend')
+                    : t('chat.sendMessage')
               "
               :disabled="
                 isStopMode
@@ -1213,7 +1215,7 @@ function onEnter(event: KeyboardEvent): void {
               @contextmenu="onSendButtonContextMenu"
               @click="onSendButtonClick"
             >
-              <Icon :name="isStopMode ? 'stop' : 'send'" :size="isStopMode ? 14 : 16" />
+              <Icon :name="isStopMode ? 'stop' : 'send'" :size="isStopMode ? 13 : 15" />
             </button>
           </div>
         </form>
@@ -1245,6 +1247,14 @@ function onEnter(event: KeyboardEvent): void {
     :error="deleteError"
     @close="deleteTarget = null"
     @confirm="deleteMessage"
+  />
+  <ConfirmDialog
+    v-if="replaceDraftTaskId"
+    :title="t('queued.editReplaceTitle')"
+    :text="t('queued.editReplaceText')"
+    :confirm="t('queued.editReplaceConfirm')"
+    @close="replaceDraftTaskId = ''"
+    @confirm="confirmReplaceDraftWithQueued"
   />
   <EditMessageDialog
     v-if="editTarget"

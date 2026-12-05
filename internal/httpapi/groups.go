@@ -184,6 +184,8 @@ func (a *API) submitGroupMessage(w http.ResponseWriter, r *http.Request, info au
 		ImageIDs []string            `json:"image_ids"`
 		FileIDs  []string            `json:"file_ids"`
 		Quote    *store.MessageQuote `json:"quote,omitempty"`
+		NewTask  bool                `json:"new_task"`
+		Direct   bool                `json:"direct"`
 	}
 	l := a.limits()
 	if err := decodeLimit(w, r, &in, l.ChatJSONMaxBytes); err != nil {
@@ -209,8 +211,24 @@ func (a *API) submitGroupMessage(w http.ResponseWriter, r *http.Request, info au
 		a.problem(w, r, 400, "invalid_request", "请输入消息内容或附带文件", nil)
 		return
 	}
+	if in.NewTask && in.Direct {
+		a.problem(w, r, 400, "invalid_request", "不能同时指定排队发送与直接发送", nil)
+		return
+	}
 	modelEnabled := a.tasks != nil && a.tasks.ChatEnabled()
-	run, msg, supersededActive, err := a.db.SubmitGroupMessageWithMedia(id, info.owner, in.Key, in.Text, in.Mentions, in.ImageIDs, in.FileIDs, modelEnabled, quote)
+	loc := i18n.FromRequest(r)
+	var (
+		run              store.GroupRun
+		msg              store.GroupMessage
+		supersededActive []string
+	)
+	if in.NewTask {
+		run, msg, supersededActive, _, err = a.db.QueueGroupMessageWithMedia(id, info.owner, in.Key, in.Text, in.Mentions, in.ImageIDs, in.FileIDs, modelEnabled, quote)
+	} else if in.Direct && a.tasks != nil {
+		run, msg, err = a.tasks.SubmitDirectGroupMessage(i18n.WithLocale(r.Context(), loc), id, info.owner, in.Key, in.Text, in.Mentions, in.ImageIDs, in.FileIDs, modelEnabled, quote)
+	} else {
+		run, msg, supersededActive, err = a.db.SubmitGroupMessageWithMedia(id, info.owner, in.Key, in.Text, in.Mentions, in.ImageIDs, in.FileIDs, modelEnabled, quote)
+	}
 	if errors.Is(err, store.ErrChatUnavailable) {
 		a.problem(w, r, 409, "chat_disabled", "群聊协作需要先配置正式对话模型，请打开「应用设置」", nil)
 		return
@@ -238,8 +256,85 @@ func (a *API) submitGroupMessage(w http.ResponseWriter, r *http.Request, info au
 			}
 		}
 	}
-	localizeGroupMessage(i18n.FromRequest(r), &msg)
+	localizeGroupMessage(loc, &msg)
 	jsonOut(w, 202, map[string]any{"run": run, "message": msg})
+}
+
+func (a *API) sendQueuedGroupMessageNow(w http.ResponseWriter, r *http.Request, _ authInfo) {
+	id := r.PathValue("group")
+	msgID, err := strconv.ParseInt(r.PathValue("msg"), 10, 64)
+	if err != nil || msgID < 1 {
+		a.problem(w, r, 400, "invalid_request", "无效的消息编号", nil)
+		return
+	}
+	loc := i18n.FromRequest(r)
+	var run store.GroupRun
+	var msg store.GroupMessage
+	if a.tasks != nil {
+		run, msg, err = a.tasks.PromoteQueuedGroupMessage(i18n.WithLocale(r.Context(), loc), id, msgID)
+	} else {
+		run, msg, _, err = a.db.PromoteQueuedGroupMessage(id, msgID)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		a.problem(w, r, 404, "not_found", "消息或群聊不存在", nil)
+		return
+	}
+	if errors.Is(err, store.ErrConflict) {
+		a.problem(w, r, 409, "conflict", "该排队消息已开始发送或群聊状态不允许", nil)
+		return
+	}
+	if err != nil {
+		a.fail(w, r, err, "")
+		return
+	}
+	localizeGroupMessage(loc, &msg)
+	jsonOut(w, 202, map[string]any{"run": run, "message": msg})
+}
+
+func (a *API) dequeueGroupMessage(w http.ResponseWriter, r *http.Request, info authInfo) {
+	id := r.PathValue("group")
+	msgID, err := strconv.ParseInt(r.PathValue("msg"), 10, 64)
+	if err != nil || msgID < 1 {
+		a.problem(w, r, 400, "invalid_request", "无效的消息编号", nil)
+		return
+	}
+	out, err := a.db.DequeueGroupMessage(id, msgID, info.owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		a.problem(w, r, 404, "not_found", "消息或群聊不存在", nil)
+		return
+	}
+	if errors.Is(err, store.ErrConflict) {
+		a.problem(w, r, 409, "conflict", "该排队消息已开始发送，无法移回编辑", nil)
+		return
+	}
+	if err != nil {
+		a.fail(w, r, err, "")
+		return
+	}
+	jsonOut(w, 200, out)
+}
+
+func (a *API) deleteQueuedGroupMessage(w http.ResponseWriter, r *http.Request, _ authInfo) {
+	id := r.PathValue("group")
+	msgID, err := strconv.ParseInt(r.PathValue("msg"), 10, 64)
+	if err != nil || msgID < 1 {
+		a.problem(w, r, 400, "invalid_request", "无效的消息编号", nil)
+		return
+	}
+	err = a.db.DeleteQueuedGroupMessage(id, msgID)
+	if errors.Is(err, sql.ErrNoRows) {
+		a.problem(w, r, 404, "not_found", "消息或群聊不存在", nil)
+		return
+	}
+	if errors.Is(err, store.ErrConflict) {
+		a.problem(w, r, 409, "conflict", "该排队消息已开始发送，无法移除", nil)
+		return
+	}
+	if err != nil {
+		a.fail(w, r, err, "")
+		return
+	}
+	w.WriteHeader(204)
 }
 
 func (a *API) stopGroupRun(w http.ResponseWriter, r *http.Request, _ authInfo) {

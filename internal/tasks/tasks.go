@@ -146,6 +146,7 @@ type Service struct {
 	taskSkillUsed   map[string]string
 	evolvingBots    map[string]bool
 	taskLocales     map[string]i18n.Locale
+	directPending   map[string]int
 }
 
 type hostApproval struct {
@@ -582,7 +583,7 @@ func (s *Service) claimNextAvailable() bool {
 		s.mu.Unlock()
 		return false
 	}
-	busy := make([]string, 0, len(s.active)+1)
+	busy := make([]string, 0, len(s.active)+len(s.directPending)+1)
 	activeWorkers := 0
 	for _, r := range s.active {
 		busy = append(busy, r.t.BotID)
@@ -592,6 +593,11 @@ func (s *Service) claimNextAvailable() bool {
 			if r.waitingDelegation == 0 {
 				activeWorkers++
 			}
+		}
+	}
+	for botID, count := range s.directPending {
+		if count > 0 {
+			busy = append(busy, botID)
 		}
 	}
 	if s.resources != nil && !s.resources.reserveTask(activeWorkers) {
@@ -612,15 +618,28 @@ func (s *Service) claimNextAvailable() bool {
 		}
 		return false
 	}
+	s.launchClaimedRunLocked(nil, t)
+	s.mu.Unlock()
+	return true
+}
+
+// Caller holds s.mu.
+func (s *Service) launchClaimedRunLocked(ctx context.Context, t store.Task) {
+	if ctx != nil {
+		if loc := i18n.FromContext(ctx); loc != "" {
+			if s.taskLocales == nil {
+				s.taskLocales = make(map[string]i18n.Locale)
+			}
+			s.taskLocales[t.ID] = loc
+		}
+	}
 	r := s.registerRun(t, s.opt.Load(), false)
 	r.resumedInput = s.resumedInputs[t.ID]
 	delete(s.resumedInputs, t.ID)
-	s.mu.Unlock()
 	go func() {
 		defer s.wg.Done()
 		s.play(r, t)
 	}()
-	return true
 }
 
 // SetTaskLocale associates a user request locale with a queued or active task.
@@ -846,16 +865,48 @@ func (s *Service) Cancel(id string, version int) (store.Task, error) {
 	return t, nil
 }
 
+// Caller holds s.mu.
+func (s *Service) forceCancelRunLocked(r *run, message string) <-chan struct{} {
+	if r == nil {
+		return nil
+	}
+	r.pendingHostApproval = nil
+	if s.lease != nil && s.lease.r == r {
+		s.revoke()
+	}
+	if r.t.State == "running" || r.t.State == "waiting_user" || r.t.State == "manual" || r.t.State == "pausing" {
+		_ = s.change(r, "cancelled", message)
+	}
+	r.gen++
+	r.cancel()
+	return r.closed
+}
+
+func (s *Service) forceCancelByID(id, message string) <-chan struct{} {
+	s.mu.Lock()
+	if r := s.active[id]; r != nil {
+		closed := s.forceCancelRunLocked(r, message)
+		s.mu.Unlock()
+		return closed
+	}
+	s.mu.Unlock()
+	if t, err := s.db.Task(id); err == nil {
+		if t.State == "queued" || t.State == "waiting_user" || t.State == "manual" || t.State == "pausing" || t.State == "interrupted" {
+			_, _ = s.db.Transition(id, t.Version, "cancelled", message)
+			delete(s.resumedInputs, id)
+			_ = s.db.AdvanceGroupRun(id, false)
+		}
+	}
+	return nil
+}
+
 func (s *Service) StopGroupRun(groupID string) error {
 	activeIDs, err := s.db.StopGroupRun(groupID)
 	if err != nil {
 		return err
 	}
 	for _, id := range activeIDs {
-		t, err := s.db.Task(id)
-		if err == nil {
-			_, _ = s.Cancel(id, t.Version)
-		}
+		_ = s.forceCancelByID(id, "任务已取消；已完成的动作不会撤回")
 	}
 	return nil
 }

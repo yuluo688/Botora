@@ -602,13 +602,22 @@ func (s *Service) Release(id string, version int, owner string) (store.Task, err
 }
 
 func (s *Service) ReleaseBot(bot, id string, version int, owner string) (store.Task, error) {
+	return s.releaseBot(bot, id, version, owner, false)
+}
+
+func (s *Service) forceReleaseRun(r *run) error {
+	_, err := s.releaseBot("", r.t.ID, r.t.Version, "", true)
+	return err
+}
+
+func (s *Service) releaseBot(bot, id string, version int, owner string, force bool) (store.Task, error) {
 	s.mu.Lock()
 	r := s.active[id]
-	if r == nil || (bot != "" && r.t.BotID != bot) || r.t.State != "manual" || r.t.Version != version {
+	if r == nil || (bot != "" && r.t.BotID != bot) || (!force && (r.t.State != "manual" || r.t.Version != version)) || (force && r.t.State != "manual" && (s.lease == nil || s.lease.r != r)) {
 		s.mu.Unlock()
 		return store.Task{}, store.ErrConflict
 	}
-	if s.lease != nil && s.lease.r == r && s.lease.owner != owner {
+	if !force && s.lease != nil && s.lease.r == r && s.lease.owner != owner {
 		s.mu.Unlock()
 		return store.Task{}, ErrControl
 	}
@@ -617,12 +626,17 @@ func (s *Service) ReleaseBot(bot, id string, version int, owner string) (store.T
 		c = s.lease.conn
 		s.revoke()
 	}
-	if err := s.change(r, "pausing", "控制权已撤销，正在重新观察页面"); err != nil {
-		t := r.t
-		s.mu.Unlock()
-		return t, err
+	if r.t.State != "pausing" {
+		if err := s.change(r, "pausing", "控制权已撤销，正在重新观察页面"); err != nil {
+			t := r.t
+			s.mu.Unlock()
+			return t, err
+		}
 	}
 	r.gen++
+	if r.stepCancel != nil {
+		r.stepCancel()
+	}
 	s.mu.Unlock()
 	r.gate.Lock()
 	defer r.gate.Unlock()

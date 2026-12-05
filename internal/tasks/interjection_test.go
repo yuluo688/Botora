@@ -1,8 +1,13 @@
 package tasks
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -827,4 +832,432 @@ func TestPersistedWaitingUserInputResumesAcrossRestart(t *testing.T) {
 	if err != nil || settledOld.State != "succeeded" || settledOld.PendingInput != nil || settledOld.InputReceipt == nil {
 		t.Fatalf("persisted parent not settled: %+v %v", settledOld, err)
 	}
+}
+
+func tinyTestPNG() []byte {
+	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	img.Set(0, 0, color.RGBA{R: 120, G: 200, B: 140, A: 255})
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	return buf.Bytes()
+}
+
+type blockingThenDirectModel struct {
+	started    chan struct{}
+	directSeen chan string
+}
+
+func (m *blockingThenDirectModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	return m, nil
+}
+
+func (m *blockingThenDirectModel) Generate(ctx context.Context, msgs []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+	var all strings.Builder
+	hasMedia := false
+	for _, msg := range msgs {
+		all.WriteString(msg.Content)
+		all.WriteByte('\n')
+		if len(msg.UserInputMultiContent) > 0 {
+			hasMedia = true
+		}
+	}
+	text := all.String()
+	if strings.Contains(text, "直接新消息") {
+		if m.directSeen != nil {
+			m.directSeen <- fmt.Sprintf("media=%v\n%s", hasMedia, text)
+		}
+		return schema.AssistantMessage("已优先处理直接发送消息", nil), nil
+	}
+	if strings.Contains(text, "排在后面的消息") {
+		return schema.AssistantMessage("已处理排在后面的消息", nil), nil
+	}
+	select {
+	case m.started <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (m *blockingThenDirectModel) Stream(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	out, err := m.Generate(ctx, msgs, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{out}), nil
+}
+
+type confirmOrDirectModel struct {
+	tools      map[string]bool
+	directSeen chan string
+}
+
+func (m *confirmOrDirectModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	next := make(map[string]bool, len(tools))
+	for _, info := range tools {
+		next[info.Name] = true
+	}
+	return &confirmOrDirectModel{tools: next, directSeen: m.directSeen}, nil
+}
+
+func (m *confirmOrDirectModel) Generate(_ context.Context, msgs []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+	var all strings.Builder
+	var delegated, approved bool
+	for _, msg := range msgs {
+		all.WriteString(msg.Content)
+		all.WriteByte('\n')
+		delegated = delegated || (msg.Role == schema.User && strings.Contains(msg.Content, "的委派任务"))
+		approved = approved || (msg.Role == schema.User && strings.Contains(msg.Content, "<runtime>") && strings.Contains(msg.Content, "用户已批准"))
+	}
+	text := all.String()
+	if delegated {
+		return schema.AssistantMessage("子任务完成", nil), nil
+	}
+	if strings.Contains(text, "取消委派改做别的事") {
+		if m.directSeen != nil {
+			m.directSeen <- text
+		}
+		return schema.AssistantMessage("已取消未确认操作并执行新消息", nil), nil
+	}
+	if approved {
+		return nil, errors.New("unexpected approval on cancelled confirmation card")
+	}
+	return schema.AssistantMessage("", []schema.ToolCall{{
+		ID:       "confirm-del",
+		Type:     "function",
+		Function: schema.FunctionCall{Name: "delegate_to_bot", Arguments: `{"bot_id":"b2","goal":"在工作区写入机密文件"}`},
+	}}), nil
+}
+
+func (m *confirmOrDirectModel) Stream(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	out, err := m.Generate(ctx, msgs, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{out}), nil
+}
+
+func TestSubmitDirectMessageForcesThroughAllBlockingStates(t *testing.T) {
+	t.Run("running_with_media_ahead_of_queued", func(t *testing.T) {
+		db, err := teststore.OpenWithBot(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		m := &blockingThenDirectModel{started: make(chan struct{}, 1), directSeen: make(chan string, 1)}
+		svc := New(t.Context(), db, nil, Options{ProductionModel: m})
+		defer svc.Close()
+
+		first, err := svc.SubmitMessage("b1", "", "slow-1", "慢速任务", nil, nil, true, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-m.started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("slow task did not start")
+		}
+		queuedLater, err := db.SubmitMessage("b1", "", "q-after", "排在后面的消息", nil, nil, true, "")
+		if err != nil || queuedLater.State != "queued" {
+			t.Fatalf("expected queued task behind running, got %+v %v", queuedLater, err)
+		}
+		imgInfo, err := db.SaveUploadedImage("owner-1", "shot.png", "image/png", tinyTestPNG())
+		if err != nil {
+			t.Fatal(err)
+		}
+		fileInfo, err := db.SaveUploadedFile("owner-1", "plan.md", "text/markdown", []byte("DirectFileToken"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		direct, err := svc.SubmitDirectMessage(t.Context(), "b1", "owner-1", "direct-1", "直接新消息", []string{imgInfo.ID}, []string{fileInfo.ID}, true, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case seen := <-m.directSeen:
+			if !strings.Contains(seen, "shot.png") || !strings.Contains(seen, "plan.md") || !strings.Contains(seen, "media=true") {
+				t.Fatalf("direct message missing staged image/file context: %s", seen)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("direct message did not preempt running task")
+		}
+		waitAssistantState(t, db, direct.ID, "succeeded")
+		waitAssistantState(t, db, queuedLater.ID, "succeeded")
+		conv, err := db.Conversation("b1", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(conv.Turns) != 3 || conv.Turns[1].TaskID != direct.ID || conv.Turns[2].TaskID != queuedLater.ID {
+			t.Fatalf("expected direct turn before later queued turn (slow -> direct -> queued), got %+v", conv.Turns)
+		}
+		_ = first
+	})
+
+	t.Run("manual_takeover_forced_handback", func(t *testing.T) {
+		a := newTestAssistant(t)
+		m := &interjectionModel{seen: make(chan string, 1)}
+		a.s.ctx = t.Context()
+		a.s.opt.Store(a.r.opt)
+		a.s.active = map[string]*run{a.r.t.ID: a.r}
+		a.r.opt.ProductionModel = m
+		a.r.hostScreenActive = true
+		a.r.workspaceWeb = false
+		a.r.closed = make(chan struct{})
+		a.r.wake = make(chan struct{}, 1)
+		a.r.ctx, a.r.cancel = context.WithCancel(t.Context())
+		defer a.r.cancel()
+
+		manualParent, err := a.s.db.Transition(a.r.t.ID, a.r.t.Version, "manual", "人工操作中")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.r.t = manualParent
+		a.s.lease = &lease{r: a.r, owner: "owner-1", gen: a.r.gen}
+		done := make(chan struct{})
+		go func() {
+			defer func() {
+				a.s.releaseRun(a.r)
+				close(done)
+			}()
+			a.s.chat(a.r, manualParent)
+		}()
+
+		direct, err := a.s.SubmitDirectMessage(t.Context(), "b1", "", "direct-manual", "强行打断接管直接发送", nil, nil, true, "")
+		if err != nil || direct.State != "running" {
+			t.Fatalf("expected running direct turn after forcing manual release, got %+v %v", direct, err)
+		}
+		select {
+		case seen := <-m.seen:
+			if !strings.Contains(seen, "强行打断接管直接发送") {
+				t.Fatalf("unexpected model input: %s", seen)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("direct message did not run after manual takeover forced release")
+		}
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("chat run did not finish after forced direct release")
+		}
+		waitAssistantState(t, a.s.db, direct.ID, "succeeded")
+	})
+
+	t.Run("manual_takeover_unreadable_page_recovers_with_new_turn", func(t *testing.T) {
+		a := newTestAssistant(t)
+		m := &interjectionModel{seen: make(chan string, 1)}
+		a.s.ctx = t.Context()
+		a.s.opt.Store(a.r.opt)
+		a.s.active = map[string]*run{a.r.t.ID: a.r}
+		a.r.opt.ProductionModel = m
+		a.r.workspaceWeb = true
+		a.r.closed = make(chan struct{})
+		a.r.wake = make(chan struct{}, 1)
+		a.r.ctx, a.r.cancel = context.WithCancel(t.Context())
+		defer a.r.cancel()
+
+		manualParent, err := a.s.db.Transition(a.r.t.ID, a.r.t.Version, "manual", "人工操作中")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.r.t = manualParent
+		a.s.lease = &lease{r: a.r, owner: "owner-1", gen: a.r.gen}
+		go func() {
+			defer a.s.releaseRun(a.r)
+			a.s.chat(a.r, manualParent)
+		}()
+
+		direct, err := a.s.SubmitDirectMessage(t.Context(), "b1", "", "direct-manual-fallback", "新消息接续直接发送", nil, nil, true, "")
+		if err != nil {
+			t.Fatalf("expected direct message to recover when manual page is gone: %v", err)
+		}
+		select {
+		case seen := <-m.seen:
+			if !strings.Contains(seen, "新消息接续直接发送") {
+				t.Fatalf("unexpected model input: %s", seen)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("direct fallback message did not execute")
+		}
+		waitAssistantState(t, a.s.db, direct.ID, "succeeded")
+	})
+
+	t.Run("confirmation_card_cancelled_never_approved", func(t *testing.T) {
+		db, err := teststore.OpenWithBot(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		second, err := db.CreateBot("worker", "撰稿助手", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.UpdateBotHostControl("b1", store.HostControlOff); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.UpdateBotHostControl(second.ID, store.HostControlFull); err != nil {
+			t.Fatal(err)
+		}
+		m := &confirmOrDirectModel{directSeen: make(chan string, 1)}
+		svc := New(t.Context(), db, nil, Options{ProductionModel: m})
+		defer svc.Close()
+
+		parent, err := svc.SubmitMessage("b1", "", "conf-req", "把写报告委派给撰稿助手", nil, nil, true, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		waiting := waitAssistantState(t, db, parent.ID, "waiting_user")
+		if waiting.PendingInput == nil || !waiting.PendingInput.Confirmation {
+			t.Fatalf("expected confirmation prompt, got %+v", waiting)
+		}
+		direct, err := svc.SubmitDirectMessage(t.Context(), "b1", "", "direct-abort-confirm", "取消委派改做别的事", nil, nil, true, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case seen := <-m.directSeen:
+			if !strings.Contains(seen, "取消委派改做别的事") {
+				t.Fatalf("direct prompt mismatch: %s", seen)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("direct message did not execute after confirmation card interruption")
+		}
+		waitAssistantState(t, db, direct.ID, "succeeded")
+		cancelled := waitAssistantState(t, db, parent.ID, "cancelled")
+		if cancelled.PendingInput != nil || !strings.Contains(cancelled.Message, "未确认操作未执行") {
+			t.Fatalf("confirmation card not cancelled safely: %+v", cancelled)
+		}
+		if _, err := db.ExistingDelegation(parent.ID, second.ID, "在工作区写入机密文件"); err == nil {
+			t.Fatal("unconfirmed delegation unexpectedly executed after direct interrupt")
+		}
+	})
+
+	t.Run("idle_control_cleared_for_direct_message", func(t *testing.T) {
+		a := newTestAssistant(t)
+		m := &interjectionModel{seen: make(chan string, 1)}
+		prev, err := a.s.db.Transition(a.r.t.ID, a.r.t.Version, "succeeded", "已完成")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.r.t = prev
+		a.s.ctx = t.Context()
+		a.s.opt.Store(a.r.opt)
+		a.s.active = map[string]*run{}
+		idleCtx, idleCancel := context.WithCancel(t.Context())
+		idleClosed := make(chan struct{})
+		idleRun := &run{t: a.r.t, workspaceWeb: true, opt: &Options{ProductionModel: m}, ctx: idleCtx, cancel: idleCancel, closed: idleClosed}
+		a.s.idleControl = idleRun
+		go func() {
+			<-idleCtx.Done()
+			a.s.mu.Lock()
+			if a.s.idleControl == idleRun {
+				a.s.idleControl = nil
+			}
+			a.s.mu.Unlock()
+			close(idleClosed)
+		}()
+		a.r.opt.ProductionModel = m
+
+		direct, err := a.s.SubmitDirectMessage(t.Context(), "b1", "", "direct-idle-ctl", "立即继续直接发送", nil, nil, true, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.s.mu.Lock()
+		idleLeft := a.s.idleControl
+		a.s.mu.Unlock()
+		if idleLeft != nil {
+			t.Fatal("expected idleControl to be released on direct send")
+		}
+		a.s.wg.Wait()
+		select {
+		case seen := <-m.seen:
+			if strings.Contains(seen, "没有浏览器工具") {
+				t.Fatalf("idleControl browser restriction leaked after direct force-release: %s", seen)
+			}
+		default:
+			t.Fatal("model did not see direct turn")
+		}
+		waitAssistantState(t, a.s.db, direct.ID, "succeeded")
+	})
+}
+
+func TestPromoteDequeueDeleteQueuedChatMessage(t *testing.T) {
+	db, err := teststore.OpenWithBot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	m := &blockingThenDirectModel{started: make(chan struct{}, 1), directSeen: make(chan string, 1)}
+	svc := New(t.Context(), db, nil, Options{ProductionModel: m})
+	defer svc.Close()
+
+	running, err := svc.SubmitMessage("b1", "", "run-1", "阻塞运行", nil, nil, true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-m.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("initial task did not start")
+	}
+
+	imgInfo, err := db.SaveUploadedImage("owner-1", "queued.png", "image/png", tinyTestPNG())
+	if err != nil {
+		t.Fatal(err)
+	}
+	imgInfo2, err := db.SaveUploadedImage("owner-1", "queued2.png", "image/png", tinyTestPNG())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileInfo, err := db.SaveUploadedFile("owner-1", "queued.txt", "text/plain", []byte("QueuedBody"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	quote := &store.MessageQuote{Text: "上文引用", Role: "assistant", SenderName: "助手", TaskID: running.ID}
+	q1, err := db.SubmitMessage("b1", "owner-1", "q-promote", "直接新消息", []string{imgInfo.ID}, []string{fileInfo.ID}, true, "", quote)
+	if err != nil || q1.State != "queued" {
+		t.Fatalf("expected q1 queued, got %+v %v", q1, err)
+	}
+	q2, err := db.SubmitMessage("b1", "owner-1", "q-edit", "排队编辑草稿", []string{imgInfo2.ID}, nil, true, "", quote)
+	if err != nil || q2.State != "queued" {
+		t.Fatalf("expected q2 queued, got %+v %v", q2, err)
+	}
+	q3, err := db.SubmitMessage("b1", "", "q-del", "待删除排队", nil, nil, true, "")
+	if err != nil || q3.State != "queued" {
+		t.Fatalf("expected q3 queued, got %+v %v", q3, err)
+	}
+
+	// Dequeue q2 returns draft, quote, and reclaims image; cancels task and removes from conversation.
+	dq, err := svc.DequeueChatMessage("b1", q2.ID, "owner-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dq.Text != "排队编辑草稿" || dq.Quote == nil || dq.Quote.Text != "上文引用" || len(dq.Images) != 1 || dq.Images[0].ID != imgInfo2.ID {
+		t.Fatalf("unexpected dequeued payload: %+v", dq)
+	}
+	if tk, err := db.Task(q2.ID); err != nil || tk.State != "cancelled" {
+		t.Fatalf("expected dequeued task cancelled, got %+v %v", tk, err)
+	}
+
+	// Delete q3 removes it cleanly; running task rejects delete with ErrConflict.
+	if err := svc.DeleteQueuedChatMessage("b1", running.ID); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("expected ErrConflict deleting running task, got %v", err)
+	}
+	if err := svc.DeleteQueuedChatMessage("b1", q3.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Promote q1 immediately preempts running task and runs q1 with its staged media.
+	promoted, err := svc.PromoteQueuedMessage(t.Context(), "b1", q1.ID)
+	if err != nil || promoted.ID != q1.ID {
+		t.Fatalf("unexpected promote result: %+v %v", promoted, err)
+	}
+	select {
+	case seen := <-m.directSeen:
+		if !strings.Contains(seen, "queued.txt") || !strings.Contains(seen, "media=true") {
+			t.Fatalf("promoted turn missing media: %s", seen)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("promoted task did not invoke model")
+	}
+	waitAssistantState(t, db, q1.ID, "succeeded")
 }

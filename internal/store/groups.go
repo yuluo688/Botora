@@ -79,6 +79,66 @@ type GroupConversation struct {
 	NextBefore int64          `json:"next_before,omitempty"`
 }
 
+type DequeuedGroupMessage struct {
+	Text     string              `json:"text"`
+	Mentions []string            `json:"mentions,omitempty"`
+	Quote    *MessageQuote       `json:"quote,omitempty"`
+	Images   []ChatImageInfo     `json:"images,omitempty"`
+	Files    []ChatInputFileInfo `json:"files,omitempty"`
+}
+
+type groupQueueMeta struct {
+	Mentions []string      `json:"mentions,omitempty"`
+	Quote    *MessageQuote `json:"quote,omitempty"`
+}
+
+const groupQueueMetaPrefix = "group_queue_meta:"
+
+func groupQueueMetaKey(msgID int64) string {
+	return groupQueueMetaPrefix + strconv.FormatInt(msgID, 10)
+}
+
+func saveGroupQueueMetaTx(tx *sql.Tx, msgID int64, mentions []string, quote *MessageQuote) error {
+	if len(mentions) == 0 && quote == nil {
+		return nil
+	}
+	raw, err := json.Marshal(groupQueueMeta{Mentions: mentions, Quote: quote})
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)`, groupQueueMetaKey(msgID), string(raw))
+	return err
+}
+
+func loadGroupQueueMeta(q interface{ QueryRow(string, ...any) *sql.Row }, msgID int64) (groupQueueMeta, error) {
+	var raw string
+	err := q.QueryRow(`SELECT value FROM settings WHERE key=?`, groupQueueMetaKey(msgID)).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return groupQueueMeta{}, nil
+	}
+	if err != nil {
+		return groupQueueMeta{}, err
+	}
+	var meta groupQueueMeta
+	if err := json.Unmarshal([]byte(raw), &meta); err != nil {
+		return groupQueueMeta{}, nil
+	}
+	if meta.Quote != nil {
+		normalized, qErr := NormalizeMessageQuote(meta.Quote)
+		if qErr != nil {
+			meta.Quote = nil
+		} else {
+			meta.Quote = normalized
+		}
+	}
+	return meta, nil
+}
+
+func deleteGroupQueueMetaTx(tx *sql.Tx, msgID int64) error {
+	_, err := tx.Exec(`DELETE FROM settings WHERE key=?`, groupQueueMetaKey(msgID))
+	return err
+}
+
 type GroupTaskInfo struct {
 	Group   ChatGroup
 	Run     GroupRun
@@ -392,7 +452,7 @@ func (s *Store) loadGroupTx(q interface {
 	mRows.Close()
 
 	var preview, lastAt string
-	err = q.QueryRow(`SELECT substr(body,1,100),created_at FROM group_messages WHERE group_id=? AND deleted=0 AND body<>'' ORDER BY id DESC LIMIT 1`, id).
+	err = q.QueryRow(`SELECT substr(body,1,100),created_at FROM group_messages WHERE group_id=? AND deleted=0 AND state<>'queued' AND body<>'' ORDER BY id DESC LIMIT 1`, id).
 		Scan(&preview, &lastAt)
 	if err == nil {
 		g.Preview = preview
@@ -546,6 +606,11 @@ func (s *Store) queryGroupMessages(groupID string, before int64, limit int, asce
 		out[i].InputFiles = files[out[i].ID]
 		if out[i].SenderType == "user" {
 			out[i].Quote = quotes[out[i].ID]
+			if out[i].Quote == nil && out[i].State == "queued" {
+				if meta, mErr := loadGroupQueueMeta(s.readDB(), out[i].ID); mErr == nil {
+					out[i].Quote = meta.Quote
+				}
+			}
 		}
 		if tid := out[i].TaskID; tid != "" {
 			out[i].Notices = notices[tid]
@@ -621,82 +686,161 @@ func (s *Store) SubmitGroupMessage(groupID, owner, key, body string, mentions []
 }
 
 func (s *Store) SubmitGroupMessageWithMedia(groupID, owner, key, body string, mentions []string, imageIDs, fileIDs []string, modelEnabled bool, quotes ...*MessageQuote) (GroupRun, GroupMessage, []string, error) {
+	run, msg, active, _, err := s.submitGroupMessage(groupID, owner, key, body, mentions, imageIDs, fileIDs, modelEnabled, false, quotes...)
+	return run, msg, active, err
+}
+
+// QueueGroupMessageWithMedia appends a user message to the group's queue when a
+// discussion (or prior queued message) is already active, or starts it right away if idle.
+func (s *Store) QueueGroupMessageWithMedia(groupID, owner, key, body string, mentions []string, imageIDs, fileIDs []string, modelEnabled bool, quotes ...*MessageQuote) (GroupRun, GroupMessage, []string, bool, error) {
+	return s.submitGroupMessage(groupID, owner, key, body, mentions, imageIDs, fileIDs, modelEnabled, true, quotes...)
+}
+
+func (s *Store) submitGroupMessage(groupID, owner, key, body string, mentions []string, imageIDs, fileIDs []string, modelEnabled, queueWhenBusy bool, quotes ...*MessageQuote) (GroupRun, GroupMessage, []string, bool, error) {
 	if !modelEnabled {
-		return GroupRun{}, GroupMessage{}, nil, ErrChatUnavailable
+		return GroupRun{}, GroupMessage{}, nil, false, ErrChatUnavailable
 	}
 	if !ValidGroupID(groupID) {
-		return GroupRun{}, GroupMessage{}, nil, sql.ErrNoRows
+		return GroupRun{}, GroupMessage{}, nil, false, sql.ErrNoRows
 	}
 	if strings.HasPrefix(key, "internal:") {
-		return GroupRun{}, GroupMessage{}, nil, ErrConflict
+		return GroupRun{}, GroupMessage{}, nil, false, ErrConflict
 	}
 	quote, err := optionalMessageQuote(quotes)
 	if err != nil {
-		return GroupRun{}, GroupMessage{}, nil, err
+		return GroupRun{}, GroupMessage{}, nil, false, err
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
-		return GroupRun{}, GroupMessage{}, nil, err
+		return GroupRun{}, GroupMessage{}, nil, false, err
 	}
 	defer tx.Rollback()
 
 	var existingID int64
-	var existingGroupID, existingBody string
-	err = tx.QueryRow(`SELECT id,group_id,body FROM group_messages WHERE client_request_id=?`, key).
-		Scan(&existingID, &existingGroupID, &existingBody)
+	var existingGroupID, existingBody, existingState, existingCreatedAt string
+	err = tx.QueryRow(`SELECT id,group_id,body,state,created_at FROM group_messages WHERE client_request_id=?`, key).
+		Scan(&existingID, &existingGroupID, &existingBody, &existingState, &existingCreatedAt)
 	if err == nil {
+		sameImages, imgErr := s.groupMessageImagesEqualTx(tx, existingID, imageIDs)
+		if imgErr != nil {
+			return GroupRun{}, GroupMessage{}, nil, false, imgErr
+		}
+		sameFiles, fileErr := s.groupMessageFilesEqualTx(tx, existingID, fileIDs)
+		if fileErr != nil {
+			return GroupRun{}, GroupMessage{}, nil, false, fileErr
+		}
 		existingQuote, qErr := groupMessageQuoteTx(tx, existingID)
 		if qErr != nil {
-			return GroupRun{}, GroupMessage{}, nil, qErr
+			return GroupRun{}, GroupMessage{}, nil, false, qErr
 		}
-		if existingGroupID != groupID || existingBody != body || !messageQuotesEqual(existingQuote, quote) {
-			return GroupRun{}, GroupMessage{}, nil, ErrConflict
+		if existingQuote == nil && existingState == "queued" {
+			if meta, mErr := loadGroupQueueMeta(tx, existingID); mErr == nil {
+				existingQuote = meta.Quote
+			}
+		}
+		if existingGroupID != groupID || existingBody != body || !sameImages || !sameFiles || !messageQuotesEqual(existingQuote, quote) {
+			return GroupRun{}, GroupMessage{}, nil, false, ErrConflict
 		}
 		var run GroupRun
 		_ = tx.QueryRow(`SELECT id,group_id,trigger_message_id,state,current_round,max_rounds,created_at,updated_at FROM group_runs WHERE trigger_message_id=?`, existingID).
 			Scan(&run.ID, &run.GroupID, &run.TriggerMessageID, &run.State, &run.CurrentRound, &run.MaxRounds, &run.CreatedAt, &run.UpdatedAt)
-		return run, GroupMessage{ID: existingID, GroupID: groupID, SenderType: "user", Body: existingBody, Quote: existingQuote, State: "succeeded"}, nil, nil
+		return run, GroupMessage{ID: existingID, GroupID: groupID, SenderType: "user", Body: existingBody, Quote: existingQuote, State: existingState, CreatedAt: existingCreatedAt}, nil, existingState == "queued", nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return GroupRun{}, GroupMessage{}, nil, err
+		return GroupRun{}, GroupMessage{}, nil, false, err
 	}
 
 	g, err := s.loadGroupTx(tx, groupID)
 	if err != nil {
-		return GroupRun{}, GroupMessage{}, nil, err
+		return GroupRun{}, GroupMessage{}, nil, false, err
 	}
 	if g.Archived || len(g.Members) == 0 {
-		return GroupRun{}, GroupMessage{}, nil, ErrConflict
+		return GroupRun{}, GroupMessage{}, nil, false, ErrConflict
+	}
+
+	if queueWhenBusy {
+		var hasQueued bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM group_messages WHERE group_id=? AND sender_type='user' AND state='queued' AND deleted=0)`, groupID).Scan(&hasQueued); err != nil {
+			return GroupRun{}, GroupMessage{}, nil, false, err
+		}
+		if g.ActiveRun != nil || hasQueued {
+			ts := now()
+			res, err := tx.Exec(`INSERT INTO group_messages(group_id,client_request_id,sender_type,body,state,status_text,created_at) VALUES(?,?,'user',?,'queued','排队等待中',?)`,
+				groupID, key, body, ts)
+			if err != nil {
+				return GroupRun{}, GroupMessage{}, nil, false, err
+			}
+			userMsgID, err := res.LastInsertId()
+			if err != nil {
+				return GroupRun{}, GroupMessage{}, nil, false, err
+			}
+			imgBytes, err := s.bindImagesToGroupMessageTx(tx, owner, userMsgID, imageIDs)
+			if err != nil {
+				return GroupRun{}, GroupMessage{}, nil, false, err
+			}
+			fileBytes, err := s.bindFilesToGroupMessageTx(tx, owner, userMsgID, fileIDs)
+			if err != nil {
+				return GroupRun{}, GroupMessage{}, nil, false, err
+			}
+			if imgBytes+fileBytes > s.limits.ChatMessageMaxTotalBytes {
+				return GroupRun{}, GroupMessage{}, nil, false, ErrTooLarge
+			}
+			if err := saveGroupQueueMetaTx(tx, userMsgID, mentions, quote); err != nil {
+				return GroupRun{}, GroupMessage{}, nil, false, err
+			}
+			if err := emitGroupRunChangedTx(tx, groupID); err != nil {
+				return GroupRun{}, GroupMessage{}, nil, false, err
+			}
+			if err := s.commitEvents(tx); err != nil {
+				return GroupRun{}, GroupMessage{}, nil, false, err
+			}
+			var activeRun GroupRun
+			if g.ActiveRun != nil {
+				activeRun = *g.ActiveRun
+			}
+			return activeRun, GroupMessage{ID: userMsgID, GroupID: groupID, SenderType: "user", Body: body, Quote: quote, State: "queued", StatusText: "排队等待中", CreatedAt: ts}, nil, true, nil
+		}
 	}
 
 	// Supersede any existing running group runs and cancel queued tasks from them.
 	supersededActive, err := stopGroupRunsTx(tx, groupID)
 	if err != nil {
-		return GroupRun{}, GroupMessage{}, nil, err
+		return GroupRun{}, GroupMessage{}, nil, false, err
 	}
 
 	ts := now()
 	res, err := tx.Exec(`INSERT INTO group_messages(group_id,client_request_id,sender_type,body,state,status_text,created_at) VALUES(?,?,'user',?,'succeeded','',?)`,
 		groupID, key, body, ts)
 	if err != nil {
-		return GroupRun{}, GroupMessage{}, nil, err
+		return GroupRun{}, GroupMessage{}, nil, false, err
 	}
 	userMsgID, err := res.LastInsertId()
 	if err != nil {
-		return GroupRun{}, GroupMessage{}, nil, err
+		return GroupRun{}, GroupMessage{}, nil, false, err
 	}
 	imgBytes, err := s.bindImagesToGroupMessageTx(tx, owner, userMsgID, imageIDs)
 	if err != nil {
-		return GroupRun{}, GroupMessage{}, nil, err
+		return GroupRun{}, GroupMessage{}, nil, false, err
 	}
 	fileBytes, err := s.bindFilesToGroupMessageTx(tx, owner, userMsgID, fileIDs)
 	if err != nil {
-		return GroupRun{}, GroupMessage{}, nil, err
+		return GroupRun{}, GroupMessage{}, nil, false, err
 	}
 	if imgBytes+fileBytes > s.limits.ChatMessageMaxTotalBytes {
-		return GroupRun{}, GroupMessage{}, nil, ErrTooLarge
+		return GroupRun{}, GroupMessage{}, nil, false, ErrTooLarge
 	}
 
+	run, err := s.startGroupRunForMessageTx(tx, g, userMsgID, body, mentions, quote, ts)
+	if err != nil {
+		return GroupRun{}, GroupMessage{}, nil, false, err
+	}
+	if err := s.commitTaskAndEvents(tx); err != nil {
+		return GroupRun{}, GroupMessage{}, nil, false, err
+	}
+	return run, GroupMessage{ID: userMsgID, GroupID: groupID, SenderType: "user", Body: body, Quote: quote, State: "succeeded", CreatedAt: ts}, supersededActive, false, nil
+}
+
+func (s *Store) startGroupRunForMessageTx(tx *sql.Tx, g ChatGroup, userMsgID int64, body string, mentions []string, quote *MessageQuote, ts string) (GroupRun, error) {
 	targets := mergeTargets(mentions, body, g.Members)
 	pinSingle := len(targets) == 1
 	if len(targets) == 0 {
@@ -710,7 +854,7 @@ func (s *Store) SubmitGroupMessageWithMedia(groupID, owner, key, body string, me
 	pendingJSON, _ := json.Marshal(rest)
 	run := GroupRun{
 		ID:               ID(),
-		GroupID:          groupID,
+		GroupID:          g.ID,
 		TriggerMessageID: userMsgID,
 		State:            "running",
 		CurrentRound:     1,
@@ -719,26 +863,255 @@ func (s *Store) SubmitGroupMessageWithMedia(groupID, owner, key, body string, me
 		UpdatedAt:        ts,
 	}
 	if _, err := tx.Exec(`INSERT INTO group_runs(id,group_id,trigger_message_id,state,current_round,max_rounds,pin_single_bot,pending_bots,last_bot_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-		run.ID, groupID, userMsgID, run.State, run.CurrentRound, run.MaxRounds, pinSingle, string(pendingJSON), nextBot, ts, ts); err != nil {
-		return GroupRun{}, GroupMessage{}, nil, err
+		run.ID, g.ID, userMsgID, run.State, run.CurrentRound, run.MaxRounds, pinSingle, string(pendingJSON), nextBot, ts, ts); err != nil {
+		return GroupRun{}, err
 	}
 
 	promptGoal := body
 	if strings.TrimSpace(promptGoal) == "" {
 		promptGoal = "请结合群聊中的图片与讨论内容回复。"
 	}
-	firstTask, err := s.dispatchGroupBotTx(tx, groupID, run.ID, 1, 1, nextBot, promptGoal)
+	firstTask, err := s.dispatchGroupBotTx(tx, g.ID, run.ID, 1, 1, nextBot, promptGoal)
+	if err != nil {
+		return GroupRun{}, err
+	}
+	if err := saveMessageQuoteTx(tx, firstTask.ID, quote); err != nil {
+		return GroupRun{}, err
+	}
+	return run, nil
+}
+
+func emitGroupRunChangedTx(tx *sql.Tx, groupID string) error {
+	var taskID string
+	err := tx.QueryRow(`SELECT task_id FROM group_task_links WHERE group_id=? ORDER BY group_message_id DESC LIMIT 1`, groupID).Scan(&taskID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return event(tx, taskID, "group_run_changed", "")
+}
+
+func reappendGroupMessageTx(tx *sql.Tx, msgID int64, newState, newStatus, newCreatedAt string) (int64, string, groupQueueMeta, error) {
+	var groupID string
+	var reqKey sql.NullString
+	var body, createdAt string
+	if err := tx.QueryRow(`SELECT group_id,client_request_id,body,created_at FROM group_messages WHERE id=?`, msgID).
+		Scan(&groupID, &reqKey, &body, &createdAt); err != nil {
+		return 0, "", groupQueueMeta{}, err
+	}
+	meta, err := loadGroupQueueMeta(tx, msgID)
+	if err != nil {
+		return 0, "", groupQueueMeta{}, err
+	}
+	if err := deleteGroupQueueMetaTx(tx, msgID); err != nil {
+		return 0, "", groupQueueMeta{}, err
+	}
+	if newCreatedAt == "" {
+		newCreatedAt = createdAt
+	}
+	if _, err := tx.Exec(`UPDATE group_messages SET client_request_id=NULL WHERE id=?`, msgID); err != nil {
+		return 0, "", groupQueueMeta{}, err
+	}
+	res, err := tx.Exec(`INSERT INTO group_messages(group_id,client_request_id,sender_type,body,state,status_text,created_at) VALUES(?,?,'user',?,?,?,?)`,
+		groupID, reqKey, body, newState, newStatus, newCreatedAt)
+	if err != nil {
+		return 0, "", groupQueueMeta{}, err
+	}
+	newID, err := res.LastInsertId()
+	if err != nil {
+		return 0, "", groupQueueMeta{}, err
+	}
+	if _, err := tx.Exec(`UPDATE group_message_images SET group_message_id=? WHERE group_message_id=?`, newID, msgID); err != nil {
+		return 0, "", groupQueueMeta{}, err
+	}
+	if _, err := tx.Exec(`UPDATE group_message_files SET group_message_id=? WHERE group_message_id=?`, newID, msgID); err != nil {
+		return 0, "", groupQueueMeta{}, err
+	}
+	if _, err := tx.Exec(`DELETE FROM group_messages WHERE id=?`, msgID); err != nil {
+		return 0, "", groupQueueMeta{}, err
+	}
+	if newState == "queued" {
+		if err := saveGroupQueueMetaTx(tx, newID, meta.Mentions, meta.Quote); err != nil {
+			return 0, "", groupQueueMeta{}, err
+		}
+	}
+	return newID, body, meta, nil
+}
+
+func reorderQueuedGroupMessagesAfterTx(tx *sql.Tx, groupID string, promotedID int64) error {
+	rows, err := tx.Query(`SELECT id FROM group_messages
+		WHERE group_id=? AND sender_type='user' AND state='queued' AND deleted=0 AND id < ?
+		ORDER BY id ASC`, groupID, promotedID)
+	if err != nil {
+		return err
+	}
+	var oldIDs []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		oldIDs = append(oldIDs, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, oldID := range oldIDs {
+		if _, _, _, err := reappendGroupMessageTx(tx, oldID, "queued", "排队等待中", ""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) promoteQueuedGroupMessageTx(tx *sql.Tx, g ChatGroup, msgID int64, ts string) (GroupRun, GroupMessage, error) {
+	newID, body, meta, err := reappendGroupMessageTx(tx, msgID, "succeeded", "", ts)
+	if err != nil {
+		return GroupRun{}, GroupMessage{}, err
+	}
+	if err := reorderQueuedGroupMessagesAfterTx(tx, g.ID, newID); err != nil {
+		return GroupRun{}, GroupMessage{}, err
+	}
+	run, err := s.startGroupRunForMessageTx(tx, g, newID, body, meta.Mentions, meta.Quote, ts)
+	if err != nil {
+		return GroupRun{}, GroupMessage{}, err
+	}
+	return run, GroupMessage{
+		ID:         newID,
+		GroupID:    g.ID,
+		SenderType: "user",
+		Body:       body,
+		Quote:      meta.Quote,
+		State:      "succeeded",
+		CreatedAt:  ts,
+	}, nil
+}
+
+func (s *Store) PromoteQueuedGroupMessage(groupID string, msgID int64) (GroupRun, GroupMessage, []string, error) {
+	if !ValidGroupID(groupID) {
+		return GroupRun{}, GroupMessage{}, nil, sql.ErrNoRows
+	}
+	tx, err := s.db.Begin()
 	if err != nil {
 		return GroupRun{}, GroupMessage{}, nil, err
 	}
-	if err := saveMessageQuoteTx(tx, firstTask.ID, quote); err != nil {
+	defer tx.Rollback()
+
+	g, err := s.loadGroupTx(tx, groupID)
+	if err != nil {
 		return GroupRun{}, GroupMessage{}, nil, err
 	}
+	if g.Archived || len(g.Members) == 0 {
+		return GroupRun{}, GroupMessage{}, nil, ErrConflict
+	}
+	var state string
+	err = tx.QueryRow(`SELECT state FROM group_messages WHERE id=? AND group_id=? AND sender_type='user' AND deleted=0`, msgID, groupID).Scan(&state)
+	if err != nil {
+		return GroupRun{}, GroupMessage{}, nil, err
+	}
+	if state != "queued" {
+		return GroupRun{}, GroupMessage{}, nil, ErrConflict
+	}
 
+	supersededActive, err := stopGroupRunsTx(tx, groupID)
+	if err != nil {
+		return GroupRun{}, GroupMessage{}, nil, err
+	}
+	ts := now()
+	run, msg, err := s.promoteQueuedGroupMessageTx(tx, g, msgID, ts)
+	if err != nil {
+		return GroupRun{}, GroupMessage{}, nil, err
+	}
 	if err := s.commitTaskAndEvents(tx); err != nil {
 		return GroupRun{}, GroupMessage{}, nil, err
 	}
-	return run, GroupMessage{ID: userMsgID, GroupID: groupID, SenderType: "user", Body: body, Quote: quote, State: "succeeded", CreatedAt: ts}, supersededActive, nil
+	return run, msg, supersededActive, nil
+}
+
+func (s *Store) DequeueGroupMessage(groupID string, msgID int64, owner string) (DequeuedGroupMessage, error) {
+	if !ValidGroupID(groupID) {
+		return DequeuedGroupMessage{}, sql.ErrNoRows
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return DequeuedGroupMessage{}, err
+	}
+	defer tx.Rollback()
+
+	var body, state string
+	err = tx.QueryRow(`SELECT body,state FROM group_messages WHERE id=? AND group_id=? AND sender_type='user' AND deleted=0`, msgID, groupID).Scan(&body, &state)
+	if err != nil {
+		return DequeuedGroupMessage{}, err
+	}
+	if state != "queued" {
+		return DequeuedGroupMessage{}, ErrConflict
+	}
+	meta, err := loadGroupQueueMeta(tx, msgID)
+	if err != nil {
+		return DequeuedGroupMessage{}, err
+	}
+	if err := deleteGroupQueueMetaTx(tx, msgID); err != nil {
+		return DequeuedGroupMessage{}, err
+	}
+	imgs, err := s.reclaimGroupMessageImagesTx(tx, owner, msgID)
+	if err != nil {
+		return DequeuedGroupMessage{}, err
+	}
+	files, err := s.reclaimGroupMessageFilesTx(tx, owner, msgID)
+	if err != nil {
+		return DequeuedGroupMessage{}, err
+	}
+	if _, err := tx.Exec(`UPDATE group_messages SET deleted=1, state='cancelled', client_request_id=NULL WHERE id=?`, msgID); err != nil {
+		return DequeuedGroupMessage{}, err
+	}
+	if err := emitGroupRunChangedTx(tx, groupID); err != nil {
+		return DequeuedGroupMessage{}, err
+	}
+	if err := s.commitEvents(tx); err != nil {
+		return DequeuedGroupMessage{}, err
+	}
+	return DequeuedGroupMessage{
+		Text:     body,
+		Mentions: meta.Mentions,
+		Quote:    meta.Quote,
+		Images:   imgs,
+		Files:    files,
+	}, nil
+}
+
+func (s *Store) DeleteQueuedGroupMessage(groupID string, msgID int64) error {
+	if !ValidGroupID(groupID) {
+		return sql.ErrNoRows
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var state string
+	err = tx.QueryRow(`SELECT state FROM group_messages WHERE id=? AND group_id=? AND sender_type='user' AND deleted=0`, msgID, groupID).Scan(&state)
+	if err != nil {
+		return err
+	}
+	if state != "queued" {
+		return ErrConflict
+	}
+	if err := deleteGroupQueueMetaTx(tx, msgID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE group_messages SET deleted=1, state='cancelled', client_request_id=NULL WHERE id=?`, msgID); err != nil {
+		return err
+	}
+	if err := emitGroupRunChangedTx(tx, groupID); err != nil {
+		return err
+	}
+	return s.commitEvents(tx)
 }
 
 func (s *Store) dispatchGroupBotTx(tx *sql.Tx, groupID, runID string, round, seq int, botID, goal string) (Task, error) {
@@ -934,6 +1307,25 @@ func (s *Store) AdvanceGroupRun(taskID string, endRequested bool) error {
 		if _, err := tx.Exec(`UPDATE group_runs SET state=?,pending_bots='[]',updated_at=? WHERE id=?`, state, ts, runID); err != nil {
 			return err
 		}
+		if state == "completed" {
+			var nextQueuedID int64
+			err := tx.QueryRow(`SELECT id FROM group_messages WHERE group_id=? AND sender_type='user' AND state='queued' AND deleted=0 ORDER BY id ASC LIMIT 1`, groupID).Scan(&nextQueuedID)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err == nil {
+				gFresh, gErr := s.loadGroupTx(tx, groupID)
+				if gErr == nil && !gFresh.Archived && len(gFresh.Members) > 0 {
+					if _, _, pErr := s.promoteQueuedGroupMessageTx(tx, gFresh, nextQueuedID, ts); pErr != nil {
+						return pErr
+					}
+					if err := event(tx, taskID, "group_run_changed", ""); err != nil {
+						return err
+					}
+					return s.commitTaskAndEvents(tx)
+				}
+			}
+		}
 		if err := event(tx, taskID, "group_run_changed", ""); err != nil {
 			return err
 		}
@@ -1028,6 +1420,10 @@ func (s *Store) AdvanceGroupRun(taskID string, endRequested bool) error {
 		return err
 	}
 	return s.commitTaskAndEvents(tx)
+}
+
+func (s *Store) GroupRunFirstTask(runID string) (Task, error) {
+	return scan(s.readDB().QueryRow(`SELECT `+columns+` FROM tasks WHERE id=(SELECT task_id FROM group_task_links WHERE group_run_id=? ORDER BY group_message_id ASC LIMIT 1)`, runID))
 }
 
 func (s *Store) IsGroupTask(taskID string) (bool, error) {

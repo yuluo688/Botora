@@ -431,3 +431,106 @@ func (s *Store) GroupMessageImages(groupMessageID int64) ([]ChatImage, error) {
 	}
 	return s.readImageList(infos)
 }
+
+func (s *Store) groupMessageImagesEqualTx(tx *sql.Tx, msgID int64, imageIDs []string) (bool, error) {
+	ids, err := normalizeImageIDs(imageIDs, s.limits.ChatInputImageMaxCount)
+	if err != nil {
+		return false, err
+	}
+	rows, err := tx.Query(`SELECT id FROM group_message_images WHERE group_message_id=? ORDER BY position`, msgID)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	var existing []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return false, err
+		}
+		existing = append(existing, id)
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	return slices.Equal(existing, ids), nil
+}
+
+func reclaimImageInfosTx(tx *sql.Tx, owner string, imgs []ChatImageInfo) error {
+	ts := now()
+	for _, img := range imgs {
+		res, err := tx.Exec(`UPDATE uploaded_images SET bound_at='', owner=? WHERE id=?`, owner, img.ID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			if _, err := tx.Exec(`INSERT INTO uploaded_images(id,owner,name,mime_type,width,height,size_bytes,storage_key,created_at,bound_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+				img.ID, owner, img.Name, img.MIMEType, img.Width, img.Height, img.Size, img.StorageKey, ts, ""); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Store) reclaimTaskImagesTx(tx *sql.Tx, owner, taskID string) ([]ChatImageInfo, error) {
+	rows, err := tx.Query(`SELECT id,name,mime_type,width,height,size_bytes,storage_key FROM chat_input_images WHERE task_id=? ORDER BY position`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	var out []ChatImageInfo
+	for rows.Next() {
+		var img ChatImageInfo
+		if err := rows.Scan(&img.ID, &img.Name, &img.MIMEType, &img.Width, &img.Height, &img.Size, &img.StorageKey); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, img)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if len(out) == 0 {
+		return nil, nil
+	}
+	if err := reclaimImageInfosTx(tx, owner, out); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(`DELETE FROM chat_input_images WHERE task_id=?`, taskID); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Store) reclaimGroupMessageImagesTx(tx *sql.Tx, owner string, msgID int64) ([]ChatImageInfo, error) {
+	rows, err := tx.Query(`SELECT id,name,mime_type,width,height,size_bytes,storage_key FROM group_message_images WHERE group_message_id=? ORDER BY position`, msgID)
+	if err != nil {
+		return nil, err
+	}
+	var out []ChatImageInfo
+	for rows.Next() {
+		var img ChatImageInfo
+		if err := rows.Scan(&img.ID, &img.Name, &img.MIMEType, &img.Width, &img.Height, &img.Size, &img.StorageKey); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, img)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if len(out) == 0 {
+		return nil, nil
+	}
+	if err := reclaimImageInfosTx(tx, owner, out); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(`DELETE FROM group_message_images WHERE group_message_id=?`, msgID); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

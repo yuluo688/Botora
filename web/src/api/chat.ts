@@ -1,4 +1,4 @@
-import type { Conversation, MessageSubmissionRequest, Task } from '@/types'
+import type { Conversation, DequeuedChatMessage, MessageSubmissionRequest, Task } from '@/types'
 import { apiRequest } from './client'
 
 export function getConversation(botId: string, before?: number): Promise<Conversation> {
@@ -11,6 +11,38 @@ export function sendChatMessage(
   payload: MessageSubmissionRequest,
 ): Promise<Task> {
   return apiRequest<Task>(`/bots/${botId}/messages`, 'POST', payload)
+}
+
+export function sendQueuedChatMessageNow(
+  botId: string,
+  taskId: string,
+): Promise<Task> {
+  return apiRequest<Task>(
+    `/bots/${encodeURIComponent(botId)}/messages/${encodeURIComponent(taskId)}/send-now`,
+    'POST',
+    {},
+  )
+}
+
+export function dequeueChatMessage(
+  botId: string,
+  taskId: string,
+): Promise<DequeuedChatMessage> {
+  return apiRequest<DequeuedChatMessage>(
+    `/bots/${encodeURIComponent(botId)}/messages/${encodeURIComponent(taskId)}/dequeue`,
+    'POST',
+    {},
+  )
+}
+
+export function deleteQueuedChatMessage(
+  botId: string,
+  taskId: string,
+): Promise<null> {
+  return apiRequest<null>(
+    `/bots/${encodeURIComponent(botId)}/messages/${encodeURIComponent(taskId)}/queued`,
+    'DELETE',
+  )
 }
 
 export function deleteChatMessage(

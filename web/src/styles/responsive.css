@@ -965,6 +965,29 @@
     font-size: 12px;
   }
 
+  .queued-bar-head {
+    padding: 8px 11px 4px 12px;
+  }
+
+  .queued-bar.is-collapsed .queued-bar-head {
+    padding-bottom: 8px;
+  }
+
+  .queued-bar-list {
+    padding: 2px 5px 6px;
+  }
+
+  .queued-bar-item {
+    padding: 5px 4px 5px 7px;
+  }
+
+  .queued-bar-action {
+    width: 30px;
+    height: 30px;
+    min-height: 0;
+    opacity: 1;
+  }
+
   .quote-strip {
     border-left: 0;
     background: var(--accent-soft);

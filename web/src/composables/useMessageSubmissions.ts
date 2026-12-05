@@ -93,7 +93,7 @@ export function useMessageSubmissions(options: {
   async function sendMessage(
     bot: string,
     retry = false,
-    media: string[] | { imageIds?: string[]; fileIds?: string[]; quote?: MessageQuote; newTask?: boolean } = [],
+    media: string[] | { imageIds?: string[]; fileIds?: string[]; quote?: MessageQuote; newTask?: boolean; direct?: boolean } = [],
     resendText?: string,
   ): Promise<void> {
     const previous = submissions.value[bot]
@@ -106,6 +106,8 @@ export function useMessageSubmissions(options: {
     const effectiveImages = retry ? (previous?.request?.image_ids ?? []) : passedImages
     const effectiveFiles = retry ? (previous?.request?.file_ids ?? []) : passedFiles
     const effectiveQuote = retry ? previous?.request?.quote : passedQuote
+    const direct = !Array.isArray(media) && Boolean(media.direct)
+    const newTask = !direct && (resendText !== undefined || (!Array.isArray(media) && Boolean(media.newTask)))
 
     await submitWithRetry<MessageSubmissionRequest, MessageSubmissionState>({
       store: submissions,
@@ -122,7 +124,8 @@ export function useMessageSubmissions(options: {
         ...(effectiveImages.length ? { image_ids: effectiveImages } : {}),
         ...(effectiveFiles.length ? { file_ids: effectiveFiles } : {}),
         ...(effectiveQuote ? { quote: effectiveQuote } : {}),
-        ...(resendText !== undefined || (!Array.isArray(media) && media.newTask) ? { new_task: true } : {}),
+        ...(newTask ? { new_task: true } : {}),
+        ...(direct ? { direct: true } : {}),
       }),
       buildNextEntry: (request, prev) => ({
         request,
@@ -164,7 +167,7 @@ export function useMessageSubmissions(options: {
   async function sendGroupChatMessage(
     groupId: string,
     retry = false,
-    payload?: { mentions: string[]; imageIds: string[]; fileIds?: string[]; quote?: MessageQuote },
+    payload?: { mentions: string[]; imageIds: string[]; fileIds?: string[]; quote?: MessageQuote; newTask?: boolean; direct?: boolean },
   ): Promise<void> {
     const previous = groupSubmissions.value[groupId]
     const draft = retry ? previous?.sentDraft : (groupDrafts.value[groupId] ?? '')
@@ -173,6 +176,8 @@ export function useMessageSubmissions(options: {
     const imageIds = retry ? (previous?.request?.image_ids ?? []) : (payload?.imageIds ?? [])
     const fileIds = retry ? (previous?.request?.file_ids ?? []) : (payload?.fileIds ?? [])
     const quote = retry ? previous?.request?.quote : payload?.quote
+    const direct = Boolean(payload?.direct)
+    const newTask = !direct && Boolean(payload?.newTask)
 
     await submitWithRetry<GroupMessageSubmissionRequest, GroupSubmissionState>({
       store: groupSubmissions,
@@ -190,6 +195,8 @@ export function useMessageSubmissions(options: {
         ...(imageIds.length ? { image_ids: imageIds } : {}),
         ...(fileIds.length ? { file_ids: fileIds } : {}),
         ...(quote ? { quote } : {}),
+        ...(newTask ? { new_task: true } : {}),
+        ...(direct ? { direct: true } : {}),
       }),
       buildNextEntry: (request, prev) => ({
         request,

@@ -1,6 +1,7 @@
 import type {
   ChatGroup,
   CreateGroupPayload,
+  DequeuedGroupMessage,
   GroupConversation,
   GroupMessage,
   GroupMessageSubmissionRequest,
@@ -66,4 +67,36 @@ export function continueGroupRun(groupId: string): Promise<GroupRun> {
 
 export function deleteGroupMessage(groupId: string, msgId: number): Promise<null> {
   return apiRequest<null>(`/groups/${groupId}/messages/${msgId}`, 'DELETE')
+}
+
+export function sendQueuedGroupMessageNow(
+  groupId: string,
+  msgId: number,
+): Promise<{ run: GroupRun; message: GroupMessage }> {
+  return apiRequest<{ run: GroupRun; message: GroupMessage }>(
+    `/groups/${encodeURIComponent(groupId)}/messages/${msgId}/send-now`,
+    'POST',
+    {},
+  )
+}
+
+export function dequeueGroupMessage(
+  groupId: string,
+  msgId: number,
+): Promise<DequeuedGroupMessage> {
+  return apiRequest<DequeuedGroupMessage>(
+    `/groups/${encodeURIComponent(groupId)}/messages/${msgId}/dequeue`,
+    'POST',
+    {},
+  )
+}
+
+export function deleteQueuedGroupMessage(
+  groupId: string,
+  msgId: number,
+): Promise<null> {
+  return apiRequest<null>(
+    `/groups/${encodeURIComponent(groupId)}/messages/${msgId}/queued`,
+    'DELETE',
+  )
 }

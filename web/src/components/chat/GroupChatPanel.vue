@@ -2,7 +2,10 @@
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import {
   deleteGroupMessage,
+  deleteQueuedGroupMessage,
+  dequeueGroupMessage,
   getGroupConversation,
+  sendQueuedGroupMessageNow,
   stopGroupRun,
 } from '@/api'
 import BotAvatar from '@/components/bot/BotAvatar.vue'
@@ -20,6 +23,7 @@ import {
 import { useComposerImages } from '@/composables/useComposerImages'
 import { useLocale } from '@/composables/useLocale'
 import { useMediaQuery } from '@/composables/useMediaQuery'
+import { useSendLongPressPopover } from '@/composables/useSendLongPressPopover'
 import { useToast } from '@/composables/useToast'
 import { formatErrorMessage, formatMessageClock, formatMessageDividerTime, shouldShowMessageTime } from '@/utils/format'
 import { jumpToMessageElement } from '@/utils/quote'
@@ -28,11 +32,13 @@ import BotTurnBody from './BotTurnBody.vue'
 import ChatArtifactList from './ChatArtifactList.vue'
 import ComposerAttachmentBar from './ComposerAttachmentBar.vue'
 import MessageQuoteCard from './MessageQuoteCard.vue'
+import QueuedMessagesBar, { type QueuedMessageEntry } from './QueuedMessagesBar.vue'
 import QuoteComposerStrip from './QuoteComposerStrip.vue'
 import ScreenshotAttachment from './ScreenshotAttachment.vue'
 import SubmissionWarning from './SubmissionWarning.vue'
 import UserAttachmentList from './UserAttachmentList.vue'
 import UserInputCard from './UserInputCard.vue'
+import { ApiError } from '@/types'
 import type {
   Bot,
   ChatGroup,
@@ -73,7 +79,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   task: [target: { id: string; bot_id: string }]
-  send: [payload: { mentions: string[]; imageIds: string[]; fileIds: string[]; quote?: MessageQuote }]
+  send: [payload: { mentions: string[]; imageIds: string[]; fileIds: string[]; quote?: MessageQuote; newTask?: boolean; direct?: boolean }]
   'retry-send': []
   'abandon-send': []
   settings: []
@@ -144,14 +150,33 @@ const mentionStart = ref(-1)
 const mentionIndex = ref(0)
 const mentionListId = useId()
 const selectedMentionIDs = new Map<string, string>()
-watch(() => props.group.id, () => {
-  selectedMentionIDs.clear()
-  messageMenu.close()
-})
+const queueBusyId = ref('')
+const replaceDraftMsgId = ref<number | null>(null)
+const directPopover = ref<HTMLButtonElement | null>(null)
+const sendButton = ref<HTMLButtonElement | null>(null)
 
 const members = computed(() => props.group.members ?? [])
 const activeRun = computed(() => props.conversation?.group?.active_run ?? props.group.active_run)
 const isDiscussing = computed(() => activeRun.value?.state === 'running')
+
+const queuedMessages = computed(() =>
+  messages.value.filter(
+    (msg) => msg.sender_type === 'user' && msg.state === 'queued',
+  ),
+)
+const queuedMessageIds = computed(() => new Set(queuedMessages.value.map((msg) => msg.id)))
+const visibleMessages = computed(() =>
+  messages.value.filter((msg) => !queuedMessageIds.value.has(msg.id)),
+)
+const queuedBarItems = computed<QueuedMessageEntry[]>(() =>
+  queuedMessages.value.map((msg) => ({
+    id: String(msg.id),
+    text: msg.body,
+    imageCount: msg.input_images?.length ?? 0,
+    fileCount: msg.input_files?.length ?? 0,
+    hasQuote: Boolean(msg.quote),
+  })),
+)
 
 const text = computed({
   get: () => props.draft,
@@ -170,6 +195,20 @@ const hasDraftInput = computed(() =>
   Boolean(text.value.trim() || composerImages.items.value.length > 0),
 )
 
+const canSubmitDraft = computed(() =>
+  Boolean(text.value.trim() || uploadedImageIds.value.length || uploadedFileIds.value.length) &&
+  !hasUploadingImage.value &&
+  !hasFailedImage.value &&
+  Boolean(props.session.chat) &&
+  Boolean(props.conversation) &&
+  !props.submission?.busy &&
+  !props.submission?.error,
+)
+
+const canDirectDraft = computed(() =>
+  Boolean(isDiscussing.value && canSubmitDraft.value),
+)
+
 const isStopMode = computed(() =>
   Boolean(
     isDiscussing.value &&
@@ -180,6 +219,33 @@ const isStopMode = computed(() =>
       !props.submission?.error,
   ),
 )
+
+const {
+  popoverOpen: directPopoverOpen,
+  closePopover: closeDirectPopover,
+  reset: resetDirectPopover,
+  onPointerDown: onSendPointerDown,
+  onPointerMove: onSendPointerMove,
+  onPointerEnd: onSendPointerEnd,
+  onButtonClick: onSendButtonClick,
+  onButtonContextMenu: onSendButtonContextMenu,
+  triggerPopoverAction: sendDirectDraftMessage,
+} = useSendLongPressPopover({
+  enabled: canDirectDraft,
+  triggerButton: sendButton,
+  popoverEl: directPopover,
+  isStopMode,
+  onStop: () => void handleStop(),
+  onPopoverAction: () => send({ direct: true }),
+})
+
+watch(() => props.group.id, () => {
+  selectedMentionIDs.clear()
+  messageMenu.close()
+  resetDirectPopover()
+  queueBusyId.value = ''
+  replaceDraftMsgId.value = null
+})
 
 const filteredMentionBots = computed(() => {
   const q = mentionQuery.value.trim().toLowerCase()
@@ -198,8 +264,8 @@ function findBot(botId?: string): Bot | undefined {
 
 function isSameSenderAsPrev(index: number): boolean {
   if (index <= 0) return false
-  const prev = messages.value[index - 1]
-  const curr = messages.value[index]
+  const prev = visibleMessages.value[index - 1]
+  const curr = visibleMessages.value[index]
   if (!prev || !curr) return false
   if (shouldShowMessageTime(prev.created_at, curr.created_at)) return false
   if (prev.sender_type !== curr.sender_type) return false
@@ -464,9 +530,14 @@ function onKeyDown(event: KeyboardEvent): void {
     !event.shiftKey &&
     !event.altKey
   ) {
-    if (!event.ctrlKey && !event.metaKey && isCoarsePointer.value) return
+    const directRequested = event.ctrlKey || event.metaKey
+    if (!directRequested && isCoarsePointer.value) return
     event.preventDefault()
-    send()
+    if (directRequested) {
+      send({ direct: true })
+    } else {
+      send({ newTask: isDiscussing.value })
+    }
   }
 }
 
@@ -475,29 +546,99 @@ function jumpToQuotedMessage(targetQuote: MessageQuote): boolean {
   return jumpToMessageElement(log.value, `group:${targetQuote.message_id}`)
 }
 
-function send(): void {
+function send(mode: { newTask?: boolean; direct?: boolean } = {}): void {
+  if (!canSubmitDraft.value) return
+  closeDirectPopover()
   const rawText = text.value.trim()
   const imageIds = uploadedImageIds.value
   const fileIds = uploadedFileIds.value
-  if (
-    (!rawText && imageIds.length === 0 && fileIds.length === 0) ||
-    hasUploadingImage.value ||
-    hasFailedImage.value ||
-    !props.session.chat ||
-    !props.conversation ||
-    props.submission?.busy ||
-    props.submission?.error
-  ) {
-    return
-  }
   const mentions = mentionTargets(rawText)
   selectedMentionIDs.clear()
+  const direct = Boolean(mode.direct && isDiscussing.value)
+  const newTask = !direct && Boolean(mode.newTask ?? isDiscussing.value)
   emit('send', {
     mentions,
     imageIds,
     fileIds,
     ...(quote.value ? { quote: quote.value } : {}),
+    ...(newTask ? { newTask: true } : {}),
+    ...(direct ? { direct: true } : {}),
   })
+}
+
+async function sendQueuedNow(idStr: string): Promise<void> {
+  const msgId = Number(idStr)
+  if (!msgId || queueBusyId.value || !props.controlsActive) return
+  const groupId = props.group.id
+  queueBusyId.value = idStr
+  try {
+    await sendQueuedGroupMessageNow(groupId, msgId)
+    emit('refresh')
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) emit('refresh')
+    showToast(formatErrorMessage(err))
+  } finally {
+    if (queueBusyId.value === idStr) queueBusyId.value = ''
+  }
+}
+
+async function performEditQueued(msgId: number): Promise<void> {
+  const idStr = String(msgId)
+  if (!msgId || queueBusyId.value || !props.controlsActive) return
+  const groupId = props.group.id
+  queueBusyId.value = idStr
+  try {
+    const res = await dequeueGroupMessage(groupId, msgId)
+    if (props.group.id !== groupId) return
+    selectedMentionIDs.clear()
+    for (const botId of res.mentions ?? []) {
+      const member = findBot(botId)
+      if (member) selectedMentionIDs.set(member.name.toLowerCase(), member.id)
+    }
+    text.value = res.text ?? ''
+    quote.value = res.quote ?? null
+    composerImages.restoreUploadedMedia(res.images, res.files)
+    emit('refresh')
+    await nextTick()
+    composer.value?.focus()
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) emit('refresh')
+    showToast(formatErrorMessage(err))
+  } finally {
+    if (queueBusyId.value === idStr) queueBusyId.value = ''
+  }
+}
+
+function editQueued(idStr: string): void {
+  const msgId = Number(idStr)
+  if (!msgId || queueBusyId.value || !props.controlsActive) return
+  if (hasDraftInput.value || Boolean(quote.value)) {
+    replaceDraftMsgId.value = msgId
+    return
+  }
+  void performEditQueued(msgId)
+}
+
+function confirmReplaceDraftWithQueued(): void {
+  const msgId = replaceDraftMsgId.value
+  replaceDraftMsgId.value = null
+  if (msgId) void performEditQueued(msgId)
+}
+
+async function deleteQueued(idStr: string): Promise<void> {
+  const msgId = Number(idStr)
+  if (!msgId || queueBusyId.value || !props.controlsActive) return
+  const groupId = props.group.id
+  queueBusyId.value = idStr
+  try {
+    await deleteQueuedGroupMessage(groupId, msgId)
+    emit('refresh')
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) emit('refresh')
+    showToast(formatErrorMessage(err))
+  } finally {
+    if (queueBusyId.value === idStr) queueBusyId.value = ''
+  }
 }
 
 function mentionTargets(body: string): string[] {
@@ -559,10 +700,10 @@ watch(
       <div
         ref="content"
         class="thread-flow"
-        :class="{ 'thread-empty': conversation && !messages.length }"
+        :class="{ 'thread-empty': conversation && !visibleMessages.length && !queuedBarItems.length }"
       >
         <p v-if="!conversation" class="muted">{{ t('group.syncing') }}</p>
-        <div v-else-if="!messages.length" class="chat-empty">
+        <div v-else-if="!visibleMessages.length && !queuedBarItems.length" class="chat-empty">
           <div class="group-empty-avatars">
             <BotAvatar
               v-for="m in members"
@@ -601,13 +742,13 @@ watch(
         <p v-if="historyError" role="alert" class="error history-error">{{ historyError }}</p>
 
         <article
-          v-for="(msg, idx) in messages"
+          v-for="(msg, idx) in visibleMessages"
           :key="msg.id"
           class="chat-turn"
           :class="{ 'same-sender': isSameSenderAsPrev(idx) }"
         >
           <time
-            v-if="shouldShowMessageTime(messages[idx - 1]?.created_at, msg.created_at)"
+            v-if="shouldShowMessageTime(visibleMessages[idx - 1]?.created_at, msg.created_at)"
             class="message-time"
             :datetime="msg.created_at"
           >
@@ -803,7 +944,7 @@ watch(
     <div class="composer-wrap">
       <div class="composer-inner">
         <button
-          v-if="!following && messages.length"
+          v-if="!following && visibleMessages.length && !(directPopoverOpen && canDirectDraft)"
           class="jump-latest"
           type="button"
           @click="showLatest"
@@ -863,7 +1004,31 @@ watch(
           </button>
         </div>
 
-        <form class="chat-compose" @submit.prevent="send">
+        <QueuedMessagesBar
+          :items="queuedBarItems"
+          :subtitle="isDiscussing ? t('queued.afterDiscussion') : t('queued.stoppedHint')"
+          :busy-id="queueBusyId"
+          :disabled="!controlsActive"
+          @send-now="sendQueuedNow"
+          @edit="editQueued"
+          @delete="deleteQueued"
+        />
+
+        <div class="composer-compose-shell">
+          <button
+            v-if="directPopoverOpen && canDirectDraft"
+            ref="directPopover"
+            type="button"
+            class="send-queue-popover"
+            :title="t('chat.directSendTitle')"
+            :aria-label="t('chat.directSend')"
+            @click="sendDirectDraftMessage"
+          >
+            <Icon name="arrowRight" :size="15" />
+            <span>{{ t('chat.directSend') }}</span>
+          </button>
+
+          <form class="chat-compose" @submit.prevent="send()">
           <QuoteComposerStrip :quote="quote" @clear="quote = null" />
 
           <ComposerAttachmentBar
@@ -879,7 +1044,15 @@ watch(
               v-model="text"
               rows="1"
               :disabled="!session.chat"
-              :placeholder="isNarrow ? t('chat.placeholderMessage') : t('group.composerPlaceholderWide')"
+              :placeholder="
+                isDiscussing
+                  ? isTouchActions
+                    ? t('group.composerPlaceholderBusyTouch')
+                    : t('group.composerPlaceholderBusy')
+                  : isNarrow
+                    ? t('chat.placeholderMessage')
+                    : t('group.composerPlaceholderWide')
+              "
               @input="handleInputUpdate"
               @keydown="onKeyDown"
               @paste="composerImages.onPaste"
@@ -917,6 +1090,7 @@ watch(
               <Icon name="at" :size="17" />
             </button>
             <button
+              ref="sendButton"
               :type="isStopMode ? 'button' : 'submit'"
               class="send-button"
               :class="{ 'is-stop': isStopMode }"
@@ -924,7 +1098,9 @@ watch(
                 isStopMode
                   ? t('group.stopDiscussionTitle')
                   : isDiscussing
-                    ? t('group.sendInterject')
+                    ? isTouchActions
+                      ? t('group.sendQueueLongPress')
+                      : t('group.sendQueueCtrlEnter')
                     : t('group.sendMessage')
               "
               :aria-label="
@@ -933,28 +1109,26 @@ watch(
                     ? t('chat.stopping')
                     : t('group.stopDiscussion')
                   : isDiscussing
-                    ? t('group.sendInterject')
+                    ? t('chat.queueSend')
                     : t('group.sendMessage')
               "
               :disabled="
                 isStopMode
                   ? Boolean(controlBusy || !controlsActive)
-                  : Boolean(
-                      submission?.busy ||
-                        submission?.error ||
-                        !session.chat ||
-                        !conversation ||
-                        hasUploadingImage ||
-                        hasFailedImage ||
-                        (!text.trim() && uploadedImageIds.length === 0 && uploadedFileIds.length === 0),
-                    )
+                  : !canSubmitDraft
               "
-              @click="isStopMode && handleStop()"
+              @pointerdown="onSendPointerDown"
+              @pointermove="onSendPointerMove"
+              @pointerup="onSendPointerEnd"
+              @pointercancel="onSendPointerEnd"
+              @contextmenu="onSendButtonContextMenu"
+              @click="onSendButtonClick"
             >
-              <Icon :name="isStopMode ? 'stop' : 'send'" :size="isStopMode ? 14 : 16" />
+              <Icon :name="isStopMode ? 'stop' : 'send'" :size="isStopMode ? 13 : 15" />
             </button>
           </div>
         </form>
+        </div>
       </div>
     </div>
   </section>
@@ -980,6 +1154,14 @@ watch(
     :error="deleteError"
     @close="deleteTarget = null"
     @confirm="confirmDelete"
+  />
+  <ConfirmDialog
+    v-if="replaceDraftMsgId !== null"
+    :title="t('queued.editReplaceTitle')"
+    :text="t('queued.editReplaceText')"
+    :confirm="t('queued.editReplaceConfirm')"
+    @close="replaceDraftMsgId = null"
+    @confirm="confirmReplaceDraftWithQueued"
   />
   <ImageLightbox
     v-if="lightbox"

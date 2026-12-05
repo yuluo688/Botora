@@ -211,6 +211,7 @@ func (a *API) submitMessage(w http.ResponseWriter, r *http.Request, info authInf
 		FileIDs  []string            `json:"file_ids"`
 		Quote    *store.MessageQuote `json:"quote,omitempty"`
 		NewTask  bool                `json:"new_task"`
+		Direct   bool                `json:"direct"`
 	}
 	l := a.limits()
 	if err := decodeLimit(w, r, &in, l.ChatJSONMaxBytes); err != nil {
@@ -236,14 +237,21 @@ func (a *API) submitMessage(w http.ResponseWriter, r *http.Request, info authInf
 		a.problem(w, r, 400, "site_field_removed", "请把网址直接写进消息", nil)
 		return
 	}
+	if in.NewTask && in.Direct {
+		a.problem(w, r, 400, "invalid_request", "不能同时指定排队发送与直接发送", nil)
+		return
+	}
 	modelEnabled := a.tasks.ChatEnabledForBot(bot)
 	var directURL string
 	if !modelEnabled && a.tasks.ChatOpenEnabled() && len(in.ImageIDs) == 0 && len(in.FileIDs) == 0 && quote == nil {
 		// A standalone literal URL is explicit navigation, not natural-language dispatch.
 		directURL, _ = browser.WorkspaceMessageURL(in.Text)
 	}
+	loc := i18n.FromRequest(r)
 	var t store.Task
-	if a.tasks != nil && !in.NewTask {
+	if a.tasks != nil && in.Direct {
+		t, err = a.tasks.SubmitDirectMessage(i18n.WithLocale(r.Context(), loc), bot, info.owner, in.Key, in.Text, in.ImageIDs, in.FileIDs, modelEnabled, directURL, quote)
+	} else if a.tasks != nil && !in.NewTask {
 		t, err = a.tasks.SubmitMessage(bot, info.owner, in.Key, in.Text, in.ImageIDs, in.FileIDs, modelEnabled, directURL, quote)
 	} else {
 		t, err = a.db.SubmitMessage(bot, info.owner, in.Key, in.Text, in.ImageIDs, in.FileIDs, modelEnabled, directURL, quote)
@@ -256,12 +264,104 @@ func (a *API) submitMessage(w http.ResponseWriter, r *http.Request, info authInf
 		a.chatError(w, r, err)
 		return
 	}
-	loc := i18n.FromRequest(r)
 	if a.tasks != nil {
 		a.tasks.SetTaskLocale(t.ID, loc)
 	}
 	localizeTask(loc, &t)
 	jsonOut(w, 202, t)
+}
+
+func (a *API) sendQueuedMessageNow(w http.ResponseWriter, r *http.Request, _ authInfo) {
+	bot := r.PathValue("bot")
+	if !a.requireBot(w, r, bot) {
+		return
+	}
+	taskID := strings.TrimSpace(r.PathValue("task"))
+	if !validText(taskID, 64) {
+		a.problem(w, r, 404, "not_found", "消息或 Bot 不存在", nil)
+		return
+	}
+	loc := i18n.FromRequest(r)
+	var t store.Task
+	var err error
+	if a.tasks != nil {
+		t, err = a.tasks.PromoteQueuedMessage(i18n.WithLocale(r.Context(), loc), bot, taskID)
+	} else {
+		t, err = a.db.ClaimByID(r.Context(), taskID)
+	}
+	switch {
+	case errors.Is(err, store.ErrChatUnavailable):
+		a.problem(w, r, 409, "chat_disabled", "自然语言任务需要对话模型，请打开「应用设置」", nil)
+	case errors.Is(err, sql.ErrNoRows):
+		a.problem(w, r, 404, "not_found", "消息或 Bot 不存在", nil)
+	case errors.Is(err, store.ErrConflict):
+		a.problem(w, r, 409, "conflict", "该排队消息已开始发送或当前状态不允许立即发送", nil)
+	case err != nil:
+		a.fail(w, r, err, taskID)
+	default:
+		if a.tasks != nil {
+			a.tasks.SetTaskLocale(t.ID, loc)
+		}
+		localizeTask(loc, &t)
+		jsonOut(w, 202, t)
+	}
+}
+
+func (a *API) dequeueChatMessage(w http.ResponseWriter, r *http.Request, info authInfo) {
+	bot := r.PathValue("bot")
+	if !a.requireBot(w, r, bot) {
+		return
+	}
+	taskID := strings.TrimSpace(r.PathValue("task"))
+	if !validText(taskID, 64) {
+		a.problem(w, r, 404, "not_found", "消息或 Bot 不存在", nil)
+		return
+	}
+	var out store.DequeuedChatMessage
+	var err error
+	if a.tasks != nil {
+		out, err = a.tasks.DequeueChatMessage(bot, taskID, info.owner)
+	} else {
+		out, err = a.db.DequeueChatMessage(bot, taskID, info.owner)
+	}
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		a.problem(w, r, 404, "not_found", "消息或 Bot 不存在", nil)
+	case errors.Is(err, store.ErrConflict):
+		a.problem(w, r, 409, "conflict", "该排队消息已开始发送，无法移回编辑", nil)
+	case err != nil:
+		a.fail(w, r, err, taskID)
+	default:
+		jsonOut(w, 200, out)
+	}
+}
+
+func (a *API) deleteQueuedChatMessage(w http.ResponseWriter, r *http.Request, _ authInfo) {
+	bot := r.PathValue("bot")
+	if !a.requireBot(w, r, bot) {
+		return
+	}
+	taskID := strings.TrimSpace(r.PathValue("task"))
+	if !validText(taskID, 64) {
+		a.problem(w, r, 404, "not_found", "消息或 Bot 不存在", nil)
+		return
+	}
+	var err error
+	if a.tasks != nil {
+		err = a.tasks.DeleteQueuedChatMessage(bot, taskID)
+	} else {
+		err = a.db.DeleteQueuedChatMessage(bot, taskID)
+	}
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		a.problem(w, r, 404, "not_found", "消息或 Bot 不存在", nil)
+	case errors.Is(err, store.ErrConflict):
+		a.problem(w, r, 409, "conflict", "该排队消息已开始发送，无法移除", nil)
+	case err != nil:
+		a.fail(w, r, err, taskID)
+	default:
+		w.WriteHeader(204)
+	}
 }
 
 func (a *API) regenerateChatMessage(w http.ResponseWriter, r *http.Request, _ authInfo) {

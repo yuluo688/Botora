@@ -440,9 +440,9 @@ describe('ChatPanel and BotTurnBody', () => {
 
     expect(chatInterject.find('button.send-button.is-stop').exists()).toBe(false)
     const sendBtn = chatInterject.find('button.send-button')
-    expect(sendBtn.attributes('aria-label')).toBe('发送插话')
+    expect(sendBtn.attributes('aria-label')).toBe('排队发送')
     await chatInterject.find('form.chat-compose').trigger('submit')
-    expect(chatInterject.emitted('send')).toHaveLength(1)
+    expect(chatInterject.emitted('send')).toEqual([[{ imageIds: [], fileIds: [], newTask: true }]])
     chatInterject.unmount()
 
     fetchCalls.length = 0
@@ -500,14 +500,19 @@ describe('ChatPanel and BotTurnBody', () => {
     })
 
     expect(groupInterject.find('button.send-button.is-stop').exists()).toBe(false)
-    expect(groupInterject.find('button.send-button').attributes('aria-label')).toBe('发送群聊插话')
+    expect(groupInterject.find('button.send-button').attributes('aria-label')).toBe('排队发送')
     await groupInterject.find('form.chat-compose').trigger('submit')
     expect(groupInterject.emitted('send')).toHaveLength(1)
+    expect(groupInterject.emitted('send')?.[0]?.[0]).toMatchObject({ newTask: true })
     groupInterject.unmount()
   })
 })
 
 describe('Group chat components and BotSidebar integration', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
   it('omits quick-bar/mention-button clutter and supports @mention autocomplete & sending in GroupChatPanel', async () => {
     const conv: GroupConversation = {
       id: 'g1',
@@ -1347,8 +1352,10 @@ describe('Group chat components and BotSidebar integration', () => {
       },
       global: { stubs: { Teleport: true } },
     })
-    expect(promptChat.get('textarea#chat-message').attributes('placeholder')).toBe('补充要求…')
-    expect(promptChat.get('button.send-button').attributes('aria-label')).toBe('发送插话')
+    expect(promptChat.get('textarea#chat-message').attributes('placeholder')).toBe(
+      '任务进行中，Enter 排队发送，Ctrl+Enter 直接发送…',
+    )
+    expect(promptChat.get('button.send-button').attributes('aria-label')).toBe('排队发送')
     promptChat.unmount()
 
     const approvalBot: Bot = {
@@ -1378,15 +1385,13 @@ describe('Group chat components and BotSidebar integration', () => {
       global: { stubs: { Teleport: true } },
     })
     expect(approvalChat.get('textarea#chat-message').attributes('placeholder')).toBe(
-      '请先在上方卡片确认或拒绝；此处发送将排队等待…',
+      '任务进行中，发送将排队等待（Ctrl+Enter 可直接发送）…',
     )
-    expect(approvalChat.get('button.send-button').attributes('aria-label')).toBe(
-      '发送消息（将在上方卡片确认后执行）',
-    )
+    expect(approvalChat.get('button.send-button').attributes('aria-label')).toBe('排队发送')
     approvalChat.unmount()
   })
 
-  it('supports desktop Ctrl+Enter queueing and mobile long-press floating queue button without extra toolbar plus button', async () => {
+  it('supports Enter queueing, desktop Ctrl+Enter direct-send, and mobile long-press floating direct-send button without extra toolbar plus button', async () => {
     const busyBot: Bot = {
       ...sampleBots[0]!,
       task: {
@@ -1433,9 +1438,9 @@ describe('Group chat components and BotSidebar integration', () => {
     await textarea.trigger('keydown', { key: 'Enter', ctrlKey: true })
     await textarea.trigger('keydown', { key: 'Enter', metaKey: true })
     expect(desktopChat.emitted('send')).toEqual([
-      [{ imageIds: [], fileIds: [] }],
       [{ imageIds: [], fileIds: [], newTask: true }],
-      [{ imageIds: [], fileIds: [], newTask: true }],
+      [{ imageIds: [], fileIds: [], direct: true }],
+      [{ imageIds: [], fileIds: [], direct: true }],
     ])
     desktopChat.unmount()
 
@@ -1494,22 +1499,22 @@ describe('Group chat components and BotSidebar integration', () => {
       await flushPromises()
       expect(mobileChat.find('.send-queue-popover').exists()).toBe(false)
 
-      // Short tap sends immediately without opening queue popover.
+      // Short tap queues when busy without opening direct-send popover.
       await sendBtn.trigger('pointerdown', { pointerType: 'touch', clientX: 100, clientY: 100, isPrimary: true })
       vi.advanceTimersByTime(120)
       await sendBtn.trigger('pointerup', { pointerType: 'touch', clientX: 100, clientY: 100 })
       await form.trigger('submit')
       expect(mobileChat.find('.send-queue-popover').exists()).toBe(false)
-      expect(mobileChat.emitted('send')).toEqual([[{ imageIds: [], fileIds: [] }]])
+      expect(mobileChat.emitted('send')).toEqual([[{ imageIds: [], fileIds: [], newTask: true }]])
 
-      // Long press opens floating queue button and suppresses release click on send-button.
+      // Long press opens floating direct-send button and suppresses release click on send-button.
       await sendBtn.trigger('pointerdown', { pointerType: 'touch', clientX: 100, clientY: 100, isPrimary: true })
       vi.advanceTimersByTime(460)
       await flushPromises()
 
       const popover = mobileChat.find('button.send-queue-popover')
       expect(popover.exists()).toBe(true)
-      expect(popover.text()).toContain('排队发送')
+      expect(popover.text()).toContain('直接发送')
 
       await sendBtn.trigger('pointerup', { pointerType: 'touch', clientX: 100, clientY: 100 })
       const releaseClick = new MouseEvent('click', { bubbles: true, cancelable: true })
@@ -1517,11 +1522,11 @@ describe('Group chat components and BotSidebar integration', () => {
       expect(releaseClick.defaultPrevented).toBe(true)
       expect(mobileChat.emitted('send')).toHaveLength(1)
 
-      // Clicking the floating queue button queues the message as an independent task.
+      // Clicking the floating direct-send button forces direct send.
       await popover.trigger('click')
       expect(mobileChat.emitted('send')).toEqual([
-        [{ imageIds: [], fileIds: [] }],
         [{ imageIds: [], fileIds: [], newTask: true }],
+        [{ imageIds: [], fileIds: [], direct: true }],
       ])
       expect(mobileChat.find('.send-queue-popover').exists()).toBe(false)
 
@@ -1687,6 +1692,411 @@ describe('Group chat components and BotSidebar integration', () => {
     for (const btn of wrapper.findAll('.assistant-actions button[aria-label="重新生成"]')) {
       expect(btn.attributes('disabled')).toBeDefined()
     }
+    wrapper.unmount()
+  })
+
+  it('renders trailing queued messages in ChatPanel QueuedMessagesBar and handles send-now, edit-dequeue, and delete', async () => {
+    setCsrfProvider(() => 'csrf-q-bot')
+    const fetchCalls: Array<{ url: string; method: string }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = init?.method ?? 'GET'
+        fetchCalls.push({ url, method })
+        if (url.endsWith('/dequeue')) {
+          return new Response(
+            JSON.stringify({
+              text: '排队编辑恢复的内容',
+              quote: {
+                text: '上文结论',
+                role: 'assistant',
+                sender_name: '产品策划',
+                task_id: 't-run',
+              },
+              images: [
+                {
+                  id: 'img-q1',
+                  name: 'mock.png',
+                  mime_type: 'image/png',
+                  width: 120,
+                  height: 80,
+                  size: 1024,
+                },
+              ],
+              files: [
+                {
+                  id: 'file-q1',
+                  name: 'spec.md',
+                  mime_type: 'text/markdown',
+                  size: 512,
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        if (url.endsWith('/send-now')) {
+          return new Response(
+            JSON.stringify({
+              id: 'tq-1',
+              bot_id: 'b1',
+              goal: '第一条排队消息',
+              kind: 'chat',
+              state: 'running',
+              version: 2,
+              run_id: 'r-now',
+              message: '正在思考',
+              created_at: '2026-12-03T08:01:00Z',
+              updated_at: '2026-12-03T08:02:00Z',
+            }),
+            { status: 202, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }),
+    )
+
+    const runningBot: Bot = {
+      ...sampleBots[0]!,
+      task: {
+        id: 't-run',
+        bot_id: 'b1',
+        goal: '正在执行长任务',
+        kind: 'chat',
+        state: 'running',
+        version: 1,
+        run_id: 'r-run',
+        message: '正在思考',
+        created_at: '2026-12-03T08:00:00Z',
+        updated_at: '2026-12-03T08:00:00Z',
+      },
+    }
+
+    const wrapper = mount(ChatPanel, {
+      attachTo: document.body,
+      props: {
+        bot: runningBot,
+        bots: sampleBots,
+        draft: '现有草稿',
+        controlsActive: true,
+        session: activeSession,
+        taskState: (t) => (t?.state === 'queued' ? '排队中' : '运行中'),
+        conversation: {
+          id: 'b1',
+          turns: [
+            {
+              id: 1,
+              task_id: 't-mid-regen',
+              kind: 'chat',
+              prompt: '历史重新生成仍应保留在对话流',
+              reply: '',
+              state: 'queued',
+              message: '排队等待中',
+              created_at: '2026-12-03T07:58:00Z',
+            },
+            {
+              id: 2,
+              task_id: 't-run',
+              kind: 'chat',
+              prompt: '你随便进行一个一分钟的任务',
+              reply: '',
+              state: 'running',
+              message: '正在思考',
+              created_at: '2026-12-03T08:00:00Z',
+            },
+            {
+              id: 3,
+              task_id: 'tq-1',
+              kind: 'chat',
+              prompt: '第一条排队消息',
+              reply: '',
+              state: 'queued',
+              message: '排队等待中',
+              created_at: '2026-12-03T08:01:00Z',
+              quote: {
+                text: '引用内容',
+                role: 'assistant',
+                sender_name: '产品策划',
+                task_id: 't-run',
+              },
+              input_images: [
+                { id: 'img-1', name: 'a.png', mime_type: 'image/png', width: 100, height: 100, size: 100 },
+              ],
+            },
+            {
+              id: 4,
+              task_id: 'tq-2',
+              kind: 'chat',
+              prompt: '第二条排队消息',
+              reply: '',
+              state: 'queued',
+              message: '排队等待中',
+              created_at: '2026-12-03T08:02:00Z',
+            },
+          ],
+        },
+      },
+      global: { stubs: { Teleport: true } },
+    })
+
+    // Trailing queued turns live in QueuedMessagesBar and stay out of chat-log bubbles;
+    // mid-history queued turn stays in chat-log.
+    const chatLogText = wrapper.get('.chat-log').text()
+    expect(chatLogText).toContain('历史重新生成仍应保留在对话流')
+    expect(chatLogText).not.toContain('第一条排队消息')
+    expect(chatLogText).not.toContain('第二条排队消息')
+
+    const queuedBar = wrapper.find('.queued-bar')
+    expect(queuedBar.exists()).toBe(true)
+    expect(queuedBar.find('.queued-bar-title').text()).toBe('排队消息')
+    expect(queuedBar.find('.queued-bar-count').text()).toBe('2')
+    expect(queuedBar.find('.queued-bar-subtitle').text()).toBe('当前任务完成后发送')
+    expect(queuedBar.findAll('.queued-bar-item')).toHaveLength(2)
+    expect(queuedBar.findAll('.queued-bar-tag').map((el) => el.text())).toEqual(['引用', '图片'])
+
+    // Toggle collapse hides/shows list
+    const listEl = queuedBar.get('.queued-bar-list').element as HTMLElement
+    expect(listEl.style.display).not.toBe('none')
+    await queuedBar.get('button.queued-bar-head').trigger('click')
+    expect(listEl.style.display).toBe('none')
+    await queuedBar.get('button.queued-bar-head').trigger('click')
+    expect(listEl.style.display).not.toBe('none')
+
+    // Send now triggers POST /send-now
+    const firstItem = queuedBar.findAll('.queued-bar-item')[0]!
+    await firstItem.get('button[aria-label="立即发送"]').trigger('click')
+    await flushPromises()
+    expect(fetchCalls[0]).toEqual({ url: '/api/bots/b1/messages/tq-1/send-now', method: 'POST' })
+    expect(wrapper.emitted('refresh')).toHaveLength(1)
+
+    // Delete calls DELETE /queued
+    await firstItem.get('button[aria-label="删除排队消息"]').trigger('click')
+    await flushPromises()
+    expect(fetchCalls[1]).toEqual({ url: '/api/bots/b1/messages/tq-1/queued', method: 'DELETE' })
+    expect(wrapper.emitted('refresh')).toHaveLength(2)
+
+    // Edit when draft is non-empty opens ConfirmDialog first, then dequeues and restores media/quote/text
+    await firstItem.get('button[aria-label="编辑排队消息"]').trigger('click')
+    await flushPromises()
+    expect(fetchCalls).toHaveLength(2)
+    const confirmBtns = wrapper.findAll('dialog.confirm-dialog button')
+    const confirmBtn = confirmBtns.find((b) => b.text().includes('替换并编辑'))
+    expect(confirmBtn).toBeDefined()
+    await confirmBtn!.trigger('click')
+    await flushPromises()
+    expect(fetchCalls[2]).toEqual({ url: '/api/bots/b1/messages/tq-1/dequeue', method: 'POST' })
+    expect(wrapper.emitted('update:draft')?.some(([val]) => val === '排队编辑恢复的内容')).toBe(true)
+    expect(wrapper.find('.quote-strip').text()).toContain('上文结论')
+    expect(wrapper.findAll('.composer-image-chip')).toHaveLength(1)
+    expect(wrapper.findAll('.composer-file-chip')).toHaveLength(1)
+    expect(wrapper.emitted('refresh')).toHaveLength(3)
+
+    // Single trailing queued turn without active session stays out of QueuedMessagesBar to avoid idle flicker
+    wrapper.unmount()
+    const idleQueuedChat = mount(ChatPanel, {
+      props: {
+        bot: sampleBots[0]!,
+        bots: sampleBots,
+        draft: '',
+        controlsActive: true,
+        session: activeSession,
+        taskState: (t) => (t?.state === 'queued' ? '排队中' : '已完成'),
+        conversation: {
+          id: 'b1',
+          turns: [
+            {
+              id: 1,
+              task_id: 'tq-only',
+              kind: 'chat',
+              prompt: '单条排队等待 claim',
+              reply: '',
+              state: 'queued',
+              message: '排队等待中',
+              created_at: '2026-12-03T08:05:00Z',
+            },
+          ],
+        },
+      },
+      global: { stubs: { Teleport: true } },
+    })
+    expect(idleQueuedChat.find('.queued-bar').exists()).toBe(false)
+    expect(idleQueuedChat.get('.chat-log').text()).toContain('单条排队等待 claim')
+    idleQueuedChat.unmount()
+  })
+
+  it('supports Enter queueing, Ctrl+Enter direct send, and QueuedMessagesBar actions in GroupChatPanel', async () => {
+    setCsrfProvider(() => 'csrf-q-group')
+    const fetchCalls: Array<{ url: string; method: string }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = init?.method ?? 'GET'
+        fetchCalls.push({ url, method })
+        if (url.endsWith('/dequeue')) {
+          return new Response(
+            JSON.stringify({
+              text: '@技术架构 回到草稿里继续改',
+              mentions: ['b2'],
+              quote: {
+                text: '架构评审意见',
+                role: 'bot',
+                sender_name: '技术架构',
+                message_id: 9,
+              },
+              images: [],
+              files: [
+                {
+                  id: 'file-g1',
+                  name: 'design.pdf',
+                  mime_type: 'application/pdf',
+                  size: 2048,
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }),
+    )
+
+    const runningGroup: ChatGroup = {
+      ...sampleGroup,
+      active_run: {
+        id: 'gr-run',
+        group_id: 'g1',
+        trigger_message_id: 10,
+        state: 'running',
+        current_round: 1,
+        max_rounds: 3,
+        bot_reply_count: 1,
+        created_at: '2026-11-24T11:00:00Z',
+        updated_at: '2026-11-24T11:00:05Z',
+      },
+    }
+
+    const wrapper = mount(GroupChatPanel, {
+      attachTo: document.body,
+      props: {
+        group: runningGroup,
+        bots: sampleBots,
+        draft: '群聊测试输入',
+        controlsActive: true,
+        session: activeSession,
+        taskState: () => '运行中',
+        conversation: {
+          id: 'g1',
+          group: runningGroup,
+          messages: [
+            {
+              id: 10,
+              group_id: 'g1',
+              sender_type: 'user',
+              body: '正在讨论的主题',
+              state: 'succeeded',
+              created_at: '2026-11-24T11:00:00Z',
+            },
+            {
+              id: 11,
+              group_id: 'g1',
+              sender_type: 'user',
+              body: '第一条群聊排队',
+              state: 'queued',
+              created_at: '2026-11-24T11:01:00Z',
+              quote: {
+                text: '正在讨论的主题',
+                role: 'user',
+                sender_name: '我',
+                message_id: 10,
+              },
+            },
+          ],
+        },
+      },
+      global: { stubs: { Teleport: true } },
+    })
+
+    const textarea = wrapper.get('textarea#group-chat-message')
+    await textarea.trigger('keydown', { key: 'Enter' })
+    await textarea.trigger('keydown', { key: 'Enter', ctrlKey: true })
+    expect(wrapper.emitted('send')).toEqual([
+      [{ mentions: [], imageIds: [], fileIds: [], newTask: true }],
+      [{ mentions: [], imageIds: [], fileIds: [], direct: true }],
+    ])
+
+    // Queued message hidden from chat log and shown in QueuedMessagesBar
+    const groupLogText = wrapper.get('.chat-log').text()
+    expect(groupLogText).toContain('正在讨论的主题')
+    expect(groupLogText).not.toContain('第一条群聊排队')
+
+    const queuedBar = wrapper.find('.queued-bar')
+    expect(queuedBar.exists()).toBe(true)
+    expect(queuedBar.find('.queued-bar-subtitle').text()).toBe('当前讨论完成后发送')
+    expect(queuedBar.find('.queued-bar-tag').text()).toBe('引用')
+
+    // Send now, delete, edit (dequeue + restore mention/quote/file)
+    await queuedBar.get('button[aria-label="立即发送"]').trigger('click')
+    await flushPromises()
+    expect(fetchCalls[0]).toEqual({ url: '/api/groups/g1/messages/11/send-now', method: 'POST' })
+
+    await queuedBar.get('button[aria-label="删除排队消息"]').trigger('click')
+    await flushPromises()
+    expect(fetchCalls[1]).toEqual({ url: '/api/groups/g1/messages/11/queued', method: 'DELETE' })
+
+    await queuedBar.get('button[aria-label="编辑排队消息"]').trigger('click')
+    await flushPromises()
+    const confirmBtn = wrapper.findAll('dialog.confirm-dialog button').find((b) => b.text().includes('替换并编辑'))
+    expect(confirmBtn).toBeDefined()
+    await confirmBtn!.trigger('click')
+    await flushPromises()
+    expect(fetchCalls[2]).toEqual({ url: '/api/groups/g1/messages/11/dequeue', method: 'POST' })
+    expect(wrapper.find('.quote-strip').text()).toContain('架构评审意见')
+
+    // Verify restored mention id survives re-submission
+    await wrapper.setProps({ draft: '@技术架构 回到草稿里继续改' })
+    await wrapper.get('form.chat-compose').trigger('submit')
+    const sent = wrapper.emitted('send')
+    expect(sent?.[2]?.[0]).toMatchObject({
+      mentions: ['b2'],
+      fileIds: ['file-g1'],
+      newTask: true,
+    })
+
+    // When active_run is absent (stopped), subtitle guides user cleanly
+    await wrapper.setProps({
+      group: sampleGroup,
+      conversation: {
+        id: 'g1',
+        group: sampleGroup,
+        messages: [
+          {
+            id: 10,
+            group_id: 'g1',
+            sender_type: 'user',
+            body: '正在讨论的主题',
+            state: 'succeeded',
+            created_at: '2026-11-24T11:00:00Z',
+          },
+          {
+            id: 11,
+            group_id: 'g1',
+            sender_type: 'user',
+            body: '第一条群聊排队',
+            state: 'queued',
+            created_at: '2026-11-24T11:01:00Z',
+          },
+        ],
+      },
+    })
+    expect(wrapper.find('.queued-bar-subtitle').text()).toBe('讨论已暂停，可点击右侧按钮立即发送')
     wrapper.unmount()
   })
 })

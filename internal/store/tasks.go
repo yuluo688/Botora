@@ -246,6 +246,12 @@ func (s *Store) Claim(ctx context.Context, botID string) (Task, error) {
 	return s.claim(ctx, `bot_id=?`, []any{botID})
 }
 
+// ClaimByID claims a specific queued task ahead of older queued tasks for the
+// same Bot when no other active task is holding the Bot.
+func (s *Store) ClaimByID(ctx context.Context, taskID string) (Task, error) {
+	return s.claim(ctx, `id=?`, []any{taskID})
+}
+
 // ClaimNext picks the oldest eligible task without pinning a worker to a Bot.
 // The scheduler supplies Bots whose previous runtime is still being cleaned up.
 func (s *Store) ClaimNext(ctx context.Context, busy []string) (Task, error) {
@@ -284,6 +290,11 @@ func (s *Store) claim(ctx context.Context, filter string, args []any) (Task, err
 	t, err = transition(tx, t, "running", message)
 	if err != nil {
 		return t, err
+	}
+	if t.IsChat() {
+		if err := reorderQueuedChatTurnsAfterTx(tx, t.BotID, t.ID); err != nil {
+			return t, err
+		}
 	}
 	if t.Kind == KindChat {
 		if err := startAssistantJournal(tx, t.ID); err != nil {

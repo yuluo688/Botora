@@ -130,14 +130,14 @@ func (s *Store) IsInternalTask(id string) (bool, error) {
 	return internal, err
 }
 
-func (s *Store) findExistingChatTurnTx(tx *sql.Tx, bot, key, text string, quote *MessageQuote) (Task, bool, error) {
+func (s *Store) findExistingChatTurnTx(tx *sql.Tx, bot, key, text string, imageIDs, fileIDs []string, quote *MessageQuote) (Task, bool, error) {
 	existing, err := scan(tx.QueryRow(`SELECT `+columns+` FROM tasks WHERE client_request_id=?`, key))
 	if err == nil {
-		sameImages, imgErr := s.taskInputImagesEqualTx(tx, existing.ID, nil)
+		sameImages, imgErr := s.taskInputImagesEqualTx(tx, existing.ID, imageIDs)
 		if imgErr != nil {
 			return Task{}, false, imgErr
 		}
-		sameFiles, fileErr := s.taskInputFilesEqualTx(tx, existing.ID, nil)
+		sameFiles, fileErr := s.taskInputFilesEqualTx(tx, existing.ID, fileIDs)
 		if fileErr != nil {
 			return Task{}, false, fileErr
 		}
@@ -265,7 +265,7 @@ func (s *Store) SubmitRecordedInterjection(bot, key, text string, parent Task, r
 		return Task{}, Task{}, false, err
 	}
 	defer tx.Rollback()
-	if existing, found, err := s.findExistingChatTurnTx(tx, bot, key, text, quote); err != nil || found {
+	if existing, found, err := s.findExistingChatTurnTx(tx, bot, key, text, nil, nil, quote); err != nil || found {
 		return existing, Task{}, false, err
 	}
 	parentTask, err := scan(tx.QueryRow(`SELECT `+columns+` FROM tasks WHERE id=? AND bot_id=? AND kind='chat'`, parent.ID, bot))
@@ -318,6 +318,12 @@ func (s *Store) SubmitRecordedInterjection(bot, key, text string, parent Task, r
 // SubmitActiveSteer atomically settles the active user chat turn and promotes
 // the new follow-up message to become the active running turn for the same run.
 func (s *Store) SubmitActiveSteer(bot, key, text string, active Task, rootID string, quotes ...*MessageQuote) (Task, Task, bool, error) {
+	return s.SubmitActiveSteerWithMedia(bot, "", key, text, active, rootID, nil, nil, quotes...)
+}
+
+// SubmitActiveSteerWithMedia settles the active turn and promotes a new direct
+// follow-up message (with optional images and files) to the running turn.
+func (s *Store) SubmitActiveSteerWithMedia(bot, owner, key, text string, active Task, rootID string, imageIDs, fileIDs []string, quotes ...*MessageQuote) (Task, Task, bool, error) {
 	if strings.HasPrefix(key, "internal:") {
 		return Task{}, Task{}, false, ErrConflict
 	}
@@ -330,7 +336,7 @@ func (s *Store) SubmitActiveSteer(bot, key, text string, active Task, rootID str
 		return Task{}, Task{}, false, err
 	}
 	defer tx.Rollback()
-	if existing, found, err := s.findExistingChatTurnTx(tx, bot, key, text, quote); err != nil || found {
+	if existing, found, err := s.findExistingChatTurnTx(tx, bot, key, text, imageIDs, fileIDs, quote); err != nil || found {
 		return existing, Task{}, false, err
 	}
 	parentTask, err := scan(tx.QueryRow(`SELECT `+columns+` FROM tasks WHERE id=? AND bot_id=? AND kind='chat'`, active.ID, bot))
@@ -355,6 +361,17 @@ func (s *Store) SubmitActiveSteer(bot, key, text string, active Task, rootID str
 	if err != nil {
 		return Task{}, Task{}, false, err
 	}
+	imgBytes, err := s.bindImagesToTaskTx(tx, owner, t.ID, imageIDs)
+	if err != nil {
+		return Task{}, Task{}, false, err
+	}
+	fileBytes, err := s.bindFilesToTaskTx(tx, owner, t.ID, fileIDs)
+	if err != nil {
+		return Task{}, Task{}, false, err
+	}
+	if imgBytes+fileBytes > s.limits.ChatMessageMaxTotalBytes {
+		return Task{}, Task{}, false, ErrTooLarge
+	}
 	if err = saveMessageQuoteTx(tx, t.ID, quote); err != nil {
 		return Task{}, Task{}, false, err
 	}
@@ -377,6 +394,9 @@ func (s *Store) SubmitActiveSteer(bot, key, text string, active Task, rootID str
 	if err != nil {
 		return Task{}, Task{}, false, err
 	}
+	if err = reorderQueuedChatTurnsAfterTx(tx, bot, t.ID); err != nil {
+		return Task{}, Task{}, false, err
+	}
 	if supersededReceipt != nil {
 		parentTask.PendingInput = nil
 		parentTask.InputReceipt = supersededReceipt
@@ -387,9 +407,80 @@ func (s *Store) SubmitActiveSteer(bot, key, text string, active Task, rootID str
 	return t, parentTask, true, nil
 }
 
+// PromoteQueuedToActiveSteer promotes an already queued standalone chat task onto
+// the active running or non-approval waiting run immediately.
+func (s *Store) PromoteQueuedToActiveSteer(bot, taskID string, active Task, rootID string) (Task, Task, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Task{}, Task{}, err
+	}
+	defer tx.Rollback()
+	t, err := loadQueuedChatTaskTx(tx, bot, taskID)
+	if err != nil {
+		return Task{}, Task{}, err
+	}
+	if t.Kind != KindChat {
+		return Task{}, Task{}, ErrConflict
+	}
+	parentTask, err := scan(tx.QueryRow(`SELECT `+columns+` FROM tasks WHERE id=? AND bot_id=? AND kind='chat'`, active.ID, bot))
+	if err != nil {
+		return Task{}, Task{}, err
+	}
+	if parentTask.Version != active.Version || parentTask.State != active.State || (parentTask.State != "running" && parentTask.State != "waiting_user") {
+		return Task{}, Task{}, ErrConflict
+	}
+	var supersededReceipt *UserInputReceipt
+	if parentTask.State == "waiting_user" {
+		supersededReceipt, err = supersedePendingInputTx(tx, parentTask)
+		if err != nil {
+			return Task{}, Task{}, err
+		}
+	}
+	resolvedRoot, err := resolveSteerRootTx(tx, parentTask.ID, bot, rootID)
+	if err != nil {
+		return Task{}, Task{}, err
+	}
+	if _, err = tx.Exec(`INSERT OR IGNORE INTO chat_interjections(task_id,parent_task_id) VALUES(?,?)`, t.ID, resolvedRoot); err != nil {
+		return Task{}, Task{}, err
+	}
+	t.RunID = parentTask.RunID
+	runMsg := "正在根据补充要求继续"
+	if parentTask.State == "waiting_user" {
+		runMsg = "已收到补充消息，正在重新观察页面并继续"
+	}
+	t, err = transition(tx, t, "running", runMsg)
+	if err != nil {
+		return Task{}, Task{}, err
+	}
+	if err = migrateAssistantCheckpointTx(tx, parentTask.ID, t.ID, false); err != nil {
+		return Task{}, Task{}, err
+	}
+	parentTask, err = transition(tx, parentTask, "succeeded", "已根据后续消息继续")
+	if err != nil {
+		return Task{}, Task{}, err
+	}
+	if err = reorderQueuedChatTurnsAfterTx(tx, bot, t.ID); err != nil {
+		return Task{}, Task{}, err
+	}
+	if supersededReceipt != nil {
+		parentTask.PendingInput = nil
+		parentTask.InputReceipt = supersededReceipt
+	}
+	if err := s.commitEvents(tx); err != nil {
+		return Task{}, Task{}, err
+	}
+	return t, parentTask, nil
+}
+
 // SubmitPersistedWaitingSteer resumes a bot whose chat task remained paused in
 // waiting_user on a non-approval input card across a service restart.
 func (s *Store) SubmitPersistedWaitingSteer(bot, key, text string, quotes ...*MessageQuote) (submitted Task, resumedID, supersededTitle string, handled, created bool, err error) {
+	return s.SubmitPersistedWaitingSteerWithMedia(bot, "", key, text, nil, nil, quotes...)
+}
+
+// SubmitPersistedWaitingSteerWithMedia resumes a persisted waiting_user task
+// with optional attached images and files.
+func (s *Store) SubmitPersistedWaitingSteerWithMedia(bot, owner, key, text string, imageIDs, fileIDs []string, quotes ...*MessageQuote) (submitted Task, resumedID, supersededTitle string, handled, created bool, err error) {
 	if strings.HasPrefix(key, "internal:") {
 		return Task{}, "", "", false, false, ErrConflict
 	}
@@ -402,7 +493,7 @@ func (s *Store) SubmitPersistedWaitingSteer(bot, key, text string, quotes ...*Me
 		return Task{}, "", "", false, false, err
 	}
 	defer tx.Rollback()
-	if existing, found, err := s.findExistingChatTurnTx(tx, bot, key, text, quote); err != nil || found {
+	if existing, found, err := s.findExistingChatTurnTx(tx, bot, key, text, imageIDs, fileIDs, quote); err != nil || found {
 		return existing, "", "", found, false, err
 	}
 	parentTask, err := scan(tx.QueryRow(`SELECT `+columns+` FROM tasks
@@ -432,7 +523,7 @@ func (s *Store) SubmitPersistedWaitingSteer(bot, key, text string, quotes ...*Me
 	if err := tx.QueryRow(`SELECT client_request_id LIKE 'internal:%' FROM tasks WHERE id=?`, parentTask.ID).Scan(&internal); err != nil {
 		return Task{}, "", "", false, false, err
 	}
-	if internal {
+	if internal && len(imageIDs) == 0 && len(fileIDs) == 0 {
 		t, err := s.submitTx(tx, key, newChatTask(bot, text, ""))
 		if err != nil {
 			return Task{}, "", "", false, false, err
@@ -464,23 +555,78 @@ func (s *Store) SubmitPersistedWaitingSteer(bot, key, text string, quotes ...*Me
 		}
 		return t, parentTask.ID, supersededTitle, true, true, nil
 	}
+	if internal {
+		if _, err := transition(tx, parentTask, "cancelled", "已由新消息直接打断"); err != nil {
+			return Task{}, "", "", false, false, err
+		}
+	}
 	t, err := s.submitTx(tx, key, newChatTask(bot, text, ""))
 	if err != nil {
 		return Task{}, "", "", false, false, err
 	}
+	imgBytes, err := s.bindImagesToTaskTx(tx, owner, t.ID, imageIDs)
+	if err != nil {
+		return Task{}, "", "", false, false, err
+	}
+	fileBytes, err := s.bindFilesToTaskTx(tx, owner, t.ID, fileIDs)
+	if err != nil {
+		return Task{}, "", "", false, false, err
+	}
+	if imgBytes+fileBytes > s.limits.ChatMessageMaxTotalBytes {
+		return Task{}, "", "", false, false, ErrTooLarge
+	}
 	if err = saveMessageQuoteTx(tx, t.ID, quote); err != nil {
 		return Task{}, "", "", false, false, err
 	}
-	if err := migrateAssistantCheckpointTx(tx, parentTask.ID, t.ID, true); err != nil {
-		return Task{}, "", "", false, false, err
-	}
-	if _, err := transition(tx, parentTask, "succeeded", "已根据后续消息继续"); err != nil {
-		return Task{}, "", "", false, false, err
+	if !internal {
+		if err := migrateAssistantCheckpointTx(tx, parentTask.ID, t.ID, true); err != nil {
+			return Task{}, "", "", false, false, err
+		}
+		if _, err := transition(tx, parentTask, "succeeded", "已根据后续消息继续"); err != nil {
+			return Task{}, "", "", false, false, err
+		}
 	}
 	if err := s.commitTaskAndEvents(tx); err != nil {
 		return Task{}, "", "", false, false, err
 	}
 	return t, t.ID, supersededTitle, true, true, nil
+}
+
+// CancelPersistedWaitingTasks cancels any persisted non-running paused tasks
+// (e.g. confirmation cards after restart) for bot so a direct message can run.
+func (s *Store) CancelPersistedWaitingTasks(bot, message string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	rows, err := tx.Query(`SELECT `+columns+` FROM tasks WHERE bot_id=? AND state IN ('waiting_user','manual','pausing')`, bot)
+	if err != nil {
+		return err
+	}
+	var list []Task
+	for rows.Next() {
+		t, err := scan(rows)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		list = append(list, t)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, t := range list {
+		if _, err := transition(tx, t, "cancelled", message); err != nil {
+			return err
+		}
+		if err := cancelPendingSteersTx(tx, bot, t.ID, "cancelled", message); err != nil {
+			return err
+		}
+	}
+	return s.commitTaskAndEvents(tx)
 }
 
 // SubmitQueuedSteer records a follow-up message while human control holds the
@@ -498,7 +644,7 @@ func (s *Store) SubmitQueuedSteer(bot, key, text string, active Task, rootID str
 		return Task{}, false, err
 	}
 	defer tx.Rollback()
-	if existing, found, err := s.findExistingChatTurnTx(tx, bot, key, text, quote); err != nil || found {
+	if existing, found, err := s.findExistingChatTurnTx(tx, bot, key, text, nil, nil, quote); err != nil || found {
 		return existing, false, err
 	}
 	parentTask, err := scan(tx.QueryRow(`SELECT `+columns+` FROM tasks WHERE id=? AND bot_id=? AND kind='chat'`, active.ID, bot))
@@ -574,6 +720,9 @@ func (s *Store) PromotePendingSteers(active Task, rootID string) (Task, bool, er
 		return Task{}, false, err
 	}
 	if _, err := transition(tx, parentTask, "succeeded", "已根据后续消息继续"); err != nil {
+		return Task{}, false, err
+	}
+	if err = reorderQueuedChatTurnsAfterTx(tx, active.BotID, latest.ID); err != nil {
 		return Task{}, false, err
 	}
 	if err := s.commitEvents(tx); err != nil {

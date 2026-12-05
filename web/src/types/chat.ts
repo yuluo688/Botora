@@ -92,6 +92,14 @@ export interface MessageSubmissionRequest {
   file_ids?: string[]
   quote?: MessageQuote
   new_task?: boolean
+  direct?: boolean
+}
+
+export interface DequeuedChatMessage {
+  text: string
+  quote?: MessageQuote
+  images?: ChatImageInfo[]
+  files?: ChatInputFileInfo[]
 }
 
 export interface MessageSubmissionState {
@@ -182,6 +190,16 @@ export interface GroupMessageSubmissionRequest {
   image_ids?: string[]
   file_ids?: string[]
   quote?: MessageQuote
+  new_task?: boolean
+  direct?: boolean
+}
+
+export interface DequeuedGroupMessage {
+  text: string
+  mentions?: string[]
+  quote?: MessageQuote
+  images?: ChatImageInfo[]
+  files?: ChatInputFileInfo[]
 }
 
 export type GroupSubmissionState = Omit<MessageSubmissionState, 'request'> & {

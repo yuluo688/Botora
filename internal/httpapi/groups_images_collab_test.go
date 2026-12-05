@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -781,4 +782,369 @@ func TestChatFileUploadSingleAndGroupChats(t *testing.T) {
 	if recLongGrp.Code != 202 {
 		t.Fatalf("expected 5000-rune group message to return 202, got %d %s", recLongGrp.Code, recLongGrp.Body.String())
 	}
+}
+
+func TestGroupQueuedMessagesLifecycleAndDirectSend(t *testing.T) {
+	const origin = "http://127.0.0.1:8787"
+	const session = "012345678901234567890123456789012345678901234567"
+	const csrf = "csrf-group-queue"
+
+	blockStarted := make(chan string, 8)
+	gateCh := make(chan struct{})
+	var blockMode atomic.Int32 // 0=pass, 1=blockCtx, 2=waitGate
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var in struct {
+			Input []struct {
+				Role    string          `json:"role"`
+				Content json.RawMessage `json:"content"`
+			} `json:"input"`
+		}
+		if err := json.Unmarshal(raw, &in); err != nil || len(in.Input) == 0 {
+			w.WriteHeader(400)
+			return
+		}
+		switch blockMode.Load() {
+		case 1:
+			select {
+			case blockStarted <- string(raw):
+			default:
+			}
+			<-r.Context().Done()
+			return
+		case 2:
+			select {
+			case blockStarted <- string(raw):
+			default:
+			}
+			select {
+			case <-gateCh:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "completed",
+			"output": []any{
+				map[string]any{
+					"type":    "message",
+					"role":    "assistant",
+					"content": []any{map[string]string{"type": "output_text", "text": "群聊响应完成。"}},
+				},
+			},
+		})
+	}))
+	defer upstream.Close()
+
+	m, err := provider.NewResponses(provider.Config{Endpoint: upstream.URL + "/responses", Model: "group-queue-test", Protocol: "responses", APIKey: "synthetic", Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := teststore.OpenWithBot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.AddSession(digest(session), csrf, time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	b2, err := db.CreateBot("grp-q-b2", "架构顾问", "群聊评审", store.BotAppearance{Color: "blue", Shape: "round", Style: "volume", Eyes: "round"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grp, err := db.CreateGroup("grp-q-1", "排队测试群", "群排队与直接打断", "discuss", 1, []string{"b1", b2.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := tasks.New(t.Context(), db, nil, tasks.Options{ProductionModel: m})
+	defer svc.Close()
+	h := NewApplication(db, svc, origin, "", nil)
+
+	callJSON := func(method, path string, payload any) *httptest.ResponseRecorder {
+		t.Helper()
+		var body io.Reader
+		if payload != nil {
+			b, _ := json.Marshal(payload)
+			body = bytes.NewReader(b)
+		}
+		req := httptest.NewRequest(method, origin+path, body)
+		req.AddCookie(&http.Cookie{Name: cookie, Value: session})
+		req.Header.Set("Origin", origin)
+		req.Header.Set("X-CSRF-Token", csrf)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	waitBodySucceeded := func(body string) {
+		t.Helper()
+		deadline := time.Now().Add(6 * time.Second)
+		for time.Now().Before(deadline) {
+			conv, err := db.GroupConversation(grp.ID, 0)
+			if err == nil {
+				for _, msg := range conv.Messages {
+					if msg.SenderType == "user" && msg.Body == body && msg.State == "succeeded" {
+						for _, m2 := range conv.Messages {
+							if m2.GroupRunID != "" && m2.SenderType == "bot" && m2.ID > msg.ID && m2.State == "succeeded" {
+								return
+							}
+						}
+					}
+				}
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		conv, _ := db.GroupConversation(grp.ID, 0)
+		t.Fatalf("timed out waiting for group msg %q completion; conv=%+v", body, conv.Messages)
+	}
+	waitGroupIdle := func() {
+		t.Helper()
+		deadline := time.Now().Add(6 * time.Second)
+		for time.Now().Before(deadline) {
+			g, err := db.Group(grp.ID)
+			if err == nil && g.ActiveRun == nil {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		g, _ := db.Group(grp.ID)
+		t.Fatalf("timed out waiting for group run idle: %+v", g.ActiveRun)
+	}
+
+	// Upload image + file for queued group message
+	reqImg := httptest.NewRequest("POST", origin+"/api/chat-images?name=grp-q.png", bytes.NewReader(samplePNGBytes(12, 12)))
+	reqImg.AddCookie(&http.Cookie{Name: cookie, Value: session})
+	reqImg.Header.Set("Origin", origin)
+	reqImg.Header.Set("X-CSRF-Token", csrf)
+	reqImg.Header.Set("Content-Type", "image/png")
+	recImg := httptest.NewRecorder()
+	h.ServeHTTP(recImg, reqImg)
+	if recImg.Code != 201 {
+		t.Fatalf("upload image failed: %d", recImg.Code)
+	}
+	var imgInfo store.ChatImageInfo
+	_ = json.Unmarshal(recImg.Body.Bytes(), &imgInfo)
+
+	reqFile := httptest.NewRequest("POST", origin+"/api/chat-files?name=grp-q.txt", strings.NewReader("GroupQueuedFile"))
+	reqFile.AddCookie(&http.Cookie{Name: cookie, Value: session})
+	reqFile.Header.Set("Origin", origin)
+	reqFile.Header.Set("X-CSRF-Token", csrf)
+	reqFile.Header.Set("Content-Type", "text/plain")
+	recFile := httptest.NewRecorder()
+	h.ServeHTTP(recFile, reqFile)
+	if recFile.Code != 201 {
+		t.Fatalf("upload file failed: %d", recFile.Code)
+	}
+	var fileInfo store.ChatInputFileInfo
+	_ = json.Unmarshal(recFile.Body.Bytes(), &fileInfo)
+
+	// Reject mutually exclusive flags
+	if bad := callJSON("POST", "/api/groups/"+grp.ID+"/messages", map[string]any{
+		"text": "x", "client_request_id": "grp-bad", "new_task": true, "direct": true,
+	}); bad.Code != 400 {
+		t.Fatalf("expected 400 on new_task+direct, got %d", bad.Code)
+	}
+
+	// 1. Start blocking discussion #1
+	blockMode.Store(1)
+	rBlock1 := callJSON("POST", "/api/groups/"+grp.ID+"/messages", map[string]any{
+		"text": "阻塞讨论1", "client_request_id": "grp-block-1",
+	})
+	if rBlock1.Code != 202 {
+		t.Fatalf("start block-1 failed: %d %s", rBlock1.Code, rBlock1.Body.String())
+	}
+	var resBlock1 struct {
+		Run     store.GroupRun     `json:"run"`
+		Message store.GroupMessage `json:"message"`
+	}
+	_ = json.Unmarshal(rBlock1.Body.Bytes(), &resBlock1)
+	select {
+	case <-blockStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("block-1 never started")
+	}
+	blockMode.Store(0)
+
+	// Queue gq1 (plain) and gq2 (mentions + quote + image + file)
+	rGQ1 := callJSON("POST", "/api/groups/"+grp.ID+"/messages", map[string]any{
+		"text":              "第一条群排队",
+		"client_request_id": "grp-q-1",
+		"new_task":          true,
+	})
+	rGQ2 := callJSON("POST", "/api/groups/"+grp.ID+"/messages", map[string]any{
+		"text":              "第二条编辑群排队",
+		"client_request_id": "grp-q-2",
+		"mentions":          []string{b2.ID},
+		"image_ids":         []string{imgInfo.ID},
+		"file_ids":          []string{fileInfo.ID},
+		"quote": map[string]any{
+			"text":        "阻塞讨论1",
+			"role":        "user",
+			"sender_name": "我",
+			"message_id":  resBlock1.Message.ID,
+		},
+		"new_task": true,
+	})
+	if rGQ1.Code != 202 || rGQ2.Code != 202 {
+		t.Fatalf("queue group messages failed: %d %d", rGQ1.Code, rGQ2.Code)
+	}
+	var resGQ1, resGQ2 struct {
+		Message store.GroupMessage `json:"message"`
+	}
+	_ = json.Unmarshal(rGQ1.Body.Bytes(), &resGQ1)
+	_ = json.Unmarshal(rGQ2.Body.Bytes(), &resGQ2)
+	if resGQ1.Message.State != "queued" || resGQ2.Message.State != "queued" {
+		t.Fatalf("expected queued states: %s %s", resGQ1.Message.State, resGQ2.Message.State)
+	}
+
+	// Sidebar Preview must NOT be overwritten by queued user messages
+	gLatest, err := db.Group(grp.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(gLatest.Preview, "第二条编辑群排队") || strings.Contains(gLatest.Preview, "第一条群排队") {
+		t.Fatalf("queued group messages leaked into sidebar preview: %q", gLatest.Preview)
+	}
+
+	// Dequeue gq2 restores text, mentions, quote, images, files and removes message
+	dqRec := callJSON("POST", fmt.Sprintf("/api/groups/%s/messages/%d/dequeue", grp.ID, resGQ2.Message.ID), nil)
+	if dqRec.Code != 200 {
+		t.Fatalf("dequeue group message failed: %d %s", dqRec.Code, dqRec.Body.String())
+	}
+	var dq store.DequeuedGroupMessage
+	if err := json.Unmarshal(dqRec.Body.Bytes(), &dq); err != nil {
+		t.Fatal(err)
+	}
+	if dq.Text != "第二条编辑群排队" || len(dq.Mentions) != 1 || dq.Mentions[0] != b2.ID || dq.Quote == nil || dq.Quote.MessageID != resBlock1.Message.ID || len(dq.Images) != 1 || len(dq.Files) != 1 {
+		t.Fatalf("unexpected group dequeued payload: %+v", dq)
+	}
+
+	// Queue gq3 and delete it with DELETE .../queued (204)
+	rGQ3 := callJSON("POST", "/api/groups/"+grp.ID+"/messages", map[string]any{
+		"text":              "第三条删除群排队",
+		"client_request_id": "grp-q-3",
+		"new_task":          true,
+	})
+	var resGQ3 struct {
+		Message store.GroupMessage `json:"message"`
+	}
+	_ = json.Unmarshal(rGQ3.Body.Bytes(), &resGQ3)
+	if delRec := callJSON("DELETE", fmt.Sprintf("/api/groups/%s/messages/%d/queued", grp.ID, resGQ3.Message.ID), nil); delRec.Code != 204 {
+		t.Fatalf("expected 204 deleting queued group msg, got %d %s", delRec.Code, delRec.Body.String())
+	}
+
+	// Promote gq1 immediately via send-now while block-1 is running
+	nowRec := callJSON("POST", fmt.Sprintf("/api/groups/%s/messages/%d/send-now", grp.ID, resGQ1.Message.ID), nil)
+	if nowRec.Code != 202 {
+		t.Fatalf("send-now group msg failed: %d %s", nowRec.Code, nowRec.Body.String())
+	}
+	var resNow struct {
+		Run     store.GroupRun     `json:"run"`
+		Message store.GroupMessage `json:"message"`
+	}
+	if err := json.Unmarshal(nowRec.Body.Bytes(), &resNow); err != nil || resNow.Message.ID == 0 || resNow.Run.ID == "" {
+		t.Fatalf("invalid send-now response: %s %v", nowRec.Body.String(), err)
+	}
+	waitBodySucceeded("第一条群排队")
+	waitGroupIdle()
+
+	// 2. Natural completion auto-promotes queued group message
+	blockMode.Store(2)
+	rBlock2 := callJSON("POST", "/api/groups/"+grp.ID+"/messages", map[string]any{
+		"text": "阻塞讨论2", "client_request_id": "grp-block-2",
+	})
+	if rBlock2.Code != 202 {
+		t.Fatal(rBlock2.Code, rBlock2.Body.String())
+	}
+	select {
+	case <-blockStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("block-2 never started")
+	}
+	rAutoQ := callJSON("POST", "/api/groups/"+grp.ID+"/messages", map[string]any{
+		"text": "结束后自动推进的消息", "client_request_id": "grp-auto-q", "new_task": true,
+	})
+	var resAutoQ struct {
+		Message store.GroupMessage `json:"message"`
+	}
+	_ = json.Unmarshal(rAutoQ.Body.Bytes(), &resAutoQ)
+	if resAutoQ.Message.State != "queued" {
+		t.Fatalf("expected queued before release, got %s", resAutoQ.Message.State)
+	}
+	blockMode.Store(0)
+	close(gateCh)
+	waitBodySucceeded("结束后自动推进的消息")
+	waitGroupIdle()
+
+	// 3. Stop run keeps queued message queued (no auto-start), then direct send interrupts running discussion immediately
+	blockMode.Store(1)
+	rBlock3 := callJSON("POST", "/api/groups/"+grp.ID+"/messages", map[string]any{
+		"text": "阻塞讨论3", "client_request_id": "grp-block-3",
+	})
+	if rBlock3.Code != 202 {
+		t.Fatal(rBlock3.Code, rBlock3.Body.String())
+	}
+	select {
+	case <-blockStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("block-3 never started")
+	}
+	blockMode.Store(0)
+	rStayQ := callJSON("POST", "/api/groups/"+grp.ID+"/messages", map[string]any{
+		"text": "停止后保留队列", "client_request_id": "grp-stay-q", "new_task": true,
+	})
+	var resStayQ struct {
+		Message store.GroupMessage `json:"message"`
+	}
+	_ = json.Unmarshal(rStayQ.Body.Bytes(), &resStayQ)
+	if stopRec := callJSON("POST", "/api/groups/"+grp.ID+"/stop", nil); stopRec.Code != 200 {
+		t.Fatalf("stop group run failed: %d %s", stopRec.Code, stopRec.Body.String())
+	}
+	waitGroupIdle()
+	convAfterStop, err := db.GroupConversation(grp.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stayFound bool
+	for _, msg := range convAfterStop.Messages {
+		if msg.ID == resStayQ.Message.ID {
+			stayFound = true
+			if msg.State != "queued" {
+				t.Fatalf("expected queued message to stay queued after manual stop, got %s", msg.State)
+			}
+		}
+	}
+	if !stayFound {
+		t.Fatal("missing queued message after manual stop")
+	}
+	if delStay := callJSON("DELETE", fmt.Sprintf("/api/groups/%s/messages/%d/queued", grp.ID, resStayQ.Message.ID), nil); delStay.Code != 204 {
+		t.Fatalf("cleanup queued msg failed: %d", delStay.Code)
+	}
+
+	// Direct send interrupts blocking discussion immediately
+	blockMode.Store(1)
+	rBlock4 := callJSON("POST", "/api/groups/"+grp.ID+"/messages", map[string]any{
+		"text": "阻塞讨论4", "client_request_id": "grp-block-4",
+	})
+	if rBlock4.Code != 202 {
+		t.Fatal(rBlock4.Code, rBlock4.Body.String())
+	}
+	select {
+	case <-blockStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("block-4 never started")
+	}
+	blockMode.Store(0)
+	rDirect := callJSON("POST", "/api/groups/"+grp.ID+"/messages", map[string]any{
+		"text": "直接打断群聊执行", "client_request_id": "grp-direct-1", "direct": true,
+	})
+	if rDirect.Code != 202 {
+		t.Fatalf("direct group send failed: %d %s", rDirect.Code, rDirect.Body.String())
+	}
+	var resDirect struct {
+		Message store.GroupMessage `json:"message"`
+	}
+	_ = json.Unmarshal(rDirect.Body.Bytes(), &resDirect)
+	waitBodySucceeded("直接打断群聊执行")
+	waitGroupIdle()
 }

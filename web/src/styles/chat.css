@@ -1221,6 +1221,204 @@
   outline: 0;
 }
 
+.queued-bar {
+  margin: 0 0 6px;
+  background: color-mix(in srgb, var(--surface) 78%, var(--rail));
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.queued-bar-head {
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 13px 4px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.queued-bar.is-collapsed .queued-bar-head {
+  padding-bottom: 8px;
+}
+
+.queued-bar-head:hover:not(:disabled) {
+  background: transparent;
+}
+
+.queued-bar-head:hover .queued-bar-title,
+.queued-bar-head:hover .queued-bar-chevron {
+  color: var(--text);
+}
+
+.queued-bar-head-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.queued-bar-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+  transition: color 140ms ease;
+}
+
+.queued-bar-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--tile);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.queued-bar-subtitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+
+.queued-bar-chevron {
+  flex: none;
+  color: var(--faint);
+  transition: transform 150ms ease, color 140ms ease;
+}
+
+.queued-bar-chevron.collapsed {
+  transform: rotate(-90deg);
+}
+
+.queued-bar-list {
+  list-style: none;
+  margin: 0;
+  padding: 2px 6px 6px;
+  display: grid;
+  gap: 2px;
+  max-height: 164px;
+  overflow-y: auto;
+}
+
+.queued-bar-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 5px 5px 8px;
+  border-radius: 8px;
+  transition: background-color 140ms ease;
+}
+
+.queued-bar-item:hover {
+  background: var(--tile);
+}
+
+.queued-bar-content {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 3px;
+}
+
+.queued-bar-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  font-weight: 450;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.queued-bar-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.queued-bar-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--tile);
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.4;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.queued-bar-item:hover .queued-bar-tag {
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.queued-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.queued-bar-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--faint);
+  opacity: 0.82;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+
+.queued-bar-item:hover .queued-bar-action,
+.queued-bar-action:focus-visible {
+  opacity: 1;
+}
+
+.queued-bar-action:hover:not(:disabled) {
+  background: var(--tile-hover);
+  color: var(--text);
+}
+
+.queued-bar-action.danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.queued-bar-action:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .send-queue-popover {
   position: absolute;
   right: 0;
@@ -1259,9 +1457,9 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: 40px;
-  height: 40px;
-  min-height: 40px;
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
   margin-left: auto;
   padding: 0;
   border-radius: 8px;
@@ -1493,11 +1691,7 @@ button.send-button.is-stop:hover:not(:disabled) {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 11px 5px;
-}
-
-.chat:not(.group-chat) .composer-toolbar {
-  padding-bottom: 4px;
+  padding: 4px 10px 10px;
 }
 
 .composer-tool-btn {

@@ -64,69 +64,282 @@ func (s *Store) SubmitChatOpen(botID, key, prompt, site string) (Task, error) {
 
 var ErrChatUnavailable = errors.New("chat is unavailable for new submissions")
 
-// SubmitMessage checks for a prior submission before applying today's feature
-// availability. A settings change cannot reinterpret or duplicate a retry.
-func (s *Store) SubmitMessage(bot, owner, key, prompt string, imageIDs, fileIDs []string, modelEnabled bool, directURL string, quotes ...*MessageQuote) (Task, error) {
+type DequeuedChatMessage struct {
+	Text   string              `json:"text"`
+	Quote  *MessageQuote       `json:"quote,omitempty"`
+	Images []ChatImageInfo     `json:"images,omitempty"`
+	Files  []ChatInputFileInfo `json:"files,omitempty"`
+}
+
+func (s *Store) FindChatMessageByKey(bot, key, prompt string, imageIDs, fileIDs []string, quotes ...*MessageQuote) (Task, bool, error) {
 	if strings.HasPrefix(key, "internal:") {
-		return Task{}, ErrConflict
+		return Task{}, false, ErrConflict
 	}
 	quote, err := optionalMessageQuote(quotes)
 	if err != nil {
-		return Task{}, err
+		return Task{}, false, err
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
-		return Task{}, err
+		return Task{}, false, err
+	}
+	defer tx.Rollback()
+	t, err := scan(tx.QueryRow(`SELECT `+columns+` FROM tasks WHERE client_request_id=?`, key))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Task{}, false, nil
+	}
+	if err != nil {
+		return Task{}, false, err
+	}
+	sameImages, imgErr := s.taskInputImagesEqualTx(tx, t.ID, imageIDs)
+	if imgErr != nil {
+		return Task{}, false, imgErr
+	}
+	sameFiles, fileErr := s.taskInputFilesEqualTx(tx, t.ID, fileIDs)
+	if fileErr != nil {
+		return Task{}, false, fileErr
+	}
+	existingQuote, qErr := taskMessageQuoteTx(tx, t.ID)
+	if qErr != nil {
+		return Task{}, false, qErr
+	}
+	if t.BotID != bot || t.Goal != prompt || !t.IsChat() || !sameImages || !sameFiles || !messageQuotesEqual(existingQuote, quote) {
+		return Task{}, false, ErrConflict
+	}
+	return t, true, nil
+}
+
+// SubmitMessage checks for a prior submission before applying today's feature
+// availability. A settings change cannot reinterpret or duplicate a retry.
+func (s *Store) SubmitMessage(bot, owner, key, prompt string, imageIDs, fileIDs []string, modelEnabled bool, directURL string, quotes ...*MessageQuote) (Task, error) {
+	t, _, err := s.submitMessage(bot, owner, key, prompt, imageIDs, fileIDs, modelEnabled, directURL, false, quotes...)
+	return t, err
+}
+
+// SubmitAndClaimDirect creates a chat message and immediately claims it as running
+// when no active task holds the Bot, ahead of any queued tasks.
+func (s *Store) SubmitAndClaimDirect(bot, owner, key, prompt string, imageIDs, fileIDs []string, modelEnabled bool, directURL string, quotes ...*MessageQuote) (Task, bool, error) {
+	return s.submitMessage(bot, owner, key, prompt, imageIDs, fileIDs, modelEnabled, directURL, true, quotes...)
+}
+
+func (s *Store) submitMessage(bot, owner, key, prompt string, imageIDs, fileIDs []string, modelEnabled bool, directURL string, claimDirect bool, quotes ...*MessageQuote) (Task, bool, error) {
+	if strings.HasPrefix(key, "internal:") {
+		return Task{}, false, ErrConflict
+	}
+	quote, err := optionalMessageQuote(quotes)
+	if err != nil {
+		return Task{}, false, err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Task{}, false, err
 	}
 	defer tx.Rollback()
 	t, err := scan(tx.QueryRow(`SELECT `+columns+` FROM tasks WHERE client_request_id=?`, key))
 	if err == nil {
 		sameImages, imgErr := s.taskInputImagesEqualTx(tx, t.ID, imageIDs)
 		if imgErr != nil {
-			return Task{}, imgErr
+			return Task{}, false, imgErr
 		}
 		sameFiles, fileErr := s.taskInputFilesEqualTx(tx, t.ID, fileIDs)
 		if fileErr != nil {
-			return Task{}, fileErr
+			return Task{}, false, fileErr
 		}
 		existingQuote, qErr := taskMessageQuoteTx(tx, t.ID)
 		if qErr != nil {
-			return Task{}, qErr
+			return Task{}, false, qErr
 		}
 		if t.BotID != bot || t.Goal != prompt || !t.IsChat() || !sameImages || !sameFiles || !messageQuotesEqual(existingQuote, quote) {
-			return Task{}, ErrConflict
+			return Task{}, false, ErrConflict
 		}
-		return t, nil
+		return t, false, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return Task{}, err
+		return Task{}, false, err
 	}
 	wanted := Task{BotID: bot, Goal: prompt, Kind: KindChat}
 	if !modelEnabled {
 		if directURL == "" || len(imageIDs) > 0 || len(fileIDs) > 0 || quote != nil {
-			return Task{}, ErrChatUnavailable
+			return Task{}, false, ErrChatUnavailable
 		}
 		wanted.Kind, wanted.Site, wanted.Tabs = KindChatBrowse, directURL, 1
 	}
 	t, err = s.submitTx(tx, key, wanted)
 	if err != nil {
-		return t, err
+		return t, false, err
 	}
 	imgBytes, err := s.bindImagesToTaskTx(tx, owner, t.ID, imageIDs)
 	if err != nil {
-		return Task{}, err
+		return Task{}, false, err
 	}
 	fileBytes, err := s.bindFilesToTaskTx(tx, owner, t.ID, fileIDs)
 	if err != nil {
-		return Task{}, err
+		return Task{}, false, err
 	}
 	if imgBytes+fileBytes > s.limits.ChatMessageMaxTotalBytes {
-		return Task{}, ErrTooLarge
+		return Task{}, false, ErrTooLarge
 	}
 	if err = saveMessageQuoteTx(tx, t.ID, quote); err != nil {
+		return Task{}, false, err
+	}
+	if !claimDirect {
+		return t, false, s.commitTaskAndEvents(tx)
+	}
+	var busy bool
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE bot_id=? AND id<>? AND state IN ('running','waiting_user','pausing','manual'))`, bot, t.ID).Scan(&busy); err != nil {
+		return Task{}, false, err
+	}
+	if busy {
+		return Task{}, false, ErrConflict
+	}
+	t.RunID = ID()
+	message := "正在思考"
+	if t.Kind == KindChatBrowse {
+		message = "正在准备浏览器页面"
+		if t.Site == "" {
+			message = "正在查找公开网页"
+		}
+	}
+	t, err = transition(tx, t, "running", message)
+	if err != nil {
+		return Task{}, false, err
+	}
+	if err := reorderQueuedChatTurnsAfterTx(tx, bot, t.ID); err != nil {
+		return Task{}, false, err
+	}
+	if t.Kind == KindChat {
+		if err := startAssistantJournal(tx, t.ID); err != nil {
+			return Task{}, false, err
+		}
+	}
+	return t, true, s.commitTaskAndEvents(tx)
+}
+
+func loadQueuedChatTaskTx(tx *sql.Tx, bot, taskID string) (Task, error) {
+	t, err := scan(tx.QueryRow(`SELECT `+columns+` FROM tasks WHERE id=? AND bot_id=?`, taskID, bot))
+	if err != nil {
 		return Task{}, err
 	}
-	return t, s.commitTaskAndEvents(tx)
+	if !t.IsChat() || t.State != "queued" {
+		return Task{}, ErrConflict
+	}
+	var isGroup, isInternal bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM group_task_links WHERE task_id=?), client_request_id LIKE 'internal:%' FROM tasks WHERE id=?`, taskID, taskID).Scan(&isGroup, &isInternal); err != nil {
+		return Task{}, err
+	}
+	if isGroup || isInternal {
+		return Task{}, ErrConflict
+	}
+	return t, nil
+}
+
+func reorderQueuedChatTurnsAfterTx(tx *sql.Tx, botID, promotedTaskID string) error {
+	var promotedMsgID int64
+	err := tx.QueryRow(`SELECT id FROM chat_messages WHERE task_id=? AND role='user' AND deleted=0`, promotedTaskID).Scan(&promotedMsgID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	rows, err := tx.Query(`SELECT m.id, m.conversation_id, m.task_id, m.body, m.created_at
+		FROM chat_messages m
+		JOIN tasks t ON t.id = m.task_id
+		WHERE t.bot_id = ? AND t.state = 'queued' AND t.id <> ? AND m.role = 'user' AND m.deleted = 0 AND m.id < ?
+		  AND NOT EXISTS(SELECT 1 FROM conversation_summaries cs WHERE cs.through_id = m.id)
+		ORDER BY m.id ASC`, botID, promotedTaskID, promotedMsgID)
+	if err != nil {
+		return err
+	}
+	type rowItem struct {
+		id     int64
+		convID string
+		taskID string
+		body   string
+		at     string
+	}
+	var toMove []rowItem
+	for rows.Next() {
+		var item rowItem
+		if err := rows.Scan(&item.id, &item.convID, &item.taskID, &item.body, &item.at); err != nil {
+			rows.Close()
+			return err
+		}
+		toMove = append(toMove, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, item := range toMove {
+		if _, err := tx.Exec(`DELETE FROM chat_messages WHERE id=?`, item.id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO chat_messages(conversation_id,task_id,role,body,created_at) VALUES(?,?,'user',?,?)`,
+			item.convID, item.taskID, item.body, item.at); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) DequeueChatMessage(bot, taskID, owner string) (DequeuedChatMessage, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return DequeuedChatMessage{}, err
+	}
+	defer tx.Rollback()
+	t, err := loadQueuedChatTaskTx(tx, bot, taskID)
+	if err != nil {
+		return DequeuedChatMessage{}, err
+	}
+	quote, err := taskMessageQuoteTx(tx, taskID)
+	if err != nil {
+		return DequeuedChatMessage{}, err
+	}
+	imgs, err := s.reclaimTaskImagesTx(tx, owner, taskID)
+	if err != nil {
+		return DequeuedChatMessage{}, err
+	}
+	files, err := s.reclaimTaskFilesTx(tx, owner, taskID)
+	if err != nil {
+		return DequeuedChatMessage{}, err
+	}
+	if _, err := transition(tx, t, "cancelled", "已移回输入框编辑"); err != nil {
+		return DequeuedChatMessage{}, err
+	}
+	if _, err := tx.Exec(`UPDATE chat_messages SET deleted=1 WHERE task_id=? AND role='user'`, taskID); err != nil {
+		return DequeuedChatMessage{}, err
+	}
+	if err := s.commitTaskAndEvents(tx); err != nil {
+		return DequeuedChatMessage{}, err
+	}
+	return DequeuedChatMessage{
+		Text:   t.Goal,
+		Quote:  quote,
+		Images: imgs,
+		Files:  files,
+	}, nil
+}
+
+func (s *Store) DeleteQueuedChatMessage(bot, taskID string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	t, err := loadQueuedChatTaskTx(tx, bot, taskID)
+	if err != nil {
+		return err
+	}
+	if _, err := transition(tx, t, "cancelled", "已从队列移除"); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE chat_messages SET deleted=1 WHERE task_id=? AND role='user'`, taskID); err != nil {
+		return err
+	}
+	return s.commitTaskAndEvents(tx)
 }
 
 // RegenerateChatTurn clears the previous assistant output and re-queues the

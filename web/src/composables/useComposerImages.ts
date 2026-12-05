@@ -319,6 +319,34 @@ export function useComposerImages(
     }
   }
 
+  function restoreUploadedMedia(images: ChatImageInfo[] = [], files: ChatInputFileInfo[] = []): void {
+    clearAll()
+    const restored: PendingImageItem[] = []
+    for (const img of images) {
+      restored.push({
+        localId: `restored-img-${img.id}`,
+        kind: 'image',
+        name: img.name,
+        size: img.size,
+        previewUrl: `/api/chat-images/${img.id}`,
+        uploading: false,
+        uploaded: img,
+      })
+    }
+    for (const file of files) {
+      restored.push({
+        localId: `restored-file-${file.id}`,
+        kind: 'file',
+        name: file.name,
+        size: file.size,
+        previewUrl: '',
+        uploading: false,
+        uploadedFile: file,
+      })
+    }
+    items.value = restored
+  }
+
   const hasUploading = computed(() => items.value.some((i) => i.uploading))
   const hasFailed = computed(() => items.value.some((i) => Boolean(i.error)))
   const maxTotalItems = computed(
@@ -359,6 +387,7 @@ export function useComposerImages(
     handleFileSelect,
     addFiles,
     addExistingImage,
+    restoreUploadedMedia,
     removeAt,
     clearAll,
     onPaste,

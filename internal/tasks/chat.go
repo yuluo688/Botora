@@ -413,6 +413,10 @@ func (s *Service) chat(r *run, task store.Task) {
 	}
 	lastWorkspaceHandbacks := 0
 	initialGenerationSeen := false
+	stagedTasks := map[string]bool{task.ID: true}
+	var extraImages []agent.ImageInput
+	var extraFiles []agent.FileInput
+	var extraStagedNote string
 	var progress agent.AssistantProgress
 	for {
 		r.gate.Lock()
@@ -542,7 +546,11 @@ func (s *Service) chat(r *run, task store.Task) {
 					}
 					fmt.Fprintf(&text, "[引用 %s：%s] ", agent.QuoteSenderLabel(item.Quote.Role, item.Quote.SenderName), compact)
 				}
-				text.WriteString(item.Prompt)
+				promptLine := item.Prompt
+				if strings.TrimSpace(promptLine) == "" {
+					promptLine = "（用户附带了新的图片或文件，请查看当前附件与图片）"
+				}
+				text.WriteString(promptLine)
 				text.WriteByte('\n')
 			}
 			conversation.Runtime = text.String()
@@ -551,15 +559,53 @@ func (s *Service) chat(r *run, task store.Task) {
 			}
 		}
 		conversation.OlderHistory = a.canReadHistory()
+		currentTask := r.t
 		ctx, cancel := context.WithCancel(r.ctx)
 		r.stepCancel = cancel
 		s.mu.Unlock()
 		r.gate.Unlock()
-		if stagedInputsNote != "" {
+		if !isGroup && !stagedTasks[currentTask.ID] {
+			stagedTasks[currentTask.ID] = true
+			l := s.Limits()
+			imgs, imgErr := s.db.TaskInputImages(currentTask.ID)
+			if imgErr == nil && len(imgs) > 0 {
+				extraImages = append(extraImages, toAgentImages(imgs)...)
+			}
+			files, fileErr := s.db.TaskInputFilePreviews(currentTask.ID, int(l.AttachmentTextPreviewBytes)+utf8.UTFMax)
+			if fileErr == nil && len(files) > 0 {
+				remaining := int(l.AttachmentTextPreviewTotalBytes)
+				converted := toAgentFiles(files, &remaining, l.AttachmentTextPreviewBytes)
+				extraFiles = append(extraFiles, converted...)
+				if hasTextFilePreview(converted) {
+					a.taintedUntrusted.Store(true)
+					a.taintedExternal.Store(true)
+				}
+			}
+			if note := a.stageCurrentTaskInputs(currentTask, false, len(imgs) > 0, len(files) > 0); note != "" {
+				if extraStagedNote != "" {
+					extraStagedNote += "\n"
+				}
+				extraStagedNote += note
+			}
+		}
+		if len(extraImages) > 0 {
+			conversation.CurrentImages = append(append([]agent.ImageInput(nil), conversation.CurrentImages...), extraImages...)
+		}
+		if len(extraFiles) > 0 {
+			conversation.CurrentFiles = append(append([]agent.FileInput(nil), conversation.CurrentFiles...), extraFiles...)
+		}
+		combinedStagedNote := stagedInputsNote
+		if extraStagedNote != "" {
+			if combinedStagedNote != "" {
+				combinedStagedNote += "\n"
+			}
+			combinedStagedNote += extraStagedNote
+		}
+		if combinedStagedNote != "" {
 			if strings.TrimSpace(conversation.Runtime) != "" {
-				conversation.Runtime += "\n" + stagedInputsNote
+				conversation.Runtime += "\n" + combinedStagedNote
 			} else {
-				conversation.Runtime = stagedInputsNote
+				conversation.Runtime = combinedStagedNote
 			}
 		}
 		if len(a.mcpWarnings) > 0 {
