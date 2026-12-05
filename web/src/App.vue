@@ -42,6 +42,7 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import ContextMenu from '@/components/common/ContextMenu.vue'
 import Icon from '@/components/common/Icon.vue'
 import ToastNotification from '@/components/common/ToastNotification.vue'
+import GroupAvatar from '@/components/group/GroupAvatar.vue'
 import GroupFormDialog from '@/components/group/GroupFormDialog.vue'
 import GroupInspector from '@/components/group/GroupInspector.vue'
 import GlobalFilesView from '@/components/global/GlobalFilesView.vue'
@@ -188,6 +189,7 @@ const groupFormName = ref('')
 const groupFormTopic = ref('')
 const groupFormMode = ref<'discuss' | 'mention'>('discuss')
 const groupFormMemberIds = ref<string[]>([])
+const groupFormAvatarImageId = ref('')
 const groupError = ref('')
 const groupSaving = ref(false)
 
@@ -1252,11 +1254,13 @@ function showGroupDialog(edit = false): void {
     groupFormTopic.value = currentGroup.value.topic
     groupFormMode.value = currentGroup.value.mode === 'mention' ? 'mention' : 'discuss'
     groupFormMemberIds.value = [...currentGroup.value.member_ids]
+    groupFormAvatarImageId.value = currentGroup.value.avatar_image_id || ''
   } else {
     groupFormName.value = ''
     groupFormTopic.value = ''
     groupFormMode.value = 'discuss'
     groupFormMemberIds.value = bots.value.slice(0, 3).map((b) => b.id)
+    groupFormAvatarImageId.value = ''
   }
   groupDialog.value?.showModal()
 }
@@ -1271,6 +1275,7 @@ async function saveGroup(): Promise<void> {
     mode: groupFormMode.value,
     max_rounds: 0,
     member_ids: [...groupFormMemberIds.value],
+    avatar_image_id: groupFormAvatarImageId.value,
   }
   const session = auth.value
   const edit = groupEditing.value
@@ -1284,6 +1289,7 @@ async function saveGroup(): Promise<void> {
         groupRequest.topic !== payload.topic ||
         groupRequest.mode !== payload.mode ||
         groupRequest.max_rounds !== payload.max_rounds ||
+        (groupRequest.avatar_image_id ?? '') !== payload.avatar_image_id ||
         JSON.stringify(groupRequest.member_ids) !== JSON.stringify(payload.member_ids))
     ) {
       groupRequest = { ...payload, client_request_id: createClientRequestId() }
@@ -1663,19 +1669,26 @@ onBeforeUnmount(() => {
         </button>
 
         <template v-if="activeMode === 'group' && currentGroup">
-          <span class="group-row-avatar mobile-only head-group-glyph" aria-hidden="true">
-            <Icon name="users" :size="18" />
-          </span>
-          <span class="group-avatar-stack head-group-avatars desktop-only" aria-hidden="true">
-            <BotAvatar
-              v-for="member in currentGroupMembers.slice(0, 3)"
-              :id="member.id"
-              :key="member.id"
-              :appearance="member.appearance"
-              :state="member.task?.state"
-              static
-            />
-          </span>
+          <GroupAvatar
+            v-if="currentGroup.avatar_image_id"
+            :avatar-image-id="currentGroup.avatar_image_id"
+            class="head-group-custom-avatar"
+          />
+          <template v-else>
+            <span class="group-row-avatar mobile-only head-group-glyph" aria-hidden="true">
+              <Icon name="users" :size="18" />
+            </span>
+            <span class="group-avatar-stack head-group-avatars desktop-only" aria-hidden="true">
+              <BotAvatar
+                v-for="member in currentGroupMembers.slice(0, 3)"
+                :id="member.id"
+                :key="member.id"
+                :appearance="member.appearance"
+                :state="member.task?.state"
+                static
+              />
+            </span>
+          </template>
           <div class="chat-heading">
             <h1 id="chat-title" tabindex="-1">{{ currentGroup.name }}</h1>
             <span class="chat-context">
@@ -2190,6 +2203,7 @@ onBeforeUnmount(() => {
       v-model:topic="groupFormTopic"
       v-model:mode="groupFormMode"
       v-model:member-ids="groupFormMemberIds"
+      v-model:avatar-image-id="groupFormAvatarImageId"
       :bots="bots"
       :editing="groupEditing"
       :saving="groupSaving"

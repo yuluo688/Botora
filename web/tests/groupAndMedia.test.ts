@@ -2099,4 +2099,130 @@ describe('Group chat components and BotSidebar integration', () => {
     expect(wrapper.find('.queued-bar-subtitle').text()).toBe('讨论已暂停，可点击右侧按钮立即发送')
     wrapper.unmount()
   })
+
+  it('supports uploading and resetting custom group avatar in GroupFormDialog and renders it across group views', async () => {
+    const groupImgId = 'c'.repeat(48)
+    setCsrfProvider(() => 'csrf-grp')
+    const createUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:grp-avatar')
+    const revokeUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          id: groupImgId,
+          name: 'team.png',
+          mime_type: 'image/png',
+          width: 64,
+          height: 64,
+          size: 128,
+        }),
+        { status: 201 },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    try {
+      const dialogWrapper = mount(GroupFormDialog, {
+        props: {
+          bots: sampleBots,
+          editing: true,
+          saving: false,
+          error: '',
+          name: '视觉组',
+          topic: '群聊头像验证',
+          mode: 'discuss',
+          memberIds: ['b1', 'b2'],
+          avatarImageId: '',
+        },
+      })
+
+      const file = new File([new Uint8Array([137, 80, 78, 71])], 'team.png', { type: 'image/png' })
+      const input = dialogWrapper.find('.group-avatar-field input[type="file"]')
+      Object.defineProperty(input.element, 'files', { value: [file], configurable: true })
+      await input.trigger('change')
+      await flushPromises()
+
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/avatars?name=team.png')
+      expect(dialogWrapper.emitted('update:avatarImageId')?.at(-1)).toEqual([groupImgId])
+
+      await dialogWrapper.setProps({ avatarImageId: groupImgId })
+      expect(dialogWrapper.find('.group-avatar-preview-box img').attributes('src')).toBe(
+        `/api/avatars/${groupImgId}`,
+      )
+
+      const resetBtn = dialogWrapper
+        .findAll('.group-avatar-actions button')
+        .find((b) => b.text().includes('恢复默认'))
+      expect(resetBtn).toBeTruthy()
+      await resetBtn!.trigger('click')
+      expect(dialogWrapper.emitted('update:avatarImageId')?.at(-1)).toEqual([''])
+      dialogWrapper.unmount()
+
+      const customGroup: ChatGroup = { ...sampleGroup, avatar_image_id: groupImgId }
+      const noopMenu = vi.fn()
+      const sidebar = mount(BotSidebar, {
+        props: {
+          bots: sampleBots,
+          filteredBots: sampleBots,
+          activeBot: '',
+          groups: [customGroup],
+          filteredGroups: [customGroup],
+          activeGroup: customGroup.id,
+          activeMode: 'group',
+          search: '',
+          globalPage: 'chat',
+          canManageSettings: true,
+          status: '已同步',
+          updated: '刚刚',
+          syncError: '',
+          view: 'dashboard',
+          locking: false,
+          getMenuItems: () => [],
+          onMenuOpen: noopMenu,
+          onMenuKeyboard: noopMenu,
+          onMenuPressStart: noopMenu,
+          onMenuMove: noopMenu,
+          onMenuCancel: noopMenu,
+          onMenuClick: () => true,
+        },
+      })
+      expect(sidebar.find('.group-row .group-avatar-custom > img').attributes('src')).toBe(
+        `/api/avatars/${groupImgId}`,
+      )
+      sidebar.unmount()
+
+      const inspector = mount(GroupInspector, {
+        props: {
+          group: customGroup,
+          bots: sampleBots,
+          selectedMemberId: 'b1',
+        },
+      })
+      expect(inspector.find('.group-inspector-avatar > img').attributes('src')).toBe(
+        `/api/avatars/${groupImgId}`,
+      )
+      inspector.unmount()
+
+      const gPanel = mount(GroupChatPanel, {
+        props: {
+          group: customGroup,
+          bots: sampleBots,
+          draft: '',
+          conversation: { id: customGroup.id, group: customGroup, messages: [] },
+          session: activeSession,
+          taskState: () => '已完成',
+        },
+        global: { stubs: { Teleport: true } },
+      })
+      expect(gPanel.find('.group-empty-custom-avatar > img').attributes('src')).toBe(
+        `/api/avatars/${groupImgId}`,
+      )
+      gPanel.unmount()
+    } finally {
+      createUrlSpy.mockRestore()
+      revokeUrlSpy.mockRestore()
+      setCsrfProvider(() => undefined)
+      vi.unstubAllGlobals()
+    }
+  })
 })

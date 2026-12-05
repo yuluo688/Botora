@@ -129,6 +129,7 @@ export interface ChatGroup {
   topic: string
   mode: 'discuss' | 'mention' | (string & {})
   max_rounds: number
+  avatar_image_id?: string
   pinned: boolean
   archived?: boolean
   member_ids: string[]
@@ -212,6 +213,7 @@ export interface CreateGroupPayload {
   mode: 'discuss' | 'mention'
   max_rounds: number
   member_ids: string[]
+  avatar_image_id?: string
   client_request_id: string
 }
 
@@ -221,4 +223,5 @@ export interface UpdateGroupPayload {
   mode: 'discuss' | 'mention'
   max_rounds: number
   member_ids: string[]
+  avatar_image_id?: string
 }

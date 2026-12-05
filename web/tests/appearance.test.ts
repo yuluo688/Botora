@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import AppearanceEditor from '@/components/bot/AppearanceEditor.vue'
 import BotAvatar from '@/components/bot/BotAvatar.vue'
+import { setCsrfProvider } from '@/api/client'
 import { BOT_COLORS, BOT_EFFECTS, BOT_EYES, BOT_SHAPES } from '@/constants/appearance'
 import { resetThemeForTest, setThemePreference } from '@/composables/useTheme'
 import { creatureSVG, normalizeAppearance, randomAppearance, resolveEyes } from '@/utils/avatarSvg'
@@ -496,5 +498,98 @@ describe('bot appearance helpers', () => {
       seen.add(JSON.stringify(picked))
     }
     expect(seen.size).toBeGreaterThan(1)
+  })
+
+  it('renders custom bot avatar image in BotAvatar and falls back to SVG on error', async () => {
+    const validId = 'a'.repeat(48)
+    expect(normalizeAppearance({ imageId: validId }).imageId).toBe(validId)
+    expect(normalizeAppearance({ imageId: 'not-hex' }).imageId).toBeUndefined()
+
+    const wrapper = mount(BotAvatar, {
+      props: {
+        id: 'b1',
+        appearance: { color: 'blue', shape: 'square', style: 'volume', eyes: 'round', imageId: validId },
+      },
+    })
+
+    const img = wrapper.find('.bot-avatar-custom > img')
+    expect(img.exists()).toBe(true)
+    expect(img.attributes('src')).toBe(`/api/avatars/${validId}`)
+    expect(wrapper.find('svg').exists()).toBe(false)
+
+    await img.trigger('error')
+    await flushPromises()
+    expect(wrapper.find('.bot-avatar-custom').exists()).toBe(false)
+    expect(wrapper.find('.bot-creature > svg').exists()).toBe(true)
+
+    wrapper.unmount()
+  })
+
+  it('uploads custom bot avatar and resets to preset in AppearanceEditor', async () => {
+    const uploadedId = 'b'.repeat(48)
+    setCsrfProvider(() => 'csrf-avatar')
+    const createUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:avatar-preview')
+    const revokeUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          id: uploadedId,
+          name: 'custom.png',
+          mime_type: 'image/png',
+          width: 64,
+          height: 64,
+          size: 128,
+        }),
+        { status: 201 },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    try {
+      const wrapper = mount(AppearanceEditor, {
+        props: {
+          modelValue: { color: 'mint', shape: 'round', style: 'volume', eyes: 'round', followState: true },
+        },
+      })
+
+      const tabs = wrapper.findAll('.appearance-source-bar [role="tab"]')
+      expect(tabs).toHaveLength(2)
+      await tabs[1]!.trigger('click')
+      expect(wrapper.find('.custom-avatar-panel').exists()).toBe(true)
+
+      const file = new File([new Uint8Array([137, 80, 78, 71])], 'custom.png', { type: 'image/png' })
+      const input = wrapper.find('.custom-avatar-panel input[type="file"]')
+      Object.defineProperty(input.element, 'files', { value: [file], configurable: true })
+      await input.trigger('change')
+      await flushPromises()
+
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/avatars?name=custom.png')
+      const emitted = wrapper.emitted('update:modelValue')
+      expect(emitted?.at(-1)?.[0]).toMatchObject({ imageId: uploadedId })
+      expect(wrapper.find('.appearance-stage .bot-avatar-custom > img').attributes('src')).toBe(
+        `/api/avatars/${uploadedId}`,
+      )
+
+      // Update prop as v-model parent would, then click "恢复预设形象".
+      await wrapper.setProps({
+        modelValue: { color: 'mint', shape: 'round', style: 'volume', eyes: 'round', followState: true, imageId: uploadedId },
+      })
+      const resetBtn = wrapper
+        .findAll('.custom-avatar-actions button')
+        .find((btn) => btn.text().includes('恢复预设形象'))
+      expect(resetBtn).toBeTruthy()
+      await resetBtn!.trigger('click')
+      await flushPromises()
+
+      expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).not.toHaveProperty('imageId')
+      expect(wrapper.find('.appearance-stage .bot-creature > svg').exists()).toBe(true)
+      wrapper.unmount()
+    } finally {
+      createUrlSpy.mockRestore()
+      revokeUrlSpy.mockRestore()
+      setCsrfProvider(() => undefined)
+      vi.unstubAllGlobals()
+    }
   })
 })

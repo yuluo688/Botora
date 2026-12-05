@@ -181,6 +181,7 @@ var taskToolLabels = map[string]string{
 	updateBotToolName:                "更新 Bot 配置",
 	deleteBotToolName:                "删除 Bot",
 	createGroupToolName:              "创建协作群聊",
+	deleteGroupToolName:              "删除协作群聊",
 	installMCPTool:                   "安装 MCP 服务",
 	installSkillTool:                 "安装 Skill 技能",
 	scheduleToolName:                 "创建 Botora 定时任务",

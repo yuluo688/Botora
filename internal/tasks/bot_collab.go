@@ -215,10 +215,35 @@ func (a *assistantRun) listCollaboratorBots(_ context.Context, _ map[string]stri
 	res := map[string]any{
 		"self_bot_id": a.r.t.BotID,
 		"bots":        out,
-		"note":        "包含自身（self）及同一工作台内其他活跃 Bot 的配置；编辑或删除时可传入准确的 bot_id。",
+		"note":        "包含自身（self）、同一工作台内其他活跃 Bot 及协作群聊（groups）的配置；编辑或删除时可传入准确的 bot_id 或 group_id。",
 	}
 	if selfProfile != nil {
 		res["self"] = selfProfile
+	}
+	if groups, gErr := a.s.db.Groups(); gErr == nil {
+		type groupSummary struct {
+			ID        string   `json:"group_id"`
+			Name      string   `json:"name"`
+			Topic     string   `json:"topic,omitempty"`
+			Mode      string   `json:"mode"`
+			MemberIDs []string `json:"member_ids"`
+			Busy      bool     `json:"busy"`
+		}
+		groupOut := make([]groupSummary, 0, len(groups))
+		for _, g := range groups {
+			if g.Archived {
+				continue
+			}
+			groupOut = append(groupOut, groupSummary{
+				ID:        g.ID,
+				Name:      g.Name,
+				Topic:     g.Topic,
+				Mode:      g.Mode,
+				MemberIDs: g.MemberIDs,
+				Busy:      g.ActiveRun != nil && g.ActiveRun.State == "running",
+			})
+		}
+		res["groups"] = groupOut
 	}
 	if models := a.availableModels(); len(models) > 0 {
 		res["available_models"] = models

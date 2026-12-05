@@ -53,6 +53,7 @@ export interface BotAppearance {
   style: BotEffectId
   eyes: BotEyeId
   followState?: boolean
+  imageId?: string
 }
 
 export interface NormalizedBotAppearance {
@@ -61,4 +62,5 @@ export interface NormalizedBotAppearance {
   style: BotEffectId
   eyes: BotEyeId
   followState: boolean
+  imageId?: string
 }

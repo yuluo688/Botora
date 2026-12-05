@@ -122,6 +122,9 @@ func TestLocalizePatternsAndCompound(t *testing.T) {
 		{Ja, "提供商 OpenAI：缺少模型 ID 或 API Key", "プロバイダー OpenAI：モデル ID または API キーが不足しています"},
 		{En, "无法监听 127.0.0.1:8796：没有操作权限", "Cannot listen on 127.0.0.1:8796: Permission denied"},
 		{En, "Bot 排序列表无效", "Bot sort order is invalid"},
+		{En, "已删除群聊「研发组」(g1)", `Deleted group "研发组" (g1)`},
+		{Ja, "删除协作群聊", "グループチャットを削除中"},
+		{ZhTW, "用户已取消此次操作", "使用者已取消此次操作"},
 	}
 	for _, tc := range cases {
 		if got := Localize(tc.loc, tc.in); got != tc.want {

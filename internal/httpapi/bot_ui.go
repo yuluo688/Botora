@@ -53,7 +53,7 @@ func (a *API) reorderBots(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	jsonOut(w, 200, list)
 }
 
-func (a *API) botUI(w http.ResponseWriter, r *http.Request, _ authInfo) {
+func (a *API) botUI(w http.ResponseWriter, r *http.Request, info authInfo) {
 	if !a.requireBot(w, r, r.PathValue("bot")) {
 		return
 	}
@@ -64,7 +64,14 @@ func (a *API) botUI(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		ModelID         *string              `json:"model_id"`
 		ReasoningEffort *string              `json:"reasoning_effort"`
 	}
-	if a.decode(w, r, &in) != nil || (in.Appearance == nil && in.Pinned == nil && in.ModelProviderID == nil && in.ModelID == nil && in.ReasoningEffort == nil) || (in.Appearance != nil && !in.Appearance.Valid()) {
+	if a.decode(w, r, &in) != nil {
+		a.problem(w, r, 400, "invalid_request", "外观、模型、思考程度或置顶选项无效", nil)
+		return
+	}
+	if in.Appearance != nil {
+		in.Appearance.ImageID = strings.TrimSpace(in.Appearance.ImageID)
+	}
+	if (in.Appearance == nil && in.Pinned == nil && in.ModelProviderID == nil && in.ModelID == nil && in.ReasoningEffort == nil) || (in.Appearance != nil && !in.Appearance.Valid()) {
 		a.problem(w, r, 400, "invalid_request", "外观、模型、思考程度或置顶选项无效", nil)
 		return
 	}
@@ -94,6 +101,7 @@ func (a *API) botUI(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		ModelProviderID: in.ModelProviderID,
 		ModelID:         in.ModelID,
 		ReasoningEffort: in.ReasoningEffort,
+		Owner:           info.owner,
 	})
 	if err != nil {
 		a.chatError(w, r, err)

@@ -467,6 +467,12 @@ dialog.bot-dialog.group-dialog {
   aspect-ratio: 1;
 }
 
+.bot-profile-avatar .bot-avatar.bot-avatar-custom {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+
 .bot-profile-preview strong {
   color: var(--text);
   font-size: 17px;
@@ -586,6 +592,108 @@ dialog.bot-dialog.group-dialog {
   width: min(144px, 100%);
   height: auto;
   aspect-ratio: 1;
+}
+
+.appearance-stage .bot-avatar.bot-avatar-custom {
+  border-radius: 22px;
+}
+
+.appearance-source-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  height: 40px;
+  padding: 3px;
+  margin-bottom: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--sidebar);
+}
+
+.appearance-source-bar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.appearance-source-bar button[aria-selected="true"] {
+  background: var(--tile-hover);
+  color: var(--text);
+  font-weight: 700;
+}
+
+.custom-avatar-panel {
+  display: grid;
+  gap: 14px;
+}
+
+.custom-avatar-dropzone {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 28px 18px;
+  border: 1.5px dashed var(--line-strong);
+  border-radius: 12px;
+  background: var(--sidebar);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.custom-avatar-dropzone:hover,
+.custom-avatar-panel.is-dragging .custom-avatar-dropzone {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.custom-avatar-glyph {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border-radius: 12px;
+  background: var(--tile-hover);
+  color: var(--accent);
+}
+
+.custom-avatar-dropzone strong {
+  color: var(--text);
+  font-size: 14px;
+}
+
+.custom-avatar-dropzone p,
+.custom-avatar-dropzone small {
+  margin: 0;
+}
+
+.custom-avatar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.custom-avatar-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding-inline: 14px;
+}
+
+.custom-avatar-panel .error {
+  margin: 0;
 }
 
 .appearance-editor .effect-fieldset {
@@ -1824,8 +1932,93 @@ button.danger-button:hover:not(:disabled) {
 .group-form-content {
   display: grid;
   align-content: start;
-  gap: 20px;
+  gap: 18px;
   padding: 24px;
+}
+
+.group-avatar-field {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--sidebar);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.group-avatar-field.is-dragging {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.group-avatar-preview-box {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 60px;
+  height: 60px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--tile);
+  overflow: hidden;
+}
+
+.group-avatar-preview-box .group-avatar-custom,
+.group-avatar-preview-box .group-row-avatar {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.group-avatar-preview-box .group-avatar-stack {
+  justify-content: center;
+}
+
+.group-avatar-preview-box .group-avatar-stack .bot-avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+
+.group-avatar-preview-box .group-avatar-stack .bot-avatar + .bot-avatar {
+  margin-left: -6px;
+}
+
+.group-avatar-meta {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.group-avatar-label {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.group-avatar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.group-avatar-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  min-height: 32px;
+  padding-inline: 12px;
+  font-size: 12px;
+}
+
+.group-avatar-meta .error {
+  margin: 2px 0 0;
 }
 
 .group-form-fields {
@@ -2422,6 +2615,10 @@ button.danger-button:hover:not(:disabled) {
     border-radius: 10px;
   }
 
+  .bot-profile-avatar .bot-avatar.bot-avatar-custom {
+    border-radius: 10px;
+  }
+
   .bot-profile-preview button {
     order: 2;
     margin-left: auto;
@@ -2515,6 +2712,14 @@ button.danger-button:hover:not(:disabled) {
     padding: 10px;
     border-radius: 24px;
     background: var(--accent-soft);
+  }
+
+  .appearance-stage .bot-avatar.bot-avatar-custom {
+    border-radius: 16px;
+  }
+
+  .custom-avatar-dropzone {
+    padding: 20px 14px;
   }
 
   .appearance-preview .modal-field > label {

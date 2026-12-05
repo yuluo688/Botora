@@ -3,7 +3,10 @@ import { computed, ref } from 'vue'
 import BotAvatar from '@/components/bot/BotAvatar.vue'
 import DarkSelect from '@/components/common/DarkSelect.vue'
 import Icon from '@/components/common/Icon.vue'
+import GroupAvatar from './GroupAvatar.vue'
 import { useLocale } from '@/composables/useLocale'
+import { formatErrorMessage } from '@/utils/format'
+import { uploadCustomAvatar } from '@/utils/imageUpload'
 import type { Bot } from '@/types'
 
 const { t, isEnglish } = useLocale()
@@ -35,10 +38,20 @@ const name = defineModel<string>('name', { required: true })
 const topic = defineModel<string>('topic', { required: true })
 const mode = defineModel<'discuss' | 'mention'>('mode', { required: true })
 const memberIds = defineModel<string[]>('memberIds', { required: true })
+const avatarImageId = defineModel<string>('avatarImageId', { default: '' })
 
 const dialog = ref<HTMLDialogElement | null>(null)
+const fileInput = ref<HTMLInputElement | null>(null)
+const uploadingAvatar = ref(false)
+const avatarError = ref('')
+const draggingOver = ref(false)
 
 const validCount = computed(() => memberIds.value.length >= 2 && memberIds.value.length <= 64)
+const selectedMemberBots = computed(() =>
+  memberIds.value
+    .map((id) => props.bots.find((b) => b.id === id))
+    .filter((b): b is Bot => Boolean(b)),
+)
 
 function toggleMember(id: string): void {
   if (props.saving) return
@@ -50,11 +63,51 @@ function toggleMember(id: string): void {
   }
 }
 
+function triggerFilePicker(): void {
+  if (props.saving || uploadingAvatar.value) return
+  fileInput.value?.click()
+}
+
+function clearAvatar(): void {
+  if (props.saving || uploadingAvatar.value) return
+  avatarImageId.value = ''
+  avatarError.value = ''
+}
+
+async function handleAvatarFile(file: File | null | undefined): Promise<void> {
+  if (!file || props.saving || uploadingAvatar.value) return
+  uploadingAvatar.value = true
+  avatarError.value = ''
+  try {
+    const uploaded = await uploadCustomAvatar(file, file.name)
+    avatarImageId.value = uploaded.id
+  } catch (err) {
+    avatarError.value = formatErrorMessage(err)
+  } finally {
+    uploadingAvatar.value = false
+  }
+}
+
+function onFileChange(event: Event): void {
+  const input = event.target as HTMLInputElement | null
+  const file = input?.files?.[0]
+  if (input) input.value = ''
+  void handleAvatarFile(file)
+}
+
+function onDrop(event: DragEvent): void {
+  draggingOver.value = false
+  if (props.saving || uploadingAvatar.value) return
+  const file = event.dataTransfer?.files?.[0]
+  void handleAvatarFile(file)
+}
+
 function handleCancel(event: Event): void {
-  if (props.saving) event.preventDefault()
+  if (props.saving || uploadingAvatar.value) event.preventDefault()
 }
 
 function showModal(): void {
+  avatarError.value = ''
   dialog.value?.showModal?.()
   dialog.value?.focus?.()
 }
@@ -79,13 +132,58 @@ defineExpose({ showModal, close })
         <span class="modal-glyph"><Icon name="users" :size="18" /></span>
         <h2 id="group-dialog-title">{{ editing ? t('groupForm.titleEdit') : t('groupForm.titleNew') }}</h2>
       </div>
-      <button type="button" class="icon-button" :aria-label="t('common.close')" :disabled="saving" @click="close">
+      <button type="button" class="icon-button" :aria-label="t('common.close')" :disabled="saving || uploadingAvatar" @click="close">
         <Icon name="close" :size="16" />
       </button>
     </header>
 
     <form class="group-settings" @submit.prevent="emit('save')">
       <div class="group-form-content">
+        <div
+          class="group-avatar-field"
+          :class="{ 'is-dragging': draggingOver }"
+          @dragenter.prevent="draggingOver = true"
+          @dragover.prevent="draggingOver = true"
+          @dragleave.prevent="draggingOver = false"
+          @drop.prevent="onDrop"
+        >
+          <div class="group-avatar-preview-box">
+            <GroupAvatar
+              :avatar-image-id="avatarImageId"
+              :members="selectedMemberBots"
+              mode="stack"
+              :icon-size="22"
+            />
+          </div>
+          <div class="group-avatar-meta">
+            <span class="group-avatar-label">{{ t('groupForm.avatarLabel') }}</span>
+            <small class="muted">{{ avatarImageId ? t('groupForm.avatarCustomHint') : t('groupForm.avatarDefaultHint') }}</small>
+            <div class="group-avatar-actions">
+              <button type="button" :disabled="saving || uploadingAvatar" @click="triggerFilePicker">
+                <Icon name="upload" :size="14" />
+                {{ uploadingAvatar ? t('chat.uploading') : avatarImageId ? t('avatar.change') : t('avatar.upload') }}
+              </button>
+              <button
+                v-if="avatarImageId"
+                type="button"
+                class="quiet"
+                :disabled="saving || uploadingAvatar"
+                @click="clearAvatar"
+              >
+                {{ t('avatar.resetDefault') }}
+              </button>
+            </div>
+            <p v-if="avatarError" role="alert" class="error small">{{ avatarError }}</p>
+          </div>
+          <input
+            ref="fileInput"
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif"
+            class="sr-only"
+            @change="onFileChange"
+          >
+        </div>
+
         <div class="group-form-fields">
           <label class="modal-field">
             <span>{{ t('groupForm.nameLabel') }}</span>
@@ -133,8 +231,8 @@ defineExpose({ showModal, close })
 
       <footer class="create-actions modal-actions">
         <p v-if="error" role="alert" class="error">{{ error }}</p>
-        <button type="button" :disabled="saving" @click="close">{{ t('common.cancel') }}</button>
-        <button class="accent" :disabled="saving || !validCount || !name.trim()">
+        <button type="button" :disabled="saving || uploadingAvatar" @click="close">{{ t('common.cancel') }}</button>
+        <button class="accent" :disabled="saving || uploadingAvatar || !validCount || !name.trim()">
           {{ editing ? t('bot.form.saveSettings') : t('groupForm.create') }}
         </button>
       </footer>

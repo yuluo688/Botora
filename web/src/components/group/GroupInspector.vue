@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import BotAvatar from '@/components/bot/BotAvatar.vue'
 import Icon from '@/components/common/Icon.vue'
+import GroupAvatar from './GroupAvatar.vue'
 import { BUSY_BOT_STATES } from '@/constants/taskStates'
 import { useLocale } from '@/composables/useLocale'
 import { formatTaskState } from '@/utils/format'
@@ -42,6 +43,7 @@ function isBusy(bot: Bot): boolean {
     <div class="panel group-summary-card">
       <header class="section-header">
         <div class="group-summary-meta">
+          <GroupAvatar v-if="group.avatar_image_id" :avatar-image-id="group.avatar_image_id" class="group-inspector-avatar" />
           <span>{{ group.mode === 'discuss' ? t('groupForm.mode.discussTrigger') : t('groupForm.mode.mentionTrigger') }}</span>
           <span v-if="group.active_run" class="badge" data-state="running">{{ t('group.discussing') }}</span>
         </div>

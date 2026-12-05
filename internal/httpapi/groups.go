@@ -15,11 +15,12 @@ import (
 )
 
 type groupFields struct {
-	Name      string   `json:"name"`
-	Topic     string   `json:"topic"`
-	Mode      string   `json:"mode"`
-	MaxRounds int      `json:"max_rounds"`
-	MemberIDs []string `json:"member_ids"`
+	Name          string   `json:"name"`
+	Topic         string   `json:"topic"`
+	Mode          string   `json:"mode"`
+	MaxRounds     int      `json:"max_rounds"`
+	MemberIDs     []string `json:"member_ids"`
+	AvatarImageID *string  `json:"avatar_image_id,omitempty"`
 }
 
 func (g *groupFields) normalizeAndValidate() bool {
@@ -39,6 +40,13 @@ func (g *groupFields) normalizeAndValidate() bool {
 	}
 	if g.MaxRounds < 0 {
 		return false
+	}
+	if g.AvatarImageID != nil {
+		trimmed := strings.TrimSpace(*g.AvatarImageID)
+		*g.AvatarImageID = trimmed
+		if trimmed != "" && !store.ValidMediaID(trimmed) {
+			return false
+		}
 	}
 	return len(g.MemberIDs) >= 2 && len(g.MemberIDs) <= 64
 }
@@ -69,7 +77,7 @@ func (a *API) reorderGroups(w http.ResponseWriter, r *http.Request, _ authInfo) 
 	jsonOut(w, 200, list)
 }
 
-func (a *API) createGroup(w http.ResponseWriter, r *http.Request, _ authInfo) {
+func (a *API) createGroup(w http.ResponseWriter, r *http.Request, info authInfo) {
 	var in struct {
 		groupFields
 		Key string `json:"client_request_id"`
@@ -78,7 +86,24 @@ func (a *API) createGroup(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		a.problem(w, r, 400, "invalid_request", "请填写群聊名称（1–40 字符）、至少选择 2 个 Bot 并提供请求编号", nil)
 		return
 	}
-	g, err := a.db.CreateGroup(strings.TrimSpace(in.Key), in.Name, in.Topic, in.Mode, in.MaxRounds, in.MemberIDs)
+	var avatarID string
+	if in.AvatarImageID != nil {
+		avatarID = *in.AvatarImageID
+	}
+	g, err := a.db.CreateGroupWithOptions(store.GroupCreation{
+		Key:           strings.TrimSpace(in.Key),
+		Name:          in.Name,
+		Topic:         in.Topic,
+		Mode:          in.Mode,
+		MaxRounds:     in.MaxRounds,
+		MemberIDs:     in.MemberIDs,
+		AvatarImageID: avatarID,
+		Owner:         info.owner,
+	})
+	if errors.Is(err, store.ErrInvalidAvatar) {
+		a.problem(w, r, 409, "conflict", "自定义头像图片无效或已过期，请重新上传", nil)
+		return
+	}
 	if errors.Is(err, store.ErrConflict) {
 		a.problem(w, r, 409, "conflict", "请求编号冲突或所选成员不可用", nil)
 		return
@@ -90,16 +115,28 @@ func (a *API) createGroup(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	jsonOut(w, 201, g)
 }
 
-func (a *API) updateGroup(w http.ResponseWriter, r *http.Request, _ authInfo) {
+func (a *API) updateGroup(w http.ResponseWriter, r *http.Request, info authInfo) {
 	id := r.PathValue("group")
 	var in groupFields
 	if a.decode(w, r, &in) != nil || !in.normalizeAndValidate() {
 		a.problem(w, r, 400, "invalid_request", "请填写有效的群聊名称、协作模式及至少 2 个成员", nil)
 		return
 	}
-	g, err := a.db.UpdateGroup(id, in.Name, in.Topic, in.Mode, in.MaxRounds, in.MemberIDs)
+	g, err := a.db.UpdateGroupWithOptions(id, store.GroupUpdate{
+		Name:          in.Name,
+		Topic:         in.Topic,
+		Mode:          in.Mode,
+		MaxRounds:     in.MaxRounds,
+		MemberIDs:     in.MemberIDs,
+		AvatarImageID: in.AvatarImageID,
+		Owner:         info.owner,
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		a.problem(w, r, 404, "not_found", "群聊不存在", nil)
+		return
+	}
+	if errors.Is(err, store.ErrInvalidAvatar) {
+		a.problem(w, r, 409, "conflict", "自定义头像图片无效或已过期，请重新上传", nil)
 		return
 	}
 	if errors.Is(err, store.ErrConflict) {
@@ -113,18 +150,31 @@ func (a *API) updateGroup(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	jsonOut(w, 200, g)
 }
 
-func (a *API) groupUI(w http.ResponseWriter, r *http.Request, _ authInfo) {
+func (a *API) groupUI(w http.ResponseWriter, r *http.Request, info authInfo) {
 	id := r.PathValue("group")
 	var in struct {
-		Pinned *bool `json:"pinned"`
+		Pinned        *bool   `json:"pinned"`
+		AvatarImageID *string `json:"avatar_image_id"`
 	}
-	if a.decode(w, r, &in) != nil || in.Pinned == nil {
-		a.problem(w, r, 400, "invalid_request", "置顶选项无效", nil)
+	if a.decode(w, r, &in) != nil || (in.Pinned == nil && in.AvatarImageID == nil) {
+		a.problem(w, r, 400, "invalid_request", "置顶或头像选项无效", nil)
 		return
 	}
-	g, err := a.db.UpdateGroupUI(id, in.Pinned)
+	if in.AvatarImageID != nil {
+		trimmed := strings.TrimSpace(*in.AvatarImageID)
+		*in.AvatarImageID = trimmed
+		if trimmed != "" && !store.ValidMediaID(trimmed) {
+			a.problem(w, r, 400, "invalid_request", "置顶或头像选项无效", nil)
+			return
+		}
+	}
+	g, err := a.db.UpdateGroupUIConfig(id, info.owner, in.Pinned, in.AvatarImageID)
 	if errors.Is(err, sql.ErrNoRows) {
 		a.problem(w, r, 404, "not_found", "群聊不存在", nil)
+		return
+	}
+	if errors.Is(err, store.ErrInvalidAvatar) {
+		a.problem(w, r, 409, "conflict", "自定义头像图片无效或已过期，请重新上传", nil)
 		return
 	}
 	if err != nil {

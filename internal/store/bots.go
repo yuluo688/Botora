@@ -17,6 +17,7 @@ func (s *Store) BotExists(id string) error {
 type BotCreation struct {
 	Key, Name, RequestedRole, Role, Welcome string
 	Config                                  BotConfigUpdate
+	Owner                                   string
 }
 
 func (s *Store) FindBotRequest(req BotCreation) (Bot, bool, error) {
@@ -78,6 +79,15 @@ func (s *Store) CreateBotWithRequest(req BotCreation) (Bot, bool, error) {
 	}
 	encoded := appearanceJSON(appearance)
 	botID := botid.Of(last + 1)
+	if appearance.ImageID != "" {
+		owner := req.Owner
+		if owner == "" {
+			owner = req.Config.Owner
+		}
+		if _, err = syncAvatarImageTx(tx, owner, "avatar:bot:"+botID, "", appearance.ImageID); err != nil {
+			return Bot{}, false, err
+		}
+	}
 	root, err := openBotRoot(s.dir, botID)
 	if err != nil {
 		return Bot{}, false, err

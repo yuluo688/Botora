@@ -190,12 +190,69 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 2px;
   height: 36px;
-  padding-left: 4px;
   color: var(--faint);
   font-size: 12px;
   font-weight: 650;
+}
+
+.sidebar-section-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 9px 0 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.sidebar-section-toggle:hover:not(:disabled) {
+  background: var(--tile-hover);
+  color: var(--text);
+}
+
+.sidebar-section-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-section-count {
+  flex: none;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar-section-chevron {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  transition: transform 140ms ease, color 140ms ease;
+}
+
+.sidebar-section:not(.is-collapsed) .sidebar-section-chevron {
+  transform: rotate(90deg);
+}
+
+.sidebar-section-toggle:hover:not(:disabled) .sidebar-section-chevron {
+  color: var(--text);
+}
+
+.sidebar-section-items {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
 }
 
 .new-bot {
@@ -249,6 +306,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .sidebar-section-chevron,
   .sidebar-section.is-reordering .bot-row:not(.is-dragging) {
     transition: none;
   }
@@ -333,13 +391,36 @@
   overflow: visible;
 }
 
+.bot-avatar-custom {
+  overflow: hidden;
+  border-radius: 26%;
+  background: var(--tile-hover);
+}
+
+.bot-avatar-custom > img,
+.group-avatar-custom > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .bot-row > .bot-avatar,
-.group-row-avatar {
+.group-row-avatar,
+.group-row > .group-avatar-custom {
   width: 30px;
   height: 30px;
 }
 
 .bot-row > .bot-avatar {
+  border-radius: 9px;
+  background: var(--tile-hover);
+}
+
+.group-avatar-custom {
+  display: block;
+  flex: none;
+  overflow: hidden;
   border-radius: 9px;
   background: var(--tile-hover);
 }
@@ -502,4 +583,8 @@
 
 .head-group-avatars .bot-avatar + .bot-avatar {
   margin-left: -6px;
+}
+
+.head-group-avatars .bot-avatar.bot-avatar-custom {
+  box-shadow: 0 0 0 2px var(--main);
 }

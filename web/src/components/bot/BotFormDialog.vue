@@ -87,7 +87,7 @@ const tabs = computed(() => [
 ] as const)
 const tab = ref<BotDialogTab>('profile')
 const mobile = useMediaQuery('(max-width: 600px)')
-const appearanceEditor = ref<{ randomizeSelection: () => void } | null>(null)
+const appearanceEditor = ref<{ randomizeSelection: () => void; isCustomMode: boolean } | null>(null)
 const originalAppearance = ref<NormalizedBotAppearance | null>(null)
 const showMobileAppearance = computed(() => mobile.value && tab.value === 'appearance')
 const showMobileForm = computed(() => mobile.value && !showMobileAppearance.value)
@@ -173,7 +173,7 @@ defineExpose({ showModal, close })
         <h2 id="bot-dialog-title">{{ showMobileAppearance ? t('bot.form.titleAppearance') : editing ? t('bot.form.titleSettings') : t('sidebar.newBot') }}</h2>
       </div>
       <div class="bot-form-header-actions">
-        <button v-if="showMobileAppearance" type="button" class="icon-button" :aria-label="t('bot.form.randomAppearance')" :disabled="saving" @click="appearanceEditor?.randomizeSelection()">
+        <button v-if="showMobileAppearance && !appearanceEditor?.isCustomMode" type="button" class="icon-button" :aria-label="t('bot.form.randomAppearance')" :disabled="saving" @click="appearanceEditor?.randomizeSelection()">
           <Icon name="rotate" :size="16" />
         </button>
         <button type="button" class="icon-button" :aria-label="t('common.close')" :disabled="saving" @click="cancelEdit">

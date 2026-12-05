@@ -208,6 +208,12 @@ func TestTaintGuardsControlPlaneAndExternalHostExec(t *testing.T) {
 			t.Fatalf("expected approved group created: %+v %v", groups, err)
 		}
 	})
+	assertPromptsAndApproves("delete_group", deleteGroupToolName, `{"group_id":"g1"}`, func(t *testing.T) {
+		groups, err := db.Groups()
+		if err != nil || len(groups) != 0 {
+			t.Fatalf("expected approved group deleted: %+v %v", groups, err)
+		}
+	})
 	assertPromptsAndApproves("create_botora_schedule", scheduleToolName, `{"name":"定时核对","goal":"执行核对","kind":"reminder","schedule":"once","delay_seconds":60}`, func(t *testing.T) {
 		routines, err := db.Routines(r.t.BotID)
 		if err != nil || len(routines) != 1 {

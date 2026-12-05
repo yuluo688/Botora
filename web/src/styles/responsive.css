@@ -389,9 +389,19 @@
   .sidebar-section-title {
     height: 36px;
     margin: 0;
-    padding-left: 2px;
+    gap: 8px;
     color: var(--text);
     font-size: 13px;
+  }
+
+  .sidebar-section-toggle {
+    height: 36px;
+    min-height: 36px;
+    padding: 0 8px 0 2px;
+  }
+
+  .sidebar-section-items {
+    gap: 6px;
   }
 
   .sidebar-section .new-bot {
@@ -452,7 +462,8 @@
   }
 
   .bot-row > .bot-avatar,
-  .group-row-avatar {
+  .group-row-avatar,
+  .group-row > .group-avatar-custom {
     width: 32px;
     height: 32px;
   }
@@ -810,6 +821,11 @@
 
   .group-chat-head .head-group-glyph {
     display: grid;
+    width: 30px;
+    height: 30px;
+  }
+
+  .group-chat-head .head-group-custom-avatar {
     width: 30px;
     height: 30px;
   }

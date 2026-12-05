@@ -251,6 +251,8 @@ func (a *API) botChatRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/bots/{bot}/messages", a.auth(a.submitMessage))
 	m.HandleFunc("POST /api/chat-images", a.auth(a.uploadChatImage))
 	m.HandleFunc("GET /api/chat-images/{id}", a.auth(a.getChatImage))
+	m.HandleFunc("POST /api/avatars", a.auth(a.uploadAvatarImage))
+	m.HandleFunc("GET /api/avatars/{id}", a.auth(a.getAvatarImage))
 	m.HandleFunc("POST /api/chat-files", a.auth(a.uploadChatFile))
 	m.HandleFunc("GET /api/chat-files/{id}", a.auth(a.getChatFile))
 }

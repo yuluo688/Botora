@@ -18,13 +18,20 @@ export function normalizeAppearance(
   value?: Partial<BotAppearance> | null,
 ): NormalizedBotAppearance {
   const input = value && typeof value === 'object' ? value : {}
+  const rawImageId = typeof input.imageId === 'string' ? input.imageId.trim() : ''
+  const imageId = /^[0-9a-f]{48}$/.test(rawImageId) ? rawImageId : undefined
   return {
     color: BOT_COLORS.some((c) => c.id === input.color) ? input.color! : 'blue',
     shape: BOT_SHAPES.some((s) => s.id === input.shape) ? input.shape! : 'square',
     style: BOT_EFFECTS.some((e) => e.id === input.style) ? input.style! : 'volume',
     eyes: BOT_EYES.some((e) => e.id === input.eyes) ? input.eyes! : 'round',
     followState: input.followState !== false,
+    ...(imageId ? { imageId } : {}),
   }
+}
+
+export function avatarImageUrl(imageId: string): string {
+  return `/api/avatars/${encodeURIComponent(imageId)}`
 }
 
 export function randomAppearance(): NormalizedBotAppearance {

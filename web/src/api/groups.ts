@@ -25,7 +25,7 @@ export function updateGroup(groupId: string, payload: UpdateGroupPayload): Promi
 
 export function updateGroupUI(
   groupId: string,
-  payload: { pinned?: boolean },
+  payload: { pinned?: boolean; avatar_image_id?: string },
 ): Promise<ChatGroup> {
   return apiRequest<ChatGroup>(`/groups/${groupId}/ui`, 'PATCH', payload)
 }

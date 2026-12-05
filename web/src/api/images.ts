@@ -60,6 +60,14 @@ export function uploadChatImage(
   return uploadBinaryAttachment<ChatImageInfo>('/api/chat-images', blob, name, mimeType, 'api.imageUploadLabel')
 }
 
+export function uploadAvatarImage(
+  blob: Blob,
+  name: string,
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp',
+): Promise<ChatImageInfo> {
+  return uploadBinaryAttachment<ChatImageInfo>('/api/avatars', blob, name, mimeType, 'api.imageUploadLabel')
+}
+
 export function uploadChatFile(
   blob: Blob,
   name: string,

@@ -1,4 +1,6 @@
+import { uploadAvatarImage } from '@/api/images'
 import { translate } from '@/composables/useLocale'
+import type { ChatImageInfo } from '@/types'
 import { DEFAULT_CAPACITY_LIMITS } from './limits'
 
 export type SupportedImageMime = 'image/jpeg' | 'image/png' | 'image/webp'
@@ -13,9 +15,13 @@ export interface PreparedImageUpload {
 export interface PrepareImageOptions {
   maxDimension?: number
   maxBytes?: number
+  directKeepBytes?: number
+  preserveTransparency?: boolean
 }
 
 const DIRECT_KEEP_BYTES = 700 * 1024
+const AVATAR_MAX_DIMENSION = 512
+const AVATAR_DIRECT_KEEP_BYTES = 512 * 1024
 
 function normalizeMime(type: string): SupportedImageMime | null {
   if (type === 'image/jpeg' || type === 'image/jpg') return 'image/jpeg'
@@ -40,6 +46,14 @@ function loadImageElement(url: string): Promise<HTMLImageElement> {
   })
 }
 
+function encodeCanvas(
+  canvas: HTMLCanvasElement,
+  mimeType: SupportedImageMime,
+  quality?: number,
+): Promise<Blob | null> {
+  return new Promise((resolve) => canvas.toBlob(resolve, mimeType, quality))
+}
+
 export async function prepareImageForUpload(
   file: Blob,
   rawName = 'image.png',
@@ -53,6 +67,11 @@ export async function prepareImageForUpload(
     options?.maxBytes && options.maxBytes > 0
       ? options.maxBytes
       : DEFAULT_CAPACITY_LIMITS.chat_input_image_max_bytes
+  const directKeepBytes =
+    options?.directKeepBytes && options.directKeepBytes > 0
+      ? options.directKeepBytes
+      : DIRECT_KEEP_BYTES
+  const preserveTransparency = Boolean(options?.preserveTransparency)
 
   const mime = normalizeMime(file.type)
   const isGif = file.type === 'image/gif'
@@ -64,7 +83,7 @@ export async function prepareImageForUpload(
   if (
     typeof document === 'undefined' ||
     typeof HTMLCanvasElement === 'undefined' ||
-    (mime && !isGif && file.size <= DIRECT_KEEP_BYTES && file.size <= maxBytes)
+    (mime && !isGif && file.size <= directKeepBytes && file.size <= maxBytes)
   ) {
     if (mime) {
       return { blob: file, mimeType: mime, name: rawName, previewUrl }
@@ -84,7 +103,7 @@ export async function prepareImageForUpload(
     const width = Math.max(1, Math.round(srcW * scale))
     const height = Math.max(1, Math.round(srcH * scale))
 
-    if (scale === 1 && mime && file.size <= DIRECT_KEEP_BYTES && file.size <= maxBytes) {
+    if (scale === 1 && !isGif && mime && file.size <= directKeepBytes && file.size <= maxBytes) {
       return { blob: file, mimeType: mime, name: rawName, previewUrl }
     }
 
@@ -98,16 +117,35 @@ export async function prepareImageForUpload(
     }
     ctx.drawImage(img, 0, 0, width, height)
 
-    const targetMime: SupportedImageMime =
-      mime === 'image/png' && file.size <= 1.2 * 1024 * 1024 ? 'image/png' : 'image/jpeg'
-    const encoded = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, targetMime, 0.86),
-    )
+    let targetMime: SupportedImageMime = preserveTransparency
+      ? mime === 'image/webp'
+        ? 'image/webp'
+        : mime === 'image/jpeg'
+          ? 'image/jpeg'
+          : 'image/png'
+      : mime === 'image/png' && file.size <= 1.2 * 1024 * 1024
+        ? 'image/png'
+        : 'image/jpeg'
+
+    let encoded = await encodeCanvas(canvas, targetMime, targetMime === 'image/png' ? undefined : 0.88)
+    if (encoded && encoded.size > maxBytes && targetMime === 'image/png') {
+      const webpFallback = await encodeCanvas(canvas, 'image/webp', 0.86)
+      if (webpFallback && webpFallback.size <= maxBytes) {
+        encoded = webpFallback
+        targetMime = 'image/webp'
+      } else {
+        const jpegFallback = await encodeCanvas(canvas, 'image/jpeg', 0.86)
+        if (jpegFallback) {
+          encoded = jpegFallback
+          targetMime = 'image/jpeg'
+        }
+      }
+    }
     if (!encoded) {
       if (mime) return { blob: file, mimeType: mime, name: rawName, previewUrl }
       throw new Error(translate('imageUpload.compressFailed'))
     }
-    const ext = targetMime === 'image/png' ? 'png' : 'jpg'
+    const ext = targetMime === 'image/png' ? 'png' : targetMime === 'image/webp' ? 'webp' : 'jpg'
     return {
       blob: encoded,
       mimeType: targetMime,
@@ -120,5 +158,27 @@ export async function prepareImageForUpload(
     }
     URL.revokeObjectURL(previewUrl)
     throw err
+  }
+}
+
+export function prepareAvatarForUpload(
+  file: Blob,
+  rawName = 'avatar.png',
+  options?: PrepareImageOptions,
+): Promise<PreparedImageUpload> {
+  return prepareImageForUpload(file, rawName, {
+    maxDimension: AVATAR_MAX_DIMENSION,
+    directKeepBytes: AVATAR_DIRECT_KEEP_BYTES,
+    preserveTransparency: true,
+    ...options,
+  })
+}
+
+export async function uploadCustomAvatar(file: Blob, rawName = 'avatar.png'): Promise<ChatImageInfo> {
+  const prepared = await prepareAvatarForUpload(file, rawName)
+  try {
+    return await uploadAvatarImage(prepared.blob, prepared.name, prepared.mimeType)
+  } finally {
+    URL.revokeObjectURL(prepared.previewUrl)
   }
 }

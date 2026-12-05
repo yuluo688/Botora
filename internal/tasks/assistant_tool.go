@@ -109,6 +109,7 @@ var toolPolicies = map[string]toolPolicy{
 	updateBotToolName:        {trackScope: trackAdmin},
 	deleteBotToolName:        {trackScope: trackAdmin},
 	createGroupToolName:      {trackScope: trackAdmin},
+	deleteGroupToolName:      {trackScope: trackAdmin},
 	"end_group_discussion":   {},
 
 	// Persistent workspace browser

@@ -249,6 +249,12 @@
   display: none;
 }
 
+.group-chat-head .head-group-custom-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+}
+
 .chat-heading h1 {
   font-size: 17px;
   line-height: 24px;
@@ -2381,6 +2387,13 @@ button.send-button.is-stop:hover:not(:disabled) {
 .group-empty-avatars .bot-avatar {
   width: 40px;
   height: 40px;
+}
+
+.chat-empty .group-empty-custom-avatar {
+  width: 64px;
+  height: 64px;
+  border-radius: 18px;
+  margin: 0 auto;
 }
 
 .group-role-tag {

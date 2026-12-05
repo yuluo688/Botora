@@ -15,6 +15,7 @@ import Icon from '@/components/common/Icon.vue'
 import ImageLightbox from '@/components/common/ImageLightbox.vue'
 import MessageActionPopover from '@/components/common/MessageActionPopover.vue'
 import ToastNotification from '@/components/common/ToastNotification.vue'
+import GroupAvatar from '@/components/group/GroupAvatar.vue'
 import {
   copyMessageToClipboard,
   useChatThread,
@@ -704,7 +705,12 @@ watch(
       >
         <p v-if="!conversation" class="muted">{{ t('group.syncing') }}</p>
         <div v-else-if="!visibleMessages.length && !queuedBarItems.length" class="chat-empty">
-          <div class="group-empty-avatars">
+          <GroupAvatar
+            v-if="group.avatar_image_id"
+            :avatar-image-id="group.avatar_image_id"
+            class="group-empty-custom-avatar"
+          />
+          <div v-else class="group-empty-avatars">
             <BotAvatar
               v-for="m in members"
               :key="m.id"

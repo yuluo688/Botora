@@ -17,6 +17,7 @@ type BotAppearance struct {
 	Style       string `json:"style"`
 	Eyes        string `json:"eyes"`
 	FollowState *bool  `json:"followState,omitempty"`
+	ImageID     string `json:"imageId,omitempty"`
 }
 
 var (
@@ -60,7 +61,8 @@ func (a BotAppearance) Valid() bool {
 	return slices.Contains(validBotColors, a.Color) &&
 		slices.Contains(validBotShapes, a.Shape) &&
 		slices.Contains(validBotStyles, a.Style) &&
-		slices.Contains(validBotEyes, a.Eyes)
+		slices.Contains(validBotEyes, a.Eyes) &&
+		(a.ImageID == "" || ValidMediaID(a.ImageID))
 }
 
 // GenerateDefaultRole produces a Chinese role description from a Bot name when none is supplied.
@@ -129,6 +131,7 @@ func DefaultBotWelcomeForLocale(name, role string, loc i18n.Locale) string {
 	return i18n.Localize(loc, "你好！我是「"+name+"」，已经准备就绪。请问有什么需要我帮你的吗？")
 }
 func (a BotAppearance) Normalized() BotAppearance {
+	a.ImageID = strings.TrimSpace(a.ImageID)
 	if !a.Valid() {
 		return DefaultBotAppearance()
 	}
@@ -195,6 +198,7 @@ type BotConfigUpdate struct {
 	MCPServers      *[]string
 	Skills          *[]string
 	HostControl     *string
+	Owner           string
 }
 
 // UpdateBotConfig atomically applies any non-nil Bot configuration fields for an active Bot.
@@ -213,6 +217,23 @@ func (s *Store) UpdateBotConfig(id string, patch BotConfigUpdate) (Bot, error) {
 			return Bot{}, err
 		}
 	}
+	var staleKeys []string
+	if patch.Appearance != nil {
+		var rawPrev string
+		var archived bool
+		if err := tx.QueryRow(`SELECT appearance, archived FROM bots WHERE id=?`, id).Scan(&rawPrev, &archived); err != nil {
+			return Bot{}, err
+		}
+		if archived {
+			return Bot{}, sql.ErrNoRows
+		}
+		prevApp := parseAppearance(rawPrev)
+		nextApp := patch.Appearance.Normalized()
+		staleKeys, err = syncAvatarImageTx(tx, patch.Owner, "avatar:bot:"+id, prevApp.ImageID, nextApp.ImageID)
+		if err != nil {
+			return Bot{}, err
+		}
+	}
 	if err := applyBotConfig(tx, id, patch); err != nil {
 		return Bot{}, err
 	}
@@ -228,7 +249,11 @@ func (s *Store) UpdateBotConfig(id string, patch BotConfigUpdate) (Bot, error) {
 	if b.Archived {
 		return Bot{}, sql.ErrNoRows
 	}
-	return b, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return Bot{}, err
+	}
+	s.deleteMediaKeys(staleKeys...)
+	return b, nil
 }
 
 func validateBotConfig(patch BotConfigUpdate) error {

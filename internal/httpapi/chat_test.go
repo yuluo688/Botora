@@ -119,6 +119,7 @@ func TestChatThroughHTTPQueueAndResponses(t *testing.T) {
 			"update_bot":             true,
 			"delete_bot":             true,
 			"create_group":           true,
+			"delete_group":           true,
 			"get_delegated_task":     true,
 			"report_blocked":         true,
 			"memory_search":          true,

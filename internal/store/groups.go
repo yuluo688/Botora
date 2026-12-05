@@ -15,19 +15,26 @@ import (
 )
 
 type ChatGroup struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Topic       string    `json:"topic"`
-	Mode        string    `json:"mode"`
-	MaxRounds   int       `json:"max_rounds"`
-	Pinned      bool      `json:"pinned"`
-	Archived    bool      `json:"archived,omitempty"`
-	MemberIDs   []string  `json:"member_ids"`
-	Members     []Bot     `json:"members,omitempty"`
-	Preview     string    `json:"preview,omitempty"`
-	LastMessage string    `json:"last_message_at,omitempty"`
-	ActiveRun   *GroupRun `json:"active_run,omitempty"`
-	LastRun     *GroupRun `json:"last_run,omitempty"`
+	ID            string    `json:"id"`
+	Name          string    `json:"name"`
+	Topic         string    `json:"topic"`
+	Mode          string    `json:"mode"`
+	MaxRounds     int       `json:"max_rounds"`
+	AvatarImageID string    `json:"avatar_image_id,omitempty"`
+	Pinned        bool      `json:"pinned"`
+	Archived      bool      `json:"archived,omitempty"`
+	MemberIDs     []string  `json:"member_ids"`
+	Members       []Bot     `json:"members,omitempty"`
+	Preview       string    `json:"preview,omitempty"`
+	LastMessage   string    `json:"last_message_at,omitempty"`
+	ActiveRun     *GroupRun `json:"active_run,omitempty"`
+	LastRun       *GroupRun `json:"last_run,omitempty"`
+}
+
+const groupAvatarPrefix = "group_avatar_v1:"
+
+func groupAvatarKey(groupID string) string {
+	return groupAvatarPrefix + groupID
 }
 
 type GroupRun struct {
@@ -184,16 +191,80 @@ func validGroupFields(name, topic, mode string, maxRounds int, memberIDs []strin
 	return nil
 }
 
+type GroupCreation struct {
+	Key           string
+	Name          string
+	Topic         string
+	Mode          string
+	MaxRounds     int
+	MemberIDs     []string
+	AvatarImageID string
+	Owner         string
+}
+
+type GroupUpdate struct {
+	Name          string
+	Topic         string
+	Mode          string
+	MaxRounds     int
+	MemberIDs     []string
+	AvatarImageID *string
+	Owner         string
+}
+
+func setGroupAvatarTx(tx *sql.Tx, owner, groupID, nextID string) ([]string, error) {
+	nextID = strings.TrimSpace(nextID)
+	if nextID != "" && !ValidMediaID(nextID) {
+		return nil, ErrInvalidAvatar
+	}
+	var prevID string
+	err := tx.QueryRow(`SELECT value FROM settings WHERE key=?`, groupAvatarKey(groupID)).Scan(&prevID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	prevID = strings.TrimSpace(prevID)
+	staleKeys, err := syncAvatarImageTx(tx, owner, "avatar:group:"+groupID, prevID, nextID)
+	if err != nil {
+		return nil, err
+	}
+	if nextID == "" {
+		if _, err := tx.Exec(`DELETE FROM settings WHERE key=?`, groupAvatarKey(groupID)); err != nil {
+			return nil, err
+		}
+	} else {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)`, groupAvatarKey(groupID), nextID); err != nil {
+			return nil, err
+		}
+	}
+	return staleKeys, nil
+}
+
 func (s *Store) CreateGroup(key, name, topic, mode string, maxRounds int, memberIDs []string) (ChatGroup, error) {
-	name = strings.TrimSpace(name)
-	topic = strings.TrimSpace(topic)
+	return s.CreateGroupWithOptions(GroupCreation{
+		Key:       key,
+		Name:      name,
+		Topic:     topic,
+		Mode:      mode,
+		MaxRounds: maxRounds,
+		MemberIDs: memberIDs,
+	})
+}
+
+func (s *Store) CreateGroupWithOptions(opt GroupCreation) (ChatGroup, error) {
+	name := strings.TrimSpace(opt.Name)
+	topic := strings.TrimSpace(opt.Topic)
+	mode := opt.Mode
 	if mode == "" {
 		mode = "discuss"
 	}
-	if err := validGroupFields(name, topic, mode, maxRounds, memberIDs); err != nil {
+	avatarID := strings.TrimSpace(opt.AvatarImageID)
+	if avatarID != "" && !ValidMediaID(avatarID) {
+		return ChatGroup{}, ErrInvalidAvatar
+	}
+	if err := validGroupFields(name, topic, mode, opt.MaxRounds, opt.MemberIDs); err != nil {
 		return ChatGroup{}, err
 	}
-	membersJSONBytes, _ := json.Marshal(memberIDs)
+	membersJSONBytes, _ := json.Marshal(opt.MemberIDs)
 	membersJSON := string(membersJSONBytes)
 
 	tx, err := s.db.Begin()
@@ -203,19 +274,26 @@ func (s *Store) CreateGroup(key, name, topic, mode string, maxRounds int, member
 	defer tx.Rollback()
 
 	var existingID, savedName, savedTopic, savedMembers string
-	err = tx.QueryRow(`SELECT group_id,name,topic,members FROM group_requests WHERE request_id=?`, key).
+	err = tx.QueryRow(`SELECT group_id,name,topic,members FROM group_requests WHERE request_id=?`, opt.Key).
 		Scan(&existingID, &savedName, &savedTopic, &savedMembers)
 	if err == nil {
 		if savedName != name || savedTopic != topic || savedMembers != membersJSON {
 			return ChatGroup{}, ErrConflict
 		}
-		return s.loadGroupTx(tx, existingID)
+		g, loadErr := s.loadGroupTx(tx, existingID)
+		if loadErr != nil {
+			return ChatGroup{}, loadErr
+		}
+		if g.AvatarImageID != avatarID {
+			return ChatGroup{}, ErrConflict
+		}
+		return g, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return ChatGroup{}, err
 	}
 
-	for _, id := range memberIDs {
+	for _, id := range opt.MemberIDs {
 		var ok int
 		if err := tx.QueryRow(`SELECT 1 FROM bots WHERE id=? AND archived=0`, id).Scan(&ok); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -232,16 +310,21 @@ func (s *Store) CreateGroup(key, name, topic, mode string, maxRounds int, member
 	groupID := fmt.Sprintf("g%d", last+1)
 	ts := now()
 	if _, err := tx.Exec(`INSERT INTO chat_groups(id,name,topic,mode,max_rounds,pinned,archived,created_at,updated_at) VALUES(?,?,?,?,?,0,0,?,?)`,
-		groupID, name, topic, mode, maxRounds, ts, ts); err != nil {
+		groupID, name, topic, mode, opt.MaxRounds, ts, ts); err != nil {
 		return ChatGroup{}, err
 	}
-	for i, botID := range memberIDs {
+	for i, botID := range opt.MemberIDs {
 		if _, err := tx.Exec(`INSERT INTO group_members(group_id,bot_id,position,joined_at) VALUES(?,?,?,?)`, groupID, botID, i, ts); err != nil {
 			return ChatGroup{}, err
 		}
 	}
+	if avatarID != "" {
+		if _, err := setGroupAvatarTx(tx, opt.Owner, groupID, avatarID); err != nil {
+			return ChatGroup{}, err
+		}
+	}
 	if _, err := tx.Exec(`INSERT INTO group_requests(group_id,request_id,name,topic,members) VALUES(?,?,?,?,?)`,
-		groupID, key, name, topic, membersJSON); err != nil {
+		groupID, opt.Key, name, topic, membersJSON); err != nil {
 		return ChatGroup{}, err
 	}
 	g, err := s.loadGroupTx(tx, groupID)
@@ -255,12 +338,22 @@ func (s *Store) CreateGroup(key, name, topic, mode string, maxRounds int, member
 }
 
 func (s *Store) UpdateGroup(id, name, topic, mode string, maxRounds int, memberIDs []string) (ChatGroup, error) {
+	return s.UpdateGroupWithOptions(id, GroupUpdate{
+		Name:      name,
+		Topic:     topic,
+		Mode:      mode,
+		MaxRounds: maxRounds,
+		MemberIDs: memberIDs,
+	})
+}
+
+func (s *Store) UpdateGroupWithOptions(id string, opt GroupUpdate) (ChatGroup, error) {
 	if !ValidGroupID(id) {
 		return ChatGroup{}, sql.ErrNoRows
 	}
-	name = strings.TrimSpace(name)
-	topic = strings.TrimSpace(topic)
-	if err := validGroupFields(name, topic, mode, maxRounds, memberIDs); err != nil {
+	name := strings.TrimSpace(opt.Name)
+	topic := strings.TrimSpace(opt.Topic)
+	if err := validGroupFields(name, topic, opt.Mode, opt.MaxRounds, opt.MemberIDs); err != nil {
 		return ChatGroup{}, err
 	}
 	tx, err := s.db.Begin()
@@ -272,7 +365,7 @@ func (s *Store) UpdateGroup(id, name, topic, mode string, maxRounds int, memberI
 	if err := tx.QueryRow(`SELECT 1 FROM chat_groups WHERE id=? AND archived=0`, id).Scan(&exists); err != nil {
 		return ChatGroup{}, err
 	}
-	for _, botID := range memberIDs {
+	for _, botID := range opt.MemberIDs {
 		var ok int
 		if err := tx.QueryRow(`SELECT 1 FROM bots WHERE id=? AND archived=0`, botID).Scan(&ok); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -283,14 +376,21 @@ func (s *Store) UpdateGroup(id, name, topic, mode string, maxRounds int, memberI
 	}
 	ts := now()
 	if _, err := tx.Exec(`UPDATE chat_groups SET name=?,topic=?,mode=?,max_rounds=?,updated_at=? WHERE id=?`,
-		name, topic, mode, maxRounds, ts, id); err != nil {
+		name, topic, opt.Mode, opt.MaxRounds, ts, id); err != nil {
 		return ChatGroup{}, err
 	}
 	if _, err := tx.Exec(`DELETE FROM group_members WHERE group_id=?`, id); err != nil {
 		return ChatGroup{}, err
 	}
-	for i, botID := range memberIDs {
+	for i, botID := range opt.MemberIDs {
 		if _, err := tx.Exec(`INSERT INTO group_members(group_id,bot_id,position,joined_at) VALUES(?,?,?,?)`, id, botID, i, ts); err != nil {
+			return ChatGroup{}, err
+		}
+	}
+	var staleKeys []string
+	if opt.AvatarImageID != nil {
+		staleKeys, err = setGroupAvatarTx(tx, opt.Owner, id, *opt.AvatarImageID)
+		if err != nil {
 			return ChatGroup{}, err
 		}
 	}
@@ -301,36 +401,54 @@ func (s *Store) UpdateGroup(id, name, topic, mode string, maxRounds int, memberI
 	if err := s.commitEvents(tx); err != nil {
 		return ChatGroup{}, err
 	}
+	s.deleteMediaKeys(staleKeys...)
 	return g, nil
 }
 
 func (s *Store) UpdateGroupUI(id string, pinned *bool) (ChatGroup, error) {
+	return s.UpdateGroupUIConfig(id, "", pinned, nil)
+}
+
+func (s *Store) UpdateGroupUIConfig(id, owner string, pinned *bool, avatarImageID *string) (ChatGroup, error) {
 	if !ValidGroupID(id) {
 		return ChatGroup{}, sql.ErrNoRows
 	}
-	if pinned != nil {
-		tx, err := s.db.Begin()
-		if err != nil {
+	if pinned == nil && avatarImageID == nil {
+		return s.Group(id)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return ChatGroup{}, err
+	}
+	defer tx.Rollback()
+	var prevPinned bool
+	if err := tx.QueryRow(`SELECT pinned FROM chat_groups WHERE id=? AND archived=0`, id).Scan(&prevPinned); err != nil {
+		return ChatGroup{}, err
+	}
+	if pinned != nil && *pinned != prevPinned {
+		if _, err := tx.Exec(`UPDATE chat_groups SET pinned=? WHERE id=? AND archived=0`, *pinned, id); err != nil {
 			return ChatGroup{}, err
 		}
-		defer tx.Rollback()
-		var prevPinned bool
-		if err := tx.QueryRow(`SELECT pinned FROM chat_groups WHERE id=? AND archived=0`, id).Scan(&prevPinned); err != nil {
-			return ChatGroup{}, err
-		}
-		if *pinned != prevPinned {
-			if _, err := tx.Exec(`UPDATE chat_groups SET pinned=? WHERE id=? AND archived=0`, *pinned, id); err != nil {
-				return ChatGroup{}, err
-			}
-			if err := syncPinnedPosition(tx, groupOrderSpec, id, *pinned); err != nil {
-				return ChatGroup{}, err
-			}
-		}
-		if err := s.commitEvents(tx); err != nil {
+		if err := syncPinnedPosition(tx, groupOrderSpec, id, *pinned); err != nil {
 			return ChatGroup{}, err
 		}
 	}
-	return s.Group(id)
+	var staleKeys []string
+	if avatarImageID != nil {
+		staleKeys, err = setGroupAvatarTx(tx, owner, id, *avatarImageID)
+		if err != nil {
+			return ChatGroup{}, err
+		}
+	}
+	g, err := s.loadGroupTx(tx, id)
+	if err != nil {
+		return ChatGroup{}, err
+	}
+	if err := s.commitEvents(tx); err != nil {
+		return ChatGroup{}, err
+	}
+	s.deleteMediaKeys(staleKeys...)
+	return g, nil
 }
 
 func (s *Store) ArchiveGroup(id string, archived bool) (ChatGroup, error) {
@@ -424,6 +542,10 @@ func (s *Store) loadGroupTx(q interface {
 		Scan(&g.ID, &g.Name, &g.Topic, &g.Mode, &g.MaxRounds, &g.Pinned, &g.Archived)
 	if err != nil {
 		return ChatGroup{}, err
+	}
+	var avatarID string
+	if err := q.QueryRow(`SELECT value FROM settings WHERE key=?`, groupAvatarKey(id)).Scan(&avatarID); err == nil && ValidMediaID(avatarID) {
+		g.AvatarImageID = avatarID
 	}
 	mRows, err := q.Query(`SELECT b.id,b.name,b.role,b.appearance,b.model_provider_id,b.model_id,b.reasoning_effort,b.pinned,b.archived
 		FROM group_members m JOIN bots b ON b.id=m.bot_id

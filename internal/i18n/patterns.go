@@ -594,6 +594,11 @@ func init() {
 			En:   "Created group \"%s\" (%s)",
 			Ja:   "グループ「%s」(%s) を作成しました",
 		}),
+		fmtPattern(regexp.MustCompile(`^已删除群聊「(.+)」\(([^)]+)\)$`), map[Locale]string{
+			ZhTW: "已刪除群聊「%s」(%s)",
+			En:   "Deleted group \"%s\" (%s)",
+			Ja:   "グループ「%s」(%s) を削除しました",
+		}),
 		fmtPattern(regexp.MustCompile(`^已在 Bot 工作区浏览器打开「(.+)」。$`), map[Locale]string{
 			ZhTW: "已在 Bot 工作區瀏覽器開啟「%s」。",
 			En:   "Opened \"%s\" in the Bot browser.",

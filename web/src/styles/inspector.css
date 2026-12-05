@@ -1353,7 +1353,14 @@ pre.document-content {
 .group-summary-meta {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
+}
+
+.group-inspector-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
 }
 
 .group-summary-actions {
@@ -1485,6 +1492,10 @@ pre.document-content {
 .group-member-chip .bot-avatar {
   width: 18px;
   height: 18px;
+}
+
+.group-member-chip .bot-avatar-custom {
+  border-radius: 50%;
 }
 
 .group-member-chip.active {

@@ -88,6 +88,9 @@ func (in *botFields) valid() bool {
 			return false
 		}
 	}
+	if in.Appearance != nil {
+		in.Appearance.ImageID = strings.TrimSpace(in.Appearance.ImageID)
+	}
 	return (in.Appearance == nil || in.Appearance.Valid()) && validIDList(in.MCPServers, false) && validIDList(in.Skills, true)
 }
 
@@ -98,7 +101,7 @@ func (in botFields) config() store.BotConfigUpdate {
 	}
 }
 
-func (a *API) createBot(w http.ResponseWriter, r *http.Request, _ authInfo) {
+func (a *API) createBot(w http.ResponseWriter, r *http.Request, info authInfo) {
 	var in struct {
 		botFields
 		Key string `json:"client_request_id"`
@@ -108,7 +111,7 @@ func (a *API) createBot(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		return
 	}
 	key := strings.TrimSpace(in.Key)
-	req := store.BotCreation{Key: key, Name: in.Name, RequestedRole: in.Role, Config: in.config()}
+	req := store.BotCreation{Key: key, Name: in.Name, RequestedRole: in.Role, Config: in.config(), Owner: info.owner}
 	if existing, found, err := a.db.FindBotRequest(req); err != nil {
 		a.chatError(w, r, err)
 		return
@@ -141,7 +144,7 @@ func (a *API) createBot(w http.ResponseWriter, r *http.Request, _ authInfo) {
 	jsonOut(w, 201, b)
 }
 
-func (a *API) updateBot(w http.ResponseWriter, r *http.Request, _ authInfo) {
+func (a *API) updateBot(w http.ResponseWriter, r *http.Request, info authInfo) {
 	var in botFields
 	if a.decode(w, r, &in) != nil {
 		a.problem(w, r, 400, "invalid_request", "Bot 设置格式无效", nil)
@@ -152,7 +155,7 @@ func (a *API) updateBot(w http.ResponseWriter, r *http.Request, _ authInfo) {
 		return
 	}
 	patch := in.config()
-	patch.Name, patch.Role = &in.Name, &in.Role
+	patch.Name, patch.Role, patch.Owner = &in.Name, &in.Role, info.owner
 	b, err := a.db.UpdateBotConfig(r.PathValue("bot"), patch)
 	if err != nil {
 		a.chatError(w, r, err)
@@ -408,6 +411,8 @@ func (a *API) chatError(w http.ResponseWriter, r *http.Request, err error) {
 		a.problem(w, r, 413, "file_too_large", fmt.Sprintf("单条消息附件与图片合计不能超过 %s", limits.FormatBytes(a.limits().ChatMessageMaxTotalBytes)), nil)
 	case errors.Is(err, store.ErrInvalidQuote):
 		a.problem(w, r, 400, "invalid_request", "引用消息格式无效", nil)
+	case errors.Is(err, store.ErrInvalidAvatar):
+		a.problem(w, r, 409, "conflict", "自定义头像图片无效或已过期，请重新上传", nil)
 	case errors.Is(err, store.ErrConflict):
 		a.problem(w, r, 409, "conflict", "请求编号已用于另一项任务", nil)
 	default:

@@ -24,6 +24,7 @@ const (
 	updateBotToolName   = "update_bot"
 	deleteBotToolName   = "delete_bot"
 	createGroupToolName = "create_group"
+	deleteGroupToolName = "delete_group"
 )
 
 type createBotToolInput struct {
@@ -56,11 +57,15 @@ type updateBotToolInput struct {
 	ModelID               *string   `json:"model_id,omitempty" jsonschema_description:"Model ID (pair with model_provider_id)"`
 	MCPServers            *[]string `json:"mcp_servers,omitempty" jsonschema_description:"Enabled MCP server IDs ([] clears)"`
 	Skills                *[]string `json:"skills,omitempty" jsonschema_description:"Enabled Skill IDs ([] clears)"`
-	HostControl           *string   `json:"host_control,omitempty" jsonschema:"enum=off,enum=standard,enum=full" jsonschema_description:"Host control (off or standard; full forbidden via chat)"`
+	HostControl           *string   `json:"host_control,omitempty" jsonschema:"enum=off,enum=standard,enum=full" jsonschema_description:"Host control level (off, standard, or full; elevating permissions requires user confirmation)"`
 }
 
 type deleteBotToolInput struct {
 	BotID string `json:"bot_id" jsonschema:"required" jsonschema_description:"Target idle Bot ID or unique name (cannot delete self or busy Bot)"`
+}
+
+type deleteGroupToolInput struct {
+	GroupID string `json:"group_id" jsonschema:"required" jsonschema_description:"Target idle group chat ID (e.g. g1, g2) or unique group name (cannot delete a group with a running discussion)"`
 }
 
 // PrepareBotProfile resolves a role (generating from name via model or fallback
@@ -122,6 +127,12 @@ func (a *assistantRun) createGroupTool(gen uint64) tool.BaseTool {
 		a.runCreateGroupTool)
 }
 
+func (a *assistantRun) deleteGroupTool(gen uint64) tool.BaseTool {
+	return newGatedTool(a, gen, deleteGroupToolName,
+		"Delete an idle multi-Bot group chat (cannot delete a group whose discussion is currently running) after user confirmation. Check list_collaborator_bots first.",
+		a.runDeleteGroupTool)
+}
+
 func (a *assistantRun) runCreateBotTool(ctx context.Context, in createBotToolInput) (any, error) {
 	name := strings.TrimSpace(in.Name)
 	role := strings.TrimSpace(in.Role)
@@ -157,10 +168,10 @@ func (a *assistantRun) runCreateBotTool(ctx context.Context, in createBotToolInp
 		}{Name: name, Role: role, HostControl: hostControl, Greeting: greeting})
 		sum := sha256.Sum256(canonical)
 		confirmKey := fmt.Sprintf("create_bot:%x", sum)
-		if !a.consumeHostApproval(confirmKey, "") {
-			desc := fmt.Sprintf("当前任务已读取非对话框数据，为防止间接提示词注入，请确认是否新建以下 Bot：\n名称：%s\n宿主机权限：%s\n分工：%s",
-				name, hostControl, clipHostNotice(role, 200))
-			return a.requestActionConfirmation(ctx, confirmKey, "确认新建 Bot「"+name+"」", desc, "新建 Bot「"+name+"」")
+		desc := fmt.Sprintf("当前任务已读取非对话框数据，为防止间接提示词注入，请确认是否新建以下 Bot：\n名称：%s\n宿主机权限：%s\n分工：%s",
+			name, hostControl, clipHostNotice(role, 200))
+		if res, ok, err := a.confirmOrProceed(ctx, confirmKey, "确认新建 Bot「"+name+"」", desc, "新建 Bot「"+name+"」"); !ok {
+			return res, err
 		}
 	}
 
@@ -438,21 +449,18 @@ func (a *assistantRun) runUpdateBotTool(ctx context.Context, in updateBotToolInp
 	}
 	needsConfirmation := false
 	upgradeConfirm := false
+	var prevHostControl, targetHostControl string
 	if in.HostControl != nil {
 		hc := strings.TrimSpace(*in.HostControl)
 		if !store.ValidHostControl(hc) {
 			return nil, errors.New("宿主机控制级别仅支持 off、standard 或 full")
 		}
 		currentHC := store.NormalizeHostControl(target.HostControl)
-		if hc == store.HostControlFull && currentHC != store.HostControlFull {
-			return nil, errors.New("出于安全限制，不能通过对话将宿主机控制权限设为完全控制（full）；如需完全控制请在界面设置中手动开启")
-		}
-		if hc == store.HostControlStandard && currentHC == store.HostControlOff {
-			if a.hostControl == store.HostControlOff {
-				return nil, errors.New("当前 Bot 未启用宿主机控制权限，无法通过对话为 Bot 开启宿主机控制；请在界面设置中手动开启")
-			}
+		if hostControlRank(hc) > hostControlRank(currentHC) {
 			needsConfirmation = true
 			upgradeConfirm = true
+			prevHostControl = currentHC
+			targetHostControl = hc
 		}
 		patch.HostControl = &hc
 	}
@@ -468,17 +476,27 @@ func (a *assistantRun) runUpdateBotTool(ctx context.Context, in updateBotToolInp
 		}{TargetID: target.ID, Input: in})
 		sum := sha256.Sum256(canonical)
 		key := fmt.Sprintf("update_bot:%x", sum)
-		if !a.consumeHostApproval(key, "") {
-			title := "确认修改 Bot「" + target.Name + "」配置"
-			desc := fmt.Sprintf("当前任务已读取非对话框数据，为防止间接提示词注入，请确认对 Bot「%s」(%s) 的配置修改：%s",
-				target.Name, target.ID, summarizeBotUpdateFields(patch))
-			summary := "修改 Bot「" + target.Name + "」配置"
-			if upgradeConfirm {
+		title := "确认修改 Bot「" + target.Name + "」配置"
+		desc := fmt.Sprintf("当前任务已读取非对话框数据，为防止间接提示词注入，请确认对 Bot「%s」(%s) 的配置修改：%s",
+			target.Name, target.ID, summarizeBotUpdateFields(patch))
+		summary := "修改 Bot「" + target.Name + "」配置"
+		if upgradeConfirm {
+			if targetHostControl == store.HostControlFull {
+				title = "确认开启完全电脑控制权限"
+				desc = fmt.Sprintf("即将把 Bot「%s」(%s) 的电脑控制权限从 %s 调整为 full（常规桌面、文件和应用操作将免确认执行）。", target.Name, target.ID, prevHostControl)
+				summary = "将 Bot「" + target.Name + "」电脑控制权限调整为 full"
+			} else {
 				title = "确认开启宿主机控制权限"
-				desc = fmt.Sprintf("即将把 Bot「%s」(%s) 的宿主机控制权限从 off 调整为 standard。\n请确认是否继续。", target.Name, target.ID)
+				desc = fmt.Sprintf("即将把 Bot「%s」(%s) 的宿主机控制权限从 %s 调整为 %s。", target.Name, target.ID, prevHostControl, targetHostControl)
 				summary = "开启 Bot「" + target.Name + "」宿主机控制"
 			}
-			return a.requestActionConfirmation(ctx, key, title, desc, summary)
+			if extra := summarizeBotUpdateExtraFields(patch); extra != "" {
+				desc += "\n同时修改：" + extra
+			}
+			desc += "\n请确认是否继续。"
+		}
+		if res, ok, err := a.confirmOrProceed(ctx, key, title, desc, summary); !ok {
+			return res, err
 		}
 	}
 
@@ -524,10 +542,10 @@ func (a *assistantRun) runDeleteBotTool(ctx context.Context, in deleteBotToolInp
 	}
 
 	key := "delete_bot:" + target.ID
-	if !a.consumeHostApproval(key, "") {
-		title := "确认删除 Bot「" + target.Name + "」"
-		desc := fmt.Sprintf("将从工作台列表移除 Bot「%s」(%s)，并停用其名下的所有定时任务。\n此操作在界面中不可撤销，请确认是否继续。", target.Name, target.ID)
-		return a.requestActionConfirmation(ctx, key, title, desc, "删除 Bot「"+target.Name+"」("+target.ID+")")
+	title := "确认删除 Bot「" + target.Name + "」"
+	desc := fmt.Sprintf("将从工作台列表移除 Bot「%s」(%s)，并停用其名下的所有定时任务。\n此操作在界面中不可撤销，请确认是否继续。", target.Name, target.ID)
+	if res, ok, err := a.confirmOrProceed(ctx, key, title, desc, "删除 Bot「"+target.Name+"」("+target.ID+")"); !ok {
+		return res, err
 	}
 
 	latest, err := a.s.db.Bot(target.ID)
@@ -604,10 +622,10 @@ func (a *assistantRun) runCreateGroupTool(ctx context.Context, in createGroupToo
 		}{Name: name, Topic: topic, Mode: mode, MaxRounds: in.MaxRounds, Members: resolved})
 		sum := sha256.Sum256(canonical)
 		confirmKey := fmt.Sprintf("create_group:%x", sum)
-		if !a.consumeHostApproval(confirmKey, "") {
-			desc := fmt.Sprintf("当前任务已读取非对话框数据，为防止间接提示词注入，请确认是否新建群聊：\n名称：%s\n成员：%s\n主题：%s",
-				name, strings.Join(resolved, "、"), clipHostNotice(topic, 160))
-			return a.requestActionConfirmation(ctx, confirmKey, "确认新建群聊「"+name+"」", desc, "新建群聊「"+name+"」")
+		desc := fmt.Sprintf("当前任务已读取非对话框数据，为防止间接提示词注入，请确认是否新建群聊：\n名称：%s\n成员：%s\n主题：%s",
+			name, strings.Join(resolved, "、"), clipHostNotice(topic, 160))
+		if res, ok, err := a.confirmOrProceed(ctx, confirmKey, "确认新建群聊「"+name+"」", desc, "新建群聊「"+name+"」"); !ok {
+			return res, err
 		}
 	}
 
@@ -628,7 +646,130 @@ func (a *assistantRun) runCreateGroupTool(ctx context.Context, in createGroupToo
 	}, nil
 }
 
+func (a *assistantRun) resolveActiveGroup(raw string) (store.ChatGroup, error) {
+	token := strings.TrimSpace(raw)
+	if token == "" {
+		return store.ChatGroup{}, errors.New("请提供有效的群聊 ID")
+	}
+	groups, err := a.s.db.Groups()
+	if err != nil {
+		return store.ChatGroup{}, errors.New("无法读取当前工作台群聊列表")
+	}
+	byID := make(map[string]store.ChatGroup, len(groups))
+	byName := make(map[string]string, len(groups))
+	dupName := make(map[string]bool)
+	for _, g := range groups {
+		if g.Archived {
+			continue
+		}
+		byID[g.ID] = g
+		if _, exists := byName[g.Name]; exists {
+			dupName[g.Name] = true
+		} else {
+			byName[g.Name] = g.ID
+		}
+	}
+	id := token
+	if !store.ValidGroupID(id) {
+		matched, ok := byName[token]
+		if !ok || dupName[token] {
+			return store.ChatGroup{}, errors.New("未找到唯一匹配的群聊「" + token + "」，请先用 list_collaborator_bots 查看准确的 group_id")
+		}
+		id = matched
+	}
+	g, ok := byID[id]
+	if !ok {
+		return store.ChatGroup{}, errors.New("群聊 " + id + " 不存在或已删除")
+	}
+	full, err := a.s.db.Group(g.ID)
+	if err != nil || full.Archived {
+		return store.ChatGroup{}, errors.New("群聊 " + g.ID + " 不存在或已删除")
+	}
+	return full, nil
+}
+
+func (a *assistantRun) runDeleteGroupTool(ctx context.Context, in deleteGroupToolInput) (any, error) {
+	target, err := a.resolveActiveGroup(in.GroupID)
+	if err != nil {
+		return nil, err
+	}
+	if a.isGroup {
+		if info, gerr := a.s.db.GroupTaskContext(a.r.t, 0); gerr == nil && info.Group.ID == target.ID {
+			return nil, errors.New("无法在当前群聊讨论中删除该群聊自身，请切换至单独 Bot 对话后再删除")
+		}
+	}
+	if target.ActiveRun != nil && target.ActiveRun.State == "running" {
+		return nil, errors.New("群聊「" + target.Name + "」(" + target.ID + ") 当前正在讨论中，请先停止讨论后再删除")
+	}
+
+	key := "delete_group:" + target.ID
+	title := "确认删除群聊「" + target.Name + "」"
+	desc := fmt.Sprintf("将从工作台列表移除群聊「%s」(%s)（共 %d 名成员）。\n此操作在界面中不可撤销，请确认是否继续。", target.Name, target.ID, len(target.MemberIDs))
+	if res, ok, err := a.confirmOrProceed(ctx, key, title, desc, "删除群聊「"+target.Name+"」("+target.ID+")"); !ok {
+		return res, err
+	}
+
+	latest, err := a.s.db.Group(target.ID)
+	if err != nil || latest.Archived {
+		return nil, errors.New("群聊 " + target.ID + " 不存在或已删除")
+	}
+	archived, err := a.s.db.ArchiveGroup(target.ID, true)
+	if err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			return nil, errors.New("群聊「" + target.Name + "」(" + target.ID + ") 当前正在讨论中，请先停止讨论后再删除")
+		}
+		return nil, err
+	}
+	a.event("groups_changed", "")
+	a.event("tool_step", "已删除群聊「"+archived.Name+"」("+archived.ID+")")
+	return map[string]any{
+		"deleted":  true,
+		"group_id": archived.ID,
+		"name":     archived.Name,
+	}, nil
+}
+
+func hostControlRank(level string) int {
+	switch store.NormalizeHostControl(level) {
+	case store.HostControlOff:
+		return 0
+	case store.HostControlStandard:
+		return 1
+	case store.HostControlFull:
+		return 2
+	default:
+		return 1
+	}
+}
+
+func (a *assistantRun) confirmOrProceed(ctx context.Context, key, title, desc, summary string) (any, bool, error) {
+	if a.consumeHostApproval(key, "") {
+		return nil, true, nil
+	}
+	a.s.mu.Lock()
+	checkpoint := a.r.resumedApproval
+	denied := a.r.deniedActionKeys[key] || checkpoint != nil && checkpoint.Decision != "approve" && checkpoint.ApprovalHash == approvalFingerprint(key)
+	a.s.mu.Unlock()
+	if denied {
+		return nil, false, errors.New("用户已取消此次操作")
+	}
+	res, err := a.requestActionConfirmation(ctx, key, title, desc, summary)
+	return res, false, err
+}
+
 func summarizeBotUpdateFields(patch store.BotConfigUpdate) string {
+	fields := summarizeBotUpdateFieldList(patch, true)
+	if len(fields) == 0 {
+		return "无变更字段"
+	}
+	return strings.Join(fields, "、")
+}
+
+func summarizeBotUpdateExtraFields(patch store.BotConfigUpdate) string {
+	return strings.Join(summarizeBotUpdateFieldList(patch, false), "、")
+}
+
+func summarizeBotUpdateFieldList(patch store.BotConfigUpdate, includeHostControl bool) []string {
 	var fields []string
 	if patch.Name != nil {
 		fields = append(fields, "名称="+*patch.Name)
@@ -636,7 +777,7 @@ func summarizeBotUpdateFields(patch store.BotConfigUpdate) string {
 	if patch.Role != nil {
 		fields = append(fields, "分工="+clipHostNotice(*patch.Role, 60))
 	}
-	if patch.HostControl != nil {
+	if includeHostControl && patch.HostControl != nil {
 		fields = append(fields, "电脑控制权限="+*patch.HostControl)
 	}
 	if patch.ModelProviderID != nil || patch.ModelID != nil {
@@ -654,8 +795,5 @@ func summarizeBotUpdateFields(patch store.BotConfigUpdate) string {
 	if patch.Pinned != nil {
 		fields = append(fields, "置顶")
 	}
-	if len(fields) == 0 {
-		return "无变更字段"
-	}
-	return strings.Join(fields, "、")
+	return fields
 }

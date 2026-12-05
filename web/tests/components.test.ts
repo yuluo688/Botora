@@ -19,7 +19,7 @@ import WorkspaceFiles from '@/components/workspace/WorkspaceFiles.vue'
 import { setCsrfProvider } from '@/api/client'
 import { syncChatLogScrollbarVar, syncInspectorScrollbarVar } from '@/utils/chatTurn'
 import { formatSidebarPreview, formatTaskState } from '@/utils/format'
-import type { Bot, BotMemoryItem, EventRuleItem, Routine, SessionInfo, Task, TaskDetail as TaskDetailData } from '@/types'
+import type { Bot, BotMemoryItem, ChatGroup, EventRuleItem, Routine, SessionInfo, Task, TaskDetail as TaskDetailData } from '@/types'
 
 const sampleBot: Bot = {
   id: 'b1',
@@ -40,6 +40,7 @@ const sampleSession: SessionInfo = {
 
 describe('Vue components', () => {
   afterEach(() => {
+    window.localStorage.clear()
     setCsrfProvider(() => undefined)
     vi.unstubAllGlobals()
   })
@@ -121,14 +122,21 @@ describe('Vue components', () => {
     expect(wrapper.find('.document-content').text()).toContain('Body text')
   })
 
-  function mountBotSidebar(bots: Bot[] = [sampleBot]) {
+  function mountBotSidebar(
+    bots: Bot[] = [sampleBot],
+    extra?: { groups?: ChatGroup[]; filteredGroups?: ChatGroup[]; search?: string },
+  ) {
     const noop = (): void => {}
+    const groups = extra?.groups ?? []
     return mount(BotSidebar, {
       props: {
         bots,
         filteredBots: bots,
         activeBot: 'b1',
-        search: '',
+        groups,
+        filteredGroups: extra?.filteredGroups ?? groups,
+        activeGroup: groups[0]?.id ?? '',
+        search: extra?.search ?? '',
         globalPage: 'chat',
         canManageSettings: true,
         view: 'dashboard',
@@ -143,6 +151,10 @@ describe('Vue components', () => {
         onMenuMove: noop,
         onMenuCancel: noop,
         onMenuClick: () => true,
+        getGroupMenuItems: () => [],
+        onGroupMenuOpen: noop,
+        onGroupMenuKeyboard: noop,
+        onGroupMenuPressStart: noop,
       },
     })
   }
@@ -216,6 +228,105 @@ describe('Vue components', () => {
     await wrapper.setProps({ filteredBots: [{ ...completedBot, queued: 0 }] })
     expect(wrapper.find('.bot-activity-badge').exists()).toBe(false)
     expect(wrapper.find('.bot-pin').exists()).toBe(true)
+  })
+
+  it('collapses and expands Bot and group sections independently with persistence and search reveal', async () => {
+    window.localStorage.clear()
+    const secondBot: Bot = { ...sampleBot, id: 'b2', name: '写作助手' }
+    const runningTask: Task = {
+      id: 't-run',
+      bot_id: sampleBot.id,
+      goal: '',
+      kind: 'chat',
+      state: 'running',
+      version: 1,
+      message: '',
+      created_at: '',
+      updated_at: '',
+    }
+    const busyBot: Bot = { ...sampleBot, task: runningTask }
+    const group: ChatGroup = {
+      id: 'g1',
+      name: '协作工作群',
+      topic: '联调',
+      mode: 'discuss',
+      max_rounds: 0,
+      pinned: false,
+      member_ids: ['b1', 'b2'],
+      active_run: {
+        id: 'gr1',
+        group_id: 'g1',
+        trigger_message_id: 1,
+        state: 'running',
+        current_round: 1,
+        max_rounds: 3,
+        created_at: '',
+        updated_at: '',
+      },
+    }
+
+    const wrapper = mountBotSidebar([busyBot, secondBot], { groups: [group] })
+    const botSection = wrapper.get('section[aria-label="Bot"]')
+    const groupSection = wrapper.get('section[aria-label="群聊"]')
+    const botToggle = botSection.get('.sidebar-section-toggle')
+    const groupToggle = groupSection.get('.sidebar-section-toggle')
+
+    expect(botToggle.attributes('aria-expanded')).toBe('true')
+    expect(groupToggle.attributes('aria-expanded')).toBe('true')
+    expect(botSection.findAll('.bot-row')).toHaveLength(2)
+    expect(groupSection.findAll('.group-row')).toHaveLength(1)
+
+    await botToggle.trigger('click')
+    expect(botToggle.attributes('aria-expanded')).toBe('false')
+    expect(botSection.classes()).toContain('is-collapsed')
+    expect(botSection.findAll('.bot-row')).toHaveLength(0)
+    expect(botSection.get('.sidebar-section-count').text()).toBe('2')
+    expect(botSection.find('.bot-activity-dot').exists()).toBe(true)
+    expect(groupSection.findAll('.group-row')).toHaveLength(1)
+
+    await botSection.get('.new-bot').trigger('click')
+    expect(wrapper.emitted('create')).toHaveLength(1)
+    expect(botToggle.attributes('aria-expanded')).toBe('false')
+
+    await groupToggle.trigger('click')
+    expect(groupToggle.attributes('aria-expanded')).toBe('false')
+    expect(groupSection.findAll('.group-row')).toHaveLength(0)
+    expect(groupSection.get('.sidebar-section-count').text()).toBe('1')
+    expect(groupSection.find('.bot-activity-dot').exists()).toBe(true)
+
+    expect(JSON.parse(window.localStorage.getItem('botora.sidebarCollapsed') || '{}')).toEqual({
+      bots: true,
+      groups: true,
+    })
+
+    // Persisted collapsed state is restored on remount.
+    wrapper.unmount()
+    const restored = mountBotSidebar([busyBot, secondBot], { groups: [group] })
+    const restoredBotSection = restored.get('section[aria-label="Bot"]')
+    const restoredGroupSection = restored.get('section[aria-label="群聊"]')
+    expect(restoredBotSection.findAll('.bot-row')).toHaveLength(0)
+    expect(restoredGroupSection.findAll('.group-row')).toHaveLength(0)
+
+    // Search automatically reveals sections with matches without overwriting saved state.
+    await restored.setProps({ search: '写作', filteredBots: [secondBot], filteredGroups: [] })
+    expect(restoredBotSection.findAll('.bot-row')).toHaveLength(1)
+    expect(restoredGroupSection.findAll('.group-row')).toHaveLength(0)
+
+    // User can still manually collapse search results, and clearing search restores saved state.
+    await restoredBotSection.get('.sidebar-section-toggle').trigger('click')
+    expect(restoredBotSection.findAll('.bot-row')).toHaveLength(0)
+
+    await restored.setProps({ search: '', filteredBots: [busyBot, secondBot], filteredGroups: [group] })
+    expect(restoredBotSection.findAll('.bot-row')).toHaveLength(0)
+    expect(restoredGroupSection.findAll('.group-row')).toHaveLength(0)
+
+    // Expanding both removes the storage key cleanly.
+    await restoredBotSection.get('.sidebar-section-toggle').trigger('click')
+    await restoredGroupSection.get('.sidebar-section-toggle').trigger('click')
+    expect(restoredBotSection.findAll('.bot-row')).toHaveLength(2)
+    expect(restoredGroupSection.findAll('.group-row')).toHaveLength(1)
+    expect(window.localStorage.getItem('botora.sidebarCollapsed')).toBeNull()
+    restored.unmount()
   })
 
   it('renders stacked conversational progress bubbles without legacy process or claim copy', () => {

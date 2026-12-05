@@ -35,7 +35,7 @@ func serveInlineOrDownloadStream(w http.ResponseWriter, r *http.Request, filenam
 	http.ServeContent(w, r, filename, time.Time{}, rs)
 }
 
-func (a *API) uploadChatImage(w http.ResponseWriter, r *http.Request, info authInfo) {
+func (a *API) saveUploadedImage(w http.ResponseWriter, r *http.Request, info authInfo) {
 	ct := r.Header.Get("Content-Type")
 	mediaType, _, err := mime.ParseMediaType(ct)
 	if err != nil {
@@ -75,9 +75,27 @@ func (a *API) uploadChatImage(w http.ResponseWriter, r *http.Request, info authI
 	jsonOut(w, 201, img)
 }
 
+func (a *API) uploadChatImage(w http.ResponseWriter, r *http.Request, info authInfo) {
+	a.saveUploadedImage(w, r, info)
+}
+
+func (a *API) uploadAvatarImage(w http.ResponseWriter, r *http.Request, info authInfo) {
+	a.saveUploadedImage(w, r, info)
+}
+
+func serveImageInfo(w http.ResponseWriter, r *http.Request, img store.ChatImageInfo, f io.ReadSeeker) {
+	if r.URL.Query().Get("download") == "1" {
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": img.Name}))
+	}
+	w.Header().Set("Content-Type", img.MIMEType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	http.ServeContent(w, r, img.Name, time.Time{}, f)
+}
+
 func (a *API) getChatImage(w http.ResponseWriter, r *http.Request, info authInfo) {
 	id := r.PathValue("id")
-	if len(id) != 48 {
+	if !store.ValidMediaID(id) {
 		http.NotFound(w, r)
 		return
 	}
@@ -87,11 +105,20 @@ func (a *API) getChatImage(w http.ResponseWriter, r *http.Request, info authInfo
 		return
 	}
 	defer f.Close()
-	if r.URL.Query().Get("download") == "1" {
-		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": img.Name}))
+	serveImageInfo(w, r, img, f)
+}
+
+func (a *API) getAvatarImage(w http.ResponseWriter, r *http.Request, info authInfo) {
+	id := r.PathValue("id")
+	if !store.ValidMediaID(id) {
+		http.NotFound(w, r)
+		return
 	}
-	w.Header().Set("Content-Type", img.MIMEType)
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "private, max-age=86400")
-	http.ServeContent(w, r, img.Name, time.Time{}, f)
+	img, f, err := a.db.OpenAvatarImage(id, info.owner)
+	if err != nil {
+		a.fail(w, r, err, id)
+		return
+	}
+	defer f.Close()
+	serveImageInfo(w, r, img, f)
 }

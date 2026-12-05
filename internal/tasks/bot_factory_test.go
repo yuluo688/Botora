@@ -155,13 +155,15 @@ func TestBotEditDeleteToolSchemasAndDelegationRestriction(t *testing.T) {
 		r: &run{t: store.Task{BotID: "b1"}, opt: &Options{}},
 	}
 	for _, base := range []struct {
-		name string
-		tool interface {
+		name     string
+		required string
+		tool     interface {
 			Info(context.Context) (*schema.ToolInfo, error)
 		}
 	}{
-		{updateBotToolName, a.updateBotTool(1)},
-		{deleteBotToolName, a.deleteBotTool(1)},
+		{updateBotToolName, "bot_id", a.updateBotTool(1)},
+		{deleteBotToolName, "bot_id", a.deleteBotTool(1)},
+		{deleteGroupToolName, "group_id", a.deleteGroupTool(1)},
 	} {
 		info, err := base.tool.Info(t.Context())
 		if err != nil || info == nil || info.ParamsOneOf == nil {
@@ -179,12 +181,12 @@ func TestBotEditDeleteToolSchemasAndDelegationRestriction(t *testing.T) {
 		if strings.Contains(text, `"$defs"`) || strings.Contains(text, `"$ref"`) {
 			t.Fatalf("%s schema unexpectedly uses $defs/$ref: %s", base.name, text)
 		}
-		if len(js.Required) != 1 || js.Required[0] != "bot_id" {
-			t.Fatalf("%s required = %v, want [bot_id]", base.name, js.Required)
+		if len(js.Required) != 1 || js.Required[0] != base.required {
+			t.Fatalf("%s required = %v, want [%s]", base.name, js.Required, base.required)
 		}
 	}
 
-	// Delegated runs and sub-consultations must not receive create/update/delete bot tools.
+	// Delegated runs and sub-consultations must not receive create/update/delete bot or group tools.
 	db, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -194,14 +196,14 @@ func TestBotEditDeleteToolSchemasAndDelegationRestriction(t *testing.T) {
 	a.isDelegated = true
 	for _, base := range a.tools(1) {
 		info, _ := base.Info(t.Context())
-		if info.Name == createBotToolName || info.Name == updateBotToolName || info.Name == deleteBotToolName || info.Name == createGroupToolName {
+		if info.Name == createBotToolName || info.Name == updateBotToolName || info.Name == deleteBotToolName || info.Name == createGroupToolName || info.Name == deleteGroupToolName {
 			t.Fatalf("delegated run unexpectedly received bot management tool %q", info.Name)
 		}
 	}
 	consultTools := a.consultToolsForBot(t.Context(), store.Bot{ID: "b1"}, []string{"b2", "b1"})
 	for _, base := range consultTools {
 		info, _ := base.Info(t.Context())
-		if info.Name == createBotToolName || info.Name == updateBotToolName || info.Name == deleteBotToolName || info.Name == createGroupToolName {
+		if info.Name == createBotToolName || info.Name == updateBotToolName || info.Name == deleteBotToolName || info.Name == createGroupToolName || info.Name == deleteGroupToolName {
 			t.Fatalf("consult run unexpectedly received bot management tool %q", info.Name)
 		}
 	}
@@ -228,6 +230,9 @@ func TestBotCanInspectAndUpdateSelfAndCollaboratorBots(t *testing.T) {
 
 	b2, err := db.CreateBot("target-bot", "初号助手", "负责资料初筛", store.DefaultBotAppearance())
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateGroup("list-group", "测试群聊", "检查列表", "discuss", 0, []string{"b1", b2.ID}); err != nil {
 		t.Fatal(err)
 	}
 	mock := factoryMockModel{step: &atomic.Int32{}}
@@ -271,7 +276,7 @@ func TestBotCanInspectAndUpdateSelfAndCollaboratorBots(t *testing.T) {
 	}
 	listedBytes, _ := json.Marshal(listedRaw)
 	listedText := string(listedBytes)
-	for _, want := range []string{`"self_bot_id":"b1"`, `"self":`, `"available_models":`, `"prov-alt"`, `"available_mcp_servers":`, `"mcp-1"`, `"available_skills":`, `"writer-skill"`} {
+	for _, want := range []string{`"self_bot_id":"b1"`, `"self":`, `"groups":`, `"测试群聊"`, `"available_models":`, `"prov-alt"`, `"available_mcp_servers":`, `"mcp-1"`, `"available_skills":`, `"writer-skill"`} {
 		if !strings.Contains(listedText, want) {
 			t.Fatalf("expected %s in list_collaborator_bots output: %s", want, listedText)
 		}
@@ -359,10 +364,10 @@ func TestBotCanInspectAndUpdateSelfAndCollaboratorBots(t *testing.T) {
 		t.Fatalf("expected b1 model cleared to default: %+v err=%v", b1After, err)
 	}
 
-	// Reject privilege escalations and invalid parameters.
-	fullHC := store.HostControlFull
-	if _, err := a.runUpdateBotTool(t.Context(), updateBotToolInput{BotID: b2.ID, HostControl: &fullHC}); err == nil {
-		t.Fatal("expected setting host_control=full to be rejected")
+	// Reject invalid parameters.
+	badHC := "root"
+	if _, err := a.runUpdateBotTool(t.Context(), updateBotToolInput{BotID: b2.ID, HostControl: &badHC}); err == nil {
+		t.Fatal("expected invalid host_control to be rejected")
 	}
 	badColor := "neon"
 	if _, err := a.runUpdateBotTool(t.Context(), updateBotToolInput{BotID: b2.ID, AppearanceColor: &badColor}); err == nil {
@@ -381,24 +386,20 @@ func TestBotCanInspectAndUpdateSelfAndCollaboratorBots(t *testing.T) {
 		t.Fatal("expected disabled skill to be rejected")
 	}
 
-	// Downgrade b2 host_control -> off, then ensure off-caller cannot upgrade it,
-	// while standard-caller requires confirmation before upgrading off -> standard.
+	// Downgrade b2 host_control -> off directly, and require confirmation when elevating to full
+	// even if caller's own host_control is off.
 	offHC := store.HostControlOff
 	if _, err := a.runUpdateBotTool(t.Context(), updateBotToolInput{BotID: b2.ID, HostControl: &offHC}); err != nil {
 		t.Fatalf("downgrade host_control failed: %v", err)
 	}
-	stdHC := store.HostControlStandard
+	fullHC := store.HostControlFull
 	a.hostControl = store.HostControlOff
-	if _, err := a.runUpdateBotTool(t.Context(), updateBotToolInput{BotID: b2.ID, HostControl: &stdHC}); err == nil {
-		t.Fatal("expected off-caller upgrading host_control to be rejected")
-	}
-	a.hostControl = store.HostControlStandard
-	confirmRes, err := a.runUpdateBotTool(t.Context(), updateBotToolInput{BotID: b2.ID, HostControl: &stdHC})
+	confirmRes, err := a.runUpdateBotTool(t.Context(), updateBotToolInput{BotID: b2.ID, HostControl: &fullHC})
 	if err != nil {
 		t.Fatalf("upgrade confirmation returned error: %v", err)
 	}
 	if m, ok := confirmRes.(map[string]any); !ok || m["waiting_for_user_confirmation"] != true {
-		t.Fatalf("expected confirmation prompt when upgrading off->standard, got %#v", confirmRes)
+		t.Fatalf("expected confirmation prompt when elevating off->full, got %#v", confirmRes)
 	}
 }
 
@@ -634,5 +635,296 @@ func TestBotUpdateToolEndToEndWithHostControlApproval(t *testing.T) {
 	}
 	if updated.Name != "新编排助手" || updated.Appearance.Color != "purple" || updated.Appearance.Shape != "star" || updated.HostControl != store.HostControlStandard {
 		t.Fatalf("unexpected updated bot after e2e flow: %+v", updated)
+	}
+}
+
+type updateFullHostControlModel struct {
+	targetID string
+}
+
+func (m updateFullHostControlModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	return m, nil
+}
+
+func (m updateFullHostControlModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	reply, err := m.Generate(ctx, input, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{reply}), nil
+}
+
+func (m updateFullHostControlModel) Generate(_ context.Context, input []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+	var approved, denied bool
+	var lastTool string
+	for _, msg := range input {
+		if msg.Role == schema.User && strings.Contains(msg.Content, "<runtime>") {
+			if strings.Contains(msg.Content, "用户已批准执行这一次操作") {
+				approved = true
+			}
+			if strings.Contains(msg.Content, "用户已拒绝执行操作") {
+				denied = true
+			}
+		}
+		if msg.Role == schema.Tool {
+			lastTool = msg.Content
+		}
+	}
+	if denied {
+		return schema.AssistantMessage("已取消切换为完全控制。", nil), nil
+	}
+	if strings.Contains(lastTool, `"host_control":"full"`) {
+		return schema.AssistantMessage("已确认并启用完全控制："+lastTool, nil), nil
+	}
+	args := `{"bot_id":"` + m.targetID + `","host_control":"full"}`
+	if approved {
+		return schema.AssistantMessage("", []schema.ToolCall{{
+			ID:       "upd-full-approved",
+			Type:     "function",
+			Function: schema.FunctionCall{Name: updateBotToolName, Arguments: args},
+		}}), nil
+	}
+	if strings.Contains(lastTool, `"waiting_for_user_confirmation":true`) {
+		return schema.AssistantMessage("请确认是否授予完全电脑控制权限。", nil), nil
+	}
+	return schema.AssistantMessage("", []schema.ToolCall{{
+		ID:       "upd-full-req",
+		Type:     "function",
+		Function: schema.FunctionCall{Name: updateBotToolName, Arguments: args},
+	}}), nil
+}
+
+func TestBotUpdateToolEndToEndFullHostControlFromOffAndDowngrade(t *testing.T) {
+	db, err := teststore.OpenWithBot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if _, err := db.UpdateBotHostControl("b1", store.HostControlOff); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := New(t.Context(), db, nil, Options{ProductionModel: updateFullHostControlModel{targetID: "b1"}})
+	defer svc.Close()
+
+	// 1. Deny elevation off -> full leaves host_control=off.
+	denyTask, err := svc.SubmitMessage("b1", "", "deny-full", "开启完全电脑控制权限", nil, nil, true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	denyWait := waitAssistantState(t, db, denyTask.ID, "waiting_user")
+	if denyWait.PendingInput == nil || !strings.Contains(denyWait.PendingInput.Title, "完全电脑控制权限") || !strings.Contains(denyWait.PendingInput.Description, "full") {
+		t.Fatalf("unexpected full host control confirmation prompt: %+v", denyWait.PendingInput)
+	}
+	if _, err := svc.SubmitTaskInput(denyWait.ID, denyWait.Version, store.UserInputSubmission{
+		PromptID: denyWait.PendingInput.PromptID, SelectedOptions: []string{"deny"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitAssistantState(t, db, denyTask.ID, "succeeded")
+	b1AfterDeny, err := db.Bot("b1")
+	if err != nil || b1AfterDeny.HostControl != store.HostControlOff {
+		t.Fatalf("denied elevation modified host_control: %+v err=%v", b1AfterDeny, err)
+	}
+
+	// 2. Approve elevation off -> full updates b1 to full.
+	okTask, err := svc.SubmitMessage("b1", "", "approve-full", "确认把电脑控制权限改成 full", nil, nil, true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	okWait := waitAssistantState(t, db, okTask.ID, "waiting_user")
+	if _, err := svc.SubmitTaskInput(okWait.ID, okWait.Version, store.UserInputSubmission{
+		PromptID: okWait.PendingInput.PromptID, SelectedOptions: []string{"approve"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitAssistantState(t, db, okTask.ID, "succeeded")
+	b1Full, err := db.Bot("b1")
+	if err != nil || b1Full.HostControl != store.HostControlFull {
+		t.Fatalf("expected b1 host_control=full after approval, got %+v err=%v", b1Full, err)
+	}
+
+	// 3. Downgrading full -> standard without taint succeeds directly without confirmation.
+	a := &assistantRun{
+		s:           svc,
+		r:           &run{t: okTask, ctx: t.Context(), opt: svc.opt.Load(), gen: 1},
+		runID:       okTask.ID,
+		hostControl: store.HostControlFull,
+	}
+	stdHC := store.HostControlStandard
+	downRes, err := a.runUpdateBotTool(t.Context(), updateBotToolInput{BotID: "b1", HostControl: &stdHC})
+	if err != nil {
+		t.Fatalf("downgrade full->standard failed: %v", err)
+	}
+	if m := downRes.(map[string]any); m["host_control"] != store.HostControlStandard {
+		t.Fatalf("unexpected downgrade result: %+v", m)
+	}
+}
+
+type deleteGroupMockModel struct {
+	targetID string
+}
+
+func (m deleteGroupMockModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	return m, nil
+}
+
+func (m deleteGroupMockModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	reply, err := m.Generate(ctx, input, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{reply}), nil
+}
+
+func (m deleteGroupMockModel) Generate(_ context.Context, input []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+	var approved, denied bool
+	var lastTool string
+	for _, msg := range input {
+		if msg.Role == schema.User && strings.Contains(msg.Content, "<runtime>") {
+			if strings.Contains(msg.Content, "用户已批准执行这一次操作") {
+				approved = true
+			}
+			if strings.Contains(msg.Content, "用户已拒绝执行操作") {
+				denied = true
+			}
+		}
+		if msg.Role == schema.Tool {
+			lastTool = msg.Content
+		}
+	}
+	if denied {
+		return schema.AssistantMessage("已取消删除群聊。", nil), nil
+	}
+	if strings.Contains(lastTool, `"deleted":true`) {
+		return schema.AssistantMessage("已完成群聊删除："+lastTool, nil), nil
+	}
+	if approved {
+		return schema.AssistantMessage("", []schema.ToolCall{{
+			ID:       "del-group-approved",
+			Type:     "function",
+			Function: schema.FunctionCall{Name: deleteGroupToolName, Arguments: `{"group_id":"` + m.targetID + `"}`},
+		}}), nil
+	}
+	if strings.Contains(lastTool, `"waiting_for_user_confirmation":true`) {
+		return schema.AssistantMessage("请在卡片上确认是否删除群聊。", nil), nil
+	}
+	return schema.AssistantMessage("", []schema.ToolCall{{
+		ID:       "del-group-req",
+		Type:     "function",
+		Function: schema.FunctionCall{Name: deleteGroupToolName, Arguments: `{"group_id":"` + m.targetID + `"}`},
+	}}), nil
+}
+
+func TestBotDeleteGroupRequiresConfirmationAndBlocksRunning(t *testing.T) {
+	db, err := teststore.OpenWithBot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	b2, err := db.CreateBot("peer", "协作助手", "协作")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gIdle, err := db.CreateGroup("idle-group", "闲置测试群", "讨论后待删", "discuss", 0, []string{"b1", b2.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gBusy, err := db.CreateGroup("busy-group", "进行中群聊", "正在讨论", "discuss", 0, []string{"b1", b2.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gKeep, err := db.CreateGroup("keep-group", "保留群聊", "拒绝删除测试", "discuss", 0, []string{"b1", b2.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Create a running group run on gBusy and verify guards before starting service dispatch.
+	if _, _, _, err := db.SubmitGroupMessage(gBusy.ID, "", "busy-run-req", "开始讨论", nil, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	guardRun := &assistantRun{s: &Service{db: db}, r: &run{t: store.Task{BotID: "b1"}, ctx: t.Context(), gen: 1}}
+	if _, err := guardRun.runDeleteGroupTool(t.Context(), deleteGroupToolInput{GroupID: gBusy.ID}); err == nil || !strings.Contains(err.Error(), "正在讨论") {
+		t.Fatalf("expected busy group deletion to be rejected, got %v", err)
+	}
+	if _, err := db.CreateGroup("dup-1", "重名群", "", "discuss", 0, []string{"b1", b2.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateGroup("dup-2", "重名群", "", "discuss", 0, []string{"b1", b2.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := guardRun.runDeleteGroupTool(t.Context(), deleteGroupToolInput{GroupID: "重名群"}); err == nil || !strings.Contains(err.Error(), "group_id") {
+		t.Fatalf("expected duplicate group name to be rejected, got %v", err)
+	}
+	stoppedIDs, err := db.StopGroupRun(gBusy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tid := range stoppedIDs {
+		if st, gErr := db.Task(tid); gErr == nil {
+			_, _ = db.Transition(st.ID, st.Version, "cancelled", "停止测试群聊")
+		}
+	}
+
+	svc := New(t.Context(), db, nil, Options{ProductionModel: deleteGroupMockModel{targetID: gIdle.Name}})
+	defer svc.Close()
+
+	// 1. Deleting idle group by unique name pauses for confirmation.
+	delTask, err := svc.SubmitMessage("b1", "", "del-idle-group", "删除闲置测试群", nil, nil, true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting := waitAssistantState(t, db, delTask.ID, "waiting_user")
+	if waiting.PendingInput == nil || !strings.Contains(waiting.PendingInput.Title, gIdle.Name) {
+		t.Fatalf("unexpected waiting prompt: %+v", waiting.PendingInput)
+	}
+	if cur, err := db.Group(gIdle.ID); err != nil || cur.Archived {
+		t.Fatalf("group must not be archived before confirmation: %+v err=%v", cur, err)
+	}
+
+	// 2. Approving deletes gIdle and emits groups_changed.
+	if _, err := svc.SubmitTaskInput(waiting.ID, waiting.Version, store.UserInputSubmission{
+		PromptID: waiting.PendingInput.PromptID, SelectedOptions: []string{"approve"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitAssistantState(t, db, waiting.ID, "succeeded")
+	after, err := db.Group(gIdle.ID)
+	if err != nil || !after.Archived {
+		t.Fatalf("expected gIdle to be archived after approval: %+v err=%v", after, err)
+	}
+	events, err := db.Events(waiting.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawGroupsChanged bool
+	for _, ev := range events {
+		if ev.Type == "groups_changed" {
+			sawGroupsChanged = true
+		}
+	}
+	if !sawGroupsChanged {
+		t.Fatalf("expected groups_changed event after delete_group, got %+v", events)
+	}
+
+	// 5. Denying leaves gKeep intact.
+	if err := svc.ApplySettings(Options{ProductionModel: deleteGroupMockModel{targetID: gKeep.ID}}, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	denyTask, err := svc.SubmitMessage("b1", "", "deny-del-group", "删除保留群聊", nil, nil, true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	denyWait := waitAssistantState(t, db, denyTask.ID, "waiting_user")
+	if _, err := svc.SubmitTaskInput(denyWait.ID, denyWait.Version, store.UserInputSubmission{
+		PromptID: denyWait.PendingInput.PromptID, SelectedOptions: []string{"deny"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitAssistantState(t, db, denyTask.ID, "succeeded")
+	kept, err := db.Group(gKeep.ID)
+	if err != nil || kept.Archived {
+		t.Fatalf("denied deletion still archived gKeep: %+v err=%v", kept, err)
 	}
 }

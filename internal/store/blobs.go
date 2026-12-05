@@ -78,6 +78,11 @@ func validStorageKey(key string) bool {
 	return prefix == id[:2] && isLowerHex(id)
 }
 
+// ValidMediaID reports whether id is a 48-character lowercase hex media identifier.
+func ValidMediaID(id string) bool {
+	return len(id) == 48 && isLowerHex(id)
+}
+
 func isLowerHex(s string) bool {
 	for i := 0; i < len(s); i++ {
 		c := s[i]

@@ -1,7 +1,12 @@
 package store
 
 import (
+	"bytes"
+	"database/sql"
 	"errors"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
@@ -253,5 +258,153 @@ func TestUpdateBotConfigAndBotBusy(t *testing.T) {
 	busy, err = db.BotBusy(b.ID)
 	if err != nil || !busy {
 		t.Fatalf("bot with queued task should be busy: busy=%v err=%v", busy, err)
+	}
+}
+
+func tinyAvatarPNG() []byte {
+	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	img.Set(0, 0, color.RGBA{R: 72, G: 168, B: 232, A: 255})
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	return buf.Bytes()
+}
+
+func TestCustomBotAndGroupAvatars(t *testing.T) {
+	dir := t.TempDir()
+	db, err := openWithTestBot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	pngBytes := tinyAvatarPNG()
+	img1, err := db.SaveUploadedImage("owner-a", "bot1.png", "image/png", pngBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img2, err := db.SaveUploadedImage("owner-a", "bot2.png", "image/png", pngBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imgOther, err := db.SaveUploadedImage("owner-b", "other.png", "image/png", pngBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Owner mismatch must fail with ErrInvalidAvatar.
+	badApp := DefaultBotAppearance()
+	badApp.ImageID = imgOther.ID
+	if _, _, err := db.CreateBotWithRequest(BotCreation{
+		Key: "bot-bad-avatar", Name: "错图", RequestedRole: "", Role: "助手",
+		Config: BotConfigUpdate{Appearance: &badApp}, Owner: "owner-a",
+	}); !errors.Is(err, ErrInvalidAvatar) {
+		t.Fatalf("expected ErrInvalidAvatar for cross-owner image, got %v", err)
+	}
+
+	// Create Bot with custom avatar.
+	app1 := DefaultBotAppearance()
+	app1.ImageID = img1.ID
+	b2, created, err := db.CreateBotWithRequest(BotCreation{
+		Key: "bot-custom-1", Name: "头像测试Bot", RequestedRole: "", Role: "助手",
+		Config: BotConfigUpdate{Appearance: &app1}, Owner: "owner-a",
+	})
+	if err != nil || !created || b2.Appearance.ImageID != img1.ID {
+		t.Fatalf("CreateBotWithRequest failed: created=%v bot=%+v err=%v", created, b2, err)
+	}
+
+	// Cannot reuse bound image on another Bot.
+	if _, err := db.UpdateBotConfig("b1", BotConfigUpdate{Appearance: &app1, Owner: "owner-a"}); !errors.Is(err, ErrInvalidAvatar) {
+		t.Fatalf("expected ErrInvalidAvatar when reusing bound image, got %v", err)
+	}
+
+	// ReconcileMedia must keep bound avatar files.
+	if err := db.ReconcileMedia(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, f, err := db.OpenAvatarImage(img1.ID, "other-session"); err != nil {
+		t.Fatalf("bound avatar should be readable across sessions: %v", err)
+	} else {
+		_ = f.Close()
+	}
+
+	// Replace Bot avatar with img2 -> img1 should be removed and img2 retained.
+	app2 := app1
+	app2.ImageID = img2.ID
+	b2, err = db.UpdateBotConfig(b2.ID, BotConfigUpdate{Appearance: &app2, Owner: "owner-a"})
+	if err != nil || b2.Appearance.ImageID != img2.ID {
+		t.Fatalf("UpdateBotConfig replace avatar failed: bot=%+v err=%v", b2, err)
+	}
+	if _, _, err := db.OpenAvatarImage(img1.ID, "owner-a"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected replaced avatar img1 to be deleted, got %v", err)
+	}
+
+	// Clear Bot avatar back to preset -> img2 should be removed.
+	appClear := app2
+	appClear.ImageID = ""
+	b2, err = db.UpdateBotConfig(b2.ID, BotConfigUpdate{Appearance: &appClear, Owner: "owner-a"})
+	if err != nil || b2.Appearance.ImageID != "" {
+		t.Fatalf("UpdateBotConfig clear avatar failed: bot=%+v err=%v", b2, err)
+	}
+	if _, _, err := db.OpenAvatarImage(img2.ID, "owner-a"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected cleared avatar img2 to be deleted, got %v", err)
+	}
+
+	// Group avatar lifecycle: create, replace, reconcile, clear.
+	gImg1, err := db.SaveUploadedImage("owner-a", "grp1.png", "image/png", pngBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gImg2, err := db.SaveUploadedImage("owner-a", "grp2.png", "image/png", pngBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grp, err := db.CreateGroupWithOptions(GroupCreation{
+		Key: "grp-avatar-1", Name: "视觉设计组", Topic: "头像验证", Mode: "discuss",
+		MemberIDs: []string{"b1", b2.ID}, AvatarImageID: gImg1.ID, Owner: "owner-a",
+	})
+	if err != nil || grp.AvatarImageID != gImg1.ID {
+		t.Fatalf("CreateGroupWithOptions failed: grp=%+v err=%v", grp, err)
+	}
+	// Idempotent retry with same avatar succeeds; different avatar conflicts.
+	retryGrp, err := db.CreateGroupWithOptions(GroupCreation{
+		Key: "grp-avatar-1", Name: "视觉设计组", Topic: "头像验证", Mode: "discuss",
+		MemberIDs: []string{"b1", b2.ID}, AvatarImageID: gImg1.ID, Owner: "owner-a",
+	})
+	if err != nil || retryGrp.ID != grp.ID {
+		t.Fatalf("idempotent group create failed: grp=%+v err=%v", retryGrp, err)
+	}
+	if _, err := db.CreateGroupWithOptions(GroupCreation{
+		Key: "grp-avatar-1", Name: "视觉设计组", Topic: "头像验证", Mode: "discuss",
+		MemberIDs: []string{"b1", b2.ID}, AvatarImageID: gImg2.ID, Owner: "owner-a",
+	}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict for mismatched retry avatar, got %v", err)
+	}
+
+	grp, err = db.UpdateGroupWithOptions(grp.ID, GroupUpdate{
+		Name: "视觉设计组", Topic: "更新", Mode: "mention", MemberIDs: []string{"b1", b2.ID},
+		AvatarImageID: &gImg2.ID, Owner: "owner-a",
+	})
+	if err != nil || grp.AvatarImageID != gImg2.ID {
+		t.Fatalf("UpdateGroupWithOptions failed: grp=%+v err=%v", grp, err)
+	}
+	if _, _, err := db.OpenAvatarImage(gImg1.ID, "owner-a"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected replaced group avatar gImg1 to be deleted, got %v", err)
+	}
+	if err := db.ReconcileMedia(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, f, err := db.OpenAvatarImage(gImg2.ID, "other-session"); err != nil {
+		t.Fatalf("bound group avatar should survive ReconcileMedia: %v", err)
+	} else {
+		_ = f.Close()
+	}
+
+	empty := ""
+	grp, err = db.UpdateGroupUIConfig(grp.ID, "owner-a", nil, &empty)
+	if err != nil || grp.AvatarImageID != "" {
+		t.Fatalf("UpdateGroupUIConfig clear failed: grp=%+v err=%v", grp, err)
+	}
+	if _, _, err := db.OpenAvatarImage(gImg2.ID, "owner-a"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected cleared group avatar gImg2 to be deleted, got %v", err)
 	}
 }

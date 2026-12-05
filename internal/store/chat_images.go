@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
@@ -197,9 +198,10 @@ func (s *Store) SaveUploadedImageFromReader(owner, name, mimeType string, r io.R
 	return info, nil
 }
 
-// OpenChatImage opens an uploaded or bound chat/group image stream on disk.
-func (s *Store) OpenChatImage(id, owner string) (ChatImageInfo, *os.File, error) {
-	info, err := s.lookupChatImageInfo(id, owner)
+// ErrInvalidAvatar indicates a referenced custom avatar image is missing, expired, or unavailable.
+var ErrInvalidAvatar = fmt.Errorf("自定义头像图片无效或已失效: %w", ErrConflict)
+
+func (s *Store) openImageByInfo(info ChatImageInfo, err error) (ChatImageInfo, *os.File, error) {
 	if err != nil {
 		return ChatImageInfo{}, nil, err
 	}
@@ -211,6 +213,70 @@ func (s *Store) OpenChatImage(id, owner string) (ChatImageInfo, *os.File, error)
 		return ChatImageInfo{}, nil, err
 	}
 	return info, f, nil
+}
+
+// OpenChatImage opens an uploaded or bound chat/group image stream on disk.
+func (s *Store) OpenChatImage(id, owner string) (ChatImageInfo, *os.File, error) {
+	info, err := s.lookupChatImageInfo(id, owner)
+	return s.openImageByInfo(info, err)
+}
+
+// OpenAvatarImage opens an uploaded or bound Bot/Group avatar image stream on disk.
+func (s *Store) OpenAvatarImage(id, owner string) (ChatImageInfo, *os.File, error) {
+	if !ValidMediaID(id) {
+		return ChatImageInfo{}, nil, sql.ErrNoRows
+	}
+	var img ChatImageInfo
+	err := s.readDB().QueryRow(
+		`SELECT id,name,mime_type,width,height,size_bytes,storage_key FROM uploaded_images WHERE id=? AND (bound_at LIKE 'avatar:%' OR (bound_at='' AND owner=?))`,
+		id, owner,
+	).Scan(&img.ID, &img.Name, &img.MIMEType, &img.Width, &img.Height, &img.Size, &img.StorageKey)
+	return s.openImageByInfo(img, err)
+}
+
+func syncAvatarImageTx(tx *sql.Tx, owner, targetTag, prevID, nextID string) ([]string, error) {
+	prevID = strings.TrimSpace(prevID)
+	nextID = strings.TrimSpace(nextID)
+	if prevID == nextID {
+		return nil, nil
+	}
+	if nextID != "" {
+		if !ValidMediaID(nextID) {
+			return nil, ErrInvalidAvatar
+		}
+		var imgOwner, bound string
+		err := tx.QueryRow(`SELECT owner,bound_at FROM uploaded_images WHERE id=?`, nextID).Scan(&imgOwner, &bound)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, ErrInvalidAvatar
+			}
+			return nil, err
+		}
+		if bound != "" || (owner != "" && imgOwner != owner) {
+			return nil, ErrInvalidAvatar
+		}
+		if _, err := tx.Exec(`UPDATE uploaded_images SET bound_at=? WHERE id=?`, targetTag, nextID); err != nil {
+			return nil, err
+		}
+	}
+	if prevID == "" {
+		return nil, nil
+	}
+	var oldKey string
+	err := tx.QueryRow(`SELECT storage_key FROM uploaded_images WHERE id=? AND bound_at=?`, prevID, targetTag).Scan(&oldKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(`DELETE FROM uploaded_images WHERE id=? AND bound_at=?`, prevID, targetTag); err != nil {
+		return nil, err
+	}
+	if oldKey != "" {
+		return []string{oldKey}, nil
+	}
+	return nil, nil
 }
 
 func (s *Store) lookupChatImageInfo(id, owner string) (ChatImageInfo, error) {
