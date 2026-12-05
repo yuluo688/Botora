@@ -30,16 +30,28 @@ func TestRegisteredBuiltinToolsDeclarePolicies(t *testing.T) {
 
 	assertAllRegisteredDeclared := func(label string) {
 		t.Helper()
+		seen := map[string]bool{}
 		for _, base := range a.tools(a.r.gen) {
 			info, err := base.Info(t.Context())
 			if err != nil {
 				t.Fatalf("%s tool Info(): %v", label, err)
 			}
+			seen[info.Name] = true
 			if strings.HasPrefix(info.Name, "mcp__") {
 				continue
 			}
 			if _, ok := toolPolicies[info.Name]; !ok {
 				t.Errorf("%s tool %q missing from toolPolicies", label, info.Name)
+			}
+		}
+		if a.isGroup {
+			for _, forbidden := range []string{"ask_other_bot", "delegate_to_bot", "get_delegated_task"} {
+				if seen[forbidden] {
+					t.Errorf("%s group run unexpectedly exposed private cross-bot tool %q", label, forbidden)
+				}
+			}
+			if !seen["end_group_discussion"] {
+				t.Errorf("%s group run missing end_group_discussion", label)
 			}
 		}
 	}
@@ -49,6 +61,10 @@ func TestRegisteredBuiltinToolsDeclarePolicies(t *testing.T) {
 	if _, err := db.Bot(a.r.t.BotID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.CreateBot("peer-bot", "协作成员", "协助测试"); err != nil {
+		t.Fatal(err)
+	}
+	assertAllRegisteredDeclared("group-with-peer")
 }
 
 func TestGatedToolUnifiedWaitingObservationAndStepNotice(t *testing.T) {

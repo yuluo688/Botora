@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -194,11 +195,7 @@ func (a *API) writeChatGPTOAuthError(w http.ResponseWriter, r *http.Request, def
 		if code == "" {
 			code = defaultCode
 		}
-		status := 400
-		if code == "account_not_found" {
-			status = 404
-		}
-		a.problem(w, r, status, code, oauthErr.Error(), nil)
+		a.problem(w, r, chatGPTOAuthHTTPStatus(code, oauthErr), code, oauthErr.Error(), nil)
 		return
 	}
 	var httpErr provider.HTTPError
@@ -230,9 +227,46 @@ func (a *API) writeChatGPTOAuthError(w http.ResponseWriter, r *http.Request, def
 		}
 		return
 	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		a.problem(w, r, http.StatusGatewayTimeout, "timeout", "连接 OpenAI 服务超时，请检查网络或代理设置后重试。", nil)
+		return
+	}
 	if errors.Is(err, provider.ErrConnection) {
 		a.problem(w, r, 502, "connection_error", "无法连接 OpenAI 服务，请检查网络或代理设置。", nil)
 		return
 	}
+	if errors.Is(err, provider.ErrReadResponse) || errors.Is(err, provider.ErrInvalidResponse) {
+		a.problem(w, r, 502, "bad_gateway", "OpenAI 服务响应异常，请稍后重试。", nil)
+		return
+	}
 	a.problem(w, r, 400, defaultCode, err.Error(), nil)
+}
+
+func chatGPTOAuthHTTPStatus(code string, err error) int {
+	if code == "account_not_found" {
+		return http.StatusNotFound
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return http.StatusGatewayTimeout
+	}
+	var httpErr provider.HTTPError
+	if errors.As(err, &httpErr) {
+		switch {
+		case httpErr.Status == http.StatusTooManyRequests:
+			return http.StatusTooManyRequests
+		case httpErr.Status == http.StatusRequestTimeout:
+			return http.StatusGatewayTimeout
+		case httpErr.Status >= 500:
+			return http.StatusBadGateway
+		}
+		if oauthErr, ok := err.(*chatgptoauth.Error); !ok || !oauthErr.NonRetryable() {
+			if httpErr.Status != http.StatusBadRequest && httpErr.Status > 0 {
+				return http.StatusBadGateway
+			}
+		}
+	}
+	if errors.Is(err, provider.ErrConnection) || errors.Is(err, provider.ErrReadResponse) || errors.Is(err, provider.ErrInvalidResponse) {
+		return http.StatusBadGateway
+	}
+	return http.StatusBadRequest
 }

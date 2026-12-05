@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
@@ -320,5 +321,34 @@ func TestChatGPTOAuthEndpointsLoopbackAndChatFlow(t *testing.T) {
 	logoutRes := webCall(h, "POST", origin, "/api/settings/chatgpt-oauth/accounts/"+accountID+"/logout", `{}`, session, setupResp.CSRF)
 	if logoutRes.Code != 200 || !strings.Contains(logoutRes.Body.String(), `"status":"signed_out"`) {
 		t.Fatalf("logout failed: %d %s", logoutRes.Code, logoutRes.Body.String())
+	}
+}
+
+func TestChatGPTOAuthHTTPStatusMapping(t *testing.T) {
+	api := &API{}
+	for _, tc := range []struct {
+		name       string
+		err        error
+		wantStatus int
+	}{
+		{name: "account not found", err: &chatgptoauth.Error{Code: "account_not_found"}, wantStatus: http.StatusNotFound},
+		{name: "invalid grant", err: &chatgptoauth.Error{Code: "invalid_grant", Err: provider.HTTPError{Status: http.StatusBadRequest}}, wantStatus: http.StatusBadRequest},
+		{name: "oidc network", err: &chatgptoauth.Error{Code: "oidc_discovery_network", Err: provider.ErrConnection}, wantStatus: http.StatusBadGateway},
+		{name: "token timeout", err: &chatgptoauth.Error{Code: "token_timeout", Err: provider.RequestTimeoutError{Stage: provider.StageSendRequest}}, wantStatus: http.StatusGatewayTimeout},
+		{name: "jwks read error", err: &chatgptoauth.Error{Code: "jwks_read", Err: provider.ErrReadResponse}, wantStatus: http.StatusBadGateway},
+		{name: "token invalid json", err: &chatgptoauth.Error{Code: "token_invalid_response", Err: provider.ErrInvalidResponse}, wantStatus: http.StatusBadGateway},
+		{name: "token http 429", err: &chatgptoauth.Error{Code: "token_http", Err: provider.HTTPError{Status: http.StatusTooManyRequests}}, wantStatus: http.StatusTooManyRequests},
+		{name: "token http 503", err: &chatgptoauth.Error{Code: "token_http", Err: provider.HTTPError{Status: http.StatusServiceUnavailable}}, wantStatus: http.StatusBadGateway},
+		{name: "plain deadline exceeded", err: context.DeadlineExceeded, wantStatus: http.StatusGatewayTimeout},
+		{name: "plain invalid response", err: errors.New("other"), wantStatus: http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/settings/chatgpt-oauth/flows", nil)
+			rec := httptest.NewRecorder()
+			api.writeChatGPTOAuthError(rec, req, "oauth_failed", tc.err)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body=%s)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+		})
 	}
 }

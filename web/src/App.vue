@@ -135,6 +135,7 @@ if (setupToken.value && typeof history !== 'undefined') {
 }
 
 const activeBotStorageKey = 'botora.activeBot'
+const activeGroupStorageKey = 'botora.activeGroup'
 const activeMode = ref<'bot' | 'group'>('bot')
 const activeBot = ref('')
 const activeGroup = ref('')
@@ -783,13 +784,42 @@ function globalShortcut(event: KeyboardEvent): void {
   }
 }
 
-watch([activeMode, activeBot], ([mode, id]) => {
-  if (mode !== 'bot' || !auth.value) return
+watch([activeMode, activeBot, activeGroup], ([mode, botId, groupId]) => {
+  if (!auth.value) return
   try {
-    if (id) window.sessionStorage.setItem(activeBotStorageKey, id)
-    else window.sessionStorage.removeItem(activeBotStorageKey)
+    if (mode === 'group' && groupId) {
+      window.sessionStorage.setItem(activeGroupStorageKey, groupId)
+    } else {
+      window.sessionStorage.removeItem(activeGroupStorageKey)
+    }
+    if (botId) {
+      window.sessionStorage.setItem(activeBotStorageKey, botId)
+    } else {
+      window.sessionStorage.removeItem(activeBotStorageKey)
+    }
   } catch {
-    // Bot selection still works when browser storage is unavailable.
+    // Active selection still works when browser storage is unavailable.
+  }
+})
+
+watch([activeMode, currentGroup, currentGroupMembers], ([mode, group, members]) => {
+  if (
+    mode !== 'group' ||
+    !group ||
+    !members.length ||
+    view.value !== 'dashboard' ||
+    groupInspectorView.value !== 'overview'
+  ) {
+    return
+  }
+  if (!members.some((member) => member.id === activeBot.value)) {
+    const nextBotId = members[0]!.id
+    bumpSelection()
+    activeBot.value = nextBotId
+    groupInspectorMemberId.value = nextBotId
+    workspace.value = null
+    workspaceError.value = ''
+    scheduleSync(['thread', 'workspace'])
   }
 })
 
@@ -835,9 +865,21 @@ watch(isNarrow, (narrow) => {
   }
 })
 
-function restoreActiveBot(): void {
+function restoreActiveSelection(): void {
   try {
-    activeBot.value = window.sessionStorage.getItem(activeBotStorageKey) || ''
+    const storedGroup = window.sessionStorage.getItem(activeGroupStorageKey) || ''
+    const storedBot = window.sessionStorage.getItem(activeBotStorageKey) || ''
+    if (storedGroup) {
+      activeMode.value = 'group'
+      activeGroup.value = storedGroup
+      activeBot.value = storedBot
+      groupInspectorMemberId.value = ''
+      return
+    }
+    activeMode.value = 'bot'
+    activeGroup.value = ''
+    activeBot.value = storedBot
+    groupInspectorMemberId.value = ''
   } catch {
     // The first available Bot is selected during synchronization.
   }
@@ -861,7 +903,7 @@ async function handleLogin(payload: AuthSubmitPayload): Promise<void> {
       : await loginSession({ password: payload.password })
 
     auth.value = nextAuth
-    restoreActiveBot()
+    restoreActiveSelection()
     authScreen.value?.clearInputs()
     setupToken.value = ''
     setup.value = {
@@ -1532,7 +1574,7 @@ onMounted(async () => {
 
   sessionCheck.value = 'ready'
   if (auth.value) {
-    restoreActiveBot()
+    restoreActiveSelection()
     startEvents()
     void loadModelProviders()
     void loadSystemUpdateStatus()

@@ -97,13 +97,76 @@ func TestUploadedImagesBindAtomicallyAndValidateFormat(t *testing.T) {
 
 func TestGroupMentionConsumesLongestNameAndUsesExplicitIDs(t *testing.T) {
 	members := []Bot{{ID: "b1", Name: "研究"}, {ID: "b2", Name: "研究助手"}, {ID: "b3", Name: "Reviewer"}}
-	got := parseMentionsFromText("@研究助手，随后 @Reviewer。 name@研究", members)
+	got := parseMentionsFromText("@研究助手，随后 @Reviewer。 name@研究 @Reviewer2", members)
 	if len(got) != 2 || got[0] != "b2" || got[1] != "b3" {
 		t.Fatalf("wrong mention targets: %v", got)
+	}
+	got = parseMentionsFromText("请@研究助手帮我核对一下，然后交给 @Reviewer", members)
+	if len(got) != 2 || got[0] != "b2" || got[1] != "b3" {
+		t.Fatalf("expected adjacent Chinese @mention to resolve: %v", got)
 	}
 	got = mergeTargets([]string{"b1"}, "@研究助手", members)
 	if len(got) != 1 || got[0] != "b1" {
 		t.Fatalf("explicit targets were not authoritative: %v", got)
+	}
+}
+
+func TestGroupBotMentionPrioritizesNextSpeaker(t *testing.T) {
+	db, err := openWithTestBot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	b2, err := db.CreateBot("exec", "项目执行助手", "推进执行")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b3, err := db.CreateBot("research", "调研助手", "信息调研")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := db.CreateGroup("grp-prio", "协作工作群", "分工协作", "discuss", 1, []string{"b1", b2.ID, b3.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := db.SubmitGroupMessage(g.ID, "owner", "msg-prio-1", "规划周末出行方案", nil, nil, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// b1 goes first while b2 and b3 are still pending; b1 mentions @调研助手 (b3),
+	// so b3 must be prioritized ahead of b2 to reply immediately in the group.
+	t1, err := db.Claim(t.Context(), "b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.FinishAssistant(t1.ID, t1.Version, "请@调研助手先筛选目的地候选", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AdvanceGroupRun(t1.ID, false); err != nil {
+		t.Fatal(err)
+	}
+
+	t2, err := db.Claim(t.Context(), b3.ID)
+	if err != nil {
+		t.Fatalf("expected prioritized b3 (@调研助手) to run immediately next: %v", err)
+	}
+	if _, err := db.FinishAssistant(t2.ID, t2.Version, "已给出河源与汕尾候选方案", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AdvanceGroupRun(t2.ID, false); err != nil {
+		t.Fatal(err)
+	}
+
+	// b2 remains in queue and runs right after b3 answers.
+	t3, err := db.Claim(t.Context(), b2.ID)
+	if err != nil {
+		t.Fatalf("expected remaining member b2 to run after b3: %v", err)
+	}
+	if _, err := db.FinishAssistant(t3.ID, t3.Version, "收到候选方案，开始排行程", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AdvanceGroupRun(t3.ID, false); err != nil {
+		t.Fatal(err)
 	}
 }
 

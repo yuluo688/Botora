@@ -260,3 +260,43 @@ func TestModelGatewayTimeoutIsReportedWithoutRetryOrSensitiveLog(t *testing.T) {
 		})
 	}
 }
+
+type failingTokenSource struct{ err error }
+
+func (f failingTokenSource) Token(context.Context) (string, error) { return "", f.err }
+func (f failingTokenSource) RefreshOnUnauthorized(context.Context, string) (string, error) {
+	return "", f.err
+}
+
+func TestResolveConfigTokenLoggedRedactsSecrets(t *testing.T) {
+	var logs bytes.Buffer
+	original := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(original)
+
+	const secretToken = "sk-very-secret-token"
+	const secretQuery = "token=secret-query-value"
+	sentinelErr := fmt.Errorf("failed for %s: %w", secretToken, ErrConnection)
+	cfg := Config{
+		Endpoint:    "https://api.openai.com/private-route/v1/responses?" + secretQuery,
+		Protocol:    "responses",
+		AuthType:    AuthTypeChatGPTOAuth,
+		TokenSource: failingTokenSource{err: sentinelErr},
+	}
+
+	_, err := resolveConfigTokenLogged(t.Context(), "Responses", cfg)
+	if !errors.Is(err, ErrConnection) {
+		t.Fatalf("expected ErrConnection, got %v", err)
+	}
+	line := logs.String()
+	for _, want := range []string{"model auth token failed", "protocol=Responses", "host=api.openai.com", "auth_type=chatgpt_oauth", "reason=connection"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("log missing %q: %s", want, line)
+		}
+	}
+	for _, secret := range []string{secretToken, secretQuery, "/private-route"} {
+		if strings.Contains(line, secret) {
+			t.Errorf("log disclosed %q: %s", secret, line)
+		}
+	}
+}

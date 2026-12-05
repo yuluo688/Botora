@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"botora/internal/i18n"
+	"botora/internal/provider"
 )
 
 type memoryVaultStore struct {
@@ -534,4 +535,393 @@ func TestWriteCallbackHTMLCloseButtonAndCSP(t *testing.T) {
 	if !strings.Contains(csp, "script-src 'nonce-") {
 		t.Fatalf("expected script-src nonce in CSP, got %q", csp)
 	}
+}
+
+type testRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f testRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestManagerEnsureAccessTokenWrapsProviderErrors(t *testing.T) {
+	seedExpired := func(t *testing.T, mgr *Manager, issuer string) {
+		t.Helper()
+		mgr.mu.Lock()
+		mgr.state.HostID, _ = GenerateHostID()
+		mgr.state.Accounts = []Account{{
+			ID:               "cgo_err",
+			ClientID:         "oaiapp_err",
+			Issuer:           issuer,
+			Subject:          "sub-err-1",
+			AccessToken:      "stale-tok",
+			RefreshToken:     "refresh-tok-keep",
+			ExpiresAt:        time.Now().UTC().Add(-time.Minute),
+			GrantedScopes:    strings.Fields(RequestedScopes),
+			PlanUsageEnabled: true,
+			Status:           StatusConnected,
+		}}
+		_ = mgr.saveLocked(context.Background())
+		mgr.mu.Unlock()
+	}
+
+	t.Run("oidc discovery connection failure", func(t *testing.T) {
+		closedSrv := httptest.NewServer(http.NotFoundHandler())
+		issuer := closedSrv.URL
+		closedSrv.Close()
+
+		mgr, err := NewManager(context.Background(), &memoryVaultStore{}, Config{
+			Issuer:       issuer,
+			DiscoveryURL: issuer + "/.well-known/openid-configuration",
+			HTTPClient:   &http.Client{Timeout: time.Second},
+		})
+		if err != nil {
+			t.Fatalf("NewManager: %v", err)
+		}
+		defer mgr.Close()
+		seedExpired(t, mgr, issuer)
+
+		_, err = mgr.EnsureAccessToken(context.Background(), "cgo_err")
+		var oauthErr *Error
+		if !errors.As(err, &oauthErr) || oauthErr.Code != "oidc_discovery_network" || oauthErr.NonRetryable() {
+			t.Fatalf("expected retryable oidc_discovery_network *Error, got %v", err)
+		}
+		if !errors.Is(err, provider.ErrConnection) || !provider.IsTransient(err) {
+			t.Fatalf("expected wrapped transient provider.ErrConnection, got %v", err)
+		}
+		acct, _ := mgr.accountSnapshot(context.Background(), "cgo_err")
+		if acct.RefreshToken != "refresh-tok-keep" {
+			t.Fatalf("expected refresh token preserved, got %q", acct.RefreshToken)
+		}
+	})
+
+	t.Run("oidc discovery http 503", func(t *testing.T) {
+		oidc := newFakeOIDC(t)
+		srv503 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		defer srv503.Close()
+
+		mgr, err := NewManager(context.Background(), &memoryVaultStore{}, Config{
+			Issuer:       oidc.server.URL,
+			DiscoveryURL: srv503.URL + "/.well-known/openid-configuration",
+			HTTPClient:   srv503.Client(),
+		})
+		if err != nil {
+			t.Fatalf("NewManager: %v", err)
+		}
+		defer mgr.Close()
+		seedExpired(t, mgr, oidc.server.URL)
+
+		_, err = mgr.EnsureAccessToken(context.Background(), "cgo_err")
+		var oauthErr *Error
+		var httpErr provider.HTTPError
+		if !errors.As(err, &oauthErr) || oauthErr.Code != "oidc_discovery_http" || oauthErr.NonRetryable() {
+			t.Fatalf("expected oidc_discovery_http *Error, got %v", err)
+		}
+		if !errors.As(err, &httpErr) || httpErr.Status != http.StatusServiceUnavailable || !provider.IsTransient(err) {
+			t.Fatalf("expected transient HTTP 503 error, got %v", err)
+		}
+	})
+
+	t.Run("token endpoint http 503", func(t *testing.T) {
+		oidc := newFakeOIDC(t)
+		oidc.mu.Lock()
+		oidc.tokenStatus = http.StatusServiceUnavailable
+		oidc.tokenErrCode = "server_error"
+		oidc.mu.Unlock()
+
+		mgr, err := NewManager(context.Background(), &memoryVaultStore{}, Config{
+			Issuer:       oidc.server.URL,
+			DiscoveryURL: oidc.server.URL + "/.well-known/openid-configuration",
+			HTTPClient:   oidc.server.Client(),
+		})
+		if err != nil {
+			t.Fatalf("NewManager: %v", err)
+		}
+		defer mgr.Close()
+		seedExpired(t, mgr, oidc.server.URL)
+
+		_, err = mgr.EnsureAccessToken(context.Background(), "cgo_err")
+		var oauthErr *Error
+		var httpErr provider.HTTPError
+		if !errors.As(err, &oauthErr) || oauthErr.Code != "token_http" || oauthErr.NonRetryable() {
+			t.Fatalf("expected token_http *Error, got %v", err)
+		}
+		if !errors.As(err, &httpErr) || httpErr.Status != http.StatusServiceUnavailable || !provider.IsTransient(err) {
+			t.Fatalf("expected transient HTTP 503 error, got %v", err)
+		}
+	})
+
+	t.Run("token endpoint timeout", func(t *testing.T) {
+		oidc := newFakeOIDC(t)
+		baseRT := oidc.server.Client().Transport
+		client := &http.Client{
+			Transport: testRoundTripper(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path == "/api/accounts/oauth/token" {
+					return nil, &url.Error{Op: "Post", URL: r.URL.String(), Err: context.DeadlineExceeded}
+				}
+				return baseRT.RoundTrip(r)
+			}),
+		}
+
+		mgr, err := NewManager(context.Background(), &memoryVaultStore{}, Config{
+			Issuer:       oidc.server.URL,
+			DiscoveryURL: oidc.server.URL + "/.well-known/openid-configuration",
+			HTTPClient:   client,
+		})
+		if err != nil {
+			t.Fatalf("NewManager: %v", err)
+		}
+		defer mgr.Close()
+		seedExpired(t, mgr, oidc.server.URL)
+
+		_, err = mgr.EnsureAccessToken(context.Background(), "cgo_err")
+		var oauthErr *Error
+		var timeoutErr provider.RequestTimeoutError
+		if !errors.As(err, &oauthErr) || oauthErr.Code != "token_timeout" || oauthErr.NonRetryable() {
+			t.Fatalf("expected token_timeout *Error, got %v", err)
+		}
+		if !errors.As(err, &timeoutErr) || !errors.Is(err, context.DeadlineExceeded) || !provider.IsTransient(err) {
+			t.Fatalf("expected wrapped transient RequestTimeoutError, got %v", err)
+		}
+	})
+
+	t.Run("token endpoint invalid json", func(t *testing.T) {
+		oidc := newFakeOIDC(t)
+		baseRT := oidc.server.Client().Transport
+		badSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/accounts/oauth/token" {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte("{invalid-json"))
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		defer badSrv.Close()
+
+		client := &http.Client{
+			Transport: testRoundTripper(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path == "/api/accounts/oauth/token" {
+					clone := r.Clone(r.Context())
+					u, _ := url.Parse(badSrv.URL + "/api/accounts/oauth/token")
+					clone.URL = u
+					return badSrv.Client().Transport.RoundTrip(clone)
+				}
+				return baseRT.RoundTrip(r)
+			}),
+		}
+
+		mgr, err := NewManager(context.Background(), &memoryVaultStore{}, Config{
+			Issuer:       oidc.server.URL,
+			DiscoveryURL: oidc.server.URL + "/.well-known/openid-configuration",
+			HTTPClient:   client,
+		})
+		if err != nil {
+			t.Fatalf("NewManager: %v", err)
+		}
+		defer mgr.Close()
+		seedExpired(t, mgr, oidc.server.URL)
+
+		_, err = mgr.EnsureAccessToken(context.Background(), "cgo_err")
+		var oauthErr *Error
+		if !errors.As(err, &oauthErr) || oauthErr.Code != "token_invalid_response" {
+			t.Fatalf("expected token_invalid_response *Error, got %v", err)
+		}
+		if !errors.Is(err, provider.ErrInvalidResponse) || provider.IsTransient(err) {
+			t.Fatalf("expected non-transient ErrInvalidResponse, got %v", err)
+		}
+	})
+}
+
+func TestManagerKeepAliveRefreshesAndBackoff(t *testing.T) {
+	t.Run("runKeepAlivePass respects window earliest_refresh_at status and backoff", func(t *testing.T) {
+		oidc := newFakeOIDC(t)
+		now := time.Now().UTC()
+		var currentNow atomic.Value
+		currentNow.Store(now)
+
+		mgr, err := NewManager(context.Background(), &memoryVaultStore{}, Config{
+			Issuer:                 oidc.server.URL,
+			DiscoveryURL:           oidc.server.URL + "/.well-known/openid-configuration",
+			HTTPClient:             oidc.server.Client(),
+			Clock:                  func() time.Time { return currentNow.Load().(time.Time) },
+			KeepAliveInterval:      time.Minute,
+			KeepAliveRefreshBefore: 10 * time.Minute,
+		})
+		if err != nil {
+			t.Fatalf("NewManager: %v", err)
+		}
+		defer mgr.Close()
+
+		mgr.mu.Lock()
+		mgr.state.HostID, _ = GenerateHostID()
+		mgr.state.Accounts = []Account{
+			{
+				ID:               "cgo_fresh",
+				ClientID:         "oaiapp_k",
+				Issuer:           oidc.server.URL,
+				Subject:          "sub-user-1",
+				AccessToken:      "fresh-tok",
+				RefreshToken:     "fresh-ref",
+				SavedAt:          now.Add(-15 * time.Minute),
+				ExpiresAt:        now.Add(45 * time.Minute),
+				GrantedScopes:    strings.Fields(RequestedScopes),
+				PlanUsageEnabled: true,
+				Status:           StatusConnected,
+			},
+			{
+				ID:                "cgo_earliest",
+				ClientID:          "oaiapp_k",
+				Issuer:            oidc.server.URL,
+				Subject:           "sub-user-1",
+				AccessToken:       "early-tok",
+				RefreshToken:      "early-ref",
+				SavedAt:           now.Add(-55 * time.Minute),
+				ExpiresAt:         now.Add(5 * time.Minute),
+				EarliestRefreshAt: now.Add(2 * time.Minute),
+				GrantedScopes:     strings.Fields(RequestedScopes),
+				PlanUsageEnabled:  true,
+				Status:            StatusConnected,
+			},
+			{
+				ID:               "cgo_disabled",
+				ClientID:         "oaiapp_k",
+				Issuer:           oidc.server.URL,
+				Subject:          "sub-user-1",
+				AccessToken:      "dis-tok",
+				RefreshToken:     "dis-ref",
+				ExpiresAt:        now.Add(-time.Minute),
+				GrantedScopes:    []string{"openid", "profile"},
+				PlanUsageEnabled: false,
+				Status:           StatusPlanDisabled,
+			},
+			{
+				ID:               "cgo_due",
+				ClientID:         "oaiapp_k",
+				Issuer:           oidc.server.URL,
+				Subject:          "sub-user-1",
+				AccessToken:      "due-tok",
+				RefreshToken:     "due-ref-0",
+				SavedAt:          now.Add(-55 * time.Minute),
+				ExpiresAt:        now.Add(5 * time.Minute),
+				GrantedScopes:    strings.Fields(RequestedScopes),
+				PlanUsageEnabled: true,
+				Status:           StatusConnected,
+			},
+		}
+		_ = mgr.saveLocked(context.Background())
+		mgr.mu.Unlock()
+
+		backoffs := make(map[string]keepAliveBackoff)
+
+		// Transient 503 on cgo_due triggers backoff and preserves refresh_token.
+		oidc.mu.Lock()
+		oidc.tokenStatus = http.StatusServiceUnavailable
+		oidc.tokenErrCode = "server_error"
+		oidc.mu.Unlock()
+
+		mgr.runKeepAlivePass(context.Background(), backoffs)
+		if calls := oidc.refreshCalls.Load(); calls != 1 {
+			t.Fatalf("expected 1 refresh call (only cgo_due), got %d", calls)
+		}
+		if b, ok := backoffs["cgo_due"]; !ok || b.failures != 1 {
+			t.Fatalf("expected backoff failures=1 for cgo_due, got %+v", b)
+		}
+
+		// Immediate second pass within backoff window must NOT call upstream again even if upstream recovers.
+		oidc.mu.Lock()
+		oidc.tokenStatus = http.StatusOK
+		oidc.tokenErrCode = ""
+		oidc.nextAccessToken = "kept-alive-tok"
+		oidc.nextRefreshToken = "kept-alive-ref"
+		oidc.mu.Unlock()
+
+		currentNow.Store(now.Add(30 * time.Second))
+		mgr.runKeepAlivePass(context.Background(), backoffs)
+		if calls := oidc.refreshCalls.Load(); calls != 1 {
+			t.Fatalf("expected backoff to skip pass at +30s, got %d calls", calls)
+		}
+
+		// After backoff elapses (+65s), keep-alive retries and refreshes cgo_due.
+		currentNow.Store(now.Add(65 * time.Second))
+		mgr.runKeepAlivePass(context.Background(), backoffs)
+		if calls := oidc.refreshCalls.Load(); calls != 2 {
+			t.Fatalf("expected 2 total refresh calls after backoff elapsed, got %d", calls)
+		}
+		if _, exists := backoffs["cgo_due"]; exists {
+			t.Fatalf("expected backoff cleared after successful refresh")
+		}
+		dueAcct, err := mgr.accountSnapshot(context.Background(), "cgo_due")
+		if err != nil || dueAcct.AccessToken != "kept-alive-tok" || dueAcct.RefreshToken != "kept-alive-ref" {
+			t.Fatalf("unexpected cgo_due state after keep-alive refresh: %+v err=%v", dueAcct, err)
+		}
+		if !dueAcct.ExpiresAt.After(now.Add(50 * time.Minute)) {
+			t.Fatalf("expected extended ExpiresAt, got %v", dueAcct.ExpiresAt)
+		}
+		freshAcct, _ := mgr.accountSnapshot(context.Background(), "cgo_fresh")
+		if freshAcct.AccessToken != "fresh-tok" {
+			t.Fatalf("fresh account must not be refreshed, got %q", freshAcct.AccessToken)
+		}
+		earlyAcct, _ := mgr.accountSnapshot(context.Background(), "cgo_earliest")
+		if earlyAcct.AccessToken != "early-tok" {
+			t.Fatalf("account before EarliestRefreshAt must not be refreshed, got %q", earlyAcct.AccessToken)
+		}
+	})
+
+	t.Run("StartKeepAlive refreshes immediately in background and stops cleanly on Close", func(t *testing.T) {
+		oidc := newFakeOIDC(t)
+		now := time.Now().UTC()
+		mgr, err := NewManager(context.Background(), &memoryVaultStore{}, Config{
+			Issuer:                 oidc.server.URL,
+			DiscoveryURL:           oidc.server.URL + "/.well-known/openid-configuration",
+			HTTPClient:             oidc.server.Client(),
+			Clock:                  func() time.Time { return now },
+			KeepAliveInterval:      25 * time.Millisecond,
+			KeepAliveRefreshBefore: 10 * time.Minute,
+		})
+		if err != nil {
+			t.Fatalf("NewManager: %v", err)
+		}
+
+		mgr.mu.Lock()
+		mgr.state.HostID, _ = GenerateHostID()
+		mgr.state.Accounts = []Account{{
+			ID:               "cgo_bg",
+			ClientID:         "oaiapp_bg",
+			Issuer:           oidc.server.URL,
+			Subject:          "sub-user-1",
+			AccessToken:      "stale-bg-tok",
+			RefreshToken:     "stale-bg-ref",
+			SavedAt:          now.Add(-2 * time.Hour),
+			ExpiresAt:        now.Add(-time.Hour),
+			GrantedScopes:    strings.Fields(RequestedScopes),
+			PlanUsageEnabled: true,
+			Status:           StatusConnected,
+		}}
+		_ = mgr.saveLocked(context.Background())
+		mgr.mu.Unlock()
+
+		oidc.mu.Lock()
+		oidc.nextAccessToken = "bg-refreshed-tok"
+		oidc.nextRefreshToken = "bg-refreshed-ref"
+		oidc.mu.Unlock()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		mgr.StartKeepAlive(ctx)
+		mgr.StartKeepAlive(ctx) // idempotent
+
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			acct, err := mgr.accountSnapshot(context.Background(), "cgo_bg")
+			if err == nil && acct.AccessToken == "bg-refreshed-tok" {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		acct, err := mgr.accountSnapshot(context.Background(), "cgo_bg")
+		if err != nil || acct.AccessToken != "bg-refreshed-tok" || acct.RefreshToken != "bg-refreshed-ref" {
+			t.Fatalf("expected background keep-alive refresh, got %+v err=%v", acct, err)
+		}
+		mgr.Close()
+		mgr.StartKeepAlive(ctx) // no-op after Close
+	})
 }

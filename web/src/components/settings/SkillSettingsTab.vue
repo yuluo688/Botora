@@ -117,6 +117,11 @@ function openEdit(item: SkillItem): void {
 
 const telemetryMap = ref<Record<string, SkillTelemetryItem>>({})
 const evoNotice = ref('')
+const evoTone = ref<'ok' | 'warn' | 'error'>('ok')
+
+function formatSkillMeta(raw: string): string {
+  return raw.replace(/^\s*·\s*/, '').trim()
+}
 
 async function refreshTelemetry(): Promise<void> {
   try {
@@ -135,10 +140,12 @@ async function runSecurityScan(id: string): Promise<void> {
   evoNotice.value = ''
   try {
     const rep = await scanSkill(id)
+    evoTone.value = rep.safe ? 'ok' : 'warn'
     evoNotice.value = rep.safe
       ? t('skills.scanPassed', { score: rep.risk_score })
       : t('skills.scanAlert', { detail: rep.findings?.[0]?.detail ?? t('skills.scanFallbackDetail') })
   } catch (err) {
+    evoTone.value = 'error'
     evoNotice.value = formatErrorMessage(err)
   }
 }
@@ -147,11 +154,13 @@ async function runStaticVerification(id: string): Promise<void> {
   evoNotice.value = ''
   try {
     const rep = await verifySkill(id)
+    evoTone.value = rep.ok ? 'ok' : 'error'
     evoNotice.value = rep.ok
       ? t('skills.verifyPassed', { passed: rep.checks_passed, total: rep.checks_total })
       : t('skills.verifyFailed', { passed: rep.checks_passed, total: rep.checks_total, output: rep.output })
     await refreshTelemetry()
   } catch (err) {
+    evoTone.value = 'error'
     evoNotice.value = formatErrorMessage(err)
   }
 }
@@ -162,6 +171,7 @@ async function toggleSkillLock(id: string): Promise<void> {
     await lockSkill(id, !cur)
     await refreshTelemetry()
   } catch (err) {
+    evoTone.value = 'error'
     evoNotice.value = formatErrorMessage(err)
   }
 }
@@ -327,34 +337,46 @@ defineExpose({ cancelEdit })
     </div>
 
     <p v-if="error" class="error small" role="alert">{{ error }}</p>
-    <p v-else-if="notice" class="settings-notice small" role="status"><Icon name="check" :size="13" />{{ notice }}</p>
+    <p v-else-if="notice" class="settings-notice skills-status-notice small" role="status"><Icon name="check" :size="13" />{{ notice }}</p>
     <div v-if="loading && skills.length === 0" class="settings-state-card"><p class="muted">{{ t('skills.loading') }}</p></div>
     <div v-else-if="skills.length === 0" class="provider-empty-card"><Icon name="file" :size="22" /><p>{{ t('skills.empty') }}</p></div>
-    <div v-else class="settings-table">
+    <div v-else class="settings-table skills-table">
       <table :aria-label="t('skills.tableAria')">
         <thead><tr><th>{{ t('skills.colName') }}</th><th>{{ t('skills.colSummary') }}</th><th>{{ t('mcp.colStatus') }}</th><th>{{ t('mcp.colActions') }}</th></tr></thead>
         <tbody>
           <tr v-for="item in skills" :key="item.id">
-            <th scope="row" :title="item.id">
-              {{ item.name || item.id }}
-              <small v-if="telemetryMap[item.id]" class="muted">
-                {{ t('skills.confidence', { pct: Math.round(telemetryMap[item.id].confidence * 100) }) }}
-                <template v-if="telemetryMap[item.id].user_locked">{{ t('skills.lockedBadge') }}</template>
-              </small>
+            <th scope="row" class="skill-name-cell" :title="item.id">
+              <div class="skill-name-title">{{ item.name || item.id }}</div>
+              <div v-if="telemetryMap[item.id]" class="skill-meta-row">
+                <span class="skill-meta-pill">{{ formatSkillMeta(t('skills.confidence', { pct: Math.round(telemetryMap[item.id].confidence * 100) })) }}</span>
+                <span v-if="telemetryMap[item.id].user_locked" class="skill-meta-pill is-locked">
+                  <Icon name="lock" :size="11" />{{ formatSkillMeta(t('skills.lockedBadge')) }}
+                </span>
+              </div>
             </th>
             <td><span class="settings-cell-text" :title="item.description">{{ item.description }}</span></td>
             <td><span class="provider-default-badge" :class="{ 'is-muted': !item.enabled }">{{ item.enabled ? t('routines.status.enabled') : t('mcp.statusDisabled') }}</span></td>
             <td class="settings-table-controls">
-              <button type="button" class="text-button" :disabled="anyBusy" @click="runSecurityScan(item.id)">{{ t('skills.scanBtn') }}</button>
-              <button type="button" class="text-button" :disabled="anyBusy" @click="runStaticVerification(item.id)">{{ t('skills.verifyBtn') }}</button>
-              <button type="button" class="text-button" :disabled="anyBusy" @click="toggleSkillLock(item.id)">{{ telemetryMap[item.id]?.user_locked ? t('skills.unlockBtn') : t('skills.lockBtn') }}</button>
-              <button type="button" class="text-button" :disabled="anyBusy" @click="toggleSkill(item)">{{ item.enabled ? t('mcp.disable') : t('common.enable') }}</button>
-              <button type="button" :disabled="anyBusy" @click="openEdit(item)">{{ t('common.edit') }}</button>
+              <div class="skill-row-actions">
+                <button type="button" class="skill-op-btn" :disabled="anyBusy" @click="runSecurityScan(item.id)">{{ t('skills.scanBtn') }}</button>
+                <button type="button" class="skill-op-btn" :disabled="anyBusy" @click="runStaticVerification(item.id)">{{ t('skills.verifyBtn') }}</button>
+                <button type="button" class="skill-op-btn" :class="{ 'is-active': telemetryMap[item.id]?.user_locked }" :disabled="anyBusy" @click="toggleSkillLock(item.id)">{{ telemetryMap[item.id]?.user_locked ? t('skills.unlockBtn') : t('skills.lockBtn') }}</button>
+                <button type="button" class="skill-op-btn" :disabled="anyBusy" @click="toggleSkill(item)">{{ item.enabled ? t('mcp.disable') : t('common.enable') }}</button>
+                <button type="button" class="skill-edit-btn" :disabled="anyBusy" @click="openEdit(item)">{{ t('common.edit') }}</button>
+              </div>
             </td>
           </tr>
         </tbody>
       </table>
-      <p v-if="evoNotice" class="hint small" style="margin-top:8px">{{ evoNotice }}</p>
+      <div v-if="evoNotice" class="settings-table-feedback" :class="`is-${evoTone}`" role="status">
+        <span class="settings-table-feedback-body">
+          <Icon :name="evoTone === 'ok' ? 'check' : 'info'" :size="14" />
+          <span>{{ evoNotice }}</span>
+        </span>
+        <button type="button" class="icon-button settings-table-feedback-close" :aria-label="t('common.close')" @click="evoNotice = ''">
+          <Icon name="close" :size="12" />
+        </button>
+      </div>
     </div>
     <section v-if="taskSkills.length || draftError" class="skill-draft-library">
       <h3>{{ t('skills.savedFromTasksHeading') }}</h3>

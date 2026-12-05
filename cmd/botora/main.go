@@ -324,6 +324,7 @@ func serveInstance(ctx context.Context, cfg config.Config, cfgPath, updGitHubTok
 		log.SetOutput(console)
 		log.SetFlags(consoleFlags)
 	}()
+	settings.StartChatGPTOAuthKeepAlive(ctx)
 	execPath, _ := os.Executable()
 	if launcherPipe && cfgPath == "" {
 		if apply := launcher.AutoStart(execPath); apply != nil {

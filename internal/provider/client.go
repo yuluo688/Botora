@@ -375,6 +375,55 @@ func resolveConfigToken(ctx context.Context, cfg Config) (string, error) {
 	return cfg.APIKey, nil
 }
 
+func resolveConfigTokenLogged(ctx context.Context, protocol string, cfg Config) (string, error) {
+	if cfg.TokenSource == nil {
+		return cfg.APIKey, nil
+	}
+	started := time.Now()
+	token, err := resolveConfigToken(ctx, cfg)
+	if err != nil && !errors.Is(err, context.Canceled) {
+		proto := strings.TrimSpace(protocol)
+		if proto == "" {
+			proto = cfg.Protocol
+		}
+		var host string
+		if u, parseErr := url.Parse(cfg.Endpoint); parseErr == nil {
+			host = u.Hostname()
+		}
+		slog.Warn("model auth token failed",
+			"protocol", proto,
+			"host", host,
+			"auth_type", cfg.AuthType,
+			"elapsed", time.Since(started).Round(time.Millisecond),
+			"reason", classifyAuthTokenFailure(err),
+		)
+	}
+	return token, err
+}
+
+func classifyAuthTokenFailure(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, ErrConnection):
+		return "connection"
+	case errors.Is(err, ErrReadResponse):
+		return "response_read"
+	case errors.Is(err, ErrInvalidResponse):
+		return "response_format"
+	case errors.Is(err, ErrInvalidRequest):
+		return "request_format"
+	}
+	var httpErr HTTPError
+	if errors.As(err, &httpErr) {
+		return "http_" + strconv.Itoa(httpErr.Status)
+	}
+	if isNonRetryable(err) {
+		return "reauth_required"
+	}
+	return "auth_error"
+}
+
 func refreshConfigTokenOnUnauthorized(ctx context.Context, cfg Config, failedToken string) (string, error) {
 	if cfg.TokenSource == nil {
 		return "", nil
@@ -553,7 +602,7 @@ func (t *requestTiming) recordError(err error, attrs ...any) {
 }
 
 func doModelPostWithAuth(ctx context.Context, client *http.Client, cfg Config, protocol string, payload []byte, reader modelResponseReader) ([]byte, error) {
-	token, err := resolveConfigToken(ctx, cfg)
+	token, err := resolveConfigTokenLogged(ctx, protocol, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -591,7 +640,7 @@ func doModelPostWithAuth(ctx context.Context, client *http.Client, cfg Config, p
 			if status.Status == http.StatusUnauthorized && cfg.TokenSource != nil && !authRetried {
 				refreshed, refreshErr := refreshConfigTokenOnUnauthorized(ctx, cfg, token)
 				if refreshErr != nil {
-					timing.failure("oauth_refresh")
+					timing.failure("oauth_refresh", "detail", classifyAuthTokenFailure(refreshErr))
 					return nil, refreshErr
 				}
 				if refreshed != "" {

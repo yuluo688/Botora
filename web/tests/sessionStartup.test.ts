@@ -1,9 +1,9 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '@/App.vue'
 import { setCsrfProvider } from '@/api/client'
 import AuthScreen from '@/components/auth/AuthScreen.vue'
-import type { Bot, Conversation, SessionInfo, TaskDetail, Workspace } from '@/types'
+import type { Bot, ChatGroup, Conversation, GroupConversation, SessionInfo, TaskDetail, Workspace } from '@/types'
 
 const session: SessionInfo = {
   csrf: 'synthetic-token',
@@ -455,5 +455,266 @@ describe('task detail back navigation', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('active bot and group persistence across reload', () => {
+  const b1: Bot = {
+    id: 'b1',
+    name: '一号助手',
+    role: '通用',
+    pinned: false,
+    queued: 0,
+    appearance: { color: 'mint', shape: 'round', style: 'volume', eyes: 'wink', followState: true },
+  }
+  const b2: Bot = {
+    id: 'b2',
+    name: '二号助手',
+    role: '研发',
+    pinned: false,
+    queued: 0,
+    appearance: { color: 'sky', shape: 'round', style: 'volume', eyes: 'focused', followState: true },
+  }
+  const b3: Bot = {
+    id: 'b3',
+    name: '三号助手',
+    role: '测试',
+    pinned: false,
+    queued: 0,
+    appearance: { color: 'orange', shape: 'round', style: 'volume', eyes: 'round', followState: true },
+  }
+  const g1: ChatGroup = {
+    id: 'g1',
+    name: '研发群',
+    topic: '协作开发',
+    mode: 'discuss',
+    max_rounds: 0,
+    pinned: false,
+    member_ids: ['b2', 'b3'],
+    members: [b2, b3],
+  }
+  const g2: ChatGroup = {
+    id: 'g2',
+    name: '测试群',
+    topic: '回归测试',
+    mode: 'mention',
+    max_rounds: 0,
+    pinned: false,
+    member_ids: ['b1', 'b3'],
+    members: [b1, b3],
+  }
+
+  function stubWorkspaceApis(options?: {
+    requireLogin?: boolean
+    bots?: Bot[]
+    groups?: ChatGroup[]
+  }) {
+    let loggedIn = !options?.requireLogin
+    const botList = options?.bots ?? [b1, b2, b3]
+    const groupList = options?.groups ?? [g1, g2]
+
+    class MockEventSource extends EventTarget {
+      static instances: MockEventSource[] = []
+      onopen: ((ev: Event) => void) | null = null
+      onmessage: ((ev: MessageEvent<string>) => void) | null = null
+      onerror: ((ev: Event) => void) | null = null
+
+      constructor(public url: string) {
+        super()
+        MockEventSource.instances.push(this)
+      }
+
+      emitReady(fresh = true) {
+        this.dispatchEvent(new MessageEvent('ready', { data: JSON.stringify({ fresh }) }))
+      }
+
+      close() {}
+    }
+
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((query: string) => ({
+        matches: false,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    )
+    vi.stubGlobal('EventSource', MockEventSource)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = init?.method ?? 'GET'
+        if (url === '/api/session' && method === 'GET') {
+          if (loggedIn) return Response.json(session)
+          return Response.json({ code: 'unauthorized', message: '请先登录' }, { status: 401 })
+        }
+        if (url === '/api/setup' && method === 'GET') {
+          return Response.json({ required: false, password_minimum: 8, setup_link_required: false })
+        }
+        if (url === '/api/session' && method === 'POST') {
+          loggedIn = true
+          return Response.json(session)
+        }
+        if (url === '/api/bots') return Response.json(botList)
+        if (url === '/api/groups') return Response.json(groupList)
+        if (url.startsWith('/api/bots/') && url.endsWith('/conversation')) {
+          const id = url.split('/')[3] || 'b1'
+          const conv: Conversation = { id, turns: [] }
+          return Response.json(conv)
+        }
+        if (url.startsWith('/api/bots/') && url.endsWith('/workspace')) {
+          return Response.json({ pages: [], can_takeover: false, can_release: false } satisfies Workspace)
+        }
+        if (url.startsWith('/api/groups/') && url.endsWith('/conversation')) {
+          const id = url.split('/')[3] || 'g1'
+          const group = groupList.find((item) => item.id === id) ?? g1
+          const conv: GroupConversation = { id, group, messages: [] }
+          return Response.json(conv)
+        }
+        return Response.json([])
+      }),
+    )
+    return MockEventSource
+  }
+
+  beforeEach(() => {
+    window.sessionStorage.clear()
+  })
+
+  afterEach(() => {
+    window.sessionStorage.clear()
+    vi.useRealTimers()
+  })
+
+  it('stays in the selected group chat when the page reloads instead of jumping back to a bot', async () => {
+    vi.useFakeTimers()
+    const MockEventSource = stubWorkspaceApis()
+
+    const firstMount = mount(App)
+    await flushPromises()
+    MockEventSource.instances.at(-1)?.emitReady(true)
+    await vi.advanceTimersByTimeAsync(150)
+    await flushPromises()
+
+    expect(firstMount.get('#chat-title').text()).toBe('一号助手')
+    expect(firstMount.find('.single-chat').exists()).toBe(true)
+
+    await firstMount.get('.group-row').trigger('click')
+    await flushPromises()
+
+    expect(firstMount.get('#chat-title').text()).toBe('研发群')
+    expect(firstMount.find('.group-chat').exists()).toBe(true)
+    expect(window.sessionStorage.getItem('botora.activeGroup')).toBe('g1')
+    expect(window.sessionStorage.getItem('botora.activeBot')).toBe('b2')
+
+    firstMount.unmount()
+
+    const reloadedMount = mount(App)
+    await flushPromises()
+    MockEventSource.instances.at(-1)?.emitReady(true)
+    await vi.advanceTimersByTimeAsync(150)
+    await flushPromises()
+
+    expect(reloadedMount.get('#chat-title').text()).toBe('研发群')
+    expect(reloadedMount.find('.group-chat').exists()).toBe(true)
+    expect(reloadedMount.find('.single-chat').exists()).toBe(false)
+    expect(reloadedMount.get('.group-row').attributes('aria-current')).toBe('true')
+    expect(reloadedMount.find('.bot-row:not(.group-row)[aria-current="true"]').exists()).toBe(false)
+
+    // Switching back to a bot clears the stored group and stays on that bot on next reload.
+    await reloadedMount.get('.bot-row').trigger('click')
+    await flushPromises()
+    expect(reloadedMount.get('#chat-title').text()).toBe('一号助手')
+    expect(window.sessionStorage.getItem('botora.activeGroup')).toBeNull()
+    expect(window.sessionStorage.getItem('botora.activeBot')).toBe('b1')
+
+    reloadedMount.unmount()
+
+    const afterBotSwitch = mount(App)
+    await flushPromises()
+    MockEventSource.instances.at(-1)?.emitReady(true)
+    await vi.advanceTimersByTimeAsync(150)
+    await flushPromises()
+
+    expect(afterBotSwitch.get('#chat-title').text()).toBe('一号助手')
+    expect(afterBotSwitch.find('.single-chat').exists()).toBe(true)
+    expect(afterBotSwitch.find('.group-chat').exists()).toBe(false)
+  })
+
+  it('restores the active group chat after re-login when session expires', async () => {
+    vi.useFakeTimers()
+    window.sessionStorage.setItem('botora.activeGroup', 'g1')
+    window.sessionStorage.setItem('botora.activeBot', 'b2')
+    const MockEventSource = stubWorkspaceApis({ requireLogin: true })
+
+    const wrapper = mount(App)
+    await flushPromises()
+    expect(wrapper.find('.signin').exists()).toBe(true)
+
+    await wrapper.get('#password').setValue('Abcdef1!')
+    await wrapper.get('form.auth-form').trigger('submit')
+    await flushPromises()
+    MockEventSource.instances.at(-1)?.emitReady(true)
+    await vi.advanceTimersByTimeAsync(150)
+    await flushPromises()
+
+    expect(wrapper.get('#chat-title').text()).toBe('研发群')
+    expect(wrapper.find('.group-chat').exists()).toBe(true)
+  })
+
+  it('falls back cleanly when the stored group no longer exists on reload', async () => {
+    vi.useFakeTimers()
+    window.sessionStorage.setItem('botora.activeGroup', 'g-deleted')
+    window.sessionStorage.setItem('botora.activeBot', 'b2')
+    const MockEventSource = stubWorkspaceApis({ groups: [g2] })
+
+    const wrapper = mount(App)
+    await flushPromises()
+    MockEventSource.instances.at(-1)?.emitReady(true)
+    await vi.advanceTimersByTimeAsync(150)
+    await flushPromises()
+
+    expect(wrapper.get('#chat-title').text()).toBe('测试群')
+    expect(wrapper.find('.group-chat').exists()).toBe(true)
+    expect(window.sessionStorage.getItem('botora.activeGroup')).toBe('g2')
+    expect(window.sessionStorage.getItem('botora.activeBot')).toBe('b1')
+  })
+
+  it('falls back to bot mode when stored group was deleted and no groups remain', async () => {
+    vi.useFakeTimers()
+    window.sessionStorage.setItem('botora.activeGroup', 'g-deleted')
+    window.sessionStorage.setItem('botora.activeBot', 'b2')
+    const MockEventSource = stubWorkspaceApis({ groups: [] })
+
+    const wrapper = mount(App)
+    await flushPromises()
+    MockEventSource.instances.at(-1)?.emitReady(true)
+    await vi.advanceTimersByTimeAsync(150)
+    await flushPromises()
+
+    expect(wrapper.get('#chat-title').text()).toBe('二号助手')
+    expect(wrapper.find('.single-chat').exists()).toBe(true)
+    expect(window.sessionStorage.getItem('botora.activeGroup')).toBeNull()
+    expect(window.sessionStorage.getItem('botora.activeBot')).toBe('b2')
+  })
+
+  it('re-aligns activeBot to a current group member on reload if stored bot was removed from the group', async () => {
+    vi.useFakeTimers()
+    window.sessionStorage.setItem('botora.activeGroup', 'g1')
+    window.sessionStorage.setItem('botora.activeBot', 'b1')
+    const MockEventSource = stubWorkspaceApis()
+
+    const wrapper = mount(App)
+    await flushPromises()
+    MockEventSource.instances.at(-1)?.emitReady(true)
+    await vi.advanceTimersByTimeAsync(150)
+    await flushPromises()
+
+    expect(wrapper.get('#chat-title').text()).toBe('研发群')
+    expect(wrapper.find('.group-chat').exists()).toBe(true)
+    expect(window.sessionStorage.getItem('botora.activeGroup')).toBe('g1')
+    expect(window.sessionStorage.getItem('botora.activeBot')).toBe('b2')
   })
 })

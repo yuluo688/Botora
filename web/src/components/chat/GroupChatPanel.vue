@@ -651,7 +651,7 @@ function mentionTargets(body: string): string[] {
   const names = [...ids.keys()].sort((a, b) => b.length - a.length)
     .map((name) => name.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&'))
   if (!names.length) return []
-  const word = String.raw`[\p{L}\p{Nd}\p{M}_]`
+  const word = '[A-Za-z0-9_]'
   const pattern = new RegExp(`(?<!${word})@(${names.join('|')})(?!${word})`, 'gu')
   return [...new Set(Array.from(body.toLowerCase().matchAll(pattern), (match) => ids.get(match[1]!)!))]
 }

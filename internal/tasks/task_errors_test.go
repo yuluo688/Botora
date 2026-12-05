@@ -261,11 +261,85 @@ func TestModelFailureChatGPTOAuthAndQuotaErrors(t *testing.T) {
 			want:      "重新登录授权",
 			transient: false,
 		},
+		{
+			name:      "oidc discovery network",
+			err:       &chatgptoauth.Error{Code: "oidc_discovery_network", Err: provider.ErrConnection},
+			want:      "OpenAI OIDC 认证服务",
+			transient: true,
+		},
+		{
+			name:      "oidc discovery timeout",
+			err:       &chatgptoauth.Error{Code: "oidc_discovery_timeout", Err: provider.RequestTimeoutError{Stage: provider.StageSendRequest}},
+			want:      "OIDC 配置超时",
+			transient: true,
+		},
+		{
+			name:      "oidc discovery http 503",
+			err:       &chatgptoauth.Error{Code: "oidc_discovery_http", Err: provider.HTTPError{Status: http.StatusServiceUnavailable, AuthType: provider.AuthTypeChatGPTOAuth}},
+			want:      "HTTP 503",
+			transient: true,
+		},
+		{
+			name:      "jwks read interrupted",
+			err:       &chatgptoauth.Error{Code: "jwks_read", Err: provider.ErrReadResponse},
+			want:      "公钥响应中断",
+			transient: true,
+		},
+		{
+			name:      "token network",
+			err:       &chatgptoauth.Error{Code: "token_network", Err: provider.ErrConnection},
+			want:      "无法连接 OpenAI 令牌接口",
+			transient: true,
+		},
+		{
+			name:      "token timeout",
+			err:       &chatgptoauth.Error{Code: "token_timeout", Err: provider.RequestTimeoutError{Stage: provider.StageSendRequest}},
+			want:      "刷新 ChatGPT 访问令牌超时",
+			transient: true,
+		},
+		{
+			name:      "token http 503",
+			err:       &chatgptoauth.Error{Code: "token_http", Err: provider.HTTPError{Status: http.StatusServiceUnavailable, AuthType: provider.AuthTypeChatGPTOAuth}},
+			want:      "HTTP 503",
+			transient: true,
+		},
+		{
+			name:      "token http 401",
+			err:       &chatgptoauth.Error{Code: "token_http", Err: provider.HTTPError{Status: http.StatusUnauthorized, AuthType: provider.AuthTypeChatGPTOAuth}},
+			want:      "HTTP 401",
+			transient: false,
+		},
+		{
+			name:      "token invalid response",
+			err:       &chatgptoauth.Error{Code: "token_invalid_response", Err: provider.ErrInvalidResponse},
+			want:      "无效响应",
+			transient: false,
+		},
+		{
+			name:      "invalid id token",
+			err:       &chatgptoauth.Error{Code: "invalid_id_token", Err: provider.ErrInvalidResponse},
+			want:      "ID Token",
+			transient: false,
+		},
+		{
+			name:      "unknown oauth error redacts secret",
+			err:       &chatgptoauth.Error{Code: "unmapped_code", Message: "secret http://127.0.0.1/key?token=abc", Err: errors.New("sk-live-secret")},
+			want:      "ChatGPT 授权验证或令牌刷新失败",
+			transient: false,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := modelFailure(tc.err, "fallback")
+			if got == "fallback" {
+				t.Fatalf("modelFailure(%v) fell back unexpectedly to fallback string", tc.err)
+			}
 			if !strings.Contains(got, tc.want) {
 				t.Fatalf("modelFailure(%v) = %q, want substring %q", tc.err, got, tc.want)
+			}
+			for _, leaked := range []string{"sk-live-secret", "127.0.0.1", "token=abc"} {
+				if strings.Contains(got, leaked) {
+					t.Fatalf("modelFailure(%v) leaked sensitive %q in %q", tc.err, leaked, got)
+				}
 			}
 			if provider.IsTransient(tc.err) != tc.transient {
 				t.Fatalf("provider.IsTransient(%v) = %v, want %v", tc.err, provider.IsTransient(tc.err), tc.transient)

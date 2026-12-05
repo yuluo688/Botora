@@ -370,6 +370,56 @@ func init() {
 			En:   "Failed to fetch OpenAI JWKS keys (HTTP %s)",
 			Ja:   "OpenAI JWKS 公開鍵の取得に失敗しました（HTTP %s）",
 		}),
+		fmtPattern(regexp.MustCompile(`^OIDC issuer 不匹配: (.+)$`), map[Locale]string{
+			ZhTW: "OIDC issuer 不符：%s",
+			En:   "OIDC issuer mismatch: %s",
+			Ja:   "OIDC issuer が一致しません: %s",
+		}),
+		fmtPattern(regexp.MustCompile(`^获取 OpenAI OIDC 配置失败：OpenAI 服务返回 HTTP (\d+)，请稍后重试。$`), map[Locale]string{
+			ZhTW: "取得 OpenAI OIDC 設定失敗：OpenAI 服務傳回 HTTP %s，請稍後重試。",
+			En:   "Failed to fetch OpenAI OIDC configuration: OpenAI returned HTTP %s; try again shortly.",
+			Ja:   "OpenAI OIDC 設定の取得に失敗しました：OpenAI サービスが HTTP %s を返しました。しばらくしてから再試行してください。",
+		}),
+		fmtPattern(regexp.MustCompile(`^获取 OpenAI OIDC 配置被拒绝（HTTP (\d+)），请前往应用设置 → 模型设置重新登录授权。$`), map[Locale]string{
+			ZhTW: "取得 OpenAI OIDC 設定遭拒（HTTP %s），請前往應用設定 → 模型設定重新登入授權。",
+			En:   "OpenAI OIDC configuration request was denied (HTTP %s). Sign in again under Settings -> Models.",
+			Ja:   "OpenAI OIDC 設定の取得が拒否されました（HTTP %s）。アプリ設定 → モデル設定から再認証してください。",
+		}),
+		fmtPattern(regexp.MustCompile(`^获取 OpenAI OIDC 配置失败（HTTP (\d+)），请稍后重试或重新登录授权。$`), map[Locale]string{
+			ZhTW: "取得 OpenAI OIDC 設定失敗（HTTP %s），請稍後重試或重新登入授權。",
+			En:   "Failed to fetch OpenAI OIDC configuration (HTTP %s); retry shortly or sign in again.",
+			Ja:   "OpenAI OIDC 設定の取得に失敗しました（HTTP %s）。しばらくしてから再試行するか再認証してください。",
+		}),
+		fmtPattern(regexp.MustCompile(`^获取 OpenAI 公钥失败：OpenAI 服务返回 HTTP (\d+)，请稍后重试。$`), map[Locale]string{
+			ZhTW: "取得 OpenAI 公鑰失敗：OpenAI 服務傳回 HTTP %s，請稍後重試。",
+			En:   "Failed to fetch OpenAI public keys: OpenAI returned HTTP %s; try again shortly.",
+			Ja:   "OpenAI 公開鍵の取得に失敗しました：OpenAI サービスが HTTP %s を返しました。しばらくしてから再試行してください。",
+		}),
+		fmtPattern(regexp.MustCompile(`^获取 OpenAI 公钥被拒绝（HTTP (\d+)），请前往应用设置 → 模型设置重新登录授权。$`), map[Locale]string{
+			ZhTW: "取得 OpenAI 公鑰遭拒（HTTP %s），請前往應用設定 → 模型設定重新登入授權。",
+			En:   "OpenAI public key request was denied (HTTP %s). Sign in again under Settings -> Models.",
+			Ja:   "OpenAI 公開鍵の取得が拒否されました（HTTP %s）。アプリ設定 → モデル設定から再認証してください。",
+		}),
+		fmtPattern(regexp.MustCompile(`^获取 OpenAI 公钥失败（HTTP (\d+)），请稍后重试或重新登录授权。$`), map[Locale]string{
+			ZhTW: "取得 OpenAI 公鑰失敗（HTTP %s），請稍後重試或重新登入授權。",
+			En:   "Failed to fetch OpenAI public keys (HTTP %s); retry shortly or sign in again.",
+			Ja:   "OpenAI 公開鍵の取得に失敗しました（HTTP %s）。しばらくしてから再試行するか再認証してください。",
+		}),
+		fmtPattern(regexp.MustCompile(`^刷新 ChatGPT 访问令牌失败：OpenAI 服务返回 HTTP (\d+)，请稍后重试。$`), map[Locale]string{
+			ZhTW: "重新整理 ChatGPT 存取權杖失敗：OpenAI 服務傳回 HTTP %s，請稍後重試。",
+			En:   "Failed to refresh ChatGPT access token: OpenAI returned HTTP %s; try again shortly.",
+			Ja:   "ChatGPT アクセストークンの更新に失敗しました：OpenAI サービスが HTTP %s を返しました。しばらくしてから再試行してください。",
+		}),
+		fmtPattern(regexp.MustCompile(`^刷新 ChatGPT 访问令牌被拒绝（HTTP (\d+)），请前往应用设置 → 模型设置重新登录授权。$`), map[Locale]string{
+			ZhTW: "重新整理 ChatGPT 存取權杖遭拒（HTTP %s），請前往應用設定 → 模型設定重新登入授權。",
+			En:   "ChatGPT access token refresh was denied (HTTP %s). Sign in again under Settings -> Models.",
+			Ja:   "ChatGPT アクセストークンの更新が拒否されました（HTTP %s）。アプリ設定 → モデル設定から再認証してください。",
+		}),
+		fmtPattern(regexp.MustCompile(`^刷新 ChatGPT 访问令牌失败（HTTP (\d+)），请稍后重试或重新登录授权。$`), map[Locale]string{
+			ZhTW: "重新整理 ChatGPT 存取權杖失敗（HTTP %s），請稍後重試或重新登入授權。",
+			En:   "Failed to refresh ChatGPT access token (HTTP %s); retry shortly or sign in again.",
+			Ja:   "ChatGPT アクセストークンの更新に失敗しました（HTTP %s）。しばらくしてから再試行するか再認証してください。",
+		}),
 		fmtPattern(regexp.MustCompile(`^撤销令牌接口返回 HTTP (\d+)$`), map[Locale]string{
 			ZhTW: "撤銷權杖介面傳回 HTTP %s",
 			En:   "Token revocation endpoint returned HTTP %s",

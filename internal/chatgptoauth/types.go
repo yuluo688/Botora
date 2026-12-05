@@ -48,14 +48,16 @@ type VaultStore interface {
 // Config configures a chatgptoauth.Manager. Optional URLs default to official
 // OpenAI OIDC discovery / API endpoints when empty.
 type Config struct {
-	Issuer         string
-	DiscoveryURL   string
-	ModelsEndpoint string
-	AgentNameHint  string
-	PreferredPort  int
-	HTTPClient     *http.Client
-	OpenBrowser    func(context.Context, string) error
-	Clock          func() time.Time
+	Issuer                 string
+	DiscoveryURL           string
+	ModelsEndpoint         string
+	AgentNameHint          string
+	PreferredPort          int
+	HTTPClient             *http.Client
+	OpenBrowser            func(context.Context, string) error
+	Clock                  func() time.Time
+	KeepAliveInterval      time.Duration
+	KeepAliveRefreshBefore time.Duration
 }
 
 // CachedModel mirrors a server-returned visibility=list model entry.

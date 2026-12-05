@@ -99,8 +99,68 @@ func chatgptOAuthFailure(err *chatgptoauth.Error) string {
 		"refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused",
 		"invalid_client", "identity_mismatch":
 		return "ChatGPT 授权已失效或被撤销，请前往应用设置 → 模型设置重新登录授权。"
+	case "oidc_discovery_network":
+		return "刷新 ChatGPT 授权时无法连接 OpenAI OIDC 认证服务，请检查网络或代理设置后重试。"
+	case "oidc_discovery_timeout":
+		return "刷新 ChatGPT 授权时连接或读取 OpenAI OIDC 配置超时，请检查网络或代理设置后重试。"
+	case "oidc_discovery_read":
+		return "刷新 ChatGPT 授权时读取 OpenAI OIDC 配置响应中断，请稍后重试。"
+	case "oidc_discovery_invalid":
+		return "OpenAI OIDC 认证配置响应格式无效，请稍后重试。"
+	case "oidc_discovery_request":
+		return "无法构建 OpenAI OIDC 配置请求，请检查系统配置。"
+	case "oidc_discovery_http":
+		return chatgptOAuthHTTPFailure(err, "获取 OpenAI OIDC 配置")
+	case "jwks_network":
+		return "刷新 ChatGPT 授权时无法连接 OpenAI 公钥校验服务，请检查网络或代理设置后重试。"
+	case "jwks_timeout":
+		return "刷新 ChatGPT 授权时获取 OpenAI 公钥超时，请检查网络或代理设置后重试。"
+	case "jwks_read":
+		return "刷新 ChatGPT 授权时读取 OpenAI 公钥响应中断，请稍后重试。"
+	case "jwks_invalid":
+		return "OpenAI 公钥校验响应格式无效，请稍后重试。"
+	case "jwks_request":
+		return "无法构建 OpenAI 公钥请求，请检查系统配置。"
+	case "jwks_http":
+		return chatgptOAuthHTTPFailure(err, "获取 OpenAI 公钥")
+	case "token_network":
+		return "刷新 ChatGPT 访问令牌失败：无法连接 OpenAI 令牌接口，请检查网络或代理设置后重试。"
+	case "token_timeout":
+		return "刷新 ChatGPT 访问令牌超时：OpenAI 令牌接口未及时响应，请检查网络或代理设置后重试。"
+	case "token_read":
+		return "刷新 ChatGPT 访问令牌失败：读取 OpenAI 令牌响应中断，请稍后重试。"
+	case "token_invalid_response":
+		return "刷新 ChatGPT 访问令牌失败：OpenAI 令牌接口返回了无效响应，请稍后重试。"
+	case "token_request":
+		return "无法构建 OpenAI 令牌刷新请求，请检查系统配置。"
+	case "token_http":
+		return chatgptOAuthHTTPFailure(err, "刷新 ChatGPT 访问令牌")
+	case "invalid_id_token", "id_token_invalid":
+		return "OpenAI 返回的身份令牌（ID Token）校验失败，请前往应用设置 → 模型设置重新授权或稍后重试。"
 	default:
-		return err.Error()
+		if err.Err != nil {
+			if nested := modelFailure(err.Err, ""); nested != "" {
+				return nested
+			}
+		}
+		return "ChatGPT 授权验证或令牌刷新失败，请稍后重试或在应用设置 → 模型设置中重新授权。"
+	}
+}
+
+func chatgptOAuthHTTPFailure(err error, action string) string {
+	var httpErr provider.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.Status <= 0 {
+		return action + "失败，请稍后重试。"
+	}
+	switch {
+	case httpErr.Status == http.StatusTooManyRequests:
+		return fmt.Sprintf("%s请求过于频繁（HTTP 429），请稍后重试。", action)
+	case httpErr.Status >= 500:
+		return fmt.Sprintf("%s失败：OpenAI 服务返回 HTTP %d，请稍后重试。", action, httpErr.Status)
+	case httpErr.Status == http.StatusUnauthorized || httpErr.Status == http.StatusForbidden:
+		return fmt.Sprintf("%s被拒绝（HTTP %d），请前往应用设置 → 模型设置重新登录授权。", action, httpErr.Status)
+	default:
+		return fmt.Sprintf("%s失败（HTTP %d），请稍后重试或重新登录授权。", action, httpErr.Status)
 	}
 }
 

@@ -430,4 +430,49 @@ describe('useEventSync liveChat transition continuity', () => {
     await flushPromises()
     expect(state.groups.value.map((item) => item.id)).toEqual(['g1', 'g2'])
   })
+
+  it('updates activeBot to a member of the fallback group when the active group disappears', async () => {
+    const b2: Bot = { ...bot, id: 'b2', name: '二号' }
+    const b3: Bot = { ...bot, id: 'b3', name: '三号' }
+    const g2: ChatGroup = { ...group, id: 'g2', name: '二群', member_ids: ['b2', 'b3'] }
+
+    const activeMode = ref<'bot' | 'group'>('group')
+    const activeBot = ref('b1')
+    const activeGroup = ref('g1')
+    apiMocks.listBots.mockResolvedValue([bot, b2, b3])
+    apiMocks.listGroups.mockResolvedValue([g2])
+    apiMocks.getGroupConversation.mockResolvedValue({ id: 'g2', group: g2, messages: [] })
+    apiMocks.getWorkspace.mockResolvedValue({ pages: [] })
+
+    const Harness = defineComponent({
+      setup() {
+        const state = useEventSync({
+          auth: ref(session),
+          activeMode,
+          activeBot,
+          activeGroup,
+          selectedTaskId: ref(''),
+          view: ref<'dashboard' | 'detail' | 'control'>('dashboard'),
+          getSavedReview: () => '',
+          inspectorTab: ref<'screen' | 'files' | 'manage'>('screen'),
+          manageMounted: ref(false),
+          onUnauthorized: vi.fn(),
+          onTaskError: vi.fn(),
+          onCloseViewer: vi.fn(),
+          onReminder: vi.fn(),
+          onRoutineChange: vi.fn(),
+        })
+        return { state }
+      },
+      template: '<div />',
+    })
+    const wrapper = mount(Harness)
+    await wrapper.vm.state.sync()
+
+    expect(activeMode.value).toBe('group')
+    expect(activeGroup.value).toBe('g2')
+    expect(activeBot.value).toBe('b2')
+    expect(apiMocks.getGroupConversation).toHaveBeenCalledWith('g2')
+    expect(apiMocks.getWorkspace).toHaveBeenCalledWith('b2')
+  })
 })

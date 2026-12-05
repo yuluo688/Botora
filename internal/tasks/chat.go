@@ -64,9 +64,6 @@ func (s *Service) groupChatContext(task store.Task, budget int) (agent.Conversat
 		}
 		roster.WriteString("- @")
 		roster.WriteString(m.Name)
-		roster.WriteString(" (ID: ")
-		roster.WriteString(m.ID)
-		roster.WriteString(")")
 		if m.Role != "" {
 			role := m.Role
 			if len(info.Members) > 16 {
@@ -84,7 +81,11 @@ func (s *Service) groupChatContext(task store.Task, budget int) (agent.Conversat
 	}
 	sys.WriteString("群聊成员列表：\n")
 	sys.WriteString(roster.String())
-	sys.WriteString("协作规则：\n1. 直接以你的身份与分工发言，不要在回复开头自加「[名称]：」前缀。\n2. 不要重复其他成员已说过的内容；可以补充、验证、反驳、追问或整合推进。\n3. 需要指定某位成员继续回应或接手时，请在回复中写出 `@成员名称`。\n4. 如果问题已得到充分解决且无需继续讨论，请调用 `end_group_discussion` 工具并给出你的收尾回复。")
+	modeRule := "当前群聊为「自由互聊」模式：在回复中写下 `@成员名称` 时，被 `@` 的成员会优先在群聊中接力回应你。"
+	if info.Group.Mode == "mention" {
+		modeRule = "当前群聊为「仅 @ 触发」模式：只有你在回复中明确写下 `@成员名称` 时，对应成员才会在群聊中回应你。"
+	}
+	fmt.Fprintf(&sys, "协作规则：\n1. 直接以你的身份与分工发言，不要在回复开头自加「[名称]：」前缀。\n2. 不要重复其他成员已说过的内容；可以补充、验证、反驳、追问或整合推进。\n3. %s\n4. 需要向某位群成员提问、请求协助或交由其接手时，请直接在回复正文写出 `@成员名称`（前后保留空格或标点，例如 `@成员名称 请……`）并说明具体问题，然后直接发送本轮回复等待对方在群里公开回复；不要替对方作答，也不要在需要等待回复时调用 `end_group_discussion`。\n5. 仅当问题已得到充分解决、且无需任何成员继续回应（回复中未 `@` 其他成员）时，再调用 `end_group_discussion` 工具并给出收尾回复。", modeRule)
 
 	c := agent.Conversation{
 		Role:              info.BotRole,

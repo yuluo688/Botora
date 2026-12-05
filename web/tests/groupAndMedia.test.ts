@@ -576,6 +576,10 @@ describe('Group chat components and BotSidebar integration', () => {
     await wrapper.find('form.chat-compose').trigger('submit')
     const sent = wrapper.emitted('send')
     expect(sent?.[0]?.[0]).toEqual({ mentions: ['b2'], imageIds: [], fileIds: [] })
+
+    await wrapper.setProps({ draft: '请@技术架构帮我看下，不要误识别 name@产品策划' })
+    await wrapper.find('form.chat-compose').trigger('submit')
+    expect(wrapper.emitted('send')?.[1]?.[0]).toEqual({ mentions: ['b2'], imageIds: [], fileIds: [] })
   })
 
   it('renders group list and emits select-group / create-group from BotSidebar', async () => {

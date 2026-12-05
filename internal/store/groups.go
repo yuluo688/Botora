@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"botora/internal/botid"
@@ -749,8 +748,11 @@ func (s *Store) queryGroupMessages(groupID string, before int64, limit int, asce
 
 func parseMentionsFromText(body string, members []Bot) []string {
 	var out []string
-	mentionWord := func(r rune) bool {
-		return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) || r == '_'
+	// Restrict word-boundary checks to ASCII identifier chars so email-like
+	// tokens (name@bot) and partial ASCII handles (@bot1) stay excluded while
+	// natural Chinese phrasing (e.g. 请@研究助手帮我) still matches.
+	isASCIIWord := func(r rune) bool {
+		return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_'
 	}
 	body = strings.ToLower(body)
 	for start := 0; start < len(body); {
@@ -761,7 +763,7 @@ func parseMentionsFromText(body string, members []Bot) []string {
 		at += start
 		start = at + 1
 		prev, _ := utf8.DecodeLastRuneInString(body[:at])
-		if at > 0 && mentionWord(prev) {
+		if at > 0 && isASCIIWord(prev) {
 			continue
 		}
 		var best Bot
@@ -772,7 +774,7 @@ func parseMentionsFromText(body string, members []Bot) []string {
 				continue
 			}
 			next, _ := utf8.DecodeRuneInString(body[start+len(name):])
-			if !mentionWord(next) {
+			if !isASCIIWord(next) {
 				best, bestLen = member, len(name)
 			}
 		}
@@ -1488,22 +1490,31 @@ func (s *Store) AdvanceGroupRun(taskID string, endRequested bool) error {
 		return closeRun("completed")
 	}
 
-	// Detect explicit @Bot mentions in this bot's reply (excluding self).
+	// Detect explicit @Bot mentions in this bot's reply (excluding self) and
+	// prioritize them to respond next in the group chat.
 	if taskState == "succeeded" && strings.TrimSpace(replyBody) != "" && (maxRounds == 0 || totalTurns < maxRounds*len(g.Members)) {
 		mentioned := parseMentionsFromText(replyBody, g.Members)
 		wasEmpty := len(pending) == 0
-		addedAny := false
+		prioritized := make([]string, 0, len(mentioned))
 		for _, target := range mentioned {
-			if target != senderBotID && !slices.Contains(pending, target) {
-				pending = append(pending, target)
-				addedAny = true
-				if pinSingle {
-					pinSingle = false
-				}
+			if target != senderBotID && !slices.Contains(prioritized, target) {
+				prioritized = append(prioritized, target)
 			}
 		}
-		if wasEmpty && addedAny && (maxRounds == 0 || currentRound < maxRounds) {
-			currentRound++
+		if len(prioritized) > 0 {
+			rest := make([]string, 0, len(pending))
+			for _, id := range pending {
+				if !slices.Contains(prioritized, id) {
+					rest = append(rest, id)
+				}
+			}
+			pending = append(prioritized, rest...)
+			if pinSingle {
+				pinSingle = false
+			}
+			if wasEmpty && (maxRounds == 0 || currentRound < maxRounds) {
+				currentRound++
+			}
 		}
 	}
 

@@ -294,6 +294,156 @@ func TestGroupChatEndToEndHTTPAndMultiBotDiscussion(t *testing.T) {
 	}
 }
 
+func TestGroupChatBotMentionRepliesInGroupAndHidesPrivateConsultTools(t *testing.T) {
+	const origin = "http://127.0.0.1:8787"
+	const session = "012345678901234567890123456789012345678901234567"
+	const csrf = "csrf-token"
+
+	var sawForbiddenTool atomic.Bool
+	var sawEndTool atomic.Bool
+	var turnIdx atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Tools []struct {
+				Name string `json:"name"`
+			} `json:"tools"`
+			Input []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"input"`
+		}
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &req)
+		for _, tl := range req.Tools {
+			switch tl.Name {
+			case "ask_other_bot", "delegate_to_bot", "get_delegated_task":
+				sawForbiddenTool.Store(true)
+			case "end_group_discussion":
+				sawEndTool.Store(true)
+			}
+		}
+
+		var hasToolOutput bool
+		for _, item := range req.Input {
+			if item.Role == "function_call_output" || strings.Contains(string(raw), `"type":"function_call_output"`) {
+				hasToolOutput = true
+				break
+			}
+		}
+		if hasToolOutput {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": "completed",
+				"output": []any{map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]string{"type": "output_text", "text": "已完成调研并汇总候选目的地：河源万绿湖、汕尾红海湾。"}}}},
+			})
+			return
+		}
+
+		n := turnIdx.Add(1)
+		if n == 1 {
+			if !strings.Contains(string(raw), "你的身份：文案助手") {
+				t.Errorf("expected first speaker 文案助手, got %s", raw)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": "completed",
+				"output": []any{map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]string{"type": "output_text", "text": "我先梳理文案方向，具体目的地交通请@调研助手帮忙筛选一下。"}}}},
+			})
+			return
+		}
+		if !strings.Contains(string(raw), "你的身份：调研助手") {
+			t.Errorf("expected @调研助手 to trigger 调研助手 immediately ahead of 项目执行助手, got %s", raw)
+		}
+		if !strings.Contains(string(raw), "[文案助手]：我先梳理文案方向，具体目的地交通请@调研助手帮忙筛选一下。") {
+			t.Errorf("expected 调研助手 to see 文案助手's @mention in group history, got %s", raw)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "completed",
+			"output": []any{map[string]any{
+				"type":      "function_call",
+				"call_id":   "call-end-group",
+				"name":      "end_group_discussion",
+				"arguments": `{"reason":"调研结果已发布到群聊"}`,
+			}},
+		})
+	}))
+	defer upstream.Close()
+
+	m, err := provider.NewResponses(provider.Config{Endpoint: upstream.URL + "/responses", Model: "group-mention-test", Protocol: "responses", APIKey: "key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := teststore.OpenWithBot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.UpdateBot("b1", "文案助手", "梳理框架与文案"); err != nil {
+		t.Fatal(err)
+	}
+	b2, err := db.CreateBot("b2-exec", "项目执行助手", "推进项目")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b3, err := db.CreateBot("b3-research", "调研助手", "交通与目的地调研")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddSession(digest(session), csrf, time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	svc := tasks.New(t.Context(), db, nil, tasks.Options{ProductionModel: m})
+	defer svc.Close()
+	h := NewApplication(db, svc, origin, "", nil)
+
+	call := func(method, path, body string, code int, out any) {
+		t.Helper()
+		r := httptest.NewRequest(method, origin+path, strings.NewReader(body))
+		r.AddCookie(&http.Cookie{Name: cookie, Value: session})
+		r.Header.Set("Origin", origin)
+		r.Header.Set("X-CSRF-Token", csrf)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != code {
+			t.Fatalf("%s %s: got %d want %d (%s)", method, path, w.Code, code, w.Body.String())
+		}
+		if out != nil {
+			if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	var grp store.ChatGroup
+	call("POST", "/api/groups", `{"name":"协作工作群","topic":"旅行方案","mode":"discuss","max_rounds":0,"member_ids":["b1","`+b2.ID+`","`+b3.ID+`"],"client_request_id":"grp-mention-create"}`, 201, &grp)
+	call("POST", "/api/groups/"+grp.ID+"/messages", `{"text":"帮我做深圳出发周末两天旅行方案","client_request_id":"grp-mention-msg"}`, 202, nil)
+
+	deadline := time.Now().Add(8 * time.Second)
+	var conv store.GroupConversation
+	for time.Now().Before(deadline) {
+		var nextConv store.GroupConversation
+		call("GET", "/api/groups/"+grp.ID+"/conversation", "", 200, &nextConv)
+		conv = nextConv
+		if conv.Group.ActiveRun == nil && len(conv.Messages) == 3 {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if sawForbiddenTool.Load() {
+		t.Fatal("group chat unexpectedly exposed ask_other_bot/delegate_to_bot/get_delegated_task")
+	}
+	if !sawEndTool.Load() {
+		t.Fatal("group chat did not expose end_group_discussion")
+	}
+	if conv.Group.ActiveRun != nil || len(conv.Messages) != 3 {
+		t.Fatalf("expected 3 messages (1 user + 文案助手 + 调研助手) and completed run, got len=%d active=%+v", len(conv.Messages), conv.Group.ActiveRun)
+	}
+	if conv.Messages[1].SenderBotID != "b1" || conv.Messages[2].SenderBotID != b3.ID {
+		t.Fatalf("unexpected speaker order: msg1=%s msg2=%s", conv.Messages[1].SenderBotID, conv.Messages[2].SenderBotID)
+	}
+	if len(conv.Messages[1].Exchanges) != 0 || len(conv.Messages[2].Exchanges) != 0 {
+		t.Fatalf("expected direct group replies without BotExchange cards, got %+v / %+v", conv.Messages[1].Exchanges, conv.Messages[2].Exchanges)
+	}
+}
+
 func TestAllRoutinesAndAllWorkspaceFilesEndpoints(t *testing.T) {
 	const origin = "http://127.0.0.1:8787"
 	const session = "012345678901234567890123456789012345678901234567"

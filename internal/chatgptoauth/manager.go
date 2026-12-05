@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -28,12 +29,15 @@ import (
 )
 
 const (
-	flowTTL                  = 10 * time.Minute
-	accessTokenRefreshWindow = 60 * time.Second
-	oauthHTTPTimeout         = 20 * time.Second
-	discoveryDefaultTTL      = time.Hour
-	jwksDefaultTTL           = time.Hour
-	maxOAuthResponseBytes    = 2 << 20
+	flowTTL                     = 10 * time.Minute
+	accessTokenRefreshWindow    = 60 * time.Second
+	oauthHTTPTimeout            = 20 * time.Second
+	discoveryDefaultTTL         = time.Hour
+	jwksDefaultTTL              = time.Hour
+	keepAliveDefaultInterval    = 5 * time.Minute
+	keepAliveDefaultRefreshLead = 10 * time.Minute
+	keepAliveMaxBackoff         = 30 * time.Minute
+	maxOAuthResponseBytes       = 2 << 20
 )
 
 type discoveryDoc struct {
@@ -97,6 +101,11 @@ type Manager struct {
 	jwksByKid map[string]*rsa.PublicKey
 	jwksAll   []*rsa.PublicKey
 	jwksUntil time.Time
+
+	keepAliveMu     sync.Mutex
+	keepAliveClosed bool
+	keepAliveCancel context.CancelFunc
+	keepAliveWG     sync.WaitGroup
 }
 
 // NewManager initializes a ChatGPT OAuth Manager backed by encrypted store.
@@ -128,6 +137,12 @@ func NewManager(baseCtx context.Context, store VaultStore, cfg Config) (*Manager
 	if cfg.Clock == nil {
 		cfg.Clock = time.Now
 	}
+	if cfg.KeepAliveInterval <= 0 {
+		cfg.KeepAliveInterval = keepAliveDefaultInterval
+	}
+	if cfg.KeepAliveRefreshBefore <= 0 {
+		cfg.KeepAliveRefreshBefore = keepAliveDefaultRefreshLead
+	}
 	if cfg.OpenBrowser == nil {
 		cfg.OpenBrowser = platform.OpenBrowser
 	}
@@ -149,8 +164,18 @@ func NewManager(baseCtx context.Context, store VaultStore, cfg Config) (*Manager
 	return m, nil
 }
 
-// Close shuts down any active loopback OAuth callback servers cleanly.
+// Close shuts down background keep-alive workers and active loopback OAuth callback servers cleanly.
 func (m *Manager) Close() {
+	m.keepAliveMu.Lock()
+	m.keepAliveClosed = true
+	cancel := m.keepAliveCancel
+	m.keepAliveCancel = nil
+	m.keepAliveMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	m.keepAliveWG.Wait()
+
 	m.mu.Lock()
 	flows := make([]*oauthFlow, 0, len(m.flows))
 	for _, f := range m.flows {
@@ -160,6 +185,173 @@ func (m *Manager) Close() {
 	for _, f := range flows {
 		f.closeListener()
 	}
+}
+
+// StartKeepAlive starts a single background worker that proactively refreshes
+// connected ChatGPT OAuth accounts before their access tokens expire.
+func (m *Manager) StartKeepAlive(ctx context.Context) {
+	if m == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = m.baseCtx
+	}
+	m.keepAliveMu.Lock()
+	defer m.keepAliveMu.Unlock()
+	if m.keepAliveClosed || m.keepAliveCancel != nil {
+		return
+	}
+	loopCtx, cancel := context.WithCancel(ctx)
+	m.keepAliveCancel = cancel
+	m.keepAliveWG.Add(1)
+	go m.keepAliveLoop(loopCtx)
+}
+
+type keepAliveBackoff struct {
+	savedAt  time.Time
+	failures int
+	retryAt  time.Time
+}
+
+func (m *Manager) keepAliveLoop(ctx context.Context) {
+	defer m.keepAliveWG.Done()
+	backoffs := make(map[string]keepAliveBackoff)
+	m.runKeepAlivePass(ctx, backoffs)
+
+	ticker := time.NewTicker(m.cfg.KeepAliveInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			m.runKeepAlivePass(ctx, backoffs)
+		}
+	}
+}
+
+func (m *Manager) runKeepAlivePass(ctx context.Context, backoffs map[string]keepAliveBackoff) {
+	if ctx.Err() != nil {
+		return
+	}
+	accounts, err := m.accountSnapshots(ctx)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			slog.Warn("读取 ChatGPT OAuth 账号状态以执行后台保活失败")
+		}
+		return
+	}
+	active := make(map[string]struct{}, len(accounts))
+	for _, acct := range accounts {
+		active[acct.ID] = struct{}{}
+	}
+	for id := range backoffs {
+		if _, ok := active[id]; !ok {
+			delete(backoffs, id)
+		}
+	}
+
+	now := m.cfg.Clock().UTC()
+	for _, acct := range accounts {
+		if ctx.Err() != nil {
+			return
+		}
+		if b, ok := backoffs[acct.ID]; ok {
+			if !acct.SavedAt.Equal(b.savedAt) {
+				delete(backoffs, acct.ID)
+			} else if now.Before(b.retryAt) {
+				continue
+			}
+		}
+		if !keepAliveNeedsRefresh(acct, now, m.cfg.KeepAliveRefreshBefore) {
+			continue
+		}
+		attempted, refreshErr := m.refreshForKeepAlive(ctx, acct.ID)
+		if !attempted {
+			delete(backoffs, acct.ID)
+			continue
+		}
+		if refreshErr == nil {
+			delete(backoffs, acct.ID)
+			slog.Info("ChatGPT OAuth 令牌后台保活刷新成功", "account_id", acct.ID)
+			continue
+		}
+		if errors.Is(refreshErr, context.Canceled) {
+			return
+		}
+		var oauthErr *Error
+		code := ""
+		nonRetryable := false
+		if errors.As(refreshErr, &oauthErr) {
+			code = oauthErr.Code
+			nonRetryable = oauthErr.NonRetryable()
+		}
+		if nonRetryable {
+			delete(backoffs, acct.ID)
+			slog.Warn("ChatGPT OAuth 后台保活失败，需要重新登录授权", "account_id", acct.ID, "code", code)
+			continue
+		}
+		b := backoffs[acct.ID]
+		b.savedAt = acct.SavedAt
+		b.failures++
+		delay := keepAliveRetryDelay(m.cfg.KeepAliveInterval, b.failures)
+		b.retryAt = m.cfg.Clock().UTC().Add(delay)
+		backoffs[acct.ID] = b
+		slog.Warn("ChatGPT OAuth 后台保活刷新失败，将在稍后重试", "account_id", acct.ID, "code", code, "retry_in", delay)
+	}
+}
+
+func (m *Manager) refreshForKeepAlive(ctx context.Context, accountID string) (bool, error) {
+	refMu := m.refreshMutexFor(accountID)
+	refMu.Lock()
+	defer refMu.Unlock()
+
+	if ctx.Err() != nil {
+		return false, nil
+	}
+	latest, err := m.accountSnapshot(ctx, accountID)
+	if err != nil {
+		return false, nil
+	}
+	if !keepAliveNeedsRefresh(latest, m.cfg.Clock().UTC(), m.cfg.KeepAliveRefreshBefore) {
+		return false, nil
+	}
+	_, refreshErr := m.refreshAccountLockedByRefreshMu(latest)
+	return true, refreshErr
+}
+
+func keepAliveNeedsRefresh(acct Account, now time.Time, refreshBefore time.Duration) bool {
+	if acct.EffectiveStatus() != StatusConnected {
+		return false
+	}
+	if strings.TrimSpace(acct.RefreshToken) == "" {
+		return false
+	}
+	if acct.AccessToken == "" {
+		return true
+	}
+	if acct.ExpiresAt.IsZero() {
+		return false
+	}
+	if now.Add(refreshBefore).Before(acct.ExpiresAt) {
+		return false
+	}
+	if now.Before(acct.ExpiresAt) && !acct.EarliestRefreshAt.IsZero() && now.Before(acct.EarliestRefreshAt) {
+		return false
+	}
+	return true
+}
+
+func keepAliveRetryDelay(baseInterval time.Duration, failures int) time.Duration {
+	if baseInterval <= 0 {
+		baseInterval = keepAliveDefaultInterval
+	}
+	shift := max(0, min(failures-1, 3))
+	delay := baseInterval << shift
+	if keepAliveMaxBackoff > baseInterval && delay > keepAliveMaxBackoff {
+		return keepAliveMaxBackoff
+	}
+	return delay
 }
 
 // EnsureHostID guarantees a persistent ext_agent_host_id exists and returns it.
@@ -1073,6 +1265,15 @@ func (m *Manager) accountSnapshot(ctx context.Context, accountID string) (Accoun
 	return Account{}, &Error{Code: "account_not_found", Message: "未配置或已移除对应的 ChatGPT 授权账号"}
 }
 
+func (m *Manager) accountSnapshots(ctx context.Context) ([]Account, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.loadLocked(ctx); err != nil {
+		return nil, err
+	}
+	return slices.Clone(m.state.Accounts), nil
+}
+
 // DiscoverModels queries GET /v1/models using accountID's OAuth credentials,
 // filters visibility=list in server order, and updates the cached model list.
 func (m *Manager) DiscoverModels(ctx context.Context, accountID string) (provider.ChatGPTModelsResult, PublicAccount, error) {
@@ -1288,33 +1489,50 @@ func (m *Manager) discover(ctx context.Context) (discoveryDoc, error) {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.cfg.DiscoveryURL, nil)
 	if err != nil {
-		return discoveryDoc{}, err
+		if errors.Is(err, context.Canceled) || (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) {
+			return discoveryDoc{}, context.Canceled
+		}
+		return discoveryDoc{}, &Error{
+			Code:    "oidc_discovery_request",
+			Message: "无法构建 OpenAI OIDC 配置请求",
+			Err:     fmt.Errorf("%w: %w", provider.ErrInvalidRequest, err),
+		}
 	}
 	req.Header.Set("Accept", "application/json")
 	res, err := m.client.Do(req)
 	if err != nil {
-		return discoveryDoc{}, fmt.Errorf("无法获取 OpenAI OIDC 配置: %w", err)
+		return discoveryDoc{}, wrapOAuthTransportError(ctx, err, provider.StageSendRequest,
+			"oidc_discovery_network", "oidc_discovery_timeout",
+			"无法连接 OpenAI OIDC 认证服务", "连接 OpenAI OIDC 认证服务超时",
+			provider.ErrConnection)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return discoveryDoc{}, fmt.Errorf("获取 OpenAI OIDC 配置失败（HTTP %d）", res.StatusCode)
+		return discoveryDoc{}, &Error{
+			Code:    "oidc_discovery_http",
+			Message: fmt.Sprintf("获取 OpenAI OIDC 配置失败（HTTP %d）", res.StatusCode),
+			Err:     oauthHTTPError(res, ""),
+		}
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxOAuthResponseBytes))
 	if err != nil {
-		return discoveryDoc{}, err
+		return discoveryDoc{}, wrapOAuthTransportError(ctx, err, provider.StageReadResponse,
+			"oidc_discovery_read", "oidc_discovery_timeout",
+			"读取 OpenAI OIDC 配置响应失败", "读取 OpenAI OIDC 配置超时",
+			provider.ErrReadResponse)
 	}
 	var doc discoveryDoc
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return discoveryDoc{}, errors.New("OpenAI OIDC 配置响应格式无效")
+		return discoveryDoc{}, wrapOAuthInvalidResponse("oidc_discovery_invalid", "OpenAI OIDC 配置响应格式无效")
 	}
 	if strings.TrimSuffix(doc.Issuer, "/") != strings.TrimSuffix(m.cfg.Issuer, "/") {
-		return discoveryDoc{}, fmt.Errorf("OIDC issuer 不匹配: %s", doc.Issuer)
+		return discoveryDoc{}, wrapOAuthInvalidResponse("oidc_discovery_invalid", fmt.Sprintf("OIDC issuer 不匹配: %s", doc.Issuer))
 	}
 	if doc.AuthorizationEndpoint == "" || doc.TokenEndpoint == "" || doc.JWKSUri == "" {
-		return discoveryDoc{}, errors.New("OIDC 配置缺少关键端点")
+		return discoveryDoc{}, wrapOAuthInvalidResponse("oidc_discovery_invalid", "OIDC 配置缺少关键端点")
 	}
 	if len(doc.IDTokenSigningAlgValuesSupported) > 0 && !slices.Contains(doc.IDTokenSigningAlgValuesSupported, "RS256") {
-		return discoveryDoc{}, errors.New("OIDC 配置不支持 RS256 签名算法")
+		return discoveryDoc{}, wrapOAuthInvalidResponse("oidc_discovery_invalid", "OIDC 配置不支持 RS256 签名算法")
 	}
 
 	ttl := parseCacheTTL(res.Header.Get("Cache-Control"), discoveryDefaultTTL)
@@ -1339,24 +1557,41 @@ func (m *Manager) loadJWKS(ctx context.Context, jwksURL string, force bool) (map
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, jwksURL, nil)
 	if err != nil {
-		return nil, nil, err
+		if errors.Is(err, context.Canceled) || (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) {
+			return nil, nil, context.Canceled
+		}
+		return nil, nil, &Error{
+			Code:    "jwks_request",
+			Message: "无法构建 OpenAI JWKS 请求",
+			Err:     fmt.Errorf("%w: %w", provider.ErrInvalidRequest, err),
+		}
 	}
 	req.Header.Set("Accept", "application/json")
 	res, err := m.client.Do(req)
 	if err != nil {
-		return nil, nil, fmt.Errorf("无法获取 OpenAI JWKS 公钥: %w", err)
+		return nil, nil, wrapOAuthTransportError(ctx, err, provider.StageSendRequest,
+			"jwks_network", "jwks_timeout",
+			"无法连接 OpenAI JWKS 公钥服务", "连接 OpenAI JWKS 公钥服务超时",
+			provider.ErrConnection)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, nil, fmt.Errorf("获取 OpenAI JWKS 公钥失败（HTTP %d）", res.StatusCode)
+		return nil, nil, &Error{
+			Code:    "jwks_http",
+			Message: fmt.Sprintf("获取 OpenAI JWKS 公钥失败（HTTP %d）", res.StatusCode),
+			Err:     oauthHTTPError(res, ""),
+		}
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxOAuthResponseBytes))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, wrapOAuthTransportError(ctx, err, provider.StageReadResponse,
+			"jwks_read", "jwks_timeout",
+			"读取 OpenAI JWKS 公钥响应失败", "读取 OpenAI JWKS 公钥超时",
+			provider.ErrReadResponse)
 	}
 	var doc jwksDocument
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, nil, errors.New("OpenAI JWKS 格式无效")
+		return nil, nil, wrapOAuthInvalidResponse("jwks_invalid", "OpenAI JWKS 格式无效")
 	}
 	byKid := make(map[string]*rsa.PublicKey, len(doc.Keys))
 	all := make([]*rsa.PublicKey, 0, len(doc.Keys))
@@ -1371,7 +1606,7 @@ func (m *Manager) loadJWKS(ctx context.Context, jwksURL string, force bool) (map
 		}
 	}
 	if len(all) == 0 {
-		return nil, nil, errors.New("OpenAI JWKS 中没有可用的 RSA 签名公钥")
+		return nil, nil, wrapOAuthInvalidResponse("jwks_invalid", "OpenAI JWKS 中没有可用的 RSA 签名公钥")
 	}
 	ttl := parseCacheTTL(res.Header.Get("Cache-Control"), jwksDefaultTTL)
 	m.jwksMu.Lock()
@@ -1385,7 +1620,7 @@ func (m *Manager) loadJWKS(ctx context.Context, jwksURL string, force bool) (map
 func (m *Manager) verifyIDToken(ctx context.Context, doc discoveryDoc, rawToken, expectedClientID, expectedNonce string, checkNonce bool) (verifiedIdentity, error) {
 	_, kid, signedInput, sig, payloadBytes, err := parseIDTokenHeader(rawToken)
 	if err != nil {
-		return verifiedIdentity{}, err
+		return verifiedIdentity{}, wrapIDTokenError(err)
 	}
 	byKid, allKeys, err := m.loadJWKS(ctx, doc.JWKSUri, false)
 	if err != nil {
@@ -1400,9 +1635,13 @@ func (m *Manager) verifyIDToken(ctx context.Context, doc discoveryDoc, rawToken,
 		err = verifyIDTokenSignature(signedInput, sig, kid, byKid, allKeys)
 	}
 	if err != nil {
-		return verifiedIdentity{}, err
+		return verifiedIdentity{}, wrapIDTokenError(err)
 	}
-	return validateIDTokenClaims(payloadBytes, doc.Issuer, expectedClientID, expectedNonce, checkNonce, m.cfg.Clock())
+	id, err := validateIDTokenClaims(payloadBytes, doc.Issuer, expectedClientID, expectedNonce, checkNonce, m.cfg.Clock())
+	if err != nil {
+		return verifiedIdentity{}, wrapIDTokenError(err)
+	}
+	return id, nil
 }
 
 type tokenEndpointResponse struct {
@@ -1438,18 +1677,33 @@ func (m *Manager) exchangeRefreshToken(ctx context.Context, tokenURL, clientID, 
 func (m *Manager) postTokenForm(ctx context.Context, tokenURL string, form url.Values) (tokenEndpointResponse, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return tokenEndpointResponse{}, "invalid_request", err
+		if errors.Is(err, context.Canceled) || (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) {
+			return tokenEndpointResponse{}, "canceled", context.Canceled
+		}
+		return tokenEndpointResponse{}, "invalid_request", &Error{
+			Code:    "token_request",
+			Message: "无法构建 OpenAI 令牌请求",
+			Err:     fmt.Errorf("%w: %w", provider.ErrInvalidRequest, err),
+		}
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	res, err := m.client.Do(req)
 	if err != nil {
-		return tokenEndpointResponse{}, "network_error", fmt.Errorf("访问 OpenAI 令牌接口失败: %w", err)
+		code, wrapped := wrapPostTokenTransportError(ctx, err, provider.StageSendRequest,
+			"token_network", "network_error",
+			"无法连接 OpenAI 令牌接口", "连接 OpenAI 令牌接口超时",
+			provider.ErrConnection)
+		return tokenEndpointResponse{}, code, wrapped
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxOAuthResponseBytes))
 	if err != nil {
-		return tokenEndpointResponse{}, "read_error", err
+		code, wrapped := wrapPostTokenTransportError(ctx, err, provider.StageReadResponse,
+			"token_read", "read_error",
+			"读取 OpenAI 令牌响应失败", "读取 OpenAI 令牌响应超时",
+			provider.ErrReadResponse)
+		return tokenEndpointResponse{}, code, wrapped
 	}
 	if res.StatusCode != http.StatusOK {
 		var errBody struct {
@@ -1460,16 +1714,102 @@ func (m *Manager) postTokenForm(ctx context.Context, tokenURL string, form url.V
 		if code == "" {
 			code = fmt.Sprintf("http_%d", res.StatusCode)
 		}
-		return tokenEndpointResponse{}, code, fmt.Errorf("OpenAI 令牌接口返回 HTTP %d（%s）", res.StatusCode, code)
+		return tokenEndpointResponse{}, code, &Error{
+			Code:    "token_http",
+			Message: fmt.Sprintf("OpenAI 令牌接口返回 HTTP %d（%s）", res.StatusCode, code),
+			Err:     oauthHTTPError(res, code),
+		}
 	}
 	var out tokenEndpointResponse
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return tokenEndpointResponse{}, "invalid_response", errors.New("OpenAI 令牌响应 JSON 无效")
+		return tokenEndpointResponse{}, "invalid_response", wrapOAuthInvalidResponse("token_invalid_response", "OpenAI 令牌响应 JSON 无效")
 	}
 	if strings.TrimSpace(out.AccessToken) == "" {
-		return tokenEndpointResponse{}, "missing_access_token", errors.New("OpenAI 令牌响应缺少 access_token")
+		return tokenEndpointResponse{}, "missing_access_token", wrapOAuthInvalidResponse("token_invalid_response", "OpenAI 令牌响应缺少 access_token")
 	}
 	return out, "", nil
+}
+
+func isOAuthTimeoutError(ctx context.Context, err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || (ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+func wrapOAuthTransportError(ctx context.Context, err error, stage provider.RequestStage, netCode, timeoutCode, netMsg, timeoutMsg string, sentinel error) error {
+	if errors.Is(err, context.Canceled) || (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) {
+		return context.Canceled
+	}
+	if isOAuthTimeoutError(ctx, err) {
+		return &Error{
+			Code:    timeoutCode,
+			Message: timeoutMsg,
+			Err:     fmt.Errorf("%w: %w", provider.RequestTimeoutError{Stage: stage, Timeout: oauthHTTPTimeout}, err),
+		}
+	}
+	return &Error{
+		Code:    netCode,
+		Message: netMsg,
+		Err:     fmt.Errorf("%w: %w", sentinel, err),
+	}
+}
+
+func wrapPostTokenTransportError(ctx context.Context, err error, stage provider.RequestStage, netCode, defaultOAuthCode, netMsg, timeoutMsg string, sentinel error) (string, error) {
+	wrapped := wrapOAuthTransportError(ctx, err, stage, netCode, "token_timeout", netMsg, timeoutMsg, sentinel)
+	if errors.Is(wrapped, context.Canceled) {
+		return "canceled", context.Canceled
+	}
+	var oauthErr *Error
+	if errors.As(wrapped, &oauthErr) && oauthErr.Code == "token_timeout" {
+		return "timeout", wrapped
+	}
+	return defaultOAuthCode, wrapped
+}
+
+func wrapOAuthInvalidResponse(code, message string) error {
+	return &Error{
+		Code:    code,
+		Message: message,
+		Err:     fmt.Errorf("%w: %s", provider.ErrInvalidResponse, message),
+	}
+}
+
+func wrapIDTokenError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &Error{
+		Code:    "invalid_id_token",
+		Message: err.Error(),
+		Err:     fmt.Errorf("%w: %w", provider.ErrInvalidResponse, err),
+	}
+}
+
+func oauthHTTPError(res *http.Response, code string) provider.HTTPError {
+	return provider.HTTPError{
+		Status:     res.StatusCode,
+		Protocol:   "ChatGPT OAuth",
+		RetryAfter: parseRetryAfterHeader(res.Header.Get("Retry-After")),
+		Code:       code,
+		RequestID:  strings.TrimSpace(res.Header.Get("X-Request-Id")),
+		AuthType:   provider.AuthTypeChatGPTOAuth,
+	}
+}
+
+func parseRetryAfterHeader(raw string) time.Duration {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return 0
+	}
+	if seconds, err := strconv.ParseInt(value, 10, 32); err == nil && seconds > 0 {
+		return time.Duration(seconds) * time.Second
+	}
+	if until, err := http.ParseTime(value); err == nil {
+		return max(0, time.Until(until))
+	}
+	return 0
 }
 
 func (m *Manager) revokeToken(ctx context.Context, revokeURL, clientID, token, tokenTypeHint string) error {

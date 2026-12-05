@@ -210,26 +210,38 @@ export function useEventSync(options: UseEventSyncOptions) {
       if (targets.includes('groups') && gEpoch === groupsEpoch) groups.value = groupList
 
       const firstBot = botList[0]?.id ?? ''
+      let groupChanged = false
       if (mode === 'group' && !groupList.some((group) => group.id === groupId)) {
         groupId = groupList[0]?.id ?? ''
         if (options.activeGroup) options.activeGroup.value = groupId
         groupConversation.value = null
+        groupChanged = true
         if (!groupId && options.activeMode) {
           options.activeMode.value = 'bot'
           mode = 'bot'
         }
-        scheduleSync(['thread', 'workspace', 'task'])
       }
-      if (!botList.some((bot) => bot.id === botId)) {
-        const group = mode === 'group' ? groupList.find((group) => group.id === groupId) : undefined
-        const nextBot = group?.member_ids.find((id) => botList.some((bot) => bot.id === id)) ?? firstBot
+      const activeGroupObj = mode === 'group' ? groupList.find((group) => group.id === groupId) : undefined
+      const botValid =
+        botList.some((bot) => bot.id === botId) &&
+        (!groupChanged || !activeGroupObj || activeGroupObj.member_ids.includes(botId))
+      let botChanged = false
+      if (!botValid) {
+        const nextBot = activeGroupObj?.member_ids.find((id) => botList.some((bot) => bot.id === id)) ?? firstBot
         if (nextBot !== botId) {
           botId = nextBot
           options.activeBot.value = botId
           conversation.value = null
           workspace.value = null
-          scheduleSync(['thread', 'workspace', 'task'])
+          botChanged = true
         }
+      }
+      if (groupChanged || botChanged) {
+        const missingTargets: RefreshTarget[] = []
+        if (!targets.includes('thread')) missingTargets.push('thread')
+        if (!targets.includes('workspace')) missingTargets.push('workspace')
+        if (id && !targets.includes('task')) missingTargets.push('task')
+        if (missingTargets.length) scheduleSync(missingTargets)
       }
 
       const [thread, groupThread, computer, detail] = await Promise.all([

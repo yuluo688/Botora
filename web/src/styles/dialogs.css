@@ -1329,14 +1329,188 @@ dialog.bot-dialog.app-settings {
 
 .settings-table-controls button {
   display: inline-flex;
+  align-items: center;
   justify-content: center;
   height: 32px;
   min-height: 32px;
-  padding-inline: 10px;
+  padding: 0 10px;
+  line-height: 1;
 }
 
 .settings-table-controls button + button {
   margin-left: 6px;
+}
+
+.skills-status-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.settings-table.skills-table thead th:first-child {
+  width: 24%;
+}
+
+.settings-table.skills-table thead th:nth-child(2) {
+  width: 22%;
+}
+
+.settings-table.skills-table thead th:nth-child(3) {
+  width: 100px;
+}
+
+.settings-table.skills-table thead th:last-child {
+  width: auto;
+  text-align: right;
+}
+
+.settings-table.skills-table tbody tr {
+  height: auto;
+  min-height: 60px;
+}
+
+.settings-table.skills-table th,
+.settings-table.skills-table td {
+  padding: 12px 14px;
+  vertical-align: middle;
+}
+
+.skill-name-cell {
+  line-height: 1.4;
+}
+
+.skill-name-title {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.skill-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+.skill-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--tile);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.skill-meta-pill.is-locked {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.skills-table .skill-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px;
+  width: 100%;
+}
+
+.skills-table .skill-row-actions button {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 8px;
+  margin-left: 0;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.skills-table .skill-row-actions .skill-op-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.skills-table .skill-row-actions .skill-op-btn:hover:not(:disabled) {
+  border-color: var(--line);
+  background: var(--tile-hover);
+  color: var(--text);
+}
+
+.skills-table .skill-row-actions .skill-op-btn.is-active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.skills-table .skill-row-actions .skill-edit-btn {
+  margin-left: 4px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--tile);
+  color: var(--text);
+  font-weight: 550;
+}
+
+.skills-table .skill-row-actions .skill-edit-btn:hover:not(:disabled) {
+  background: var(--tile-hover);
+  border-color: var(--accent-border);
+}
+
+.settings-table-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.settings-table-feedback-body {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-table-feedback-body svg {
+  flex: none;
+}
+
+.settings-table-feedback.is-ok {
+  color: var(--ok-text);
+  background: color-mix(in srgb, var(--ok-soft) 45%, var(--surface));
+}
+
+.settings-table-feedback.is-warn {
+  color: var(--warn-text);
+  background: color-mix(in srgb, var(--warn-soft) 50%, var(--surface));
+}
+
+.settings-table-feedback.is-error {
+  color: var(--danger-text);
+  background: color-mix(in srgb, var(--danger-soft) 45%, var(--surface));
+}
+
+.settings-table-feedback-close {
+  width: 24px;
+  min-height: 24px;
+  flex: none;
 }
 
 .settings-footer > .settings-footer-actions {
@@ -3173,6 +3347,26 @@ button.danger-button:hover:not(:disabled) {
 .app-settings-page .website-logins-table tbody tr > td.settings-table-controls {
   grid-column: 2;
   grid-row: 1;
+}
+
+.app-settings-page .settings-table.skills-table tbody tr {
+  padding: 10px 12px;
+  gap: 4px 8px;
+}
+
+.app-settings-page .skills-table .skill-row-actions {
+  justify-content: flex-start;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.app-settings-page .skills-table .skill-row-actions .skill-op-btn {
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+.app-settings-page .skills-table .skill-row-actions .skill-edit-btn {
+  margin-left: 0;
 }
 
 @media (max-width: 600px) and (min-height: 700px) {

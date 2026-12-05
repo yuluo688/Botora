@@ -24,7 +24,7 @@ type streamConsumer func(context.Context, io.Reader, func(*schema.Message) bool)
 func openSSE(ctx context.Context, client *http.Client, cfg Config, protocol string, payload []byte,
 	decode func(context.Context, []byte) (*schema.Message, error), consume streamConsumer,
 ) (*schema.StreamReader[*schema.Message], error) {
-	token, err := resolveConfigToken(ctx, cfg)
+	token, err := resolveConfigTokenLogged(ctx, protocol, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +55,7 @@ func openSSE(ctx context.Context, client *http.Client, cfg Config, protocol stri
 			if statusErr.Status == http.StatusUnauthorized && cfg.TokenSource != nil && !authRetried {
 				refreshed, refreshErr := refreshConfigTokenOnUnauthorized(ctx, cfg, token)
 				if refreshErr != nil {
-					timing.failure("oauth_refresh")
+					timing.failure("oauth_refresh", "detail", classifyAuthTokenFailure(refreshErr))
 					return nil, refreshErr
 				}
 				if refreshed != "" {

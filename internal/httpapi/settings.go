@@ -165,10 +165,17 @@ func NewApplicationSettings(db *store.Store, dir, origin string, initial appsett
 	return a, opt, nil
 }
 
-// Close releases background ChatGPT OAuth flow listeners cleanly.
+// Close releases background ChatGPT OAuth keep-alive workers and flow listeners cleanly.
 func (a *ApplicationSettings) Close() {
 	if a != nil && a.chatgptOAuth != nil {
 		a.chatgptOAuth.Close()
+	}
+}
+
+// StartChatGPTOAuthKeepAlive enables proactive background token renewal for connected ChatGPT OAuth accounts.
+func (a *ApplicationSettings) StartChatGPTOAuthKeepAlive(ctx context.Context) {
+	if a != nil && a.chatgptOAuth != nil {
+		a.chatgptOAuth.StartKeepAlive(ctx)
 	}
 }
 
