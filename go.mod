@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	fyne.io/systray v1.12.2
 	github.com/anthropics/anthropic-sdk-go v1.56.0
-	github.com/chromedp/cdproto v0.160.8
+	github.com/chromedp/cdproto v0.161.0
 	github.com/chromedp/chromedp v0.24.0
 	github.com/cloudwego/eino v0.9.23
 	github.com/cloudwego/eino-ext/components/model/claude v0.1.26
