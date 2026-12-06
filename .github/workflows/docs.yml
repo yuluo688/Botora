@@ -5,11 +5,13 @@ on:
     branches: [master]
     paths:
       - 'website/**'
+      - 'web/src/**'
       - '.github/workflows/docs.yml'
   push:
     branches: [master]
     paths:
       - 'website/**'
+      - 'web/src/**'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
 

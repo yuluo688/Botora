@@ -1,0 +1,42 @@
+@import '../../../web/src/styles/tokens.css';
+
+:root {
+  font: 400 16px / 1.55 var(--vp-font-family-base);
+  --vp-font-family-base: Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  --vp-c-bg: var(--main);
+  --vp-c-bg-alt: var(--sidebar);
+  --vp-c-bg-soft: var(--tile);
+  --vp-c-bg-elv: var(--surface-elevated);
+  --vp-c-divider: var(--line);
+  --vp-c-gutter: var(--line);
+  --vp-c-border: var(--line-strong);
+  --vp-c-text-1: var(--text);
+  --vp-c-text-2: var(--muted);
+  --vp-c-text-3: var(--faint);
+  --vp-c-brand-1: var(--accent);
+  --vp-c-brand-2: var(--accent-hover);
+  --vp-c-brand-3: var(--accent);
+  --vp-c-brand-soft: var(--accent-soft);
+  --vp-button-brand-text: var(--accent-ink);
+  --vp-button-brand-hover-text: var(--accent-ink);
+  --vp-button-brand-active-text: var(--accent-ink);
+}
+
+.Layout:has(.botora-home) .VPNavBar .wrapper > .container {
+  max-width: 76rem;
+}
+
+.Layout:has(.botora-home) .VPNavBarSearchButton {
+  color: var(--muted);
+  background: transparent;
+}
+
+.Layout:has(.botora-home) .VPNavBarSearchButton .keys {
+  display: none;
+}
+
+.VPNavBarTitle .VPImage.logo {
+  width: 1.85rem;
+  height: 1.85rem;
+  border-radius: 0.48rem;
+}

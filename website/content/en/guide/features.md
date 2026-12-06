@@ -19,3 +19,5 @@ Schedule one-time, interval, daily or weekly routines. Extend Bots with MCP serv
 ## Local data and workspaces
 
 Botora runs on your own machine using local SQLite storage and individual Bot workspaces. Back up your data and configure a secure HTTPS reverse proxy for remote access; do not expose an unprotected service.
+
+See [Using the workspace](./workbench) for step-by-step instructions, or read [Deployment and maintenance](./deployment) for remote access and backups.
