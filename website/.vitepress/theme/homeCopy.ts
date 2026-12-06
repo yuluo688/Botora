@@ -17,7 +17,7 @@ export const homeCopy = {
       },
       {
         title: '浏览器与桌面接管',
-        detail: '直接接手 Bot 正在操作的画面，处理完后把控制权交回。'
+        detail: '随时接管 Bot 正在操作的画面，并在完成后交还控制权。'
       },
       {
         title: '定时任务与扩展',

@@ -34,7 +34,7 @@ Botora（`1.0.0-dev`）是一个自托管的多 Bot AI 对话、持久浏览器�
   - `httpapi/`：HTTP/SSE/WebSocket/WebRTC 路由、会话 / 认证 / CSRF / Origin 校验，以及嵌入托管的 Vue 构建产物（`ui/dist`）。
   - `store/`：SQLite 单库 WAL 持久化、`v2` 基线 Schema（[schema.sql](internal/store/schema.sql)、[schema.go](internal/store/schema.go)）及 [bot_ui.go](internal/store/bot_ui.go) 外观参数白名单校验。
   - `tasks/`、`agent/`、`provider/`：按 Bot 串行 / 跨 Bot 自适应并行的任务调度器、工具策略门控、`r.gate`/`r.gen` 接管租约、Eino 工具循环（[runner.go](internal/agent/runner.go)、`prompts/*.md` 5 份模板），以及 OpenAI Responses / Chat Completions / Anthropic / Gemini 协议适配。
-  - `browser/`、`host/`、`workspace/`、`sites/`：按 `bot_id` 隔离的持久化 Chromium 工作区、CONNECT 出口代理（[egress.go](internal/browser/egress.go)）、Screencast 串流、宿主机文件/命令/桌面采编与键鼠控制、基于 `os.Root` 与 `wazero` 的工作区文件管理及公开站点规则。
+  - `browser/`、`host/`、`workspace/`、`sites/`：按 `bot_id` 隔离的持久化 Chromium 工作区、CONNECT 出口代理（[egress.go](internal/browser/egress.go)）、Screencast 串流、宿主机文件/命令/桌面采集与键鼠控制、基于 `os.Root` 与 `wazero` 的工作区文件管理及公开站点规则。
   - `memory/`、`rules/`、`evolution/`、`extensions/`、`hooks/`、`bus/`、`tools/`：结构化记忆提取与衰减、事件规则引擎、技能进化评估、扩展注册表、生命周期 Hook、内部事件总线与 BM25 工具检索。
   - `appsettings/`、`appsecret/`、`skill/`、`mcp/`、`updater/`、`platform/`、`config/`、`systemlog/`、`launcher/`、`buildinfo/`、`botid/`、`teststore/`：加密设置与密码库、Skill 管理、MCP 客户端、Ed25519 自更新与跨平台基础设施抽象。
 - `web/src/`：
@@ -91,11 +91,11 @@ Botora（`1.0.0-dev`）是一个自托管的多 Bot AI 对话、持久浏览器�
 3. **浏览器与并发边界**：
    - 任务执行保持“按 Bot 串行排队、跨 Bot 并行”、持久浏览器配置目录按 `bot_id` 隔离的约束；`internal/tasks` 须严格保持锁序 `r.gate.Lock()` → `s.mu.Lock()`，严禁反向加锁导致死锁。
    - 不得绕过登录认证、站内验证或系统权限边界；诊断或视觉回归统一复用 `./data/ui-dev-preview` 或临时隔离的 `cmd/ui-acceptance`，不额外散落临时数据库或未跟踪测试残留。
-4. **最小改动、开发验证与提交推送**
-   - 修改聚焦当前需求，不顺手修改无关模块，也不删除既有的合理注释、文档或 `deploy/*.example*` 模板。
+4. **最小改动、开发验证与提交推送**：
+   - 修改聚焦当前需求，避免连带修改无关模块，亦不得删除既有的合理注释、文档或 `deploy/*.example*` 模板。
    - 用户明确要求提交或推送时，直接执行所要求的 Git 操作。即使同一请求包含代码修改，也只在用户明确要求时执行本地测试、构建、类型检查、静态检查、界面验收等验证。
    - 其他开发任务中，后端改动后至少通过 `go test ./...` 与 `go vet ./...`。前端改动后通过 `vue-tsc`、`vitest` 与 `vite build`（保证 `internal/httpapi/ui/dist` 同步更新）。涉及 UI 样式调整时，须在桌面端与移动端视口下核查实际渲染无遮挡、无横向溢出。
-5. **代码设计与错误处理**
+5. **代码设计与错误处理**：
    - 遵循 KISS、YAGNI 和 Fail Fast 原则，禁止过度工程化和过度防御式编程。
    - 禁止添加没有明确需求或实际场景依据的 fallback、兼容层、备用执行路径和重复校验。
    - 禁止通过空 catch、默认返回值或静默降级掩盖真实错误。
@@ -109,18 +109,18 @@ Botora（`1.0.0-dev`）是一个自托管的多 Bot AI 对话、持久浏览器�
    - 每一段新增代码都必须具有明确的实际用途。
    - 以正确性、可维护性、执行效率和代码简洁性为优先目标，避免为表面上的健壮性增加代码。
 
-## AI 协作防踩坑红线（避免常见误操作）
+## 常见误操作防范与协作约束
 
-1. **严禁擅自多开预览或新建数据库目录**：
-   - 禁止另起 `8792`、`8794` 或新建 `./data/*` 目录，禁止擅自删除、重置 `./data/ui-dev-preview`（除非用户明确要求）；调用 `cmd/ui-acceptance`（`8798`）验收后，须清理其临时数据与后台进程（包括可能残留的 `botora.next.exe` 等旧进程）。
-2. **禁止跳过前后端联动与缓存清理直接测**：
-   - 改了 Go 后端必须重启占着 `8796` 的旧 `botora.exe` 进程；改了 `web/src/` 后若测原生二进制或 Go 回归，必须重新 `vite build` 更新嵌入式 `internal/httpapi/ui/dist`，不要拿着旧包复测得出假结论。
-   - 在 Windows PowerShell 中切勿用 `Get-ChildItem -Path web -Recurse` 无过滤扫描（会扫进 `web/node_modules` 卡死）；切入 `web/` 运行 `vue-tsc` / `vitest` / `vite`，且开发访问地址固定用 `http://localhost:5173` 而非 `127.0.0.1`。
-3. **禁止只改一端或破坏 SVG/CSS 隐藏契约**：
-   - 外观选项改动必须同时覆盖前端常量/类型与 `internal/store/bot_ui.go` 白名单；不要把多选/滑块/按钮状态写成同 tick 内会互相覆盖的值。
-   - `web/src/utils/avatarSvg.ts` 禁止使用固定写死的 `<defs>` ID（同页多个头像会串渐变），禁止移除 `data-part` 结构钩子。
-   - 禁止手绘近似图标或塞裸 Unicode 字符（`×`、`←`、`→`、`↻`），`Icon.vue` 中的镂空背景图标（如 `settings`）须跟随 `--icon-bg`，并检查弹窗打开时 `<dialog>` 初始焦点不要把刺眼的聚焦框套在关闭按钮上。
-4. **禁止绕过安全边界或依赖“玄学修复”**：
-   - 禁止关闭浏览器沙箱（`--no-sandbox`）、绕过本地登录/初始化校验、弱化 `Origin` / `X-CSRF-Token` 检查，也禁止把临时测试稿、截图、`.application-key`、密码或密钥写入源码目录。
-5. **严禁猜文件、顺手乱删与口头虚报验证**：
-   - 不得靠猜测修改未读取的文件或臆造仓库中不存在的命令/工具；严禁“顺手重排”无关文件、删注释或删 `deploy/*.example*` 模板；所有测试通过、构建成功或页面还原声明，必须在最终改动之后真实执行并亲眼检查输出/截图后才能写出。
+1. **严禁额外启动未规划的预览实例或新建数据库目录**：
+   - 禁止额外启动占用 `8792`、`8794` 端口的实例或新建 `./data/*` 目录，禁止擅自删除、重置 `./data/ui-dev-preview`（除非用户明确要求）；调用 `cmd/ui-acceptance`（`8798`）验收后，须清理其临时数据与后台进程（包括可能残留的 `botora.next.exe` 等旧进程）。
+2. **禁止跳过前后端同步构建与服务重启**：
+   - 修改 Go 后端源码后须重启占用 `8796` 端口的 `botora.exe` 进程；修改 `web/src/` 后若验证原生二进制或 Go 回归测试，须重新执行 `vite build` 更新嵌入式 `internal/httpapi/ui/dist`，避免基于旧版构建产物得出失效结论。
+   - 在 Windows PowerShell 中切勿使用无过滤的 `Get-ChildItem -Path web -Recurse` 扫描（会递归进入 `web/node_modules` 导致终端阻塞）；应切入 `web/` 运行 `vue-tsc` / `vitest` / `vite`，且开发访问地址固定使用 `http://localhost:5173` 而非 `127.0.0.1`。
+3. **禁止只改单端或破坏 SVG/CSS 契约**：
+   - 外观选项改动必须同时覆盖前端常量/类型与 `internal/store/bot_ui.go` 白名单；避免将多选、滑块或按钮状态写成在同一事件周期内互相覆盖的值。
+   - `web/src/utils/avatarSvg.ts` 禁止使用固定写死的 `<defs>` ID（同页渲染多个头像时会导致渐变 ID 冲突），禁止移除 `data-part` 结构钩子。
+   - 禁止手绘近似图标或插入裸 Unicode 字符（`×`、`←`、`→`、`↻`），`Icon.vue` 中的镂空背景图标（如 `settings`）须跟随 `--icon-bg`，并检查弹窗打开时 `<dialog>` 初始焦点不会将显眼的聚焦框留在关闭按钮上。
+4. **禁止绕过安全边界或采用无依据的临时规避手段**：
+   - 禁止关闭浏览器沙箱（`--no-sandbox`）、绕过本地登录/初始化校验、弱化 `Origin` / `X-CSRF-Token` 检查，亦禁止将临时测试文件、截图、`.application-key`、密码或密钥写入源码目录。
+5. **严禁未经核实臆测代码、擅自删除无关内容或虚报验证结果**：
+   - 不得在未阅读目标文件的前提下凭猜测修改代码，或虚构仓库中不存在的命令与工具；严禁擅自重排无关文件、删除既有注释或移除 `deploy/*.example*` 模板；所有关于测试通过、构建成功或页面渲染正常的结论，必须在完成最终修改并实际执行验证、核查输出或截图后方可写出。

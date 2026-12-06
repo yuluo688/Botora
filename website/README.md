@@ -1,6 +1,6 @@
 # Botora 官网维护
 
-本目录是独立的 VitePress 站点，不参与 Botora 主程序的构建。仅 `content/` 会进入官网，原有 `docs/` 保持内部用途。
+本目录是独立的 VitePress 站点，不参与 Botora 主程序的构建。仅 `content/` 会发布至官网，[docs/](../docs/) 目录存放面向开发者的源码架构文档。
 
 ## 本地开发
 

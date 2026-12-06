@@ -32,9 +32,9 @@
 
 </div>
 
-**Botora** (`1.0.0-dev`) is an out-of-the-box, self-hosted AI workspace. The backend is written in **Go + pure-Go SQLite (`modernc.org/sqlite`) + Eino ADK**, and the frontend is built with **Vue 3 + TypeScript + layered vanilla CSS** and embedded directly into a single executable. It supports **Simplified Chinese, Traditional Chinese, English, and Japanese**, delivering multi-Bot chats, group collaboration, persistent browser takeover, host & desktop control, structured long-term memory, routines, and an extensible plugin ecosystem across desktop and mobile browsers.
+**Botora** (`1.0.0-dev`) is a ready-to-use, self-hosted AI workspace. The backend is written in **Go + pure-Go SQLite (`modernc.org/sqlite`) + Eino ADK**, and the frontend is built with **Vue 3 + TypeScript + layered vanilla CSS** and embedded directly into a single executable. It supports **Simplified Chinese, Traditional Chinese, English, and Japanese**, delivering multi-Bot chats, group collaboration, persistent browser takeover, host & desktop control, structured long-term memory, routines, and an extensible plugin ecosystem across desktop and mobile browsers.
 
-> Try the interactive workspace preview and read the illustrated guides at [Botora Docs & Interactive Preview](https://yuluo688.github.io/Botora/en/).
+> Explore the interactive workspace preview and read the illustrated guides at [Botora Docs & Interactive Preview](https://yuluo688.github.io/Botora/en/).
 
 ---
 
@@ -65,7 +65,7 @@
 ### 4. Persistent Browser Workspace & CDP Takeover
 
 - **Persistent Sessions & Controlled Egress Proxy**: Each Bot stores cookies and site state under `<data_dir>/bots/<bot_id>/browser-workspace` with a default `1440 × 810` viewport and a built-in public-web CONNECT egress proxy.
-- **Live Human Takeover**: Step into any active or retained browser tab from the **Screen** inspector to complete sign-ins, 2FA, or forms (with safe same-origin password-vault autofill that never leaks secrets to the model), then return control so the Bot re-observes the page and resumes.
+- **Live Human Takeover**: Take over any active or retained browser tab from the **Screen** inspector to complete sign-ins, 2FA, or forms (with safe same-origin password-vault autofill that never leaks secrets to the model), then return control so the Bot re-observes the page and resumes.
 - **Idempotent Checkpoints**: Critical side-effecting tool calls persist checkpoints in `assistant_checkpoints` to prevent duplicate execution across restarts or approvals.
 
 ### 5. Host Control & Desktop H.264 Takeover

@@ -12,7 +12,7 @@ body:
     id: description
     attributes:
       label: 问题描述
-      description: 清晰描述实际发生了什么，以及你预期的行为是什么。
+      description: 清晰描述实际发生的问题，以及预期的正常行为。
     validations:
       required: true
   - type: textarea
@@ -21,9 +21,9 @@ body:
       label: 复现步骤
       description: 列出可以稳定触发该问题的步骤。
       placeholder: |
-        1. 启动 Botora 并进入……
-        2. 点击 / 输入……
-        3. 出现错误……
+        1. 启动 Botora 并进入目标页面
+        2. 执行具体操作或提交任务
+        3. 观察到的异常行为或错误提示
   - type: dropdown
     id: platform
     attributes:

@@ -84,7 +84,7 @@
 ### 6. 定时任务、扩展生态、工作区文件与附件
 
 - **定时任务（Routines）**：支持 `once`、`interval`、`daily`、`weekly` 四种周期（含 IANA 时区）及 `bot`（模型执行）/ `reminder`（固定站内提醒）两种类型，支持错峰重试与执行历史查看。
-- **扩展与规则引擎**：支持接入 `Stdio`、`SSE`、`Streamable HTTP` MCP 服务；支持 `data_dir/skills/<id>/SKILL.md` 管理、聊天辅助生成 Skill 草稿、试跑、安全扫描验证与发布；内置事件规则引擎、Hook 注册表与内部异步事件总线。
+- **扩展与规则引擎**：支持接入 `Stdio`、`SSE`、`Streamable HTTP` MCP 服务；支持 `data_dir/skills/<id>/SKILL.md` 管理、对话辅助生成 Skill 草稿、沙盒试运行、安全扫描验证与发布；内置事件规则引擎、Hook 注册表与内部异步事件总线。
 - **工作区与附件限制**：
   - Bot 专属 `workspace/` 经 `os.Root` 严格限制路径逃逸，单文件下载上限 **8 MiB**；支持 ≤ **32 KiB** 的 UTF-8 `.txt`/`.md` 文件带版本冲突检测的在线浏览与副本保存；支持通过 `botora workspace-check` 运行无 WASI 的 WebAssembly 模块检查。
   - 单轮聊天输入支持最多 **4 张图片**（单张 ≤ 4 MiB）与 **8 个文件**（单文件 ≤ 8 MiB）；Bot 回复最多附带 **4 个附件**（每个 ≤ 8 MiB）。
@@ -216,7 +216,7 @@ go build -trimpath -ldflags="-s -w" -o bin/botora.exe ./cmd/botora
 - **访问策略**：默认通过任意可达的 IP 或域名接受 HTTP 请求，使用 `8787` 端口。在「**应用设置 → 远程访问**」可以启用「仅本机访问」、强制远程 HTTPS，或填写允许访问的 IP 与域名。Botora 以普通用户运行。
   - **IP 或域名直连**：默认监听 `8787`。需要另开直连端口时再填写「HTTP 直连监听地址」。要限制访问地址时，在「允许访问的 IP 或域名」每行填写一个带协议和实际访问端口的完整地址。
   - **远程强制 HTTPS**：开启后拒绝远程 HTTP 请求。使用 Tailscale HTTPS 或保留原始 Host 并设置 `X-Forwarded-Proto: https` 的本机 HTTPS 反代。本机 HTTP 入口仍可用于管理。
-- **内置 Tailscale 远程访问（Windows / macOS / Linux 免改配置文件开箱即用）**：
+- **内置 Tailscale 远程访问（Windows / macOS / Linux 支持 Web 端免改配置热接入）**：
   - 在 Web 端「**应用设置 → 远程访问**」（或配置文件 `tailscale` 字段）支持两种模式实时热切换，同时始终保留本机 `127.0.0.1` 访问可用：
     - **本机客户端模式（`client`，推荐）**：自动发现本机 Tailscale 虚拟网卡并支持在 `100.x.y.z` / `*.ts.net` 开启 WireGuard 端到端加密的私网 HTTP 直连，也支持自动配置或复制 `tailscale serve --bg` HTTPS 反代命令，并将私网 IP 动态加入桌面接管 WebRTC ICE 候选白名单。
     - **内置节点模式（`tsnet`）**：无需安装桌面版 Tailscale 客户端，直接作为独立节点加入 Tailnet（支持加密保存 `Auth Key` 或界面弹出一次性浏览器授权链接，默认提供私网 `:80` HTTP，可另行开启 MagicDNS `:443` HTTPS，并将 WebRTC H.264 流量直接桥接至 `tsnet` UDP 虚拟网卡）。

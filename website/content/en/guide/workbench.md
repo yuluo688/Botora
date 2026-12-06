@@ -14,12 +14,12 @@ Open **Token Usage** in the sidebar to review usage by time and task. A Bot’s 
 
 ## Group collaboration {#groups}
 
-Select **New Group** next to Groups in the sidebar, choose 2 to 64 Bots, then enter a group name and select a conversation mode. You can add a topic to describe what the group should work on together.
+Select **New Group** next to Groups in the sidebar, choose 2 to 64 Bots, then enter a group name and select a conversation mode. You can add a topic to describe the shared objective of the group.
 
 | Mode | When to use it |
 | --- | --- |
 | Free Discussion | Let Bots discuss a question and converge on a conclusion |
-| @-Mention Only | Address a specific Bot or let one group member call on another |
+| @-Mention Only | Trigger only the Bot you mention, or allow one group member to @-mention another |
 
 For example, have a research Bot collect sources and a writing Bot draft the result. You can pause, continue, or end a discussion. In an individual conversation, Bots can also consult other Bots or delegate tasks to them.
 

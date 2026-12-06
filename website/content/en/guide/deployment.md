@@ -181,12 +181,12 @@ After the backup succeeds, run `sudo systemctl start botora.service`. `XDG_DATA_
 **Restore a backup**
 
 1. Check that the backup includes `botora.sqlite` and `.application-key`, and use a Botora version that matches the data.
-2. Stop the service and rename the current data directory to keep it nearby. Copy the entire backup to the original location. Check the account's read and write permissions. The default Linux systemd account is `botora`.
+2. Stop the service and rename the existing data directory to preserve a local backup. Copy the entire backup to the original location. Check the account's read and write permissions. The default Linux systemd account is `botora`.
 3. Start the service. Verify the existing administrator can sign in and that model settings, a Bot conversation, and workspace files open. Keep backups in a restricted location because they contain the application key and browser profiles.
 
 ## Upgrade and troubleshoot {#maintenance}
 
-Stop and back up Botora before upgrading. On Windows, exit from the tray and run the new installer in the existing installation directory. On macOS, quit Botora and replace the application in Applications with the one from the new DMG. On Linux, rerun the same online installer or rerun the system service installer with a newly built binary. Installations that support self-update can check for versions in **Application Settings → Updates**.
+Stop and back up Botora before upgrading. On Windows, exit from the tray and run the new installer in the existing installation directory. On macOS, quit Botora and replace the application in Applications with the one from the new DMG. On Linux, re-run the same online installer or re-run the system service installer with a newly built binary. Installations that support self-update can check for versions in **Application Settings → Updates**.
 
 The current source uses SQLite schema `v2`. If startup reports a schema mismatch, use the matching older version to back up the data while stopped, then give the new version a separate data directory.
 

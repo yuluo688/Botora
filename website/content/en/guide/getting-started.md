@@ -63,7 +63,7 @@ go build -trimpath -o .\bin\botora.exe ./cmd/botora
 
 1. **Set up the administrator**. On the computer running Botora, open `http://127.0.0.1:8787` and set an administrator password. It must have at least eight characters and at most 72 bytes, including uppercase and lowercase letters, a digit, and a symbol. When setting up remotely, use the initialization code or one-time link in the startup log.
 2. **Add a model**. Go to **Application Settings → Models → Add Provider**. Choose the protocol that matches your provider and enter the API endpoint and key. Test the connection and fetch models, then select at least one model or add its ID manually. Save the provider and set a model as the global default if desired.
-3. **Start a conversation**. Create a Bot from the sidebar and assign it a role. Open its conversation and select a model at the top. Try a small request such as “Turn these notes into an action list.”
+3. **Start a conversation**. Create a Bot from the sidebar and assign it a role. Open its conversation and select a model at the top. Send a sample request such as “Turn these notes into an action list.”
 
 To use a ChatGPT Plus or Pro account, choose **Sign in with ChatGPT (Plus / Pro)** when adding a provider. Open the loopback panel on the Botora host to complete authorization, then sync and select available models.
 

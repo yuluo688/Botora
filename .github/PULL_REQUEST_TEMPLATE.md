@@ -18,4 +18,4 @@
 - [ ] `go vet ./...`
 - [ ] `npm --prefix web run check`（`vue-tsc` + `vitest` + `vite build`）
 - [ ] `npm --prefix website run build`（如修改了 `website/` 或 `web/src/`）
-- [ ] 如涉及本地测试与截图，确认未夹带 `data/`、`bin/`、`.env`、`.application-key` 或密钥文件
+- [ ] 如涉及本地测试与截图，确认提交中未包含 `data/`、`bin/`、`.env`、`.application-key` 或凭据文件
