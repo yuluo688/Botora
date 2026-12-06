@@ -146,6 +146,9 @@ func NewManager(baseCtx context.Context, store VaultStore, cfg Config) (*Manager
 	if cfg.OpenBrowser == nil {
 		cfg.OpenBrowser = platform.OpenBrowser
 	}
+	if cfg.DesktopBrowserSupported == nil {
+		cfg.DesktopBrowserSupported = platform.DesktopBrowserSupported
+	}
 	client := cfg.HTTPClient
 	if client == nil {
 		client = provider.NewProxyHTTPClient(oauthHTTPTimeout, false)
@@ -445,7 +448,7 @@ func (m *Manager) publicState(ctx context.Context, loopbackRequest, ensureHost b
 			return PublicState{}, err
 		}
 	}
-	desktop := platform.DesktopBrowserSupported()
+	desktop := m.cfg.DesktopBrowserSupported()
 	accounts := make([]PublicAccount, 0, len(m.state.Accounts))
 	for _, a := range m.state.Accounts {
 		accounts = append(accounts, a.Public())
@@ -755,7 +758,7 @@ func (m *Manager) StartFlow(ctx context.Context, opts StartFlowOptions) (PublicF
 		}
 	})
 
-	if opts.OpenLocal && platform.DesktopBrowserSupported() {
+	if opts.OpenLocal && m.cfg.DesktopBrowserSupported() {
 		if err := m.cfg.OpenBrowser(ctx, flow.launchURL); err == nil {
 			flow.mu.Lock()
 			flow.browserOpened = true

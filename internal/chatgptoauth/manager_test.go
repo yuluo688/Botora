@@ -209,7 +209,8 @@ func TestManagerDynamicRegistrationPKCEAndMultiAccount(t *testing.T) {
 		Issuer:         oidc.server.URL,
 		DiscoveryURL:   oidc.server.URL + "/.well-known/openid-configuration",
 		ModelsEndpoint: oidc.server.URL + "/v1/models",
-		HTTPClient:     oidc.server.Client(),
+		HTTPClient:              oidc.server.Client(),
+		DesktopBrowserSupported: func() bool { return true },
 		OpenBrowser: func(_ context.Context, target string) error {
 			openedURL = target
 			return nil
@@ -406,9 +407,10 @@ func TestManagerReauthMismatchSignOutAndVMImport(t *testing.T) {
 	oidc := newFakeOIDC(t)
 	store := &memoryVaultStore{}
 	mgr, err := NewManager(context.Background(), store, Config{
-		Issuer:       oidc.server.URL,
-		DiscoveryURL: oidc.server.URL + "/.well-known/openid-configuration",
-		HTTPClient:   oidc.server.Client(),
+		Issuer:                  oidc.server.URL,
+		DiscoveryURL:            oidc.server.URL + "/.well-known/openid-configuration",
+		HTTPClient:              oidc.server.Client(),
+		DesktopBrowserSupported: func() bool { return true },
 	})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)

@@ -52,10 +52,11 @@ type Config struct {
 	DiscoveryURL           string
 	ModelsEndpoint         string
 	AgentNameHint          string
-	PreferredPort          int
-	HTTPClient             *http.Client
-	OpenBrowser            func(context.Context, string) error
-	Clock                  func() time.Time
+	PreferredPort           int
+	HTTPClient              *http.Client
+	OpenBrowser             func(context.Context, string) error
+	DesktopBrowserSupported func() bool
+	Clock                   func() time.Time
 	KeepAliveInterval      time.Duration
 	KeepAliveRefreshBefore time.Duration
 }
