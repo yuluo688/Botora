@@ -61,7 +61,7 @@ Every tool invocation checks a generation counter (`r.gen`) protected by strict 
 - **Chromium Sandbox & Egress Proxy**: Per-Bot browser profiles (`<data_dir>/bots/<bot_id>/browser-workspace`) run with Chromium's standard sandbox intact (`--no-sandbox` is never used), WebRTC non-proxied UDP disabled (`disable_non_proxied_udp`), and traffic routed through Botora's controlled public-web CONNECT egress proxy.
 - **Filesystem Containment**: Bot file workspaces are confined using Go's `os.Root` (`internal/workspace`) to prevent symlink or path-traversal escapes.
 - **WASI-Free Wasm Verification**: `botora workspace-check` runs user-supplied WebAssembly modules in `tetratelabs/wazero` without WASI host access.
-- **Signed Self-Updates**: Both `install.sh` and `botora update` verify Ed25519 manifest signatures (`manifest.json.sig`) and archive SHA-256 checksums before replacing binaries, and refuse redirects to non-HTTPS URLs (except loopback HTTP in tests).
+- **Verified Releases & Signed Self-Updates**: `botora-install-linux.sh` verifies release archive SHA-256 checksums against `SHA256SUMS` over HTTPS, while `botora update` verifies Ed25519 manifest signatures (`manifest.json.sig`) and archive SHA-256 checksums before replacing binaries (refusing redirects to non-HTTPS URLs except loopback HTTP in tests).
 
 ---
 

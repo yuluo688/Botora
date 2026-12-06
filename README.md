@@ -101,7 +101,7 @@ Most self-hosted AI UIs wrap a single stateless prompt loop. Botora is built for
 - **Browser (for web automation)**: Chrome, Microsoft Edge, or Chromium with standard sandbox support (Botora never launches browsers with `--no-sandbox`).
 - **Source build toolchain**: Go `1.27.4`, Node.js `24.15.0`+ and npm.
 
-> **Release status:** Building from source works immediately on Windows, macOS, and Linux. Prebuilt installers and archives (`botora-setup-windows-*.exe`, `botora-macos.dmg`, `botora-linux-*.tar.gz`, and `install.sh` bundles) are generated when release tags are published on [GitHub Releases](https://github.com/yuluo688/Botora/releases).
+> **Release status:** Building from source works immediately on Windows, macOS, and Linux. Prebuilt installers and archives (`botora-setup-windows-*.exe`, `botora-macos.dmg`, `botora-linux-*.tar.gz`, and `botora-install-linux.sh`) are generated when release tags are published on [GitHub Releases](https://github.com/yuluo688/Botora/releases).
 
 ### Option 1: Run from Source (Dev Mode)
 
@@ -145,7 +145,13 @@ go build -trimpath -ldflags="-s -w" -o bin/botora.exe ./cmd/botora
 
 ### Option 3: Installers & Linux Systemd Service
 
-For step-by-step instructions covering **Windows** (`botora-setup-windows-amd64.exe` / `-arm64.exe`), **macOS** (`botora-macos.dmg`), and **Linux systemd** (`install.sh` with Ed25519 manifest verification or `deploy/linux/install.sh` from source), see the **[Installation Guide](docs/installation.md)**.
+On Linux (`systemd`, once a release tag is published):
+
+```bash
+curl -fsSL https://github.com/yuluo688/Botora/releases/latest/download/botora-install-linux.sh | bash
+```
+
+For full details covering **Windows** (`botora-setup-windows-amd64.exe` / `-arm64.exe`), **macOS** (`botora-macos.dmg`), **Linux systemd** (one-line release installer with SHA-256 verification or `deploy/linux/install.sh` from source), and upgrades, see the **[Installation Guide](docs/installation.md)**.
 
 ### First Launch
 
@@ -174,7 +180,7 @@ All protocols support per-Bot model selection, reasoning effort (`none`, `minima
 | Platform | Artifacts | Desktop Takeover | CI / Verification Status |
 | --- | --- | --- | --- |
 | **Windows** (`amd64`, `arm64`) | Inno Setup installer, portable ZIP, tray app | DXGI (`ddagrab`) + FFmpeg (`libx264` / NVENC / QSV / AMF) | `amd64` verified by unit tests, build smoke, and Chromium E2E in CI; `arm64` cross-compiled in CI (not executed on ARM64 hardware in CI) |
-| **Linux** (`amd64`, `arm64`) | Binary / `.tar.gz`, systemd `install.sh` | X11 (`x11grab` + XTEST) or Wayland (Portal + PipeWire + GStreamer + FFmpeg) | `amd64` verified by unit tests and build smoke in CI; `arm64` cross-compiled in CI; graphical desktop takeover requires local manual setup |
+| **Linux** (`amd64`, `arm64`) | Binary / `.tar.gz`, systemd (`botora-install-linux.sh`) | X11 (`x11grab` + XTEST) or Wayland (Portal + PipeWire + GStreamer + FFmpeg) | `amd64` verified by unit tests and build smoke in CI; `arm64` cross-compiled in CI; graphical desktop takeover requires local manual setup |
 | **macOS 12+** (`arm64`, `amd64`) | Universal `Botora.app` DMG (ad hoc signed) | Native `CGO_ENABLED=1` ScreenCaptureKit + VideoToolbox + CoreGraphics | `arm64` verified by unit tests and CLI smoke in CI; `amd64` cross-compiled in CI; GUI bundle & permissions require verification on a physical Mac |
 
 ---
@@ -194,7 +200,7 @@ Visit the online docs and interactive preview at **[yuluo688.github.io/Botora](h
 
 | Guide | Topics Covered |
 | --- | --- |
-| [Installation Guide](docs/installation.md) | Windows, macOS, Linux (`install.sh` & systemd), source builds, upgrades |
+| [Installation Guide](docs/installation.md) | Windows, macOS, Linux (`botora-install-linux.sh` & systemd), source builds, upgrades |
 | [Models & Providers](docs/models.md) | Protocols, ChatGPT OAuth (web & headless CLI), reasoning, fallback models, `rainprobe` |
 | [Configuration & CLI](docs/configuration.md) | JSON config fields, `limits` overrides, environment variables, CLI commands, backup & restore |
 | [Remote Access & Desktop Control](docs/remote-access.md) | Access policies, Tailscale (`client` / `tsnet`), Caddy HTTPS, TURN, desktop streaming deps |

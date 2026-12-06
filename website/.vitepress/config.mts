@@ -2,6 +2,22 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitepress'
 
 const base = '/Botora/'
+const localeStorageKey = 'botora.website.locale'
+const autoLocaleScript = `(() => {
+  try {
+    const base = ${JSON.stringify(base)}
+    const path = location.pathname
+    if (path !== base && path !== base.slice(0, -1) && path !== base + 'index.html') return
+    const saved = localStorage.getItem(${JSON.stringify(localeStorageKey)})
+    if (saved === 'en') return
+    const langs = Array.isArray(navigator.languages) ? navigator.languages : []
+    const raw = langs.find((item) => typeof item === 'string' && item.trim()) || navigator.language || ''
+    const primary = raw.trim().toLowerCase().replace(/_/g, '-')
+    if (saved === 'zh-CN' || primary === 'zh' || primary.startsWith('zh-')) {
+      location.replace(base + 'zh-CN/' + location.search + location.hash)
+    }
+  } catch {}
+})()`
 const repository = 'https://github.com/yuluo688/Botora'
 const license = repository + '/blob/master/LICENSE'
 const productApi = fileURLToPath(new URL('../../web/src/api/', import.meta.url)).replaceAll('\\', '/')
@@ -29,7 +45,8 @@ export default defineConfig({
     server: { fs: { allow: [fileURLToPath(new URL('../../', import.meta.url))] } }
   },
   head: [
-    ['link', { rel: 'icon', type: 'image/png', href: base + 'botora-logo.png' }]
+    ['link', { rel: 'icon', type: 'image/png', href: base + 'botora-logo.png' }],
+    ['script', {}, autoLocaleScript]
   ],
   themeConfig: {
     logo: '/botora-logo.png',

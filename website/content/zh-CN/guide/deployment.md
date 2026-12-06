@@ -60,7 +60,7 @@ sudo systemctl start botora.service
 
 - **Windows**：从托盘退出后在原安装目录运行新版安装包。
 - **macOS**：退出应用后将新版 DMG 中的 `Botora.app` 拖入「应用程序」替换。
-- **Linux systemd**：重新运行 `install.sh` 或 `sudo bash deploy/linux/install.sh ./bin/botora`。
+- **Linux systemd**：重新运行 `botora-install-linux.sh` 一键安装命令或 `sudo bash deploy/linux/install.sh ./bin/botora`。
 - **应用内自更新**：在可写安装路径（及配置了 `RestartForceExitStatus=42` 的 systemd 服务）中，可通过「**应用设置 → 系统更新**」或 `botora update` 检查并应用签名更新。
 
 > **数据库基线：** 当前版本使用 SQLite `v2` 基线。如遇早期预发布 `v1` 数据报版本不匹配，请用匹配旧版本停机备份后再为新版配置独立的数据目录。

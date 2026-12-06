@@ -12,7 +12,7 @@
 
 > **Release status:** Building from source works immediately on Windows, macOS, and Linux. Prebuilt installers and release archives appear on [GitHub Releases](https://github.com/yuluo688/Botora/releases) when version tags are published.
 
-- **Windows / macOS / Linux installers**: See the complete [Installation Guide](./installation) for `botora-setup-windows-*.exe`, `botora-macos.dmg`, and Linux `install.sh` (`systemd`).
+- **Windows / macOS / Linux installers**: See the complete [Installation Guide](./installation) for `botora-setup-windows-*.exe`, `botora-macos.dmg`, and Linux one-line `botora-install-linux.sh` (`systemd`).
 - **Build from source (single binary)**:
 
 ```bash

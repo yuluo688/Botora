@@ -12,7 +12,7 @@
 
 > **发行包状态：** 当前 Windows、macOS 与 Linux 均可直接从源码构建运行；正式发布版本标签时，安装包与签名归档会同步上传至 [GitHub Releases](https://github.com/yuluo688/Botora/releases)。
 
-- **Windows / macOS / Linux 安装包与服务**：请参阅[安装指南](./installation)了解 `botora-setup-windows-*.exe`、`botora-macos.dmg` 与 Linux `install.sh`（`systemd`）详细步骤。
+- **Windows / macOS / Linux 安装包与服务**：请参阅[安装指南](./installation)了解 `botora-setup-windows-*.exe`、`botora-macos.dmg` 与 Linux 一键安装脚本 `botora-install-linux.sh`（`systemd`）详细步骤。
 - **从源码编译单文件运行**：
 
 ```bash

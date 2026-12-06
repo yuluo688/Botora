@@ -62,7 +62,7 @@ Botora 默认采用流式磁盘处理并设定了在 2 核 2 GiB 主机上也可
 - **桌面 WebRTC TURN 中继**：
   - `BOTORA_CLOUDFLARE_TURN_KEY_ID`、`BOTORA_CLOUDFLARE_TURN_API_TOKEN` — 未设置 `desktop_video_ip` 时按需申请 4 小时临时 Cloudflare TURN 凭据。
 - **自更新与诊断**：
-  - `BOTORA_UPDATE_PUBLIC_KEY` — 64 位十六进制 Ed25519 验签公钥。
+  - `BOTORA_UPDATE_PUBLIC_KEY` — 可选覆盖的 64 位十六进制 Ed25519 自更新验签公钥（官方发行二进制已默认内置）。
   - `BOTORA_UPDATE_MANIFEST_URL` — 覆盖更新清单 HTTPS 地址。
   - `BOTORA_UPDATE_STARTUP_DELAY`、`BOTORA_UPDATE_CHECK_INTERVAL` — 后台更新检查启动延迟与轮询周期。
   - `BOTORA_UPDATE_GITHUB_API_BASE`、`BOTORA_UPDATE_GITHUB_TOKEN` — 私有仓库更新检查所需 API 地址与 Token。

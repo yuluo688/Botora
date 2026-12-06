@@ -101,7 +101,7 @@ Botora 面向需要跨网页登录、本地文件、定时运行与多角色协�
 - **浏览器（用于网页自动化）**：支持标准沙箱的 Google Chrome、Microsoft Edge 或 Chromium（Botora 不会以 `--no-sandbox` 启动浏览器）。
 - **源码构建工具链**：Go `1.27.4`、Node.js `24.15.0`+ 与 npm。
 
-> **发行包说明：** Windows、macOS 与 Linux 均支持直接从源码构建运行；打上版本标签发布时，构建流水线会在 [GitHub Releases](https://github.com/yuluo688/Botora/releases) 生成 Windows 安装包（`botora-setup-windows-*.exe`）、macOS 通用镜像（`botora-macos.dmg`）和 Linux 归档与 `install.sh` 发行包。
+> **发行包说明：** Windows、macOS 与 Linux 均支持直接从源码构建运行；打上版本标签发布时，构建流水线会在 [GitHub Releases](https://github.com/yuluo688/Botora/releases) 生成 Windows 安装包（`botora-setup-windows-*.exe`）、macOS 通用镜像（`botora-macos.dmg`）、Linux 归档与一键安装脚本 `botora-install-linux.sh`。
 
 ### 方式一：从源码运行开发环境
 
@@ -145,7 +145,13 @@ go build -trimpath -ldflags="-s -w" -o bin/botora.exe ./cmd/botora
 
 ### 方式三：平台安装包与 Linux Systemd 服务
 
-**Windows**（`botora-setup-windows-amd64.exe` / `-arm64.exe`）、**macOS**（`botora-macos.dmg`）与 **Linux systemd**（使用 Ed25519 验签的 `install.sh` 或基于源码的 `deploy/linux/install.sh`）的完整安装与升级步骤，请参阅 **[安装指南](docs/installation.zh-CN.md)**。
+在 Linux（`systemd`，正式发布版本标签后可用）可直接使用一行命令安装：
+
+```bash
+curl -fsSL https://github.com/yuluo688/Botora/releases/latest/download/botora-install-linux.sh | bash
+```
+
+**Windows**（`botora-setup-windows-amd64.exe` / `-arm64.exe`）、**macOS**（`botora-macos.dmg`）与 **Linux systemd**（支持 SHA-256 校验的一键安装脚本或基于源码的 `deploy/linux/install.sh`）的完整安装与升级步骤，请参阅 **[安装指南](docs/installation.zh-CN.md)**。
 
 ### 首次初始化
 
@@ -174,7 +180,7 @@ go build -trimpath -ldflags="-s -w" -o bin/botora.exe ./cmd/botora
 | 平台 | 分发形态 | 桌面接管依赖 | CI / 验证状态 |
 | --- | --- | --- | --- |
 | **Windows**（`amd64`、`arm64`） | Inno Setup 安装包、便携 ZIP、托盘守护 | DXGI（`ddagrab`）+ FFmpeg（`libx264` / NVENC / QSV / AMF） | `amd64` 已在 CI 通过单元测试、构建冒烟及 Chromium E2E；`arm64` 在 CI 交叉编译（未在 ARM64 实机执行） |
-| **Linux**（`amd64`、`arm64`） | 单文件 / `.tar.gz`、systemd `install.sh` | X11（`x11grab` + XTEST）或 Wayland（Portal + PipeWire + GStreamer + FFmpeg） | `amd64` 已在 CI 通过单元测试与构建冒烟；`arm64` 在 CI 交叉编译；图形桌面接管需在具备桌面会话的主机手工验证 |
+| **Linux**（`amd64`、`arm64`） | 单文件 / `.tar.gz`、systemd（`botora-install-linux.sh`） | X11（`x11grab` + XTEST）或 Wayland（Portal + PipeWire + GStreamer + FFmpeg） | `amd64` 已在 CI 通过单元测试与构建冒烟；`arm64` 在 CI 交叉编译；图形桌面接管需在具备桌面会话的主机手工验证 |
 | **macOS 12+**（`arm64`、`amd64`） | 通用 `Botora.app` DMG（临时签名） | 原生 `CGO_ENABLED=1` ScreenCaptureKit + VideoToolbox + CoreGraphics | `arm64` 已在 CI 通过单元测试与 CLI 冒烟；`amd64` 在 CI 交叉编译；图形包启动与系统录制/辅助功能权限需在物理 Mac 上确认 |
 
 ---
@@ -194,7 +200,7 @@ go build -trimpath -ldflags="-s -w" -o bin/botora.exe ./cmd/botora
 
 | 文档 | 内容范围 |
 | --- | --- |
-| [安装指南](docs/installation.zh-CN.md) | Windows、macOS、Linux（`install.sh` 与 systemd）、源码构建与升级 |
+| [安装指南](docs/installation.zh-CN.md) | Windows、macOS、Linux（`botora-install-linux.sh` 与 systemd）、源码构建与升级 |
 | [模型配置指南](docs/models.zh-CN.md) | 四大协议、ChatGPT OAuth（网页端与无头命令行）、推理与备用模型、`rainprobe` |
 | [配置与 CLI 手册](docs/configuration.zh-CN.md) | JSON 配置字段、`limits` 容量覆盖、环境变量、CLI 运维命令、备份与恢复 |
 | [远程访问与桌面接管](docs/remote-access.zh-CN.md) | 访问策略、Tailscale（`client` / `tsnet`）、Caddy HTTPS、TURN、分平台桌面推流要求 |

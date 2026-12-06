@@ -62,7 +62,7 @@ See [`.env.example`](../.env.example). Botora reads variables directly from its 
 - **Desktop WebRTC TURN Relay**:
   - `BOTORA_CLOUDFLARE_TURN_KEY_ID`, `BOTORA_CLOUDFLARE_TURN_API_TOKEN` — Request on-demand 4-hour Cloudflare TURN credentials when `desktop_video_ip` is not set.
 - **Self-Update & Diagnostics**:
-  - `BOTORA_UPDATE_PUBLIC_KEY` — 64-hex Ed25519 public key for manifest verification.
+  - `BOTORA_UPDATE_PUBLIC_KEY` — Optional override 64-hex Ed25519 public key for self-update manifest verification (release binaries embed the official key automatically).
   - `BOTORA_UPDATE_MANIFEST_URL` — Custom HTTPS manifest URL override.
   - `BOTORA_UPDATE_STARTUP_DELAY`, `BOTORA_UPDATE_CHECK_INTERVAL` — Background update check timing.
   - `BOTORA_UPDATE_GITHUB_API_BASE`, `BOTORA_UPDATE_GITHUB_TOKEN` — Custom GitHub API base or token for private release repositories.
