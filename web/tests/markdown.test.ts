@@ -55,7 +55,7 @@ describe('markdown parser', () => {
 
     expect(
       parseInlineMarkdown(
-        '完成：[下载 1080p 图片](sandbox:/D:/FallingPoject/BotHub/data/ui-dev-preview/bots/b3/workspace/image_1080p.png) 与 [说明](sandbox:/mnt/data/notes.txt)',
+        '完成：[下载 1080p 图片](sandbox:/D:/work/botora/data/preview/bots/b3/workspace/image_1080p.png) 与 [说明](sandbox:/mnt/data/notes.txt)',
         ctx,
       ),
     ).toEqual([
@@ -78,7 +78,7 @@ describe('markdown parser', () => {
     // Workspace-only files without turn attachments fall back to the bot workspace download endpoint.
     expect(
       parseInlineMarkdown(
-        '[报告](sandbox:///D:/FallingPoject/BotHub/data/ui-dev-preview/bots/b3/workspace/out/report%20v2.md) 和 [图](file:///workspace/charts/sum.png) 与 [空格](sandbox:/my folder/img 1.png)',
+        '[报告](sandbox:///D:/work/botora/data/preview/bots/b3/workspace/out/report%20v2.md) 和 [图](file:///workspace/charts/sum.png) 与 [空格](sandbox:/my folder/img 1.png)',
         { botId: 'b3' },
       ),
     ).toEqual([

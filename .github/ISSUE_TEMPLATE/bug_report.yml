@@ -1,0 +1,49 @@
+name: Bug 反馈 (Bug Report)
+description: 报告程序缺陷、异常行为或跨平台兼容问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢提交反馈！如涉及安全漏洞，请勿在此公开发布，请使用 [GitHub 私密漏洞报告](https://github.com/yuluo688/Botora/security/advisories/new)。
+        提交日志或截图前，请务必移除 API Key、Cookie、密码、初始化码及个人隐私对话内容。
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 清晰描述实际发生了什么，以及你预期的行为是什么。
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      description: 列出可以稳定触发该问题的步骤。
+      placeholder: |
+        1. 启动 Botora 并进入……
+        2. 点击 / 输入……
+        3. 出现错误……
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 操作系统
+      options:
+        - Windows (amd64 / arm64)
+        - macOS (Apple Silicon / Intel)
+        - Linux (amd64 / arm64)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Botora 版本或 Commit
+      description: 可运行 `botora version` 获取，或填写源码构建提交号。
+      placeholder: v1.0.0 / 1.0.0-dev
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏日志或截图
+      description: 请确认已删除所有敏感凭据后再粘贴。

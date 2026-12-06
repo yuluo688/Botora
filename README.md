@@ -7,10 +7,17 @@
 <p><strong>自托管的多 Bot AI 协作、持久浏览器工作区接管与宿主机可控执行工作台</strong></p>
 
 <p>
+  <strong>简体中文</strong> ·
+  <a href="README.en.md">English</a> ·
+  <a href="https://yuluo688.github.io/Botora/">在线文档与交互预览</a>
+</p>
+
+<p>
   <img src="https://img.shields.io/badge/Go-1.27.4-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.27.4" />
   <img src="https://img.shields.io/badge/Vue-3.5%20%7C%20TS%206-4FC08D?style=flat-square&logo=vue.js&logoColor=white" alt="Vue 3.5 | TypeScript 6" />
   <img src="https://img.shields.io/badge/SQLite-WAL%20(modernc)-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite WAL" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-475569?style=flat-square" alt="Windows | macOS | Linux" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" /></a>
 </p>
 
 <p>
@@ -25,30 +32,34 @@
 
 </div>
 
-**Botora**（当前版本 `1.0.0-dev`）是一个开箱即用的自托管 AI 工作台。后端基于 **Go + 纯 Go SQLite（`modernc.org/sqlite`）+ Eino ADK** 构建，前端基于 **Vue 3 + TypeScript + 原生分层 CSS** 编译并内嵌至单个 Go 可执行文件中，在桌面端与移动端浏览器中统一提供多 Bot 对话、群聊协作、持久化浏览器工作区接管、宿主机及桌面实时操控、结构化记忆、定时任务与扩展生态。
+**Botora**（当前版本 `1.0.0-dev`）是一个开箱即用的自托管 AI 工作台。后端基于 **Go + 纯 Go SQLite（`modernc.org/sqlite`）+ Eino ADK** 构建，前端基于 **Vue 3 + TypeScript + 原生分层 CSS** 编译并内嵌至单个 Go 可执行文件中，提供多语言界面（**简体中文 / 繁體中文 / English / 日本語**），在桌面端与移动端浏览器中统一提供多 Bot 对话、群聊协作、持久化浏览器工作区接管、宿主机及桌面实时操控、结构化记忆、定时任务与扩展生态。
+
+> 在线试用工作台界面与查看完整图文指南：[Botora 在线文档与交互预览](https://yuluo688.github.io/Botora/)。
 
 ---
 
 ## 核心能力
 
-### 1. 多 Bot 工作台与 V2 形象系统
+### 1. 多 Bot 工作台与个性化形象
 
 - **按 Bot 隔离与动态并行调度**：首次初始化后可按需创建多个 Bot（或通过对话由 Bot 创建/调整其他 Bot）。每个 Bot 拥有独立对话记录、任务队列、`workspace/` 文件目录及 `browser-workspace/` Chromium 资料目录；调度器遵循**单 Bot 串行、跨 Bot 并行**，并行度依据宿主机 CPU 与可用内存自适应调节，资源紧张时优先回收闲置浏览器实例。
-- **V2 动态 SVG 形象**：支持 **18 种配色 × 12 种 3D 造型 × 2 种材质（`flat` / `volume`）× 16 种眼神表情**，支持状态联动动效、置顶与归档/恢复（归档后保留历史对话与文件并自动停用其定时任务，可随时恢复）。
+- **动态 SVG 与自定义头像**：内置 V2 形象系统支持 **18 种配色 × 12 种 3D 造型 × 2 种材质（`flat` / `volume`）× 16 种眼神表情**，同时支持为 Bot 与群聊上传自定义图片头像，支持状态联动动效、置顶与归档/恢复（归档后保留历史对话与文件并自动停用其定时任务，可随时恢复）。
+- **忙时自动排队与快捷插话**：Bot 执行任务期间发送普通消息会自动进入队列并支持随时取消、重排或立即插话发送（桌面端支持 `Ctrl+Enter` / macOS `Command+Enter` 直接发送）。
 - **结构化长期记忆与摘要**：支持对话上下文超预算自动摘要与历史检索；支持按 Bot / 群聊作用域保存 `fact`、`preference`、`episodic`、`procedural`、`lesson` 等结构化记忆，支持手动管理、对话自动提炼及周期衰减清理。
 
-### 2. 多协议模型路由与用量统计
+### 2. 多协议模型路由、ChatGPT OAuth 与用量统计
 
-- **原生四协议适配**：在 Web 端「应用设置 → 模型配置」中管理多组服务商与模型，支持：
+- **原生四协议适配与免 Key 订阅认证**：在 Web 端「应用设置 → 模型配置」中管理多组服务商与模型，支持：
   - **OpenAI Responses**（默认）
   - **OpenAI Chat Completions**
   - **Anthropic Messages**
   - **Google Gemini**
+  - **ChatGPT OAuth（Plus / Pro）**：支持通过官方 PKCE 浏览器回调授权直接同步与使用账号可用模型，支持令牌自动保活与多账号切换。
 - **推理控制、容错与成本可观测**：支持模型探测、上下文长度配置、推理深度（`none` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`）、每 Bot 独立绑定模型及备用模型降级重试；内置全局与单任务 Token 用量统计（支持今日 / 近 7 天 / 近 30 天 / 全部聚合视图）。
 
 ### 3. 多 Bot 群聊与跨 Bot 协作
 
-- **群聊协作（2–16 名成员）**：支持「自由讨论（`discuss`）」与「`@` 点名（`mention`）」两种模式，可配置最大轮次，支持随时暂停、继续或提前终止讨论。
+- **群聊协作（2–64 名成员）**：支持「自由讨论（`discuss`）」与「`@` 点名（`mention`）」两种模式，可配置最大轮次，支持随时暂停、继续或提前终止讨论。
 - **单聊跨 Bot 协同**：Bot 可在单聊中调用只读咨询（`ask_other_bot`）向其他 Bot 询问信息，或通过任务委派（`delegate_to_bot`）派发后台任务并获取执行结果。
 
 ### 4. 持久浏览器工作区与 CDP 人工接管
@@ -89,9 +100,10 @@
 
 ### Linux 命令行安装
 
-支持运行 systemd 的 x86-64 和 ARM64 Linux，安装工具需要 `curl`、Python 3 和 OpenSSL 3。从可信的项目源码获取 `install.sh`，再将维护者通过可信渠道提供的 Ed25519 公钥放入 `BOTORA_UPDATE_PUBLIC_KEY`。公钥应为 64 个十六进制字符。
+支持运行 systemd 的 x86-64 和 ARM64 Linux，安装工具需要 `curl`、Python 3 和 OpenSSL 3。从可信的项目源码获取 `install.sh`，并设置官方发布的 64 位十六进制 Ed25519 验签公钥 `BOTORA_UPDATE_PUBLIC_KEY`：
 
 ```bash
+export BOTORA_UPDATE_PUBLIC_KEY=4c8be72721d72ce77b2621afc6bf69ec8418a38dddbe8dfe717700c46cab378b
 bash install.sh
 ```
 
@@ -190,6 +202,7 @@ go build -trimpath -ldflags="-s -w" -o bin/botora.exe ./cmd/botora
 - `botora doctor [-config <file>]`：检查系统身份、初始化/校验 SQLite（`v2` 基线）、检测 Chromium 与出口代理可用性。
 - `botora backup [-config <file>] -to <dir>`：停机后生成完整数据目录的一致性备份，含 SQLite、附件、浏览器资料和应用密钥。
 - `botora workspace-check [-config <file>] -bot <id> -module <wasm> -input <file>`：以普通用户权限运行指定 Bot 工作区内的无 WASI WebAssembly 检查模块。
+- `botora chatgpt-oauth <host-id|accounts|login|logout|export|import> [选项]`：在命令行管理 ChatGPT Plus / Pro OAuth 授权登录、凭据导出与服务器迁移导入。
 - `botora update [check|download|apply|keygen|sign]`：管理端到端自升级与 Ed25519 Manifest 签名。
 - `botora version`：输出构建版本号（`internal/buildinfo.Version`）。
 - `rainprobe -config <file> [-key-file <path>] [-timeout 90s]`：针对 OpenAI Responses 兼容接口执行两轮合成工具调用探测。
@@ -230,7 +243,8 @@ go build -trimpath -ldflags="-s -w" -o bin/botora.exe ./cmd/botora
 
 ## 相关文档
 
+- [Botora 在线文档与交互预览](https://yuluo688.github.io/Botora/) — 在线体验工作台界面与分步骤图文教程
 - [源码架构指南](docs/CODE_GUIDE.md) — 分层架构图、后端包职责、核心调用链与状态机详解
 - [开发与协作规范](AGENTS.md) — 本地源码环境、前后端契约、构建测试与工程红线
-- [参与贡献](CONTRIBUTING.md)和[安全问题报告](SECURITY.md)
+- [参与贡献](CONTRIBUTING.md)、[行为准则](CODE_OF_CONDUCT.md) 和 [安全问题报告](SECURITY.md)
 - [MIT 许可证](LICENSE)。第三方组件依照各自的许可分发。

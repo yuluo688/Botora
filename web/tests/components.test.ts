@@ -812,7 +812,7 @@ describe('Vue components', () => {
         taskId: 'task-1080p',
         attachments: [{ name: 'image_1080p.png' }],
         reply:
-          '已转换为 1920×1080 PNG。\n\n[下载 1080p 图片](sandbox:/D:/FallingPoject/BotHub/data/ui-dev-preview/bots/b3/workspace/image_1080p.png)',
+          '已转换为 1920×1080 PNG。\n\n[下载 1080p 图片](sandbox:/D:/work/botora/data/preview/bots/b3/workspace/image_1080p.png)',
       },
     })
 

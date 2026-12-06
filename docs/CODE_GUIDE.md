@@ -12,14 +12,14 @@
 
 | 类别 | 文件数 | 代码行数 | 说明 |
 | --- | ---: | ---: | --- |
-| **Go 全部源码** | 448 | 86,361 | Go `1.27.4` |
-| ├ Go 生产代码 (`cmd/` + `internal/`) | 280 | 55,461 | 含 `_windows`/`_linux`/`_darwin` 跨平台实现（另嵌入 `internal/agent/prompts/*.md` 5 份模板） |
-| └ Go 测试代码 (`*_test.go`) | 168 | 30,900 | 含 `tests/e2e`（25 文件 / 6,765 行）与 `tests/live`（7 文件 / 1,676 行） |
-| **Web 前端源码 (`web/src/`)** | 114 | 34,670 | 仅统计 `.vue` / `.ts` / `.css` |
-| ├ `.vue` 组件 | 52 | 15,813 | 原生手写组件，无第三方 UI 库 |
-| ├ `.ts` 逻辑与类型 | 54 | 6,867 | `api/`、`composables/`、`utils/`、`types/`、`constants/` |
-| └ `.css` 分层样式 | 8 | 11,990 | 在 [web/src/main.ts](../web/src/main.ts) 按固定顺序加载 |
-| **Web 前端测试 (`web/tests/`)** | 13 | 4,575 | Vitest 5 + happy-dom 单元测试 |
+| **Go 全部源码** | 510 | 113,286 | Go `1.27.4` |
+| ├ Go 生产代码 (`cmd/` + `internal/`) | 315 | 72,973 | 含 `_windows`/`_linux`/`_darwin` 跨平台实现（另嵌入 `internal/agent/prompts/*.md` 5 份模板） |
+| └ Go 测试代码 (`*_test.go`) | 195 | 40,313 | 含 `tests/e2e`（29 文件 / 7,523 行）与 `tests/live`（7 文件 / 1,664 行） |
+| **Web 前端源码 (`web/src/`)** | 136 | 49,601 | 仅统计 `.vue` / `.ts` / `.css` |
+| ├ `.vue` 组件 | 60 | 20,722 | 原生手写组件，无第三方 UI 库 |
+| ├ `.ts` 逻辑与类型 | 68 | 14,991 | `api/`、`composables/`、`utils/`、`types/`、`constants/`、`locales/` |
+| └ `.css` 分层样式 | 8 | 13,888 | 在 [web/src/main.ts](../web/src/main.ts) 按固定顺序加载 |
+| **Web 前端测试 (`web/tests/`)** | 22 | 9,236 | Vitest 5 + happy-dom 单元测试（21 份测试文件 + `setup.ts`） |
 
 ### 1.2 核心目录体量分布
 
@@ -28,31 +28,33 @@
 
 | 包路径 | 生产文件 / 行数 | 测试文件 / 行数 | 核心职责 |
 | --- | ---: | ---: | --- |
-| `internal/host` | 66 / 11,413 | 13 / 1,519 | 跨平台宿主机文件/命令/窗口/键鼠/剪贴板/进程/截屏与 H.264 桌面采集 |
-| `internal/tasks` | 41 / 11,161 | 27 / 7,288 | 任务调度器、工具策略门控、`r.gate`/`r.gen` 接管租约与子系统编排 |
-| `internal/store` | 30 / 7,351 | 20 / 2,500 | SQLite 单库持久化、`v2` 基线 Schema、任务队列与群聊状态机 |
-| `internal/httpapi` | 29 / 4,976 | 20 / 4,198 | HTTP/SSE/WebSocket/WebRTC 服务、Cookie/Origin/CSRF 防护与设置热编排 |
-| `internal/browser` | 18 / 3,383 | 16 / 1,665 | 持久化 Chromium 工作区、CONNECT 出口代理与 Screencast 串流 |
-| `internal/provider` | 17 / 3,048 | 11 / 1,981 | 四大模型协议适配器（Responses/Chat/Anthropic/Gemini）与熔断降级 |
-| `internal/updater` | 10 / 2,689 | 1 / 658 | Ed25519 验签自更新、Manifest 解析、资源锁检测与更新 Helper |
-| `internal/agent` | 8 / 1,998 | 5 / 569 | Eino 工具循环、`prompts.go`（5 份模板）、静动提示词装配与上下文压缩 |
-| `internal/memory` | 5 / 1,522 | 1 / 247 | 结构化长期记忆存储、图关系/历史版本、检索、自动提取与衰减清理 |
-| `internal/rules` | 3 / 825 | 1 / 170 | 系统事件规则评估与动作调度引擎 |
-| `cmd/botora` | 2 / 762 | 0 / 0 | 主服务端 CLI（`serve`/`doctor`/`backup`/`workspace-check`/`update`/`version`） |
-| `internal/evolution` | 4 / 723 | 1 / 176 | Skill 自动演化反馈闭环、安全扫描与只读沙盒验证 |
-| `internal/tools` | 2 / 698 | 1 / 85 | 内置扩展工具注册表与 BM25 按需检索（`tool_search`） |
-| `internal/appsettings` | 3 / 655 | 1 / 31 | 应用设置加密库与网站登录凭据/个人密码库持久化 |
-| `internal/skill` | 4 / 618 | 2 / 163 | `SKILL.md` 管理、草稿生命周期与远程/工作区导入 |
-| `internal/workspace` | 4 / 536 | 4 / 368 | 基于 `os.Root` 的防逃逸工作区存取与 `wazero` 无 WASI 检查 |
+| `internal/tasks` | 42 / 13,005 | 29 / 9,105 | 任务调度器、工具策略门控、`r.gate`/`r.gen` 接管租约与子系统编排 |
+| `internal/host` | 66 / 11,415 | 14 / 1,583 | 跨平台宿主机文件/命令/窗口/键鼠/剪贴板/进程/截屏与 H.264 桌面采集 |
+| `internal/store` | 33 / 10,063 | 23 / 3,601 | SQLite 单库持久化、`v2` 基线 Schema、任务队列与群聊状态机 |
+| `internal/httpapi` | 32 / 6,984 | 27 / 7,072 | HTTP/SSE/WebSocket/WebRTC 服务、Cookie/Origin/CSRF 防护与设置热编排 |
+| `internal/i18n` | 7 / 3,938 | 1 / 134 | 服务端简中/繁中/英语/日语本地化消息目录与模式匹配翻译 |
+| `internal/browser` | 19 / 3,872 | 17 / 1,969 | 持久化 Chromium 工作区、CONNECT 出口代理与 Screencast 串流 |
+| `internal/provider` | 17 / 3,610 | 13 / 2,425 | 四大模型协议适配器（Responses/Chat/Anthropic/Gemini）与熔断降级 |
+| `internal/updater` | 10 / 2,686 | 1 / 687 | Ed25519 验签自更新、Manifest 解析、资源锁检测与更新 Helper |
+| `internal/chatgptoauth` | 4 / 2,603 | 1 / 927 | ChatGPT Plus/Pro OAuth PKCE 回调授权、JWKS 校验、令牌保活与模型同步 |
+| `internal/agent` | 8 / 2,043 | 6 / 737 | Eino 工具循环、`prompts.go`（5 份模板）、静动提示词装配与上下文压缩 |
+| `internal/tailscale` | 6 / 2,012 | 1 / 284 | 本机 Tailscale 客户端 / Serve 接入与内置 `tsnet` 虚拟网卡、动态 Origin 与 WebRTC 桥接 |
+| `internal/memory` | 5 / 1,546 | 1 / 278 | 结构化长期记忆存储、图关系/历史版本、检索、自动提取与衰减清理 |
+| `cmd/botora` | 5 / 1,103 | 0 / 0 | 主服务端 CLI（`serve`/`doctor`/`backup`/`workspace-check`/`update`/`chatgpt-oauth`/`version`）与 macOS 桌面应用封装 |
+| `internal/rules` | 3 / 845 | 1 / 211 | 系统事件规则评估与动作调度引擎 |
+| `internal/appsettings` | 5 / 824 | 1 / 68 | 应用设置加密库、网站登录凭据/个人密码库与 ChatGPT OAuth 加密持久化 |
+| `internal/workspace` | 4 / 749 | 5 / 505 | 基于 `os.Root` 的防逃逸工作区存取与 `wazero` 无 WASI 检查 |
+| `internal/evolution` | 4 / 743 | 1 / 197 | Skill 自动演化反馈闭环、安全扫描与只读沙盒验证 |
+| `internal/tools` | 2 / 702 | 1 / 94 | 内置扩展工具注册表与 BM25 按需检索（`tool_search`） |
+| `internal/skill` | 4 / 669 | 3 / 215 | `SKILL.md` 管理、草稿生命周期与远程/工作区导入 |
+| `internal/platform` | 16 / 537 | 3 / 147 | `.botora.lock` 数据目录锁、跨平台浏览器发现、内存探测与备份 |
+| `cmd/botora-tray` | 1 / 456 | 1 / 110 | Windows 系统托盘守护与后端 stdin/stdout JSON 管道协同 |
 | `internal/mcp` | 3 / 439 | 1 / 161 | Stdio/SSE/Streamable HTTP MCP 客户端与工具桥接 |
-| `cmd/botora-tray` | 1 / 412 | 1 / 89 | Windows 系统托盘守护与后端 stdin/stdout JSON 管道协同 |
-| `internal/sites` | 6 / 403 | 2 / 100 | 公开网址规则校验、搜索引擎解析与网络探测 |
-| `internal/hooks` | 1 / 378 | 1 / 81 | 工具执行观测与拦截 Hook 注册表 |
-| `internal/platform` | 10 / 332 | 2 / 109 | `.botora.lock` 数据目录锁、跨平台浏览器发现、内存探测与备份 |
+| `internal/hooks` | 1 / 358 | 1 / 81 | 工具执行观测与拦截 Hook 注册表 |
 | `internal/extensions` | 1 / 315 | 1 / 73 | 扩展能力注册表持久化与 Hook 绑定 |
-| `internal/bus` | 1 / 240 | 1 / 86 | 内部异步主题事件总线 |
-| `internal/tailscale` | 5 / 1,868 | 1 / 169 | 本机 Tailscale 客户端 / Serve 接入与内置 `tsnet` 虚拟网卡、动态 Origin 与 WebRTC 桥接 |
-| 其余支撑包 | 11 / 584 | 3 / 142 | `config`、`appsecret`、`botid`、`buildinfo`、`launcher`、`systemlog`、`teststore`、`rainprobe`、`ui-acceptance` |
+| `internal/bus` | 1 / 239 | 1 / 86 | 内部异步主题事件总线 |
+| `internal/sites` | 4 / 190 | 1 / 49 | 公开网址规则校验、搜索引擎解析与网络探测 |
+| 其余支撑包 | 12 / 949 | 4 / 287 | `config`、`limits`、`appsecret`、`botid`、`buildinfo`、`launcher`、`systemlog`、`teststore`、`rainprobe`、`ui-acceptance` |
 
 </details>
 
@@ -160,9 +162,9 @@ flowchart TB
 | --- | --- | --- |
 | **根部与路由编排** | [main.ts](../web/src/main.ts)、[App.vue](../web/src/App.vue) | 按序导入 8 份 CSS；全局协调登录态、Bot/群聊视图切换、弹窗与右侧工作区面板 |
 | **API 封装** | `web/src/api/`（14 个模块，核心 [client.ts](../web/src/api/client.ts)） | 统一注入 `X-CSRF-Token`、解析 `ApiProblem` 错误、分域请求接口 |
-| **Composables** | `web/src/composables/`（12 个模块：`useEventSync`、`useBrowserControl`、`useChatThread`、`useComposerImages`、`useMessageSubmissions`、`useModelCatalog`、`useSystemUpdate`、`usePointerGaze` 等） | SSE 事件同步（150ms 节流）、WS/WebRTC 接管状态机、对话分页/灯箱、消息重试队列与自更新控制 |
-| **业务组件** | `web/src/components/{auth,layout,chat,workspace,bot,group,settings,global,task,common}/`（52 个文件） | 认证、三栏/移动端导航、单/群聊、交互输入卡片、远程桌面/浏览器接管画布、工作区编辑器、Bot 形象/记忆/规则/扩展/例程面板与全部设置页 |
-| **工具与白名单** | `web/src/utils/`（`avatarSvg.ts`、`markdown.ts` 等）、`web/src/constants/{appearance,taskStates}.ts`、`web/src/types/`（13 份类型声明） | 与 Go 后端严格对齐的 `18×12×2×16` 外观 SVG 渲染（`data-part` + 唯一 `<defs>` ID）、安全 Markdown 渲染与 TS 契约 |
+| **Composables** | `web/src/composables/`（16 个模块：`useEventSync`、`useBrowserControl`、`useChatThread`、`useComposerImages`、`useMessageSubmissions`、`useModelCatalog`、`useLocale`、`useSystemUpdate`、`usePointerGaze` 等） | SSE 事件同步（150ms 节流）、WS/WebRTC 接管状态机、对话分页/灯箱、消息重试队列、多语言切换与自更新控制 |
+| **业务组件** | `web/src/components/{auth,layout,chat,workspace,bot,group,settings,global,task,common}/`（60 个文件） | 认证、三栏/移动端导航、单/群聊、交互输入卡片、远程桌面/浏览器接管画布、工作区编辑器、Bot 形象/记忆/规则/扩展/例程面板与全部设置页 |
+| **多语言与工具** | `web/src/locales/`（6 份目录与索引）、`web/src/utils/`（`avatarSvg.ts`、`markdown.ts` 等）、`web/src/constants/{appearance,taskStates}.ts`、`web/src/types/`（13 份类型声明） | 四语界面切换、与 Go 后端严格对齐的 `18×12×2×16` 外观 SVG 渲染（`data-part` + 唯一 `<defs>` ID）、安全 Markdown 渲染与 TS 契约 |
 
 ---
 
