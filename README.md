@@ -4,156 +4,134 @@
 
 <h1>Botora</h1>
 
-<p><strong>Self-hosted multi-Bot AI collaboration, persistent browser takeover, and controllable host execution workspace</strong></p>
+<p><strong>Self-hosted multi-Bot AI workspace with persistent browser sessions and live human takeover.</strong></p>
 
 <p>
   <strong>English</strong> ·
   <a href="README.zh-CN.md">简体中文</a> ·
-  <a href="https://yuluo688.github.io/Botora/en/">Docs &amp; Live Workspace Preview</a>
+  <a href="https://yuluo688.github.io/Botora/">Documentation &amp; Live Preview</a>
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/Go-1.27.4-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.27.4" />
-  <img src="https://img.shields.io/badge/Vue-3.5%20%7C%20TS%206-4FC08D?style=flat-square&logo=vue.js&logoColor=white" alt="Vue 3.5 | TypeScript 6" />
-  <img src="https://img.shields.io/badge/SQLite-WAL%20(modernc)-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite WAL" />
-  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-475569?style=flat-square" alt="Windows | macOS | Linux" />
+  <a href="https://github.com/yuluo688/Botora/actions/workflows/build.yml"><img src="https://github.com/yuluo688/Botora/actions/workflows/build.yml/badge.svg" alt="Build &amp; Test" /></a>
+  <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.27.4-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.27.4" /></a>
+  <a href="#supported-models-and-platforms"><img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-475569?style=flat-square" alt="Windows | macOS | Linux" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" /></a>
 </p>
 
 <p>
-  <a href="#core-capabilities">Core Capabilities</a> ·
-  <a href="#getting-started">Getting Started</a> ·
-  <a href="#configuration-and-environment">Configuration</a> ·
-  <a href="#cli-and-operations">CLI &amp; Ops</a> ·
-  <a href="#deployment-and-remote-access">Remote Access</a> ·
-  <a href="#security-model">Security</a> ·
-  <a href="#related-documentation">Docs</a> · <a href="LICENSE">MIT License</a>
+  <a href="#why-botora">Overview</a> ·
+  <a href="#key-features">Features</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#supported-models-and-platforms">Models &amp; Platforms</a> ·
+  <a href="#use-cases">Use Cases</a> ·
+  <a href="#documentation">Docs</a> ·
+  <a href="#security">Security</a>
 </p>
 
 </div>
 
-**Botora** is a ready-to-use, self-hosted AI workspace. The backend is written in **Go + pure-Go SQLite (`modernc.org/sqlite`) + Eino ADK**, and the frontend is built with **Vue 3 + TypeScript + layered vanilla CSS** and embedded directly into a single executable. It supports **Simplified Chinese, Traditional Chinese, English, and Japanese**, delivering multi-Bot chats, group collaboration, persistent browser takeover, host & desktop control, structured long-term memory, routines, and an extensible plugin ecosystem across desktop and mobile browsers.
+---
 
-> Explore the interactive workspace preview and read the illustrated guides at [Botora Docs & Interactive Preview](https://yuluo688.github.io/Botora/en/).
+**Botora** is a self-hosted AI agent workspace compiled into a single Go binary with an embedded Vue 3 web interface and pure-Go SQLite storage. Instead of sharing one stateless chat thread, each Bot runs with its own conversation history, task queue, sandboxed file workspace, and persistent Chromium profile—and lets you step in live whenever a browser tab or host desktop needs human input.
 
-<p align="center">
-  <img src="docs/images/workspace-en.png" alt="Botora Multi-Bot Workspace and Inline File Preview" width="100%" />
-</p>
+> **Try the UI in your browser:** Explore the [Interactive Workspace Preview](https://yuluo688.github.io/Botora/#workspace-preview) with sample Bots, group chats, files, and routines before installing anything.
 
-<table>
-  <tr>
-    <td width="50%" align="center"><strong>Multi-Bot Group Collaboration</strong></td>
-    <td width="50%" align="center"><strong>Live Human Browser Takeover</strong></td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/group-chat-en.png" alt="Botora Multi-Bot Group Chat" /></td>
-    <td><img src="docs/images/browser-takeover-en.png" alt="Botora Live Browser Takeover" /></td>
-  </tr>
-</table>
+### Workspace & Inline File Preview
+
+![Botora Multi-Bot Workspace and Inline File Preview](docs/images/workspace-en.png)
+
+### Multi-Bot Group Collaboration
+
+![Botora Multi-Bot Group Chat](docs/images/group-chat-en.png)
+
+### Live Human Browser Takeover
+
+![Botora Live Browser Takeover](docs/images/browser-takeover-en.png)
 
 ---
 
-## Core Capabilities
+## Why Botora
 
-### 1. Multi-Bot Workspace & Customizable Avatars
+Most self-hosted AI UIs wrap a single stateless prompt loop. Botora is built for practical, multi-step tasks that span authenticated web apps, local files, scheduled jobs, and multiple specialized agents:
 
-- **Per-Bot Isolation & Adaptive Scheduling**: Create independent Bots with isolated conversation histories, task queues, `workspace/` directories, and persistent `browser-workspace/` Chromium profiles. Tasks run **serially per Bot and concurrently across Bots**, with concurrency dynamically scaled to host CPU and free memory.
-- **Dynamic SVG & Custom Avatars**: Built-in V2 avatar system supports **18 colors × 12 3D shapes × 2 styles (`flat` / `volume`) × 16 gaze expressions**, plus custom uploaded image avatars for both Bots and groups, state-driven animations, pinning, and archiving/restoring.
-- **Smart Queuing & Direct Interjection**: Messages sent while a Bot is busy queue automatically with support for reordering, cancelling, or sending immediately via `Ctrl+Enter` (`Command+Enter` on macOS).
-- **Structured Long-Term Memory & Compaction**: Automatic context compaction with history search; scoped memories (`fact`, `preference`, `episodic`, `procedural`, `lesson`) per Bot or group with manual editing, auto-extraction, and decay cleanup.
-
-### 2. Multi-Protocol Model Routing, ChatGPT OAuth & Usage Tracking
-
-- **Four Native Model Protocols + ChatGPT OAuth**: Manage multiple providers and models in **Application Settings → Models**:
-  - **OpenAI Responses** (default)
-  - **OpenAI Chat Completions**
-  - **Anthropic Messages**
-  - **Google Gemini**
-  - **ChatGPT OAuth (Plus / Pro)**: Official loopback PKCE authorization flow with automatic token keep-alive, multi-account management, and model sync.
-- **Reasoning Controls, Fallbacks & Telemetry**: Model probing, context limits, reasoning effort (`none` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`), per-Bot model selection, resilient fallback retries, and global/per-task token usage views.
-
-### 3. Multi-Bot Group Chat & Cross-Bot Collaboration
-
-- **Group Collaboration (2–64 Members)**: Supports **Free Discussion (`discuss`)** and **@-Mention Only (`mention`)** modes with configurable round limits, pause/resume, and manual termination.
-- **Cross-Bot Consulting & Delegation**: In 1-on-1 chats, a Bot can query peers read-only (`ask_other_bot`) or delegate background work (`delegate_to_bot`).
-
-### 4. Persistent Browser Workspace & CDP Takeover
-
-- **Persistent Sessions & Controlled Egress Proxy**: Each Bot stores cookies and site state under `<data_dir>/bots/<bot_id>/browser-workspace` with a default `1440 × 810` viewport and a built-in public-web CONNECT egress proxy.
-- **Live Human Takeover**: Take over any active or retained browser tab from the **Screen** inspector to complete sign-ins, 2FA, or forms (with safe same-origin password-vault autofill that never leaks secrets to the model), then return control so the Bot re-observes the page and resumes.
-- **Idempotent Checkpoints**: Critical side-effecting tool calls persist checkpoints in `assistant_checkpoints` to prevent duplicate execution across restarts or approvals.
-
-### 5. Host Control & Desktop H.264 Takeover
-
-- **Three-Tier Host Permissions**: Configured per Bot via `host_control`: `standard` (confirmation cards for risky actions), `full` (allows host actions outside Botora's data directory; cannot be escalated by chat tools), or `off`.
-- **Host & Desktop Tools**: System resource metrics, host file search/read/edit, shell command execution (PowerShell on Windows / `sh` on Unix, 30s default / 300s max timeout), background processes (`host_background`), and mouse/keyboard/window/clipboard/app tools.
-- **Low-Latency Desktop Streaming**: WebRTC H.264 video with DataChannel cursor updates, falling back automatically to JPEG delta streaming when unavailable:
-
-| Platform | Desktop Video & Control Requirements |
-| --- | --- |
-| **Windows** | Interactive desktop session with FFmpeg in `PATH` supporting `ddagrab` and `libx264` (optional NVENC / QSV / AMF) |
-| **macOS** | macOS 12+ built with `CGO_ENABLED=1`; grant **Screen Recording** and **Accessibility** permissions (ScreenCaptureKit + VideoToolbox + CoreGraphics) |
-| **Linux X11** | Graphical X11 session (or authorized Xvfb) preserving `DISPLAY` and X authority, FFmpeg with `x11grab` and `libx264`, plus XTEST |
-| **Linux Wayland** | Desktop portal supporting ScreenCast / RemoteDesktop, PipeWire, GStreamer `pipewiresrc`, and FFmpeg |
-
-### 6. Routines, Extensions, Workspaces & Attachments
-
-- **Routines**: `once`, `interval`, `daily`, and `weekly` schedules with IANA time zones, supporting both `bot` execution tasks and `reminder` notifications.
-- **Extensions & Rules**: `Stdio`, `SSE`, and `Streamable HTTP` MCP servers; `data_dir/skills/<id>/SKILL.md` management with chat-assisted drafting, sandboxed security checks, and publishing; internal event rules, hooks, and async event bus.
-- **Workspace & Upload Limits**:
-  - Per-Bot `workspace/` sandboxed with `os.Root`; single-file download limit **8 MiB**; inline UTF-8 `.txt`/`.md` editing up to **32 KiB**; `botora workspace-check` runs WASI-free WebAssembly checks.
-  - Chat composer accepts up to **4 images** (≤ 4 MiB each) and **8 files** (≤ 8 MiB each) per turn; Bot replies can attach up to **4 files** (≤ 8 MiB each).
+- **Multi-Agent Collaboration & Delegation**: Run multiple Bots side by side (serial per Bot, adaptive concurrency across Bots), coordinate 2–64 Bots in group chats, or let Bots consult (`ask_other_bot`) and delegate background tasks (`delegate_to_bot`) to peers.
+- **Isolated Persistent Browser Workspaces**: Each Bot keeps its own Chromium profile (`browser-workspace/`) with preserved cookies and site state, routed through a controlled public-web egress proxy.
+- **Live Browser & Host Takeover**: Take over an active browser tab or host desktop stream (WebRTC H.264 with automatic JPEG delta fallback) to handle sign-ins, 2FA, or reviews, then hand control back so the Bot re-observes the screen and continues.
+- **Multi-Protocol Model Routing**: Connect OpenAI Responses, OpenAI Chat Completions, Anthropic Messages, Google Gemini, or ChatGPT OAuth (Plus/Pro), with per-Bot model selection, reasoning effort controls, fallback models, and token usage tracking.
+- **Single-Binary Self-Hosting**: Pure-Go SQLite (`modernc.org/sqlite` in WAL mode) and an embedded frontend compile into one executable with zero external database dependencies.
+- **Cross-Device Remote Access**: Responsive desktop and mobile web UI with built-in Tailscale integration (`client` or embedded `tsnet`) and HTTPS reverse-proxy support.
+- **Long-Term Memory, Routines & Extensions**: Scoped structured memory, automatic context compaction, scheduled routines and reminders, MCP servers, and sandbox-verified Skills.
 
 ---
 
-## Getting Started
+## Key Features
+
+### Multi-Bot Workspace & Avatars
+
+- **Per-Bot Isolation**: Separate chat histories, task queues, `workspace/` folders (`os.Root`-confined), and `browser-workspace/` Chromium directories.
+- **Smart Queuing & Direct Interjection**: Messages sent while a Bot is busy queue automatically for cancellation or reordering, or interject immediately via `Ctrl+Enter` (`Command+Enter` on macOS).
+- **Custom & Dynamic Avatars**: Built-in V2 SVG avatar system (`18 colors × 12 shapes × 2 styles × 9 expressions`) plus custom image uploads, pinning, and archiving/restoring.
+
+### Group Chat & Cross-Bot Workflows
+
+- **Group Collaboration (2–64 Members)**: Choose **Free Discussion (`discuss`)** or **@-Mention Only (`mention`)** modes with configurable round limits, pause/resume, and stop controls.
+- **Peer Consulting & Delegation**: In 1-on-1 chats, Bots can ask peers read-only questions (`ask_other_bot`) or delegate queued work (`delegate_to_bot`).
+
+### Persistent Browser & Host Control
+
+- **Browser Automation & Takeover**: Default `1440 × 810` viewport, multi-tab inspection in the **Screen** panel, idempotent action checkpoints (`assistant_checkpoints`), and same-origin password-vault autofill that never exposes plaintext credentials to the model.
+- **Three-Tier Host Permissions (`host_control`)**: Configure per Bot as `standard` (interactive confirmation cards for risky actions), `full` (allows host actions outside Botora's data directory; cannot be escalated by chat tools), or `off`.
+- **Host & Desktop Tools**: System metrics, file search/read/edit, bounded shell execution (PowerShell on Windows / `sh` on Unix, 30s default / 300s max timeout), background jobs (`host_background`), and low-latency desktop takeover.
+
+### Memory, Routines, Files & Extensions
+
+- **Long-Term Memory & Compaction**: Automatic context compaction with history search, plus scoped structured memories (`fact`, `preference`, `episodic`, `procedural`, `lesson`) with auto-extraction and decay cleanup.
+- **Routines**: `once`, `interval`, `daily`, and `weekly` schedules with IANA time zones, supporting both `bot` tasks and `reminder` notifications.
+- **Extensions**: Connect `Stdio`, `SSE`, and `Streamable HTTP` MCP servers; create, draft, test in sandbox, and publish `SKILL.md` skills; bind internal event rules and hooks.
+- **Files & Attachments**: Default limits support up to **20 files** (≤ 128 MiB each) and **10 images** (≤ 16 MiB each) per chat turn (512 MiB total), **2 GiB** workspace file transfers, **4 MiB** inline text editing, and up to **10 attachments** (≤ 256 MiB each) per Bot reply—all customizable in `limits` (see [Configuration & CLI](docs/configuration.md)).
+- **UI Languages**: English, Simplified Chinese, Traditional Chinese, and Japanese.
+
+---
+
+## Quick Start
 
 ### Prerequisites
 
-- **Browser**: Google Chrome, Microsoft Edge, or Chromium with standard sandbox support (Botora never disables `--no-sandbox`).
-- **Source Build Toolchain**: Go `1.27.4`, Node.js (`24.15.0`+ recommended), and npm.
+- **Browser (for web automation)**: Chrome, Microsoft Edge, or Chromium with standard sandbox support (Botora never launches browsers with `--no-sandbox`).
+- **Source build toolchain**: Go `1.27.4`, Node.js `24.15.0`+ and npm.
 
-### Linux CLI Installer
-
-Supports x86-64 and ARM64 Linux distributions using systemd, requiring `curl`, Python 3, and OpenSSL 3. Obtain `install.sh` from a trusted copy of the repository and export the official 64-hex-character Ed25519 release verification key:
-
-```bash
-export BOTORA_UPDATE_PUBLIC_KEY=4c8be72721d72ce77b2621afc6bf69ec8418a38dddbe8dfe717700c46cab378b
-bash install.sh
-```
-
-The installer verifies the signed release manifest and archive SHA-256 digest before setting up the `botora` systemd service (data in `/var/lib/botora`), creating a 2 GiB swap file if none is active. Pass a tag such as `bash install.sh v1.2.3` to install a specific release from [GitHub Releases](https://github.com/yuluo688/Botora/releases).
-
-After building from source, you can also install as a systemd service with `sudo bash deploy/linux/install.sh ./bin/botora`.
-
-### macOS Installer
-
-Download `botora-macos.dmg` from [GitHub Releases](https://github.com/yuluo688/Botora/releases), drag `Botora.app` to Applications, and launch it. Supports Apple silicon and Intel Macs on macOS 12+.
+> **Release status:** Building from source works immediately on Windows, macOS, and Linux. Prebuilt installers and archives (`botora-setup-windows-*.exe`, `botora-macos.dmg`, `botora-linux-*.tar.gz`, and `install.sh` bundles) are generated when release tags are published on [GitHub Releases](https://github.com/yuluo688/Botora/releases).
 
 ### Option 1: Run from Source (Dev Mode)
 
-1. **Install frontend dependencies and start the Vite dev server**:
+1. Install frontend dependencies and start the Vite dev server:
 
    ```bash
    npm --prefix web ci
    npm --prefix web run dev
    ```
 
-2. **Start the backend preview server** (in another terminal):
+2. In a second terminal, start the backend preview server:
 
    ```bash
    go run ./cmd/botora serve -config deploy/botora.source-dev.example.json
    ```
 
-3. Open **`http://localhost:5173`** in your browser (use `localhost`, not `127.0.0.1`, to match the Vite proxy and Origin rules) and complete administrator setup.
+3. Open **`http://localhost:5173`** in your browser (use `localhost`, not `127.0.0.1`, to match the Vite proxy and Origin rules) and create your administrator password.
 
-### Option 2: Build Production Single Binary
+### Option 2: Build a Single Binary
+
+On **Linux and macOS** (requires `make`; macOS desktop capture requires Xcode Command Line Tools / C compiler):
 
 ```bash
+npm --prefix web ci
 make build
+./bin/botora doctor
+./bin/botora serve
 ```
 
-On Windows PowerShell:
+On **Windows (PowerShell)**:
 
 ```powershell
 cd web
@@ -161,82 +139,93 @@ npm.cmd ci
 .\node_modules\.bin\vite.cmd build
 cd ..
 go build -trimpath -ldflags="-s -w" -o bin/botora.exe ./cmd/botora
+.\bin\botora.exe doctor
+.\bin\botora.exe serve
 ```
 
-Run diagnostics and start the server:
+### Option 3: Installers & Linux Systemd Service
 
-```bash
-./bin/botora doctor
-./bin/botora serve
-```
+For step-by-step instructions covering **Windows** (`botora-setup-windows-amd64.exe` / `-arm64.exe`), **macOS** (`botora-macos.dmg`), and **Linux systemd** (`install.sh` with Ed25519 manifest verification or `deploy/linux/install.sh` from source), see the **[Installation Guide](docs/installation.md)**.
 
----
+### First Launch
 
-## Configuration and Environment
-
-### JSON Config Fields
-
-Config files use strict decoding (`DisallowUnknownFields`; see [deploy/botora.example.json](deploy/botora.example.json)):
-
-| Field | Default | Description |
-| --- | --- | --- |
-| `listen` | `:8787` | Primary listen address (`:8787`, loopback IP, or Tailscale IP) |
-| `public_origin` | `http://127.0.0.1:8787` | Local panel origin or public HTTPS reverse-proxy origin |
-| `allowed_origins` | empty | Additional trusted origins (`https://`, loopback HTTP, Tailscale IP, `*.ts.net`) |
-| `data_dir` | OS user data dir | Root directory for SQLite, encrypted vault, Bot workspaces, and Chromium profiles |
-| `browser_executable` | auto-detected | Custom Chrome / Edge / Chromium executable path |
-| `desktop_video_ip` | empty | Pin WebRTC ICE candidate IP (mutually exclusive with Cloudflare TURN) |
-| `login_client_ip_header` | empty | Optional `X-Forwarded-For` or `CF-Connecting-IP` behind HTTPS proxies for login rate limiting |
-| `tailscale` | empty | Optional Tailscale integration (`off` / `client` / `tsnet`); also hot-configurable in the Web UI |
-| `remote_access` | empty | Initial remote access policy (`local_only`, `require_https`, direct `listen`, `origins`) |
-| `limits` | memory-scaled | Optional capacity limit overrides (see [internal/limits/limits.go](internal/limits/limits.go)) |
-
-### Environment Variables
-
-See [.env.example](.env.example). Sensitive deployment variables are automatically stripped before spawning Chromium or host child processes.
-
-- **Browser & Workspace Idle TTL**: `BOTORA_BROWSER_IDLE` (default `1m`), `BOTORA_WORKSPACE_IDLE`, `BOTORA_WORKSPACE_IDLE_MAX`
-- **Desktop TURN Relay**: `BOTORA_CLOUDFLARE_TURN_KEY_ID`, `BOTORA_CLOUDFLARE_TURN_API_TOKEN`
-- **Self-Update & Diagnostics**: `BOTORA_UPDATE_STARTUP_DELAY`, `BOTORA_UPDATE_CHECK_INTERVAL`, `BOTORA_UPDATE_MANIFEST_URL`, `BOTORA_UPDATE_PUBLIC_KEY`, `BOTORA_UPDATE_GITHUB_API_BASE`, `BOTORA_UPDATE_GITHUB_TOKEN`, `BOTORA_TRACE_TURNS`, `GOMEMLIMIT`
-- **Probe CLI**: `RAINCPA_API_KEY` (used by `cmd/rainprobe`)
+1. Open `http://127.0.0.1:8787` on the host (or use an SSH tunnel / startup setup token on headless servers) and set the administrator password.
+2. Go to **Application Settings → Models → Add Provider**, pick a protocol (or choose **Sign in with ChatGPT (Plus / Pro)**), test the connection, and select a model.
+3. Create a Bot from the sidebar, assign a role, and send your first task.
 
 ---
 
-## CLI and Operations
+## Supported Models and Platforms
 
-- `botora serve [-config <file>] [-open]`: Start the Botora server (`-open` opens the browser in local HTTP mode).
-- `botora doctor [-config <file>]`: Inspect user identity, verify/init SQLite (`v2` baseline), and probe Chromium & egress proxy.
-- `botora backup [-config <file>] -to <dir>`: Create a consistent offline backup of SQLite, attachments, browser profiles, and `.application-key`.
-- `botora workspace-check [-config <file>] -bot <id> -module <wasm> -input <file>`: Run a WASI-free WebAssembly check inside a Bot workspace as a regular user.
-- `botora chatgpt-oauth <host-id|accounts|login|logout|export|import> [options]`: Manage ChatGPT Plus / Pro OAuth accounts and credential migration from CLI.
-- `botora update [check|download|apply|keygen|sign]`: Manage signed self-updates and Ed25519 manifest signing.
-- `botora version`: Print build version (`internal/buildinfo.Version`).
-- `rainprobe -config <file> [-key-file <path>] [-timeout 90s]`: Run a two-turn synthetic tool-calling probe against an OpenAI Responses endpoint.
+### Model Protocols & Auth
 
----
+| Protocol / Auth | Notes |
+| --- | --- |
+| **OpenAI Responses** | Default protocol for OpenAI and compatible endpoints |
+| **OpenAI Chat Completions** | Standard `/v1/chat/completions` compatible providers |
+| **Anthropic Messages** | Native `/v1/messages` support with thinking config |
+| **Google Gemini** | Native `generateContent` endpoints |
+| **ChatGPT OAuth (Plus / Pro)** | Official loopback PKCE flow, token keep-alive, multi-account & CLI migration |
 
-## Deployment and Remote Access
+All protocols support per-Bot model selection, reasoning effort (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), configurable context limits, fallback/backup models, and token usage views. See **[Models & Providers](docs/models.md)**.
 
-- **Access Policies**: Configure `Only allow local access`, `Require HTTPS remotely`, or allowed IP/domain origins under **Application Settings → Remote Access**.
-- **Built-in Tailscale Support (`client` / `tsnet`)**: Auto-detect local Tailscale or run Botora as a standalone `tsnet` node with WireGuard encryption, MagicDNS HTTPS, and WebRTC desktop bridging.
-- **Reverse Proxy & Systemd**: Templates are provided in [deploy/Caddyfile.example](deploy/Caddyfile.example) and [deploy/botora.service.example](deploy/botora.service.example) (configured with `RestartForceExitStatus=42` for seamless self-updates).
-- **Release Packaging**: Cross-platform archives, installers, and `THIRD_PARTY_NOTICES.txt` are generated by [deploy/package-release.py](deploy/package-release.py), [deploy/windows/build-installer.ps1](deploy/windows/build-installer.ps1), and [deploy/macos/build-dmg.py](deploy/macos/build-dmg.py).
+### Platforms & Verification Status
 
----
-
-## Security Model
-
-- **Authentication & Sessions**: Single-administrator Bcrypt password hash, `HttpOnly` + `SameSite=Strict` cookies (`Secure` over HTTPS), strict `Origin` checks, and `X-CSRF-Token` validation on state-changing requests.
-- **Security Headers**: Enforces `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, and a strict CSP (`default-src 'self'; object-src 'none'; frame-ancestors 'none'`).
-- **Local Encrypted Vault**: Secrets (model keys, MCP env/headers, website logins, personal vault, ChatGPT OAuth tokens) are encrypted at rest with AES-GCM via `<data_dir>/.application-key`. Website login autofill injects credentials directly into matching origins without exposing plaintext to the AI model.
-- **Taint Tracking & Human Confirmation**: Content from web pages, search, files, clipboard, MCP outputs, and cross-Bot messages is marked untrusted, forcing interactive human confirmation cards before privileged actions.
+| Platform | Artifacts | Desktop Takeover | CI / Verification Status |
+| --- | --- | --- | --- |
+| **Windows** (`amd64`, `arm64`) | Inno Setup installer, portable ZIP, tray app | DXGI (`ddagrab`) + FFmpeg (`libx264` / NVENC / QSV / AMF) | `amd64` verified by unit tests, build smoke, and Chromium E2E in CI; `arm64` cross-compiled in CI (not executed on ARM64 hardware in CI) |
+| **Linux** (`amd64`, `arm64`) | Binary / `.tar.gz`, systemd `install.sh` | X11 (`x11grab` + XTEST) or Wayland (Portal + PipeWire + GStreamer + FFmpeg) | `amd64` verified by unit tests and build smoke in CI; `arm64` cross-compiled in CI; graphical desktop takeover requires local manual setup |
+| **macOS 12+** (`arm64`, `amd64`) | Universal `Botora.app` DMG (ad hoc signed) | Native `CGO_ENABLED=1` ScreenCaptureKit + VideoToolbox + CoreGraphics | `arm64` verified by unit tests and CLI smoke in CI; `amd64` cross-compiled in CI; GUI bundle & permissions require verification on a physical Mac |
 
 ---
 
-## Related Documentation
+## Use Cases
 
-- [Botora Docs & Interactive Preview](https://yuluo688.github.io/Botora/en/) — Online workspace preview and illustrated user guides
-- [Source Architecture Guide](docs/CODE_GUIDE.md) — Layered architecture, package responsibilities, execution chains, and state machines (Chinese)
-- [Development Conventions](AGENTS.md) — Local dev environment, frontend/backend contracts, and engineering rules (Chinese)
-- [Contributing](CONTRIBUTING.md), [Code of Conduct](CODE_OF_CONDUCT.md), and [Security Policy](SECURITY.md)
-- [MIT License](LICENSE). Third-party components are distributed under their respective licenses.
+- **Authenticated Web Operations**: Let a Bot navigate multi-step web portals while you step in via **Screen** takeover for login, MFA, or final submit approval.
+- **Multi-Bot Research & Writing Teams**: Pair a research Bot, writing Bot, and code/review Bot in a group chat or via background task delegation.
+- **Always-On Home Server / VPS Assistant**: Run Botora as a systemd service, connect securely from laptop or phone over Tailscale or Caddy HTTPS, and schedule daily workspace summaries.
+- **Controlled Local Automation**: Keep host actions behind `standard` confirmation cards while Bots inspect logs, edit workspace drafts, or run bounded shell commands.
+
+---
+
+## Documentation
+
+Visit the online docs and interactive preview at **[yuluo688.github.io/Botora](https://yuluo688.github.io/Botora/)**, or read the guides directly in the repository:
+
+| Guide | Topics Covered |
+| --- | --- |
+| [Installation Guide](docs/installation.md) | Windows, macOS, Linux (`install.sh` & systemd), source builds, upgrades |
+| [Models & Providers](docs/models.md) | Protocols, ChatGPT OAuth (web & headless CLI), reasoning, fallback models, `rainprobe` |
+| [Configuration & CLI](docs/configuration.md) | JSON config fields, `limits` overrides, environment variables, CLI commands, backup & restore |
+| [Remote Access & Desktop Control](docs/remote-access.md) | Access policies, Tailscale (`client` / `tsnet`), Caddy HTTPS, TURN, desktop streaming deps |
+| [Security Guide](docs/security.md) | Auth/CSRF/CSP, AES-GCM vault, taint tracking, `host_control`, sandboxing, signed updates |
+| [FAQ & Troubleshooting](docs/faq.md) | Common setup, remote access (`403`/`502`), browser, desktop takeover, and SQLite `v2` questions |
+| [Source Architecture Guide](docs/CODE_GUIDE.md) | Layered architecture, package map, execution chains, and task state machines |
+| [Development Conventions](AGENTS.md) | Local source-dev workflow, frontend/backend contracts, and engineering rules (Chinese) |
+
+---
+
+## Security
+
+Botora is designed to run unprivileged (refuses root `euid == 0`) with defense in depth:
+
+- **Web & Session Hardening**: Bcrypt administrator password, `HttpOnly` + `SameSite=Strict` cookies (`Secure` over HTTPS), `Origin` and `X-CSRF-Token` checks on mutations, and strict CSP (`default-src 'self'; object-src 'none'; frame-ancestors 'none'`).
+- **Encrypted Local Vault**: Model API keys, MCP env/headers, website logins, personal vault entries, and OAuth tokens are encrypted at rest with AES-GCM using `<data_dir>/.application-key`. Website autofill injects matching-origin credentials directly into the browser without exposing plaintext to the model.
+- **Prompt-Injection Isolation**: Data from web pages, search, files, clipboard, MCP tools, and cross-Bot messages is tainted as untrusted, forcing interactive human approval cards before privileged actions.
+- **Workspace & Update Safety**: Bot workspaces use `os.Root` path confinement and WASI-free `wazero` checks; release binaries and manifests support Ed25519 signature verification.
+
+See the **[Security Guide](docs/security.md)** for full details. To report a vulnerability privately, please follow **[SECURITY.md](SECURITY.md)**.
+
+---
+
+## Contributing
+
+Contributions are welcome. Please read **[CONTRIBUTING.md](CONTRIBUTING.md)** for local setup, validation commands, and PR guidelines, and follow our **[Code of Conduct](CODE_OF_CONDUCT.md)**.
+
+For codebase navigation before making changes, start with the **[Source Architecture Guide](docs/CODE_GUIDE.md)**.
+
+---
+
+## License
+
+Botora is open-source software licensed under the **[MIT License](LICENSE)**. Third-party components are distributed under their respective licenses (`THIRD_PARTY_NOTICES.txt` is generated with release builds).

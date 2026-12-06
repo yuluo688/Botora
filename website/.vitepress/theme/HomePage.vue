@@ -4,9 +4,10 @@ import { useData, withBase } from 'vitepress'
 import { homeCopy } from './homeCopy'
 
 const { lang } = useData()
-const isEnglish = computed(() => lang.value === 'en-US')
-const copy = computed(() => isEnglish.value ? homeCopy.en : homeCopy.zh)
-const prefix = computed(() => isEnglish.value ? '/en' : '')
+const isChinese = computed(() => lang.value === 'zh-CN')
+const isEnglish = computed(() => !isChinese.value)
+const copy = computed(() => isChinese.value ? homeCopy.zh : homeCopy.en)
+const prefix = computed(() => isChinese.value ? '/zh-CN' : '')
 const guide = computed(() => withBase(prefix.value + '/guide/'))
 const preview = computed(() => withBase(prefix.value + '/workspace-preview.html'))
 const platforms = [
@@ -58,11 +59,12 @@ const platforms = [
       <section class="install" aria-labelledby="botora-install">
         <div class="section-heading">
           <h2 id="botora-install">{{ copy.installTitle }}</h2>
-          <a class="text-link" :href="guide + 'getting-started.html#source'">{{ copy.buildFromSource }}</a>
+          <a class="text-link" :href="guide + 'installation.html#source'">{{ copy.buildFromSource }}</a>
         </div>
+        <p class="install-note">{{ copy.installNote }}</p>
         <ul class="platforms">
           <li v-for="platform in platforms" :key="platform.id">
-            <a :href="guide + 'getting-started.html#' + platform.id">
+            <a :href="guide + 'installation.html#' + platform.id">
               <strong>{{ platform.name }}</strong>
               <span>{{ copy.platforms[platform.id] }}</span>
             </a>
@@ -71,11 +73,26 @@ const platforms = [
         <div class="models">
           <p>{{ copy.models }}</p>
           <ul>
-            <li>OpenAI</li>
-            <li>Anthropic</li>
-            <li>Gemini</li>
+            <li v-for="item in copy.modelItems" :key="item">
+              <a :href="guide + 'models.html'">{{ item }}</a>
+            </li>
           </ul>
         </div>
+      </section>
+
+      <section class="docs-strip" aria-labelledby="botora-docs">
+        <div class="section-heading">
+          <h2 id="botora-docs">{{ copy.docsTitle }}</h2>
+          <a class="text-link" :href="guide + 'faq.html'">FAQ</a>
+        </div>
+        <ul class="docs-grid">
+          <li v-for="doc in copy.docsLinks" :key="doc.slug">
+            <a :href="guide + doc.slug">
+              <strong>{{ doc.title }}</strong>
+              <span>{{ doc.detail }}</span>
+            </a>
+          </li>
+        </ul>
       </section>
     </div>
   </main>
@@ -98,6 +115,7 @@ const platforms = [
   font-size: 0.82rem;
   font-weight: 650;
   letter-spacing: 0.08em;
+  text-wrap: balance;
 }
 
 h1 {
@@ -123,7 +141,7 @@ h1.hero-title-en {
 }
 
 .intro {
-  max-width: 34rem;
+  max-width: 40rem;
   margin: 1.25rem auto 0;
   color: var(--muted);
   font-size: clamp(1rem, 1.3vw, 1.13rem);
@@ -144,7 +162,7 @@ h1.hero-title-en {
   align-items: center;
   justify-content: center;
   min-height: 2.85rem;
-  padding: 0.45rem 1rem;
+  padding: 0.45rem 1.1rem;
   border: 1px solid transparent;
   border-radius: 0.55rem;
   font-size: 0.88rem;
@@ -211,7 +229,7 @@ h1.hero-title-en {
 }
 
 .features {
-  padding-block: clamp(3.5rem, 7vw, 5.5rem);
+  padding-block: clamp(3.5rem, 7vw, 5.25rem);
 }
 
 .section-heading {
@@ -219,11 +237,11 @@ h1.hero-title-en {
   align-items: baseline;
   justify-content: space-between;
   gap: 0.5rem 1rem;
-  margin-bottom: 1.4rem;
+  margin-bottom: 1.25rem;
 }
 
 .section-heading h2 {
-  font-size: clamp(1.65rem, 3.1vw, 2.65rem);
+  font-size: clamp(1.65rem, 3.1vw, 2.5rem);
   line-height: 1.17;
   font-weight: 730;
   letter-spacing: -0.04em;
@@ -247,14 +265,15 @@ h1.hero-title-en {
 }
 
 .feature-grid article {
-  padding: 1rem clamp(1rem, 2.7vw, 2rem);
+  padding: 1.25rem clamp(1rem, 2.2vw, 1.75rem);
+  border-bottom: 1px solid var(--line);
 }
 
-.feature-grid article:first-child {
+.feature-grid article:nth-child(3n + 1) {
   padding-inline-start: 0;
 }
 
-.feature-grid article + article {
+.feature-grid article:not(:nth-child(3n + 1)) {
   border-inline-start: 1px solid var(--line);
 }
 
@@ -263,15 +282,20 @@ h1.hero-title-en {
 }
 
 .feature-grid p {
-  max-width: 19rem;
-  margin-top: 0.4rem;
+  margin-top: 0.45rem;
   color: var(--muted);
-  line-height: 1.72;
+  line-height: 1.7;
 }
 
 .install {
-  padding-block: clamp(2rem, 4.7vw, 3.75rem);
-  border-top: 1px solid var(--line);
+  padding-block: clamp(2rem, 4.7vw, 3.5rem);
+}
+
+.install-note {
+  margin-bottom: 1.1rem;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.65;
 }
 
 .platforms {
@@ -280,6 +304,7 @@ h1.hero-title-en {
   border: 1px solid var(--line);
   border-radius: 0.65rem;
   background: var(--surface);
+  overflow: hidden;
 }
 
 .platforms li + li {
@@ -289,9 +314,10 @@ h1.hero-title-en {
 .platforms a {
   display: grid;
   align-content: center;
-  gap: 0.16rem;
-  min-height: 4.85rem;
-  padding: 0.65rem 1.05rem;
+  gap: 0.2rem;
+  height: 100%;
+  min-height: 5.1rem;
+  padding: 0.75rem 1.05rem;
 }
 
 .platforms a:hover {
@@ -302,7 +328,7 @@ h1.hero-title-en {
 .platforms span,
 .models {
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: 0.82rem;
 }
 
 .models,
@@ -314,12 +340,59 @@ h1.hero-title-en {
 }
 
 .models {
-  margin-top: 1rem;
+  margin-top: 1.1rem;
 }
 
 .models ul {
   color: var(--text);
-  font-weight: 650;
+  font-weight: 600;
+}
+
+.models a:hover {
+  color: var(--accent);
+}
+
+.docs-strip {
+  padding-block: clamp(2rem, 4.7vw, 3.75rem);
+  border-top: 1px solid var(--line);
+}
+
+.docs-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.docs-grid a {
+  display: grid;
+  align-content: start;
+  gap: 0.25rem;
+  height: 100%;
+  padding: 0.95rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.65rem;
+  background: var(--surface);
+}
+
+.docs-grid a:hover {
+  border-color: var(--line-strong);
+  background: var(--tile);
+}
+
+.docs-grid strong {
+  font-size: 0.94rem;
+}
+
+.docs-grid span {
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.55;
+}
+
+@media (max-width: 58rem) {
+  .docs-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 44rem) {
@@ -331,9 +404,21 @@ h1.hero-title-en {
     padding-inline: 0;
   }
 
-  .feature-grid article + article {
+  .feature-grid article:not(:nth-child(3n + 1)) {
+    border-inline-start: 0;
+  }
+
+  .platforms {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .platforms li + li {
     border-inline-start: 0;
     border-top: 1px solid var(--line);
+  }
+
+  .docs-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -353,7 +438,7 @@ h1.hero-title-en {
 
   .platforms a {
     min-height: 4.4rem;
-    padding-inline: 0.55rem;
+    padding-inline: 0.75rem;
   }
 }
 </style>

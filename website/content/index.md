@@ -1,7 +1,7 @@
 ---
 layout: page
 sidebar: false
-description: Botora 是开源自托管 AI 工作台，支持多 Bot 协作、浏览器人工接管和定时任务。
+description: Botora is an open-source, self-hosted multi-Bot AI workspace with persistent browser sessions and live human takeover.
 ---
 
 <script setup>

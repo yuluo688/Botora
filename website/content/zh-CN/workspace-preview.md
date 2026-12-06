@@ -1,5 +1,5 @@
 ---
-title: Botora Workspace Preview
+title: Botora 工作台预览
 layout: false
 search: false
 head:

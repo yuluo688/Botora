@@ -1,50 +1,41 @@
-# 工作台使用
+# Workspace Guide
 
-在[首页交互预览](/#workspace-preview)中，可以切换 Bot、新建群聊、发送示例消息，以及浏览示例文件和定时任务。打开设置还可以修改默认模型。群聊和设置的改动仅在当前演示中生效。安装 Botora 并[配置模型](./getting-started#first-run)后，就能在自己的设备上运行实际任务。
+In the [interactive homepage preview](/#workspace-preview), you can switch Bots, create groups, send sample messages, and inspect example files and routines. Install Botora and [add a model provider](./getting-started#first-run) to run tasks on your own machine.
 
-## Bot 与对话 {#conversations}
+## Bots & Conversations {#conversations}
 
-1. 点击侧栏 Bot 标题旁的「新建 Bot」，填写名称和角色。角色可以写得具体，例如“核对公开资料并保留出处”。
-2. 打开 Bot 对话，从顶部模型菜单选择模型和可用的推理选项。多个 Bot 可以使用不同的模型。
-3. 输入任务、交付格式和限制。可以附上图片或文件，然后点击发送。
+1. Click **New Bot** in the sidebar, enter a name and a clear role (such as `"Verify public sources and cite links"`), and pick an avatar (`18 colors × 12 shapes × 2 styles × 9 expressions`, or upload a custom image).
+2. Open the Bot's chat and pick a model and reasoning effort from the top bar. Different Bots can use different models.
+3. Describe the task, expected format, and constraints, attach files or images if needed, and send.
 
-每个 Bot 的对话、文件工作区、浏览器会话和任务队列独立。Bot 忙碌时，普通消息会进入队列。需要插话时，使用 `Ctrl+Enter`（macOS 也支持 `Command+Enter`）或发送按钮中的「直接发送」。用 `Shift+Enter` 换行。在手机上可用发送按钮。
+Each Bot maintains its own conversation history, task queue, `workspace/`, and `browser-workspace/`. Ordinary messages queue automatically while the Bot is busy; you can cancel or reorder queued messages, or interject immediately using `Ctrl+Enter` (`Command+Enter` on macOS) or **Send directly**. Use `Shift+Enter` for a new line.
 
-侧栏的「Token 用量」可按时间和任务查看使用情况。Bot 的更多操作菜单提供置顶、外观设置和归档等入口。
+Open **Token Usage** in the sidebar to review usage by time window and task, and use a Bot's action menu to pin, customize appearance, or archive/restore (archiving keeps files and history while disabling routines).
 
-## 群聊协作 {#groups}
+## Group Collaboration {#groups}
 
-点击侧栏「群聊」旁的「新建群聊」，选择 2 到 64 个 Bot，填写群名并选择讨论模式。可以添加主题，说明各成员协作的目标。
+Click **New Group** next to Groups in the sidebar, select **2 to 64 Bots**, set a group name and optional topic, and choose a collaboration mode:
 
-| 模式 | 适用场景 |
+| Mode | When to Use |
 | --- | --- |
-| 自由互聊 | 让多个 Bot 围绕同一问题讨论并收敛结论 |
-| 仅 @ 触发 | 由用户指定目标 Bot，或由群内的 Bot 通过 `@` 提及另一成员 |
+| **Free Discussion (`discuss`)** | Let Bots discuss a shared question across rounds and converge on a result |
+| **@-Mention Only (`mention`)** | Trigger only the Bot you `@`-mention, or let one member `@`-mention another |
 
-例如，让研究 Bot 提供来源，再由写作 Bot 起草文案。讨论期间可以暂停、继续或结束。部分任务也可以在单聊里由 Bot 向其他 Bot 咨询或委派。
+You can configure maximum rounds, pause, resume, or stop a group run at any time. In 1-on-1 conversations, Bots can also consult peers read-only (`ask_other_bot`) or delegate background work (`delegate_to_bot`).
 
-## 浏览器与桌面接管 {#takeover}
+## Long-Term Memory & Compaction {#memory}
 
-1. 在 Bot 对话中交代网页或桌面任务。需要时打开对话顶部的「工作区」，切到「画面」。
-2. 选择正在运行的页面或桌面，点击接管入口。Bot 暂停操作，你可以处理登录、表单确认或需要人工判断的步骤。
-3. 完成后选择「交还 Bot」，让它重新观察当前画面并继续。共享浏览器会话会保留当前页面和登录状态。请在可信页面中完成敏感输入。
+- **Automatic Compaction**: Long conversations compact automatically before exceeding the model's context budget while preserving searchable history.
+- **Structured Memory**: Scoped memories (`fact`, `preference`, `episodic`, `procedural`, `lesson`) can be edited manually per Bot or group, extracted automatically from conversations, and cleaned up via decay rules.
 
-「管理」里的权限设置按 Bot 生效。标准控制会为桌面键鼠与受控操作请求确认。可按任务选择关闭或放开宿主机控制权限。确认卡片出现时，先核对操作对象和内容，再决定是否允许。
+## Files & Attachments {#files}
 
-桌面接管需要宿主机处于可用的图形会话。macOS 需要授予「屏幕录制」和「辅助功能」权限。Windows 或 Linux 部署如需配置桌面视频依赖，可查阅[项目中的分平台要求](https://github.com/yuluo688/Botora/blob/master/README.zh-CN.md#5-宿主机控制与桌面-h264-接管)。
+- **Bot Workspace (`Workspace → Files`)**: Upload/download files (up to **2 GiB** default per file), create folders, and edit UTF-8 text/Markdown inline (up to **4 MiB** default) with conflict detection.
+- **All Files**: Browse files across all Bots from **Files** in the left sidebar.
+- **Chat Attachments**: By default, each composer turn accepts up to **20 files** (≤ 128 MiB each) and **10 images** (≤ 16 MiB each, 512 MiB total), and Bot replies can attach up to **10 files** (≤ 256 MiB each). See [Configuration & CLI](./configuration#limits) to customize limits.
 
-## 文件与附件 {#files}
+## Routines, MCP & Skills {#automation}
 
-- **Bot 工作区**。在对话顶部打开「工作区 → 文件」，可上传、下载文件和新建目录。支持预览 UTF-8 文本与 Markdown。编辑后可另存副本。
-- **全部文件**。从左侧「文件」入口按 Bot 汇总查看。需要按任务交付时，可以让 Bot 把结果保存到它的工作区，并在对话中说明文件名。
-- **对话附件**。在输入区选取图片或文件，让 Bot 使用它们完成当前请求。上传前查看界面给出的容量和数量限制。
-
-## 定时任务与扩展 {#automation}
-
-在 Bot 对话中说明任务内容、运行时间和时区，例如“每周五北京时间 17:00，整理本周工作区中的变更并发送摘要”。Botora 支持一次性、固定间隔、每日和每周四种调度周期。只需要通知时，可以要求创建站内提醒。
-
-在 Bot 的「工作区 → 管理 → 定时例程」查看、停用或删除对应任务，也可以从左侧「定时任务」汇总查看任务和运行记录。
-
-如需接入额外工具，在「应用设置」里管理 MCP 服务和 Skill。添加 MCP 后可点击「测试连接并获取工具」，然后在 Bot 的扩展设置中选择需要启用的服务和 Skill。
-
-继续阅读[部署与维护](./deployment)，了解远程访问、数据位置和备份。
+- **Routines**: Ask a Bot in chat to schedule a `once`, `interval`, `daily`, or `weekly` task (with IANA time zones), or request a `reminder` notification. Review, toggle, or delete routines under **Workspace → Manage → Routines** or in the global **Routines** view.
+- **MCP Servers**: Manage `Stdio`, `SSE`, and `Streamable HTTP` servers under **Application Settings → MCP Servers**, click **Test Connection & Fetch Tools**, and enable specific servers per Bot.
+- **Skills (`SKILL.md`)**: Manage skills under **Application Settings → Skills**, draft new skills interactively in chat, test them in a read-only sandbox, and bind enabled skills per Bot.

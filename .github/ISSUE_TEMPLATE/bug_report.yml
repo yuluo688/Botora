@@ -1,33 +1,35 @@
-name: Bug 反馈 (Bug Report)
-description: 报告程序缺陷、异常行为或跨平台兼容问题
+name: Bug Report / 问题反馈
+description: Report a bug, regression, or cross-platform compatibility issue / 报告程序缺陷、异常行为或跨平台兼容问题
 title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        感谢提交反馈！如涉及安全漏洞，请勿在此公开发布，请使用 [GitHub 私密漏洞报告](https://github.com/yuluo688/Botora/security/advisories/new)。
-        提交日志或截图前，请务必移除 API Key、Cookie、密码、初始化码及个人隐私对话内容。
+        Thank you for reporting! Do **not** submit security vulnerabilities here—use [GitHub Private Vulnerability Reporting](https://github.com/yuluo688/Botora/security/advisories/new).
+        Before posting logs or screenshots, remove all API keys, cookies, passwords, setup tokens, and private chat content.
+
+        感谢反馈！如涉及安全漏洞，请勿公开发布，请使用 [GitHub 私密漏洞报告](https://github.com/yuluo688/Botora/security/advisories/new)。粘贴日志或截图前请务必移除凭据与隐私内容。
   - type: textarea
     id: description
     attributes:
-      label: 问题描述
-      description: 清晰描述实际发生的问题，以及预期的正常行为。
+      label: Description / 问题描述
+      description: Describe what happened and what you expected instead. / 清晰描述实际发生的问题及预期行为。
     validations:
       required: true
   - type: textarea
     id: reproduce
     attributes:
-      label: 复现步骤
-      description: 列出可以稳定触发该问题的步骤。
+      label: Steps to Reproduce / 复现步骤
+      description: List minimal steps to reproduce the issue. / 列出可稳定复现的步骤。
       placeholder: |
-        1. 启动 Botora 并进入目标页面
-        2. 执行具体操作或提交任务
-        3. 观察到的异常行为或错误提示
+        1. Start Botora and open the target view
+        2. Trigger the action or submit a task
+        3. Observe the error or unexpected behavior
   - type: dropdown
     id: platform
     attributes:
-      label: 操作系统
+      label: Operating System / 操作系统
       options:
         - Windows (amd64 / arm64)
         - macOS (Apple Silicon / Intel)
@@ -37,13 +39,13 @@ body:
   - type: input
     id: version
     attributes:
-      label: Botora 版本或 Commit
-      description: 可运行 `botora version` 获取，或填写源码构建提交号。
+      label: Botora Version or Commit / 版本或 Commit
+      description: Run `botora version` or provide the Git commit hash. / 运行 `botora version` 或填写构建提交号。
       placeholder: v1.0.0 / 1.0.0-dev
     validations:
       required: true
   - type: textarea
     id: logs
     attributes:
-      label: 脱敏日志或截图
-      description: 请确认已删除所有敏感凭据后再粘贴。
+      label: Redacted Logs or Screenshots / 脱敏日志或截图
+      description: Confirm all secrets and personal data are removed before pasting. / 请确认已清除敏感凭据后再粘贴。

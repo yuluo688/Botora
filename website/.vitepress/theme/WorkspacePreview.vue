@@ -37,7 +37,7 @@ const ApplicationSettings = defineAsyncComponent(() => import('@/components/sett
 const { isDark, lang } = useData()
 const { t } = useLocale()
 const notifications = useToast()
-const english = lang.value === 'en-US'
+const english = lang.value !== 'zh-CN'
 onBeforeMount(() => setLocalePreference(english ? 'en' : 'zh-CN'))
 watch(isDark, dark => setThemePreference(dark ? 'dark' : 'light'), { immediate: true })
 

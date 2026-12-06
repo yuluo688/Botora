@@ -9,7 +9,7 @@ const previewApi = fileURLToPath(new URL('./theme/previewApi.ts', import.meta.ur
 
 export default defineConfig({
   title: 'Botora',
-  description: '自托管的多 Bot AI 协作与自动化工作台',
+  description: 'Self-hosted multi-Bot AI workspace with persistent browser sessions and live human takeover.',
   base,
   srcDir: 'content',
   vite: {
@@ -40,7 +40,7 @@ export default defineConfig({
       provider: 'local',
       options: {
         locales: {
-          root: {
+          'zh-CN': {
             translations: {
               button: { buttonText: '搜索文档', buttonAriaLabel: '搜索文档' },
               modal: {
@@ -66,22 +66,136 @@ export default defineConfig({
   },
   locales: {
     root: {
-      label: '简体中文',
-      lang: 'zh-CN',
+      label: 'English',
+      lang: 'en-US',
       themeConfig: {
         nav: [
-          { text: '功能', link: '/guide/features' },
-          { text: '使用指南', link: '/guide/workbench' },
-          { text: '快速开始', link: '/guide/getting-started' }
+          { text: 'Quick Start', link: '/guide/getting-started' },
+          {
+            text: 'User Guide',
+            items: [
+              { text: 'Core Features', link: '/guide/features' },
+              { text: 'Workspace Guide', link: '/guide/workbench' },
+              { text: 'Models & Providers', link: '/guide/models' },
+              { text: 'Browser & Host Control', link: '/guide/host-control' }
+            ]
+          },
+          {
+            text: 'Deployment',
+            items: [
+              { text: 'Installation Guide', link: '/guide/installation' },
+              { text: 'Configuration & CLI', link: '/guide/configuration' },
+              { text: 'Remote Access', link: '/guide/remote-access' },
+              { text: 'Security', link: '/guide/security' },
+              { text: 'Backup & Maintenance', link: '/guide/deployment' }
+            ]
+          },
+          { text: 'FAQ', link: '/guide/faq' }
         ],
         sidebar: [
           {
+            text: 'Introduction',
+            items: [
+              { text: 'Getting Started', link: '/guide/getting-started' },
+              { text: 'Core Features', link: '/guide/features' }
+            ]
+          },
+          {
+            text: 'Installation & Models',
+            items: [
+              { text: 'Installation Guide', link: '/guide/installation' },
+              { text: 'Models & Providers', link: '/guide/models' }
+            ]
+          },
+          {
+            text: 'Using Botora',
+            items: [
+              { text: 'Workspace Guide', link: '/guide/workbench' },
+              { text: 'Browser & Host Control', link: '/guide/host-control' }
+            ]
+          },
+          {
+            text: 'Operations & Security',
+            items: [
+              { text: 'Configuration & CLI', link: '/guide/configuration' },
+              { text: 'Remote Access', link: '/guide/remote-access' },
+              { text: 'Security Configuration', link: '/guide/security' },
+              { text: 'Backup & Maintenance', link: '/guide/deployment' }
+            ]
+          },
+          {
+            text: 'Help',
+            items: [
+              { text: 'FAQ & Troubleshooting', link: '/guide/faq' }
+            ]
+          }
+        ],
+        footer: { message: 'Released under the <a href="' + license + '">MIT License</a>' }
+      }
+    },
+    'zh-CN': {
+      label: '简体中文',
+      lang: 'zh-CN',
+      description: '自托管的多 Bot AI 工作台：支持多智能体协作、持久浏览器工作区与实时人工接管。',
+      themeConfig: {
+        nav: [
+          { text: '快速开始', link: '/zh-CN/guide/getting-started' },
+          {
             text: '使用指南',
             items: [
-              { text: '快速开始', link: '/guide/getting-started' },
-              { text: '核心功能', link: '/guide/features' },
-              { text: '工作台使用', link: '/guide/workbench' },
-              { text: '部署与维护', link: '/guide/deployment' }
+              { text: '核心功能', link: '/zh-CN/guide/features' },
+              { text: '工作台使用', link: '/zh-CN/guide/workbench' },
+              { text: '模型配置', link: '/zh-CN/guide/models' },
+              { text: '浏览器与宿主机控制', link: '/zh-CN/guide/host-control' }
+            ]
+          },
+          {
+            text: '部署运维',
+            items: [
+              { text: '安装指南', link: '/zh-CN/guide/installation' },
+              { text: '配置与 CLI', link: '/zh-CN/guide/configuration' },
+              { text: '远程访问', link: '/zh-CN/guide/remote-access' },
+              { text: '安全配置', link: '/zh-CN/guide/security' },
+              { text: '备份与维护', link: '/zh-CN/guide/deployment' }
+            ]
+          },
+          { text: '常见问题', link: '/zh-CN/guide/faq' }
+        ],
+        sidebar: [
+          {
+            text: '入门介绍',
+            items: [
+              { text: '快速开始', link: '/zh-CN/guide/getting-started' },
+              { text: '核心功能', link: '/zh-CN/guide/features' }
+            ]
+          },
+          {
+            text: '安装与模型',
+            items: [
+              { text: '安装指南', link: '/zh-CN/guide/installation' },
+              { text: '模型与提供商', link: '/zh-CN/guide/models' }
+            ]
+          },
+          {
+            text: '工作台使用',
+            items: [
+              { text: '工作台指南', link: '/zh-CN/guide/workbench' },
+              { text: '浏览器与宿主机控制', link: '/zh-CN/guide/host-control' }
+            ]
+          },
+          {
+            text: '配置、安全与运维',
+            items: [
+              { text: '配置与 CLI 参考', link: '/zh-CN/guide/configuration' },
+              { text: '远程访问指南', link: '/zh-CN/guide/remote-access' },
+              { text: '安全配置', link: '/zh-CN/guide/security' },
+              { text: '备份与维护', link: '/zh-CN/guide/deployment' }
+            ]
+          },
+          {
+            text: '帮助与排查',
+            items: [
+              { text: '常见问题与排查', link: '/zh-CN/guide/faq' }
             ]
           }
         ],
@@ -93,30 +207,6 @@ export default defineConfig({
         langMenuLabel: '语言',
         skipToContentLabel: '跳到正文',
         footer: { message: '项目采用 <a href="' + license + '">MIT 许可证</a>' }
-      }
-    },
-    en: {
-      label: 'English',
-      lang: 'en-US',
-      description: 'A self-hosted multi-agent AI automation workspace',
-      themeConfig: {
-        nav: [
-          { text: 'Features', link: '/en/guide/features' },
-          { text: 'Guide', link: '/en/guide/workbench' },
-          { text: 'Get started', link: '/en/guide/getting-started' }
-        ],
-        sidebar: [
-          {
-            text: 'Guide',
-            items: [
-              { text: 'Getting started', link: '/en/guide/getting-started' },
-              { text: 'Features', link: '/en/guide/features' },
-              { text: 'Using the workspace', link: '/en/guide/workbench' },
-              { text: 'Deployment and maintenance', link: '/en/guide/deployment' }
-            ]
-          }
-        ],
-        footer: { message: 'Released under the <a href="' + license + '">MIT License</a>' }
       }
     }
   }

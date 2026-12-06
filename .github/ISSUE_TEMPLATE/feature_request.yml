@@ -1,24 +1,24 @@
-name: 功能建议 (Feature Request)
-description: 提出新功能想法、交互优化或平台适配建议
+name: Feature Request / 功能建议
+description: Propose a new feature, UX improvement, or platform enhancement / 提出新功能想法、交互优化或平台适配建议
 title: "[Feature]: "
 labels: ["enhancement"]
 body:
   - type: textarea
     id: problem
     attributes:
-      label: 使用场景与需求背景
-      description: 说明希望解决的具体问题及当前使用的不足之处。
+      label: Use Case & Motivation / 使用场景与背景
+      description: Explain the workflow or problem you are trying to solve. / 说明希望解决的具体问题及当前使用局限。
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: 期望方案
-      description: 描述你希望看到的交互方式、配置项或能力设计。
+      label: Proposed Solution / 期望方案
+      description: Describe the expected behavior, UI, or configuration. / 描述期望看到的交互、配置或能力设计。
     validations:
       required: true
   - type: textarea
     id: alternatives
     attributes:
-      label: 其他补充
-      description: 是否有相关参考、跨平台考量或边界条件？
+      label: Additional Context / 补充说明
+      description: Any references, cross-platform constraints, or alternatives considered? / 相关参考、跨平台限制或替代方案。
