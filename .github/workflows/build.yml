@@ -207,7 +207,7 @@ jobs:
             --repo "${{ github.repository }}" \
             --signer "artifacts/botora-ubuntu-24.04-amd64-arm64-${VER}/bin/linux-amd64/botora"
           echo "PRERELEASE=$PRERELEASE" >> "$GITHUB_ENV"
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           prerelease: ${{ env.PRERELEASE }}
           generate_release_notes: true
