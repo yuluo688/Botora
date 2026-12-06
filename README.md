@@ -36,6 +36,21 @@
 
 > Explore the interactive workspace preview and read the illustrated guides at [Botora Docs & Interactive Preview](https://yuluo688.github.io/Botora/en/).
 
+<p align="center">
+  <img src="docs/images/workspace-en.png" alt="Botora Multi-Bot Workspace and Inline File Preview" width="100%" />
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center"><strong>Multi-Bot Group Collaboration</strong></td>
+    <td width="50%" align="center"><strong>Live Human Browser Takeover</strong></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/group-chat-en.png" alt="Botora Multi-Bot Group Chat" /></td>
+    <td><img src="docs/images/browser-takeover-en.png" alt="Botora Live Browser Takeover" /></td>
+  </tr>
+</table>
+
 ---
 
 ## Core Capabilities

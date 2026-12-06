@@ -36,6 +36,21 @@
 
 > 在线试用工作台界面与查看完整图文指南：[Botora 在线文档与交互预览](https://yuluo688.github.io/Botora/)。
 
+<p align="center">
+  <img src="docs/images/workspace-zh.png" alt="Botora 多 Bot 工作台与文件在线预览" width="100%" />
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center"><strong>多 Bot 群聊协作</strong></td>
+    <td width="50%" align="center"><strong>浏览器实时人工接管</strong></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/group-chat-zh.png" alt="Botora 多 Bot 群聊协作" /></td>
+    <td><img src="docs/images/browser-takeover-zh.png" alt="Botora 浏览器实时人工接管" /></td>
+  </tr>
+</table>
+
 ---
 
 ## 核心能力
