@@ -31,7 +31,7 @@ For example, have a research Bot collect sources and a writing Bot draft the res
 
 Host permissions apply per Bot. Standard control asks for confirmation for desktop input and sensitive operations. Choose the host permissions the task requires. When a confirmation card appears, review the action and its target before approving it.
 
-Desktop takeover needs a usable graphical session on the host. macOS requires Screen Recording and Accessibility permissions. See the [platform requirements in the repository](https://github.com/yuluo688/Botora#5-宿主机控制与桌面-h264-接管) for desktop video dependencies on Windows and Linux.
+Desktop takeover needs a usable graphical session on the host. macOS requires Screen Recording and Accessibility permissions. See the [platform requirements in the repository](https://github.com/yuluo688/Botora#5-host-control--desktop-h264-takeover) for desktop video dependencies on Windows and Linux.
 
 ## Files and attachments {#files}
 

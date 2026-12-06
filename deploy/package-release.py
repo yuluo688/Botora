@@ -168,7 +168,7 @@ def main():
     schema_ver = detect_schema_version(root)
     args.output.mkdir(parents=True, exist_ok=True)
 
-    common = [root / path for path in ("README.md", "LICENSE", "SECURITY.md", "CONTRIBUTING.md", ".env.example")]
+    common = [root / path for path in ("README.md", "README.zh-CN.md", "LICENSE", "SECURITY.md", "CONTRIBUTING.md", ".env.example")]
     common.extend(sorted((root / "docs").rglob("*.md")) if (root / "docs").exists() else [])
     common.extend(sorted((root / "deploy").glob("*.example*")))
 
