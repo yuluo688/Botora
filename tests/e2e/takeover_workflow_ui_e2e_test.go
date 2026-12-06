@@ -110,7 +110,7 @@ func TestTakeoverWorkflowThroughUI(t *testing.T) {
 		chromedp.Flag("no-sandbox", false), chromedp.Flag("no-proxy-server", true))
 	alloc, stop := chromedp.NewExecAllocator(ctx, opts...)
 	defer stop()
-	panel, closePanel := chromedp.NewContext(alloc)
+	panel, closePanel := newZhCNPanel(t, alloc)
 	defer closePanel()
 	downloads := t.TempDir()
 	goal := "打开 " + site.URL + "，请我接管并确认，然后交付截图。"

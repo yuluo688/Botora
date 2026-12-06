@@ -117,7 +117,7 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 		chromedp.ExecPath(exe), chromedp.Flag("no-sandbox", false), chromedp.Flag("no-proxy-server", true))
 	alloc, stop := chromedp.NewExecAllocator(ctx, opts...)
 	defer stop()
-	panel, closePanel := chromedp.NewContext(alloc, chromedp.WithErrorf(func(string, ...any) {}))
+	panel, closePanel := newZhCNPanel(t, alloc, chromedp.WithErrorf(func(string, ...any) {}))
 	defer closePanel()
 	run := func(actions ...chromedp.Action[chromedp.Void]) {
 		t.Helper()
@@ -220,30 +220,30 @@ func TestChatPanelOnMobileViewport(t *testing.T) {
 	}
 	t.Log("real mobile UI retried the original request after a lost response; one task, newer draft retained")
 	const noToolbarPlusBtn = `!document.querySelector('.composer-toolbar [aria-label="发送为独立任务"]') && document.querySelectorAll('.composer-toolbar .composer-tool-btn').length === 1`
-	const triggerLongPressQueue = `(() => {
+	const triggerLongPressDirect = `(() => {
 		const send = document.querySelector('.composer-toolbar .send-button');
-		if (!send || send.disabled || send.getAttribute('aria-label') !== '发送插话') return false;
+		if (!send || send.disabled || send.getAttribute('aria-label') !== '排队发送') return false;
 		const r = send.getBoundingClientRect();
 		send.dispatchEvent(new PointerEvent('pointerdown', {
 			bubbles: true, cancelable: true, pointerType: 'touch', isPrimary: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
 		}));
 		return true;
 	})()`
-	const queuedControlFits = `(() => {
+	const directControlFits = `(() => {
 		const shell = document.querySelector('.composer-compose-shell');
 		const compose = shell?.querySelector('.chat-compose');
-		const queue = shell?.querySelector('.send-queue-popover[aria-label="排队发送"]');
+		const direct = shell?.querySelector('.send-queue-popover[aria-label="直接发送"]');
 		const send = shell?.querySelector('.send-button');
-		if (!compose || !queue?.getClientRects().length || queue.disabled || !send?.getClientRects().length) return false;
-		const q = queue.getBoundingClientRect(), c = compose.getBoundingClientRect(), s = send.getBoundingClientRect();
+		if (!compose || !direct?.getClientRects().length || direct.disabled || !send?.getClientRects().length) return false;
+		const q = direct.getBoundingClientRect(), c = compose.getBoundingClientRect(), s = send.getBoundingClientRect();
 		return q.width >= 60 && q.bottom <= c.top && q.bottom < s.top && q.right <= c.right + 1 &&
 			document.documentElement.scrollWidth <= document.documentElement.clientWidth;
 	})()`
-	run(pollJS(noToolbarPlusBtn), pollJS(triggerLongPressQueue), pollJS(queuedControlFits))
+	run(pollJS(noToolbarPlusBtn), pollJS(triggerLongPressDirect), pollJS(directControlFits))
 	capture("botora-independent-task-mobile.png")
-	run(setDeviceMetrics(1280, 800, false), pollJS(queuedControlFits))
+	run(setDeviceMetrics(1280, 800, false), pollJS(directControlFits))
 	capture("botora-independent-task-desktop.png")
-	run(setDeviceMetrics(390, 844, true), pollJS(queuedControlFits),
+	run(setDeviceMetrics(390, 844, true), pollJS(directControlFits),
 		evalVoid(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`),
 		pollJS(`!document.querySelector('.send-queue-popover')`))
 	openEditMessage := func() {

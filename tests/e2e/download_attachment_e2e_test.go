@@ -204,7 +204,7 @@ func TestBrowserDownloadDeliveredToOriginalConversation(t *testing.T) {
 	opts := append(chromedp.DefaultExecAllocatorOptions[:len(chromedp.DefaultExecAllocatorOptions):len(chromedp.DefaultExecAllocatorOptions)], chromedp.Flag("no-proxy-server", true))
 	alloc, stop := chromedp.NewExecAllocator(ctx, opts...)
 	defer stop()
-	panel, closePanel := chromedp.NewContext(alloc)
+	panel, closePanel := newZhCNPanel(t, alloc)
 	defer closePanel()
 	if err := chromedp.Do(panel, setDeviceMetrics(1280, 800, false), chromedp.Navigate(origin), chromedp.WaitVisible(`#password`), chromedp.SendKeys(`#password`, "Fixture-Password1!"), chromedp.Click(`.login form button[type="submit"]`), chromedp.WaitVisible(`.chat-artifact a[download]`), pollJS(`document.querySelector('.chat-artifact a[download]')?.textContent.includes('report.txt')`)); err != nil {
 		t.Fatal("UI did not display attachment:", err)

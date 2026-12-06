@@ -736,9 +736,9 @@ func (m *Manager) StartFlow(ctx context.Context, opts StartFlowOptions) (PublicF
 	m.latestID = flowID
 	m.mu.Unlock()
 
-	go func() {
-		_ = flow.server.Serve(ln)
-	}()
+	go func(srv *http.Server, ln net.Listener) {
+		_ = srv.Serve(ln)
+	}(flow.server, ln)
 
 	time.AfterFunc(flowTTL, func() {
 		flow.mu.Lock()

@@ -70,7 +70,7 @@ func TestStandaloneURLUsesBotWorkspaceWithoutModel(t *testing.T) {
 		chromedp.ExecPath(exe), chromedp.Flag("no-sandbox", false), chromedp.Flag("no-proxy-server", true))
 	allocator, finish := chromedp.NewExecAllocator(ctx, options...)
 	defer finish()
-	panel, closePanel := chromedp.NewContext(allocator)
+	panel, closePanel := newZhCNPanel(t, allocator)
 	defer closePanel()
 	const password = "Synthetic-Test1!"
 	if err := chromedp.Do(panel, setDeviceMetrics(390, 844, true), chromedp.Navigate(origin),

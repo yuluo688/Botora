@@ -121,7 +121,7 @@ func TestChatRendersLiveModelAndToolOnDesktopAndMobile(t *testing.T) {
 		chromedp.ExecPath(exe), chromedp.Flag("no-sandbox", false), chromedp.Flag("no-proxy-server", true))
 	alloc, stop := chromedp.NewExecAllocator(ctx, opts...)
 	defer stop()
-	panel, closePanel := chromedp.NewContext(alloc, chromedp.WithErrorf(func(string, ...any) {}))
+	panel, closePanel := newZhCNPanel(t, alloc, chromedp.WithErrorf(func(string, ...any) {}))
 	defer closePanel()
 	run := func(actions ...chromedp.Action[chromedp.Void]) {
 		t.Helper()

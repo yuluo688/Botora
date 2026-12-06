@@ -44,7 +44,7 @@ func TestInspectorEventRulesAlignmentDesktopAndMobile(t *testing.T) {
 		chromedp.ExecPath(exe), chromedp.Flag("no-sandbox", false), chromedp.Flag("no-proxy-server", true))
 	allocator, stop := chromedp.NewExecAllocator(ctx, options...)
 	defer stop()
-	panel, closePanel := chromedp.NewContext(allocator)
+	panel, closePanel := newZhCNPanel(t, allocator)
 	defer closePanel()
 
 	run := func(actions ...chromedp.Action[chromedp.Void]) {

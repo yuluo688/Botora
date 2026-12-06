@@ -162,7 +162,7 @@ func TestWorkspaceRestoreAfterServiceRestart(t *testing.T) {
 	opts := append(chromedp.DefaultExecAllocatorOptions[:len(chromedp.DefaultExecAllocatorOptions):len(chromedp.DefaultExecAllocatorOptions)], chromedp.Flag("no-proxy-server", true))
 	alloc, stop := chromedp.NewExecAllocator(ctx, opts...)
 	defer stop()
-	panel, closePanel := chromedp.NewContext(alloc)
+	panel, closePanel := newZhCNPanel(t, alloc)
 	defer closePanel()
 	run := func(actions ...chromedp.Action[chromedp.Void]) {
 		t.Helper()

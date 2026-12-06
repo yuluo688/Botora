@@ -250,7 +250,7 @@ func TestHostControlWaitHeartbeatAndImageResizeE2E(t *testing.T) {
 	)
 	alloc, stop := chromedp.NewExecAllocator(ctx, opts...)
 	defer stop()
-	panel, closePanel := chromedp.NewContext(alloc, chromedp.WithErrorf(func(string, ...any) {}))
+	panel, closePanel := newZhCNPanel(t, alloc, chromedp.WithErrorf(func(string, ...any) {}))
 	defer closePanel()
 
 	downloads := t.TempDir()
@@ -649,7 +649,7 @@ func TestHostControlFullCapabilitiesE2E(t *testing.T) {
 	)
 	alloc, stop := chromedp.NewExecAllocator(ctx, opts...)
 	defer stop()
-	panel, closePanel := chromedp.NewContext(alloc, chromedp.WithErrorf(func(string, ...any) {}))
+	panel, closePanel := newZhCNPanel(t, alloc, chromedp.WithErrorf(func(string, ...any) {}))
 	defer closePanel()
 
 	step := func(label string, actions ...chromedp.Action[chromedp.Void]) {

@@ -924,4 +924,25 @@ func TestManagerKeepAliveRefreshesAndBackoff(t *testing.T) {
 		mgr.Close()
 		mgr.StartKeepAlive(ctx) // no-op after Close
 	})
+
+	t.Run("StartFlow captures server instance safely across immediate cancellation and Close", func(t *testing.T) {
+		oidc := newFakeOIDC(t)
+		for range 20 {
+			mgr, err := NewManager(context.Background(), &memoryVaultStore{}, Config{
+				Issuer:        oidc.server.URL,
+				DiscoveryURL:  oidc.server.URL + "/.well-known/openid-configuration",
+				HTTPClient:    oidc.server.Client(),
+				PreferredPort: 0,
+			})
+			if err != nil {
+				t.Fatalf("NewManager: %v", err)
+			}
+			flow, err := mgr.StartFlow(context.Background(), StartFlowOptions{Mode: FlowModeNewAccount})
+			if err != nil {
+				t.Fatalf("StartFlow: %v", err)
+			}
+			_, _ = mgr.CancelFlow(context.Background(), flow.FlowID)
+			mgr.Close()
+		}
+	})
 }

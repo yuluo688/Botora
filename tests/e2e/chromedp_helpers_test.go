@@ -5,13 +5,33 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"testing"
 
+	"botora/internal/i18n"
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
+
+func init() {
+	i18n.SetDefaultLocale(i18n.ZhCN)
+}
+
+func newZhCNPanel(t *testing.T, alloc context.Context, opts ...chromedp.ContextOption) (context.Context, context.CancelFunc) {
+	t.Helper()
+	panel, cancel := chromedp.NewContext(alloc, opts...)
+	// Pin the frontend UI locale to Simplified Chinese before any page script
+	// executes so E2E Chinese UI assertions stay deterministic on English OS runners.
+	if err := chromedp.Do(panel, cdpDo(page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{
+		Source: `try{if(location.origin&&location.origin!=='null')localStorage.setItem('botora.locale','zh-CN')}catch{}`,
+	})); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	return panel, cancel
+}
 
 func cdpDo[P, R any](cmd cdp.Command[P, R], params P) chromedp.Action[chromedp.Void] {
 	return chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {

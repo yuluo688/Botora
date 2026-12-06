@@ -103,7 +103,7 @@ func TestTextFileDeliveredThroughChatUI(t *testing.T) {
 	opts := append(chromedp.DefaultExecAllocatorOptions[:len(chromedp.DefaultExecAllocatorOptions):len(chromedp.DefaultExecAllocatorOptions)], chromedp.Flag("no-proxy-server", true))
 	alloc, stop := chromedp.NewExecAllocator(ctx, opts...)
 	defer stop()
-	panel, closePanel := chromedp.NewContext(alloc)
+	panel, closePanel := newZhCNPanel(t, alloc)
 	defer closePanel()
 	downloads := t.TempDir()
 	if err := chromedp.Do(panel, setDeviceMetrics(1280, 800, false), allowDownloads(downloads), chromedp.Navigate(origin)); err != nil {

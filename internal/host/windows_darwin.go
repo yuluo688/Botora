@@ -15,13 +15,26 @@ ObjC.import('CoreGraphics');
 function run() {
     let options = $.kCGWindowListExcludeDesktopElements;
     if (!request) options |= $.kCGWindowListOptionOnScreenOnly;
-    const items = ObjC.deepUnwrap($.CGWindowListCopyWindowInfo(options, $.kCGNullWindowID)) || [];
+    const rawItems = $.CGWindowListCopyWindowInfo(options, $.kCGNullWindowID);
+    let items = rawItems ? ObjC.deepUnwrap(rawItems) : [];
+    if (!Array.isArray(items)) {
+        if (rawItems && typeof rawItems.count === 'function' && typeof rawItems.objectAtIndex === 'function') {
+            const total = Number(rawItems.count());
+            items = [];
+            for (let i = 0; i < total; i++) {
+                items.push(ObjC.deepUnwrap(rawItems.objectAtIndex(i)));
+            }
+        } else {
+            items = [];
+        }
+    }
     const frontApp = $.NSWorkspace.sharedWorkspace.frontmostApplication;
     const frontPID = frontApp ? frontApp.processIdentifier : -1;
     const ignoredHelperOwners = new Set(['Dock', 'Window Server', 'Control Center', 'Notification Center', 'SystemUIServer']);
     const windows = [];
     let foundActive = false;
     for (const item of items) {
+        if (!item || typeof item !== 'object') continue;
         const rect = item.kCGWindowBounds;
         if (item.kCGWindowLayer !== 0 || !rect || rect.Width <= 1 || rect.Height <= 1) continue;
         if (typeof item.kCGWindowAlpha === 'number' && item.kCGWindowAlpha === 0) continue;

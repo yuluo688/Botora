@@ -187,7 +187,7 @@ func TestWorkspaceFilesThroughUI(t *testing.T) {
 	opts := append(chromedp.DefaultExecAllocatorOptions[:len(chromedp.DefaultExecAllocatorOptions):len(chromedp.DefaultExecAllocatorOptions)], chromedp.Flag("no-proxy-server", true))
 	alloc, stop := chromedp.NewExecAllocator(ctx, opts...)
 	defer stop()
-	panel, closePanel := chromedp.NewContext(alloc)
+	panel, closePanel := newZhCNPanel(t, alloc)
 	defer closePanel()
 	dialogs := make(chan *page.EventJavascriptDialogOpening, 10)
 	dialogErrors := make(chan error, 10)

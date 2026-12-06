@@ -61,7 +61,7 @@ func TestBotAndGroupDragReorderPersistence(t *testing.T) {
 		chromedp.ExecPath(exe), chromedp.Flag("no-sandbox", false), chromedp.Flag("no-proxy-server", true))
 	alloc, stop := chromedp.NewExecAllocator(ctx, opts...)
 	defer stop()
-	panel, closePanel := chromedp.NewContext(alloc)
+	panel, closePanel := newZhCNPanel(t, alloc)
 	defer closePanel()
 
 	run := func(actions ...chromedp.Action[chromedp.Void]) {

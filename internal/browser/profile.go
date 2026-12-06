@@ -65,14 +65,6 @@ func (p *Profiles) reserve(ctx context.Context, bot string) (*Manager, error) {
 	config := p.shared.config
 	config.DirectWorkspace = p.direct
 	config.NativeWorkspace = p.direct && nativeWorkspaceAvailable()
-	var identity *workspaceIdentity
-	if !config.NativeWorkspace {
-		var err error
-		identity, err = p.profileIdentity(ctx, config)
-		if err != nil {
-			return nil, err
-		}
-	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
@@ -102,7 +94,6 @@ func (p *Profiles) reserve(ctx context.Context, bot string) (*Manager, error) {
 		return nil, fmt.Errorf("%s 的 Chromium 资料目录应为私有目录", bot)
 	}
 	m := NewWithConfig(p.ctx, p.exe, p.proxy, time.Minute, config)
-	m.identity = identity
 	m.profile, m.stream = filepath.Join(dir, rel), p.shared.stream
 	p.byBot[bot] = m
 	return m, nil
@@ -137,6 +128,14 @@ func (p *Profiles) OpenWorkspace(ctx context.Context, bot, address string) (*Pro
 	m, err := p.reserve(ctx, bot)
 	if err != nil {
 		return nil, err
+	}
+	if !m.config.NativeWorkspace {
+		identity, err := p.profileIdentity(ctx, m.config)
+		if err != nil {
+			p.release(bot)
+			return nil, err
+		}
+		m.identity = identity
 	}
 	root, err := m.rootContext(ctx)
 	if err != nil {

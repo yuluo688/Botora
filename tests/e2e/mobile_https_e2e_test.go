@@ -197,7 +197,7 @@ document.body.style.background = '#26be5e';
 		chromedp.ExecPath(exe), chromedp.Flag("no-sandbox", false), chromedp.Flag("no-proxy-server", true), testChromiumCertificate(front))
 	alloc, closeAlloc := chromedp.NewExecAllocator(ctx, opts...)
 	defer closeAlloc()
-	panel, closePanel := chromedp.NewContext(alloc, chromedp.WithErrorf(func(string, ...any) {}))
+	panel, closePanel := newZhCNPanel(t, alloc, chromedp.WithErrorf(func(string, ...any) {}))
 	defer closePanel()
 	run := func(actions ...chromedp.Action[chromedp.Void]) {
 		t.Helper()
@@ -238,8 +238,15 @@ document.body.style.background = '#26be5e';
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HTTPOnly || cookies[0].SameSite != network.CookieSameSiteStrict {
-		t.Fatal("HTTPS session cookie was not Secure, HttpOnly and SameSite=Strict")
+	var sessionCookie *network.Cookie
+	for _, c := range cookies {
+		if c.Name == "botora_session" {
+			sessionCookie = c
+			break
+		}
+	}
+	if sessionCookie == nil || !sessionCookie.Secure || !sessionCookie.HTTPOnly || sessionCookie.SameSite != network.CookieSameSiteStrict {
+		t.Fatalf("HTTPS session cookie was not Secure, HttpOnly and SameSite=Strict: %+v", cookies)
 	}
 	run(chromedp.SendKeys(`#chat-message`, goal),
 		chromedp.WaitVisible(`.chat-compose button[type=submit]:not([disabled])`),
