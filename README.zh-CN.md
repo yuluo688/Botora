@@ -32,7 +32,7 @@
 
 </div>
 
-**Botora**（当前版本 `1.0.0-dev`）是一个开箱即用的自托管 AI 工作台。后端基于 **Go + 纯 Go SQLite（`modernc.org/sqlite`）+ Eino ADK** 构建，前端基于 **Vue 3 + TypeScript + 原生分层 CSS** 编译并内嵌至单个 Go 可执行文件中，提供多语言界面（**简体中文 / 繁體中文 / English / 日本語**），在桌面端与移动端浏览器中统一提供多 Bot 对话、群聊协作、持久化浏览器工作区接管、宿主机及桌面实时操控、结构化记忆、定时任务与扩展生态。
+**Botora** 是一个开箱即用的自托管 AI 工作台。后端基于 **Go + 纯 Go SQLite（`modernc.org/sqlite`）+ Eino ADK** 构建，前端基于 **Vue 3 + TypeScript + 原生分层 CSS** 编译并内嵌至单个 Go 可执行文件中，提供多语言界面（**简体中文 / 繁體中文 / English / 日本語**），在桌面端与移动端浏览器中统一提供多 Bot 对话、群聊协作、持久化浏览器工作区接管、宿主机及桌面实时操控、结构化记忆、定时任务与扩展生态。
 
 > 在线试用工作台界面与查看完整图文指南：[Botora 在线文档与交互预览](https://yuluo688.github.io/Botora/)。
 

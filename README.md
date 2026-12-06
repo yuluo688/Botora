@@ -32,7 +32,7 @@
 
 </div>
 
-**Botora** (`1.0.0-dev`) is a ready-to-use, self-hosted AI workspace. The backend is written in **Go + pure-Go SQLite (`modernc.org/sqlite`) + Eino ADK**, and the frontend is built with **Vue 3 + TypeScript + layered vanilla CSS** and embedded directly into a single executable. It supports **Simplified Chinese, Traditional Chinese, English, and Japanese**, delivering multi-Bot chats, group collaboration, persistent browser takeover, host & desktop control, structured long-term memory, routines, and an extensible plugin ecosystem across desktop and mobile browsers.
+**Botora** is a ready-to-use, self-hosted AI workspace. The backend is written in **Go + pure-Go SQLite (`modernc.org/sqlite`) + Eino ADK**, and the frontend is built with **Vue 3 + TypeScript + layered vanilla CSS** and embedded directly into a single executable. It supports **Simplified Chinese, Traditional Chinese, English, and Japanese**, delivering multi-Bot chats, group collaboration, persistent browser takeover, host & desktop control, structured long-term memory, routines, and an extensible plugin ecosystem across desktop and mobile browsers.
 
 > Explore the interactive workspace preview and read the illustrated guides at [Botora Docs & Interactive Preview](https://yuluo688.github.io/Botora/en/).
 
