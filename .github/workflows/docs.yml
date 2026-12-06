@@ -34,7 +34,7 @@ jobs:
         run: npm --prefix website run build
       - name: Upload Pages artifact
         if: github.ref == 'refs/heads/master' && vars.BOTORA_DOCS_PUBLISH == 'true'
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: website/.vitepress/dist
 
