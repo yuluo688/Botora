@@ -4,9 +4,9 @@
 
 ## Prerequisites
 
-- **Browser (for web automation & takeover)**: Google Chrome, Microsoft Edge, or Chromium with standard sandboxing intact (Botora never disables `--no-sandbox`).
+- Install Google Chrome, Microsoft Edge, or Chromium for web automation and takeover.
 - **Source build toolchain**: Go `1.27.4`, Node.js `24.15.0`+, and npm.
-- **Unprivileged user**: Botora refuses to start as `root` (`euid == 0`) to preserve Chromium sandbox boundaries.
+- Botora supports `root` (`euid == 0`). Chromium defaults to disabling its sandbox when Botora runs as Linux root.
 
 ## Quick Installation Paths
 

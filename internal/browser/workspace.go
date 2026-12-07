@@ -67,7 +67,7 @@ func (p *Page) trackWorkspaceNavigation() {
 			}
 			clear(pending)
 		}
-		if p.handleNavigationOrDialogEvent(ev, &main, workspaceAddress) {
+		if p.handleNavigationOrDialogEvent(ev, &main, WorkspaceAddress) {
 			return
 		}
 		switch v := ev.(type) {
@@ -87,7 +87,8 @@ func (p *Page) trackWorkspaceNavigation() {
 	})
 }
 
-func workspaceAddress(address string) (string, bool) {
+// WorkspaceAddress validates and normalizes an HTTP(S) workspace address.
+func WorkspaceAddress(address string) (string, bool) {
 	address = strings.TrimSpace(address)
 	u, err := url.Parse(address)
 	if err != nil || len(address) > 8192 || strings.ContainsAny(address, "\\\r\n\t") || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
@@ -102,7 +103,7 @@ func WorkspaceMessageURL(text string) (string, bool) {
 	if strings.ContainsFunc(text, unicode.IsSpace) {
 		return "", false
 	}
-	return workspaceAddress(text)
+	return WorkspaceAddress(text)
 }
 
 func isTransientWorkspaceNavError(code string) bool {
@@ -133,7 +134,7 @@ func shouldRetryWorkspaceNav(ctx context.Context, err error, deadlineRetries int
 }
 
 func (p *Page) WorkspaceNavigate(ctx context.Context, address string) error {
-	address, ok := workspaceAddress(address)
+	address, ok := WorkspaceAddress(address)
 	if !ok {
 		return errors.New("请输入有效的 HTTP 或 HTTPS 地址")
 	}
@@ -454,7 +455,7 @@ func (p *Page) ScreenshotWorkspace(ctx context.Context) ([]byte, string, error) 
 	if err != nil {
 		return nil, "", err
 	}
-	address, ok := workspaceAddress(before.URL)
+	address, ok := WorkspaceAddress(before.URL)
 	if !ok || before.Dialog != nil {
 		return nil, "", errors.New("当前页面地址无效或有浏览器对话框，无法截图")
 	}
@@ -477,7 +478,7 @@ func (p *Page) ScreenshotWorkspace(ctx context.Context) ([]byte, string, error) 
 func (p *Page) ScreenshotFullWorkspace(ctx context.Context) ([]byte, string, int, int, error) {
 	state := p.ManualState()
 	address := workspaceDisplayURL(state.URL)
-	if _, ok := workspaceAddress(address); !ok || state.Dialog != "" {
+	if _, ok := WorkspaceAddress(address); !ok || state.Dialog != "" {
 		return nil, "", 0, 0, errors.New("当前页面地址无效或有浏览器对话框，无法截图")
 	}
 	var data []byte

@@ -10,7 +10,7 @@ When `data_dir` is unset in config, Botora stores `botora.sqlite` (WAL mode, sch
 | --- | --- |
 | **Windows** | `%LOCALAPPDATA%\Botora` |
 | **macOS** | `~/Library/Application Support/Botora` |
-| **Linux (regular user)** | `$XDG_DATA_HOME/botora`, or `~/.local/share/botora` |
+| **Linux (direct launch)** | `$XDG_DATA_HOME/botora`, or `~/.local/share/botora` |
 | **Linux systemd installer** | `/var/lib/botora` |
 
 Keep a separate copy of any external `config.json` file stored outside `data_dir`.

@@ -12,7 +12,6 @@ Thank you for contributing to **Botora**.
 Start from the source-dev guide in [README.md](README.md#option-1-run-from-source-dev-mode) or the [Installation Guide](docs/installation.md#build-from-source). Use `deploy/botora.source-dev.example.json` for the Go backend and access the Vite development server at `http://localhost:5173`.
 
 - **Architecture & Package Map**: [docs/CODE_GUIDE.md](docs/CODE_GUIDE.md)
-- **Engineering Rules & Contracts**: [AGENTS.md](AGENTS.md)
 
 ### Before Submitting a Pull Request
 
@@ -43,7 +42,6 @@ Start from the source-dev guide in [README.md](README.md#option-1-run-from-sourc
 请参考 [中文 README](README.zh-CN.md#方式一从源码运行开发环境) 或[安装指南](docs/installation.zh-CN.md#从源码构建)启动本地源码环境：使用 `deploy/botora.source-dev.example.json` 启动 Go 后端，并通过 `http://localhost:5173` 访问 Vite 开发面板。
 
 - **源码架构与模块索引**：[docs/CODE_GUIDE.zh-CN.md](docs/CODE_GUIDE.zh-CN.md)
-- **工程约定与前后端契约**：[AGENTS.md](AGENTS.md)
 
 ### 提交 Pull Request 前检查
 

@@ -81,7 +81,7 @@ Botora 默认采用流式磁盘处理并设定了在 2 核 2 GiB 主机上也可
 | --- | --- |
 | **Windows** | `%LOCALAPPDATA%\Botora` |
 | **macOS** | `~/Library/Application Support/Botora` |
-| **Linux（普通用户）** | `$XDG_DATA_HOME/botora`，未设置时为 `~/.local/share/botora` |
+| **Linux（直接运行）** | `$XDG_DATA_HOME/botora`，未设置时为 `~/.local/share/botora` |
 | **Linux systemd 安装脚本** | `/var/lib/botora` |
 
 该目录保存 `botora.sqlite`（WAL 模式，Schema 基线 `v2`）、`.application-key`、`.botora.lock`、上传附件、各 Bot 的 `workspace/` 目录与 `bots/<bot_id>/browser-workspace/` 浏览器资料。
@@ -97,7 +97,7 @@ Botora 默认采用流式磁盘处理并设定了在 2 核 2 GiB 主机上也可
 - **`botora backup [-config <file>] -to <dir>`**
   创建数据目录的一致性离线备份（包含 `botora.sqlite`、`.application-key`、附件、工作区与浏览器资料）。执行前请先停止运行中的 Botora；`<dir>` 必须位于 `data_dir` 之外，其父目录须已存在且目标目录本身尚未创建。
 - **`botora workspace-check [-config <file>] -bot <id> -module <wasm> -input <file>`**
-  以普通用户身份在指定 Bot 工作区内运行无 WASI 的 WebAssembly 检查模块（`tetratelabs/wazero`）。
+  在指定 Bot 工作区内运行无 WASI 的 WebAssembly 检查模块（`tetratelabs/wazero`）。
 - **`botora chatgpt-oauth <host-id|accounts|login|logout|export|import> [选项]`**
   通过命令行管理 ChatGPT Plus / Pro OAuth 账号授权与凭据导出/导入（见[模型配置指南](models.zh-CN.md#chatgpt-oauth)）。
 - **`botora update <check|download|apply|keygen|sign> [选项]`**

@@ -9,7 +9,7 @@ Botora 面向单管理员自托管场景设计，坚持本地数据主权与明�
 
 ## 认证、会话与 Web 安全加固
 
-- **强制非特权运行**：Botora 拒绝以 `root`（`euid == 0`）身份启动，确保 Chromium 始终保持完整的系统沙箱防护。
+- **服务账户的权限**决定宿主机操作的权限范围。Botora 支持以 `root`（`euid == 0`）启动。
 - **管理员密码策略**：使用 Bcrypt（cost `12`）哈希存储。密码要求至少 8 个字符、不超过 72 字节，且必须包含大写字母、小写字母、数字和符号；修改密码会立即吊销所有活跃接管租约。
 - **会话 Cookie**：签发 `HttpOnly`、`SameSite=Strict` 同源 Cookie，在 HTTPS（或来自回环反代的 `X-Forwarded-Proto: https`）下自动附加 `Secure` 属性。
 - **Origin 与 CSRF 防护**：所有变更型接口及 WebSocket 控制通道均严格比对请求 `Origin` 与允许列表，已登录变更请求同时以恒定时间比对 `X-CSRF-Token` 请求头。
@@ -58,7 +58,8 @@ Botora 面向单管理员自托管场景设计，坚持本地数据主权与明�
 
 ## 浏览器、工作区与更新安全
 
-- **Chromium 沙箱与出口代理**：按 Bot 隔离的 `browser-workspace/` 始终开启标准沙箱（不使用 `--no-sandbox`），禁用非代理 WebRTC UDP（`disable_non_proxied_udp`），并经由内置公开网页 CONNECT 出口代理联网。
+- **Chromium 沙箱**通常默认开启，在 Linux root 下默认关闭。Bot 可以通过 `open_browser_workspace` 或 `search_public_web` 传入 `no_sandbox`。切换模式时，Chromium 会用同一份 Bot 浏览器资料重启，并关闭当前标签页。使用 `--no-sandbox` 会关闭 Chromium 的操作系统沙箱隔离。
+- **Chromium 网络**在无头模式下禁用非代理 WebRTC UDP。配置为公开网页访问的浏览器通过受控 CONNECT 出口代理联网。
 - **工作区防逃逸**：基于 Go 标准库 `os.Root`（`internal/workspace`）限制路径访问，防止符号链接或目录穿越。
 - **无 WASI 沙盒检查**：`botora workspace-check` 使用 `tetratelabs/wazero` 在无 WASI 权限环境下运行工作区 WebAssembly 检查模块。
 - **安装校验与 Ed25519 签名自更新**：`botora-install-linux.sh` 通过 HTTPS 核对 `SHA256SUMS` 归档摘要；安装后的 `botora update` 在替换二进制前继续校验 `manifest.json.sig` 的 Ed25519 签名及归档 SHA-256 摘要，并拒绝非 HTTPS 下载重定向。

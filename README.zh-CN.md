@@ -98,7 +98,7 @@ Botora 面向需要跨网页登录、本地文件、定时运行与多角色协�
 
 ### 前置条件
 
-- **浏览器（用于网页自动化）**：支持标准沙箱的 Google Chrome、Microsoft Edge 或 Chromium（Botora 不会以 `--no-sandbox` 启动浏览器）。
+- 网页自动化需要安装 Google Chrome、Microsoft Edge 或 Chromium。
 - **源码构建工具链**：Go `1.27.4`、Node.js `24.15.0`+ 与 npm。
 
 > **发行包说明：** Windows、macOS 与 Linux 均支持直接从源码构建运行；打上版本标签发布时，构建流水线会在 [GitHub Releases](https://github.com/yuluo688/Botora/releases) 生成 Windows 安装包（`botora-setup-windows-*.exe`）、macOS 通用镜像（`botora-macos.dmg`）、Linux 归档与一键安装脚本 `botora-install-linux.sh`。
@@ -207,13 +207,12 @@ curl -fsSL https://github.com/yuluo688/Botora/releases/latest/download/botora-in
 | [安全架构与配置](docs/security.zh-CN.md) | 鉴权/CSRF/CSP、AES-GCM 密钥库、污点追踪、`host_control`、沙箱隔离与签名更新 |
 | [常见问题与排查](docs/faq.zh-CN.md) | 发行包状态、远程 `403`/`502`、浏览器与桌面接管、OAuth 与 SQLite `v2` 排查 |
 | [源码架构指南](docs/CODE_GUIDE.zh-CN.md) | 分层架构、后端包职责、核心执行链路与任务状态机 |
-| [开发与协作规范](AGENTS.md) | 本地源码开发配置、前后端契约与工程约定 |
 
 ---
 
 ## 安全说明
 
-Botora 强制以非特权普通用户运行（拒绝 `euid == 0`），并实施纵深安全防护：
+Botora 支持以 `root`（`euid == 0`）运行。Linux root 下 Chromium 默认关闭沙箱，其他情况下默认开启。Bot 可以在打开工作区浏览器时选择沙箱模式。
 
 - **认证与 Web 安全**：Bcrypt 管理员密码、`HttpOnly` + `SameSite=Strict` 会话 Cookie（HTTPS 下带 `Secure`）、变更请求校验 `Origin` 与 `X-CSRF-Token`、全站返回严格 CSP（`default-src 'self'; object-src 'none'; frame-ancestors 'none'`）。
 - **本地加密保险库**：模型密钥、MCP 凭据、网站登录密码库、个人资料库与 OAuth 令牌均经 `<data_dir>/.application-key` 以 AES-GCM 加密存储；网站自动填充仅向同源页面注入，不向模型暴露明文。

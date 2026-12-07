@@ -84,7 +84,7 @@ func TestWorkspaceVerificationChecksServerAcceptance(t *testing.T) {
 			a.r.opt = &Options{WorkspaceProfiles: profiles, ProductionModel: model, Grace: time.Minute}
 			defer a.close()
 			for attempt := 0; attempt < 2; attempt++ {
-				if _, err := a.openWorkspace(t.Context(), map[string]string{"target": site.URL}); err != nil {
+				if _, err := a.openWorkspace(t.Context(), browserWorkspaceOpenInput{Target: site.URL}); err != nil {
 					t.Fatal(err)
 				}
 				ready, err := a.tryWorkspaceVerification(t.Context(), nil)

@@ -5,7 +5,7 @@ Botora 将自动化的浏览器及宿主机操作与实时人工接管相结合�
 ## 持久浏览器工作区与实时接管
 
 - **隔离的持久化资料**：每个 Bot 使用 `<data_dir>/bots/<bot_id>/browser-workspace` 与 `browser-downloads`，默认 `1440 × 810` 视口，完整保留登录态与 Cookie，并经受控公开网页 CONNECT 出口代理访问外部网络。
-- **保持标准沙箱**：Botora 始终在标准沙箱模式下启动 Chrome、Edge 或 Chromium（不使用 `--no-sandbox`）。
+- **Chromium 沙箱**通常默认开启，在 Linux root 下默认关闭。Bot 打开网页或搜索时可以选择 `no_sandbox`。切换模式会用同一份浏览器资料重启 Chromium，并关闭当前标签页。
 - **人工接管与交还**：
   1. 在对话顶部打开「**工作区 → 画面**」，查看运行中或保留的浏览器标签页。
   2. 点击「**接管**」锁定会话；Bot 立即暂停并拦截在途的过期工具调用。

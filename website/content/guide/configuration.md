@@ -56,7 +56,7 @@ See [`.env.example`](https://github.com/yuluo688/Botora/blob/master/.env.example
 - `botora serve [-config <file>] [-open]`: Start the Botora server (`-open` opens the browser in local HTTP mode).
 - `botora doctor [-config <file>]`: Check user identity, initialize/verify SQLite `v2`, and test Chromium + egress proxy.
 - `botora backup [-config <file>] -to <dir>`: Create an offline backup of SQLite, `.application-key`, attachments, workspaces, and browser profiles.
-- `botora workspace-check [-config <file>] -bot <id> -module <wasm> -input <file>`: Run a WASI-free WebAssembly check inside a Bot workspace as a regular user.
+- Use `botora workspace-check [-config <file>] -bot <id> -module <wasm> -input <file>` to run a WASI-free WebAssembly check inside a Bot workspace.
 - `botora chatgpt-oauth <host-id|accounts|login|logout|export|import> [options]`: Manage ChatGPT Plus / Pro OAuth accounts and migration from CLI.
 - `botora update <check|download|apply|keygen|sign> [options]`: Manage Ed25519-signed updates and manifest signing.
 - `botora version`: Print build version.

@@ -20,6 +20,44 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 )
 
+func TestWorkspaceSandboxSwitchClearsClosedSession(t *testing.T) {
+	a := newTestAssistant(t)
+	profiles, err := browser.NewDirectWorkspaceProfiles(t.Context(), t.TempDir(), "", "unused", new(browser.Manager))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer profiles.Close()
+	a.r.opt.WorkspaceProfiles = profiles
+	finished := 0
+	session := &browser.ProfileSession{Finish: func() error { finished++; return nil }}
+	a.workspaceSession, a.r.workspaceSession, a.r.workspaceWeb = session, session, true
+	a.s.incBrowser()
+
+	for _, base := range a.tools(a.r.gen) {
+		info, err := base.Info(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Name != "open_browser_workspace" {
+			continue
+		}
+		open := base.(tool.InvokableTool)
+		out, err := open.InvokableRun(t.Context(), `{"target":"file:///unavailable","no_sandbox":true}`)
+		if err != nil || !strings.Contains(out, "HTTP 或 HTTPS") || finished != 0 {
+			t.Fatalf("invalid address disturbed the live session: %s, %v, closes=%d", out, err, finished)
+		}
+		out, err = open.InvokableRun(t.Context(), `{"target":"https://example.org/","no_sandbox":true}`)
+		if err != nil || !strings.Contains(out, "浏览器资料的上层") || finished != 1 {
+			t.Fatalf("sandbox switch did not attempt a new launch: %s, %v, closes=%d", out, err, finished)
+		}
+		if a.workspaceSession != nil || a.r.workspaceSession != nil || a.r.workspaceWeb || a.s.browserActive.Load() != 0 {
+			t.Fatal("failed browser relaunch retained the old session or a browser slot")
+		}
+		return
+	}
+	t.Fatal("browser tool missing")
+}
+
 func TestWorkspaceNavigationFailureReachesBotAsFacts(t *testing.T) {
 	if os.Getenv("BOTORA_E2E") != "1" {
 		t.Skip("requires Chromium")
@@ -149,7 +187,7 @@ func testSharedWorkspaceTakeoverAndReturn(t *testing.T, direct bool) {
 	siteTarget, _ := sites.PublicWeb("https://example.org/")
 	a.allowed[siteTarget.URL] = siteTarget
 	defer a.close()
-	if _, err := a.openWorkspace(ctx, map[string]string{"target": "https://example.org/"}); err != nil {
+	if _, err := a.openWorkspace(ctx, browserWorkspaceOpenInput{Target: "https://example.org/"}); err != nil {
 		t.Fatal(err)
 	}
 	vision := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -189,7 +227,7 @@ func testSharedWorkspaceTakeoverAndReturn(t *testing.T, direct bool) {
 		t.Fatalf("workspace screenshot failed: %+v %v", a.screenshot, err)
 	}
 	a.screenshot = nil
-	if _, err := a.openWorkspace(ctx, map[string]string{"target": "https://example.org/login?next=account"}); err != nil {
+	if _, err := a.openWorkspace(ctx, browserWorkspaceOpenInput{Target: "https://example.org/login?next=account"}); err != nil {
 		t.Fatalf("login URL with query was rejected: %v", err)
 	}
 	if _, err := a.screenshotWorkspace(ctx, nil); err != nil || a.screenshot.URL != "https://example.org/login" {
@@ -520,7 +558,7 @@ func TestOpenWorkspaceReusesRetainedIdleBrowser(t *testing.T) {
 	a1.r.ctx, a1.r.cancel = context.WithCancel(ctx)
 	a1.r.opt = &Options{WorkspaceProfiles: profiles, WorkspaceIdleTTL: time.Minute, WorkspaceIdleMax: 1}
 	a1.s.opt.Store(a1.r.opt)
-	if _, err := a1.openWorkspace(ctx, map[string]string{"target": site.URL + "/first"}); err != nil {
+	if _, err := a1.openWorkspace(ctx, browserWorkspaceOpenInput{Target: site.URL + "/first"}); err != nil {
 		t.Fatal(err)
 	}
 	firstPage := a1.workspaceSession.Page
@@ -541,7 +579,7 @@ func TestOpenWorkspaceReusesRetainedIdleBrowser(t *testing.T) {
 			a2.s.decBrowser()
 		}
 	}()
-	if _, err := a2.openWorkspace(ctx, map[string]string{"target": site.URL + "/second"}); err != nil {
+	if _, err := a2.openWorkspace(ctx, browserWorkspaceOpenInput{Target: site.URL + "/second"}); err != nil {
 		t.Fatal(err)
 	}
 	if a2.workspaceSession == nil || a2.workspaceSession.Page != firstPage || a2.s.Usage().BrowserSessions != 1 {

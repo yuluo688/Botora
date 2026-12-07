@@ -151,7 +151,7 @@ flowchart TB
 
 | 模块 | 关键文件 | 核心入口 | 职责说明 |
 | --- | --- | --- | --- |
-| **CLI 与托盘** | [cmd/botora/main.go](../cmd/botora/main.go)<br>[cmd/botora/update.go](../cmd/botora/update.go)<br>[cmd/botora-tray/main_windows.go](../cmd/botora-tray/main_windows.go) | `run()`、`serveInstance()`<br>`runUpdateCLI()` | 非 `root` 与回环地址校验、剥离敏感环境变量、启动服务与更新 Helper、Windows 托盘守护 |
+| **CLI 与托盘** | [cmd/botora/main.go](../cmd/botora/main.go)<br>[cmd/botora/update.go](../cmd/botora/update.go)<br>[cmd/botora-tray/main_windows.go](../cmd/botora-tray/main_windows.go) | `run()`、`serveInstance()`<br>`runUpdateCLI()` | 回环地址校验、剥离敏感环境变量、启动服务与更新 Helper、Windows 托盘守护 |
 | **配置与存储** | [internal/config/config.go](../internal/config/config.go)<br>[internal/store/store.go](../internal/store/store.go)<br>[internal/store/schema.go](../internal/store/schema.go)<br>[internal/store/schema.sql](../internal/store/schema.sql)<br>[internal/store/tasks.go](../internal/store/tasks.go)<br>[internal/store/groups.go](../internal/store/groups.go) | `config.Load()`<br>`store.Open()`、`initDB()`<br>`ClaimNext()`、`Transition()`<br>`AdvanceGroupRun()` | 严格解码 JSON，按 `v2` 基线建库，使用乐观锁认领任务并推进群聊 |
 | **加密与设置** | [internal/appsecret/crypto.go](../internal/appsecret/crypto.go)<br>[internal/appsettings/settings.go](../internal/appsettings/settings.go)<br>[internal/appsettings/website_logins.go](../internal/appsettings/website_logins.go) | `Vault.Load()` / `Save()`<br>`WebsiteVault` | 使用 `.application-key` 做 AES-GCM 加密持久化模型密钥、MCP 凭据及网站/个人密码库 |
 | **HTTP 与信令** | [internal/httpapi/server.go](../internal/httpapi/server.go)<br>[internal/httpapi/auth.go](../internal/httpapi/auth.go) & `setup.go`<br>[internal/httpapi/chat.go](../internal/httpapi/chat.go) & `events.go`<br>[internal/httpapi/control.go](../internal/httpapi/control.go) & `desktop_rtc.go`<br>[internal/httpapi/settings.go](../internal/httpapi/settings.go) | `NewApplication()`、`auth()`<br>`submitMessage()`、`events()`<br>`control()`、`runDesktopPeer()`<br>`NewApplicationSettings()` | Cookie + Origin + CSRF 校验、CSP 响应头、SSE 实时推流、WS/WebRTC 协同控制通道、设置实时热重载 |
@@ -177,7 +177,7 @@ flowchart TB
 
 ### 4.1 服务端启动链路（[cmd/botora/main.go](../cmd/botora/main.go)）
 
-1. 加载配置 `config.Load()`（校验主监听、`public_origin`、`allowed_origins`、可选的远程访问和 Tailscale 设置、`login_client_ip_header` 与 `desktop_video_ip`），拒绝 `euid == 0`。
+1. 加载配置 `config.Load()`（校验主监听、`public_origin`、`allowed_origins`、可选的远程访问和 Tailscale 设置、`login_client_ip_header` 与 `desktop_video_ip`）。
 2. 采样总内存并通过 `configureRuntimeMemory()` 设置软堆上限，绑定监听端口。
 3. 获取数据目录锁 `platform.LockData(cfg.DataDir)`（`.botora.lock`），打开 SQLite 并核对 [schema.sql](../internal/store/schema.sql) 的 `user_version = 2` 基线，再调用 `db.Recover()` 恢复异常中断任务。
 4. 启动公开网页受控出口代理 `browser.StartEgressProxy()`，初始化共享 `browser.Manager` 与持久化 `WorkspaceProfiles`（`browser.NewDirectWorkspaceProfiles`）。

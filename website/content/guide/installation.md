@@ -1,6 +1,6 @@
 # Installation Guide
 
-Botora runs on **Windows**, **macOS**, and **Linux** as a regular unprivileged user (it refuses `root` / `euid == 0` to keep browser sandboxing intact).
+Botora runs on **Windows**, **macOS**, and **Linux** and accepts `root` on systems that provide it. Chromium launches with its sandbox disabled by default when Botora runs as Linux root.
 
 > **Availability:** Building from source works today. Prebuilt installers appear on [GitHub Releases](https://github.com/yuluo688/Botora/releases) once version tags are published.
 

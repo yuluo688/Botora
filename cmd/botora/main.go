@@ -116,9 +116,6 @@ func run(ctx context.Context, onReady func(origin, setupToken string)) error {
 		return nil
 	}
 	if action == "workspace-check" {
-		if os.Geteuid() == 0 {
-			return errors.New("请用拥有此工作区的普通用户运行检查")
-		}
 		ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		result, err := workspace.CheckFile(ctx, cfg.DataDir, *checkBot, *checkModule, *checkInput)
@@ -198,9 +195,6 @@ func run(ctx context.Context, onReady func(origin, setupToken string)) error {
 }
 
 func serveInstance(ctx context.Context, cfg config.Config, cfgPath, updGitHubToken string, openPanel, launcherPipe bool, onReady func(string, string)) (systemdCfg *updater.HelperConfig, exitForUpdate bool, err error) {
-	if os.Geteuid() == 0 {
-		return nil, false, errors.New("请使用普通用户运行，Botora 不会关闭 Chromium 沙箱")
-	}
 	sampler := host.NewResourceSampler()
 	memory := sampler.Memory().TotalBytes
 	configureRuntimeMemory(memory)

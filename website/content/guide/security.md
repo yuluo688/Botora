@@ -4,7 +4,7 @@ Botora is built for single-administrator self-hosting with strict process isolat
 
 ## Authentication, Sessions & HTTP Hardening
 
-- **Unprivileged Execution**: Botora refuses to start as `root` (`euid == 0`), keeping Chromium's standard sandbox active.
+- **Service account** permissions govern host-side actions. Botora accepts `root` (`euid == 0`).
 - **Administrator Password**: Bcrypt hash (cost `12`), requiring at least 8 characters, at most 72 bytes, and uppercase, lowercase, digit, and symbol characters. Changing the password revokes active takeover control leases.
 - **Session Cookies**: `HttpOnly` + `SameSite=Strict`, automatically adding `Secure` on HTTPS requests.
 - **Origin & CSRF Validation**: Mutating endpoints and WebSocket control channels enforce strict `Origin` matching plus constant-time `X-CSRF-Token` validation.

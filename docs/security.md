@@ -9,7 +9,7 @@ Botora is engineered for single-administrator self-hosting with local data owner
 
 ## Authentication, Sessions & Web Hardening
 
-- **Unprivileged Execution**: Botora refuses to run as `root` (`euid == 0`) so Chromium always retains its full OS sandbox.
+- **Service account** permissions govern host-side actions. Botora accepts `root` (`euid == 0`).
 - **Administrator Password**: Stored as a Bcrypt hash (cost `12`). Passwords require at least 8 characters, at most 72 bytes, and must contain uppercase, lowercase, digit, and symbol characters. Password changes revoke active takeover control leases.
 - **Session Cookies**: Issued with `HttpOnly`, `SameSite=Strict`, and `Secure` over HTTPS requests (or HTTPS proxies via `X-Forwarded-Proto: https` from loopback).
 - **Origin & CSRF Protection**: All mutating requests and WebSocket control connections enforce strict `Origin` matching against configured/dynamic allowed origins, plus constant-time validation of the `X-CSRF-Token` header for authenticated mutations.
@@ -58,7 +58,8 @@ Every tool invocation checks a generation counter (`r.gen`) protected by strict 
 
 ## Browser, Workspace & Update Security
 
-- **Chromium Sandbox & Egress Proxy**: Per-Bot browser profiles (`<data_dir>/bots/<bot_id>/browser-workspace`) run with Chromium's standard sandbox intact (`--no-sandbox` is never used), WebRTC non-proxied UDP disabled (`disable_non_proxied_udp`), and traffic routed through Botora's controlled public-web CONNECT egress proxy.
+- **Chromium sandboxing** is enabled by default except when Botora runs as Linux root. Bots can set `no_sandbox` in `open_browser_workspace` or `search_public_web`. A mode change restarts Chromium with the same Bot profile (`<data_dir>/bots/<bot_id>/browser-workspace`) and closes live tabs. With `--no-sandbox`, Chromium's OS sandbox protections are disabled.
+- **Chromium networking** disables non-proxied WebRTC UDP in headless mode. Browsers configured for public-web access use the controlled CONNECT egress proxy.
 - **Filesystem Containment**: Bot file workspaces are confined using Go's `os.Root` (`internal/workspace`) to prevent symlink or path-traversal escapes.
 - **WASI-Free Wasm Verification**: `botora workspace-check` runs user-supplied WebAssembly modules in `tetratelabs/wazero` without WASI host access.
 - **Verified Releases & Signed Self-Updates**: `botora-install-linux.sh` verifies release archive SHA-256 checksums against `SHA256SUMS` over HTTPS, while `botora update` verifies Ed25519 manifest signatures (`manifest.json.sig`) and archive SHA-256 checksums before replacing binaries (refusing redirects to non-HTTPS URLs except loopback HTTP in tests).

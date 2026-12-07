@@ -4,7 +4,7 @@ Botora 面向单管理员自托管环境设计，落实最小权限运行、本�
 
 ## 认证、会话与 Web 加固
 
-- **非特权运行**：Botora 拒绝以 `root`（`euid == 0`）运行，确保 Chromium 始终保持完整沙箱隔离。
+- **服务账户的权限**决定宿主机操作的权限范围。Botora 支持以 `root`（`euid == 0`）启动。
 - **管理员密码**：采用 Bcrypt（cost `12`）存储，要求不少于 8 个字符、不超过 72 字节，且必须包含大写字母、小写字母、数字和符号；修改密码会立即吊销当前接管控制租约。
 - **会话 Cookie**：使用 `HttpOnly` 与 `SameSite=Strict`，HTTPS 请求下自动附加 `Secure`。
 - **Origin 与 CSRF 校验**：变更请求与 WebSocket 控制连接强制校验请求 `Origin`，已登录变更请求同时以恒定时间校验 `X-CSRF-Token`。

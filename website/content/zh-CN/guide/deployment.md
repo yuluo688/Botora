@@ -10,7 +10,7 @@
 | --- | --- |
 | **Windows** | `%LOCALAPPDATA%\Botora` |
 | **macOS** | `~/Library/Application Support/Botora` |
-| **Linux（普通用户）** | `$XDG_DATA_HOME/botora`，未设置时为 `~/.local/share/botora` |
+| **Linux（直接运行）** | `$XDG_DATA_HOME/botora`，未设置时为 `~/.local/share/botora` |
 | **Linux systemd 安装脚本** | `/var/lib/botora` |
 
 若在数据目录外保存了独立 `config.json`，迁移时需另行备份。

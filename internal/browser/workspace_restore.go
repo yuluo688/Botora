@@ -30,7 +30,7 @@ func restoreOrigin(raw string) (string, bool) {
 	if err != nil || u.Opaque != "" || u.User != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" || (u.Path != "" && u.Path != "/") || u.RawPath != "" {
 		return "", false
 	}
-	if _, ok := workspaceAddress(raw); !ok {
+	if _, ok := WorkspaceAddress(raw); !ok {
 		return "", false
 	}
 	return u.Scheme + "://" + u.Host + "/", true

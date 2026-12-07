@@ -98,7 +98,7 @@ Most self-hosted AI UIs wrap a single stateless prompt loop. Botora is built for
 
 ### Prerequisites
 
-- **Browser (for web automation)**: Chrome, Microsoft Edge, or Chromium with standard sandbox support (Botora never launches browsers with `--no-sandbox`).
+- Install Chrome, Microsoft Edge, or Chromium for web automation.
 - **Source build toolchain**: Go `1.27.4`, Node.js `24.15.0`+ and npm.
 
 > **Release status:** Building from source works immediately on Windows, macOS, and Linux. Prebuilt installers and archives (`botora-setup-windows-*.exe`, `botora-macos.dmg`, `botora-linux-*.tar.gz`, and `botora-install-linux.sh`) are generated when release tags are published on [GitHub Releases](https://github.com/yuluo688/Botora/releases).
@@ -207,13 +207,12 @@ Visit the online docs and interactive preview at **[yuluo688.github.io/Botora](h
 | [Security Guide](docs/security.md) | Auth/CSRF/CSP, AES-GCM vault, taint tracking, `host_control`, sandboxing, signed updates |
 | [FAQ & Troubleshooting](docs/faq.md) | Common setup, remote access (`403`/`502`), browser, desktop takeover, and SQLite `v2` questions |
 | [Source Architecture Guide](docs/CODE_GUIDE.md) | Layered architecture, package map, execution chains, and task state machines |
-| [Development Conventions](AGENTS.md) | Local source-dev workflow, frontend/backend contracts, and engineering rules (Chinese) |
 
 ---
 
 ## Security
 
-Botora is designed to run unprivileged (refuses root `euid == 0`) with defense in depth:
+Botora can run as `root` (`euid == 0`). Chromium defaults to its standard sandbox except when Botora runs as Linux root. Bots can choose the sandbox mode when opening their workspace browsers.
 
 - **Web & Session Hardening**: Bcrypt administrator password, `HttpOnly` + `SameSite=Strict` cookies (`Secure` over HTTPS), `Origin` and `X-CSRF-Token` checks on mutations, and strict CSP (`default-src 'self'; object-src 'none'; frame-ancestors 'none'`).
 - **Encrypted Local Vault**: Model API keys, MCP env/headers, website logins, personal vault entries, and OAuth tokens are encrypted at rest with AES-GCM using `<data_dir>/.application-key`. Website autofill injects matching-origin credentials directly into the browser without exposing plaintext to the model.

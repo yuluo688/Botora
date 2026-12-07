@@ -31,7 +31,7 @@ Yes. Botora uses pure-Go SQLite (`modernc.org/sqlite`) in WAL mode and embeds th
 
 - **Linux systemd**: Check `sudo systemctl status botora.service` and `sudo journalctl -u botora.service -b -n 80 --no-pager`.
 - **Standalone process**: Check terminal output for port conflicts (`:8787` in use) or invalid JSON fields (`DisallowUnknownFields`). Ensure `listen` and `public_origin` match the URL you open.
-- **Running as `root` / Administrator UID 0**: Botora intentionally refuses to start as `root` (`euid == 0`) because Chromium sandboxing must stay enabled. Run under a normal user account.
+- **Chromium startup under Linux root** uses `--no-sandbox` by default. If the Bot selected `no_sandbox: false`, Chromium can refuse to start under that account. Omit the override to use the Linux root default on the next launch.
 
 ### Botora asks for initial administrator setup again after restarting
 

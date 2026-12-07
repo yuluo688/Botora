@@ -3,8 +3,16 @@ package browser
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/chromedp/chromedp"
 )
 
 func TestBrowserProcessGateAndIdleTrim(t *testing.T) {
@@ -24,5 +32,36 @@ func TestBrowserProcessGateAndIdleTrim(t *testing.T) {
 	m.uses = 0
 	if !m.TrimIdle() || m.TrimIdle() || closed != 1 {
 		t.Fatal("resource pressure did not stop exactly one idle Chromium process")
+	}
+}
+
+func TestBrowserSandboxLaunchFlag(t *testing.T) {
+	for _, native := range []bool{false, true} {
+		for _, tc := range []struct {
+			name     string
+			override *bool
+			want     bool
+		}{
+			{name: "default", want: runtime.GOOS == "linux" && os.Geteuid() == 0},
+			{name: "enabled", override: new(false)},
+			{name: "disabled", override: new(true), want: true},
+		} {
+			t.Run(fmt.Sprintf("native=%t/%s", native, tc.name), func(t *testing.T) {
+				var args []string
+				exe := filepath.Join(t.TempDir(), "missing-browser")
+				m := NewWithConfig(t.Context(), exe, "", time.Minute, ManagerConfig{
+					NativeWorkspace: native,
+					NoSandbox:       tc.override,
+					Allocator: []chromedp.ExecAllocatorOption{chromedp.ModifyCmdFunc(func(cmd *exec.Cmd) {
+						args = cmd.Args
+					})},
+				})
+				defer m.Close()
+				_, err := m.Version()
+				if err == nil || len(args) == 0 || slices.Contains(args, "--no-sandbox") != tc.want {
+					t.Fatalf("unexpected Chromium arguments %v or startup error %v", args, err)
+				}
+			})
+		}
 	}
 }

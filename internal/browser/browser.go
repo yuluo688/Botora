@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"runtime"
 	"strconv"
 	"sync"
 	"time"
@@ -40,15 +42,21 @@ func New(ctx context.Context, exe, proxy string, idle time.Duration) *Manager {
 	return NewWithConfig(ctx, exe, proxy, idle, ManagerConfig{})
 }
 
-// ManagerConfig supplies internal launch choices and integration-test dependencies.
-// NativeWorkspace is selected for supported direct Bot workspaces; these fields
-// are not deployment or model settings.
+// ManagerConfig supplies launch choices and integration-test dependencies.
 type ManagerConfig struct {
 	Allocator       []chromedp.ExecAllocatorOption
 	DirectWorkspace bool
 	NativeWorkspace bool
+	NoSandbox       *bool // nil uses the platform default
 	HostMemoryBytes uint64
 	AcquireProcess  func(context.Context) (release func(), err error)
+}
+
+func (cfg ManagerConfig) noSandbox() bool {
+	if cfg.NoSandbox != nil {
+		return *cfg.NoSandbox
+	}
+	return runtime.GOOS == "linux" && os.Geteuid() == 0
 }
 
 func NewWithConfig(ctx context.Context, exe, proxy string, idle time.Duration, cfg ManagerConfig) *Manager {
@@ -95,7 +103,7 @@ func (m *Manager) rootContext(ctx context.Context) (context.Context, error) {
 			defer func() { restoreNativeForeground(nativePID) }()
 		}
 		opts := []chromedp.ExecAllocatorOption{chromedp.Headless, chromedp.NoFirstRun, chromedp.NoDefaultBrowserCheck,
-			chromedp.ExecPath(exe), chromedp.Flag("no-sandbox", false),
+			chromedp.ExecPath(exe),
 			chromedp.Flag("force-webrtc-ip-handling-policy", "disable_non_proxied_udp"),
 			chromedp.Flag("disable-extensions", true), chromedp.Flag("disable-background-networking", true),
 			chromedp.Flag("disable-background-timer-throttling", true), chromedp.Flag("disable-renderer-backgrounding", true),
@@ -121,7 +129,7 @@ func (m *Manager) rootContext(ctx context.Context) (context.Context, error) {
 			port := listener.Addr().(*net.TCPAddr).Port
 			listener.Close()
 			opts = []chromedp.ExecAllocatorOption{chromedp.ExecPath(exe), chromedp.NoFirstRun, chromedp.NoDefaultBrowserCheck,
-				chromedp.Flag("no-sandbox", false), chromedp.Flag("headless", false),
+				chromedp.Flag("headless", false),
 				chromedp.Flag("remote-debugging-address", "127.0.0.1"), chromedp.Flag("remote-debugging-port", strconv.Itoa(port)),
 				remote.WebSocket,
 				chromedp.Flag("window-position", "-32000,-32000"), chromedp.Flag("window-size", fmt.Sprintf("%d,%d", PublicWidth, PublicHeight+90)),
@@ -133,6 +141,8 @@ func (m *Manager) rootContext(ctx context.Context) (context.Context, error) {
 			}
 		}
 		opts = append(opts, m.config.Allocator...)
+		// An explicit false keeps chromedp from applying its own root default.
+		opts = append(opts, chromedp.Flag("no-sandbox", m.config.noSandbox()))
 		alloc, cancelAlloc := chromedp.NewExecAllocator(m.ctx, opts...)
 		root, cancelRoot := chromedp.NewContext(alloc, chromedp.WithErrorf(func(string, ...any) {}))
 		startup := time.AfterFunc(16*time.Second, cancelRoot)

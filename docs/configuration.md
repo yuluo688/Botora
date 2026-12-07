@@ -81,7 +81,7 @@ When `data_dir` is omitted in config, Botora uses the account's standard directo
 | --- | --- |
 | **Windows** | `%LOCALAPPDATA%\Botora` |
 | **macOS** | `~/Library/Application Support/Botora` |
-| **Linux (regular user)** | `$XDG_DATA_HOME/botora`, or `~/.local/share/botora` when unset |
+| **Linux (direct launch)** | `$XDG_DATA_HOME/botora`, or `~/.local/share/botora` when unset |
 | **Linux systemd installer** | `/var/lib/botora` |
 
 This directory holds `botora.sqlite` (WAL mode, schema baseline `v2`), `.application-key`, `.botora.lock`, attachments, per-Bot `workspace/` folders, and `bots/<bot_id>/browser-workspace/` Chromium profiles.
@@ -97,7 +97,7 @@ This directory holds `botora.sqlite` (WAL mode, schema baseline `v2`), `.applica
 - **`botora backup [-config <file>] -to <dir>`**
   Creates a consistent offline backup of the data directory (`botora.sqlite`, `.application-key`, attachments, workspaces, and browser profiles). Stop the running Botora service first; `<dir>` must be outside `data_dir`, have an existing parent directory, and not yet exist.
 - **`botora workspace-check [-config <file>] -bot <id> -module <wasm> -input <file>`**
-  Runs a WASI-free WebAssembly check module (`tetratelabs/wazero`) against a file inside a Bot's workspace as a regular user.
+  Runs a WASI-free WebAssembly check module (`tetratelabs/wazero`) against a file inside a Bot's workspace.
 - **`botora chatgpt-oauth <host-id|accounts|login|logout|export|import> [options]`**
   Manages ChatGPT Plus / Pro OAuth accounts and credential export/import from the CLI (see [Models & Providers](models.md#chatgpt-oauth)).
 - **`botora update <check|download|apply|keygen|sign> [options]`**

@@ -28,20 +28,20 @@ func TestWorkspaceProfileDirectoriesArePrivateAndExclusive(t *testing.T) {
 	}
 	defer profiles.Close()
 
-	b1, err := profiles.reserve(t.Context(), "b1")
+	b1, err := profiles.reserve("b1", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := profiles.reserve(t.Context(), "b1"); err == nil {
+	if _, err := profiles.reserve("b1", nil); err == nil {
 		t.Fatal("duplicate session did not respect the exclusive reservation")
 	}
-	b2, err := profiles.reserve(t.Context(), "b2")
+	b2, err := profiles.reserve("b2", nil)
 	if err != nil || b1.profile == b2.profile || b1.stream != b2.stream ||
 		b1.profile != filepath.Join(dir, "bots", "b1", "browser-workspace") {
 		t.Fatal("Bot workspace profiles are not separated or did not share the stream cap", err)
 	}
 	profiles.release("b1")
-	again, err := profiles.reserve(t.Context(), "b1")
+	again, err := profiles.reserve("b1", nil)
 	if err != nil || again.profile != b1.profile {
 		t.Fatal("a new session did not reuse the same Bot workspace directory", err)
 	}

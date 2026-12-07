@@ -16,42 +16,67 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
-func (a *assistantRun) openWorkspace(ctx context.Context, args map[string]string) (any, error) {
-	target := args["target"]
+type browserWorkspaceOpenInput struct {
+	Target    string `json:"target" jsonschema:"required" jsonschema_description:"HTTP(S) address or search candidate ID"`
+	NoSandbox *bool  `json:"no_sandbox,omitempty" jsonschema_description:"Optional Chromium launch flag. True disables the sandbox and false enables it. Omit to reuse the current mode or use the platform default on first launch (true for Linux root, false otherwise). Changing the mode restarts the browser with the same profile and discards live tabs. Base this choice on the user task and local startup requirements."`
+}
+
+func (a *assistantRun) openWorkspace(ctx context.Context, input browserWorkspaceOpenInput) (any, error) {
+	target := input.Target
 	if site, ok := a.allowed[target]; ok {
 		target = site.URL
 	}
+	if input.NoSandbox != nil {
+		if _, ok := browser.WorkspaceAddress(target); !ok {
+			return nil, errors.New("请输入有效的 HTTP 或 HTTPS 地址")
+		}
+	}
 	a.workspaceObserved = false
+	a.workspaceObservation = ""
 	a.gateError = ""
-	if a.workspaceSession == nil {
-		var closed *browser.ProfileSession
+	session := a.workspaceSession
+	if session == nil {
 		a.s.mu.Lock()
-		session := a.s.takeIdleWorkspaceLocked(a.r.t.BotID)
+		session = a.s.takeIdleWorkspaceLocked(a.r.t.BotID)
 		a.s.mu.Unlock()
 		if session != nil {
 			select {
 			case <-session.Done():
-				closed = session
+				_ = session.Finish()
+				a.s.decBrowser()
 				session = nil
 			default:
 			}
 		}
-		if closed != nil {
-			_ = closed.Finish()
+	}
+	if session != nil && input.NoSandbox != nil && session.NoSandbox != *input.NoSandbox {
+		if a.workspaceSession != nil {
+			a.workspaceSession = nil
+			a.s.mu.Lock()
+			a.r.workspaceSession, a.r.page, a.r.pages, a.r.focus = nil, nil, nil, ""
+			a.r.assistantWeb, a.r.workspaceWeb = false, false
+			a.s.mu.Unlock()
+		}
+		err := session.Finish()
+		a.s.decBrowser()
+		if err != nil {
+			return nil, fmt.Errorf("关闭当前 Bot 浏览器以切换沙箱失败：%w", err)
+		}
+		session = nil
+	}
+	reused := session != nil
+	if !reused {
+		a.s.reclaimIdleWorkspaces(a.r.t.BotID, max(0, a.s.workspaceIdleMax()-1))
+		a.s.waitClosingBrowser(ctx, a.r.t.BotID)
+		a.s.incBrowser()
+		var err error
+		session, err = a.r.opt.WorkspaceProfiles.OpenWorkspaceWithSandbox(ctx, a.r.t.BotID, target, input.NoSandbox)
+		if err != nil {
 			a.s.decBrowser()
+			return nil, err
 		}
-		reused := session != nil
-		if !reused {
-			a.s.reclaimIdleWorkspaces(a.r.t.BotID, max(0, a.s.workspaceIdleMax()-1))
-			a.s.waitClosingBrowser(ctx, a.r.t.BotID)
-			a.s.incBrowser()
-			var err error
-			session, err = a.r.opt.WorkspaceProfiles.OpenWorkspace(ctx, a.r.t.BotID, target)
-			if err != nil {
-				a.s.decBrowser()
-				return nil, err
-			}
-		}
+	}
+	if a.workspaceSession == nil {
 		a.workspaceSession = session
 		a.s.mu.Lock()
 		a.r.workspaceSession = session
@@ -59,18 +84,13 @@ func (a *assistantRun) openWorkspace(ctx context.Context, args map[string]string
 		a.r.pages = []controlPage{{WorkspacePage: WorkspacePage{ID: id, Title: "Bot 浏览器", URL: target, InteractiveWeb: true, SharedBrowser: true}, page: session.Page}}
 		a.r.page, a.r.focus, a.r.assistantWeb, a.r.workspaceWeb = session.Page, id, true, true
 		a.s.mu.Unlock()
-		if reused {
-			if err := a.workspaceSession.WorkspaceNavigate(ctx, target); err != nil {
-				a.workspaceObservation = ""
-				return nil, err
-			}
+	}
+	if reused {
+		if err := session.WorkspaceNavigate(ctx, target); err != nil {
+			return nil, err
 		}
-	} else if err := a.workspaceSession.WorkspaceNavigate(ctx, target); err != nil {
-		a.workspaceObservation = ""
-		return nil, err
 	}
 	a.browserOpenAttempted = true
-	a.workspaceObservation = ""
 	a.event("browser_workspace", "已打开 Bot 的持久浏览器页面")
 	return a.inspectWorkspace(ctx, nil)
 }
@@ -110,7 +130,7 @@ func (a *assistantRun) inspectWorkspace(ctx context.Context, _ map[string]string
 		}
 	}
 	a.s.mu.Unlock()
-	result := map[string]any{"observation_id": a.workspaceObservation, "untrusted_page": view}
+	result := map[string]any{"observation_id": a.workspaceObservation, "no_sandbox": a.workspaceSession.NoSandbox, "untrusted_page": view}
 	if handback {
 		a.s.mu.Lock()
 		handbacks := a.r.workspaceHandbacks

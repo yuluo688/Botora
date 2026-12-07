@@ -4,9 +4,9 @@
 
 ## 前置条件
 
-- **浏览器（网页自动化与接管必需）**：安装支持标准沙箱的 Google Chrome、Microsoft Edge 或 Chromium（Botora 不会禁用 `--no-sandbox`）。
+- 网页自动化和接管需要安装 Google Chrome、Microsoft Edge 或 Chromium。
 - **源码构建工具链**：Go `1.27.4`、Node.js `24.15.0`+ 与 npm。
-- **非特权用户运行**：Botora 拒绝以 `root`（`euid == 0`）运行，以确保 Chromium 沙箱始终有效。
+- Botora 支持以 `root`（`euid == 0`）运行。在 Linux 上以 root 启动时，Chromium 默认关闭沙箱。
 
 ## 快速安装方式
 

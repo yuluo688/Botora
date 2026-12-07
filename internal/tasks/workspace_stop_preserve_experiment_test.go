@@ -83,7 +83,7 @@ func TestExperimentalObservationOnlyToolsPreserveHumanTakeover(t *testing.T) {
 	a.r.wake = make(chan struct{}, 1)
 	a.r.opt = &Options{WorkspaceProfiles: profiles, Grace: time.Minute}
 	defer a.close()
-	if _, err := a.openWorkspace(ctx, map[string]string{"target": fixture.URL}); err != nil {
+	if _, err := a.openWorkspace(ctx, browserWorkspaceOpenInput{Target: fixture.URL}); err != nil {
 		t.Fatal(err)
 	}
 	all := append(a.tools(a.r.gen), agent.Tool{Name: "future_unknown_action", Run: func(context.Context, string) (string, error) { t.Error("unknown action invoked"); return "", nil }})
@@ -173,7 +173,7 @@ func TestExperimentalStopRetainsFencedWorkspace(t *testing.T) {
 	a.r.ctx, a.r.cancel = context.WithCancel(ctx)
 	a.r.wake = make(chan struct{}, 1)
 	a.r.opt = &Options{WorkspaceProfiles: profiles, Grace: time.Minute}
-	if _, err := a.openWorkspace(ctx, map[string]string{"target": fixture.URL}); err != nil {
+	if _, err := a.openWorkspace(ctx, browserWorkspaceOpenInput{Target: fixture.URL}); err != nil {
 		t.Fatal(err)
 	}
 	page := a.workspaceSession.Page

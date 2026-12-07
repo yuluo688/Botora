@@ -56,7 +56,7 @@ Botora 默认采用适合 2 核 2 GiB 主机的流式传输安全上限。开启
 - `botora serve [-config <file>] [-open]`：启动服务（`-open` 仅在本地回环 HTTP 模式下自动打开浏览器）。
 - `botora doctor [-config <file>]`：检查运行身份、初始化/校验 SQLite `v2`、探测 Chromium 与出口代理。
 - `botora backup [-config <file>] -to <dir>`：停机后生成 SQLite、`.application-key`、附件、工作区与浏览器资料的一致性备份。
-- `botora workspace-check [-config <file>] -bot <id> -module <wasm> -input <file>`：以普通用户运行指定 Bot 工作区的无 WASI Wasm 检查模块。
+- 使用 `botora workspace-check [-config <file>] -bot <id> -module <wasm> -input <file>` 在指定 Bot 工作区运行无 WASI 的 Wasm 检查模块。
 - `botora chatgpt-oauth <host-id|accounts|login|logout|export|import> [选项]`：在命令行管理 ChatGPT Plus / Pro OAuth 账号与迁移。
 - `botora update <check|download|apply|keygen|sign> [选项]`：检查、下载并应用 Ed25519 签名更新，或生成/签名清单。
 - `botora version`：输出构建版本号。

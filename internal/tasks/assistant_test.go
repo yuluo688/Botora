@@ -150,7 +150,7 @@ func TestAssistantCanAnswerWithoutBrowseReceipt(t *testing.T) {
 	}
 	defer profiles.Close()
 	a.r.opt.WorkspaceProfiles = profiles
-	if _, err := a.openWorkspace(t.Context(), map[string]string{"target": "file:///unavailable"}); err == nil {
+	if _, err := a.openWorkspace(t.Context(), browserWorkspaceOpenInput{Target: "file:///unavailable"}); err == nil {
 		t.Fatal("unexpected navigation")
 	}
 	const reply = "没能打开网页。不过你也问了这个词的意思，我可以先解释。"

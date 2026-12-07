@@ -58,13 +58,16 @@ func NewWorkspaceProfiles(ctx context.Context, dir, exe, proxy string, shared *M
 	return &Profiles{byBot: make(map[string]*Manager), ctx: ctx, dir: dir, exe: exe, proxy: proxy, shared: shared}, nil
 }
 
-func (p *Profiles) reserve(ctx context.Context, bot string) (*Manager, error) {
+func (p *Profiles) reserve(bot string, noSandbox *bool) (*Manager, error) {
 	if !botid.Valid(bot) {
 		return nil, fmt.Errorf("未知浏览器资料")
 	}
 	config := p.shared.config
 	config.DirectWorkspace = p.direct
 	config.NativeWorkspace = p.direct && nativeWorkspaceAvailable()
+	if noSandbox != nil {
+		config.NoSandbox = noSandbox
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
@@ -121,11 +124,16 @@ func (p *Profiles) profileIdentity(ctx context.Context, config ManagerConfig) (*
 // OpenWorkspace opens a single page in the Bot's persistent default browser
 // context. Call Close before opening that Bot's profile again.
 func (p *Profiles) OpenWorkspace(ctx context.Context, bot, address string) (*ProfileSession, error) {
-	address, ok := workspaceAddress(address)
+	return p.OpenWorkspaceWithSandbox(ctx, bot, address, nil)
+}
+
+// OpenWorkspaceWithSandbox opens a workspace with an optional Chromium sandbox override.
+func (p *Profiles) OpenWorkspaceWithSandbox(ctx context.Context, bot, address string, noSandbox *bool) (*ProfileSession, error) {
+	address, ok := WorkspaceAddress(address)
 	if !ok {
 		return nil, fmt.Errorf("请输入有效的 HTTP 或 HTTPS 地址")
 	}
-	m, err := p.reserve(ctx, bot)
+	m, err := p.reserve(bot, noSandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -199,6 +207,7 @@ func (p *Profiles) OpenWorkspace(ctx context.Context, bot, address string) (*Pro
 	session := &ProfileSession{
 		Page:             page,
 		Downloads:        downloads,
+		NoSandbox:        m.config.noSandbox(),
 		downloads:        tracker,
 		workspaceGroup:   &group,
 		workspaceIgnored: ignored,
@@ -284,6 +293,7 @@ type ProfileSession struct {
 	*Page
 	Finish           func() error
 	Downloads        string
+	NoSandbox        bool
 	downloads        *downloadTracker
 	recording        sessionRecordingState
 	workspaceGroup   *Group
@@ -350,7 +360,7 @@ func (s *ProfileSession) WorkspaceTabs(ctx context.Context) ([]WorkspaceTab, err
 				continue
 			}
 			p.trackWorkspaceNavigation()
-			if address, ok := workspaceAddress(info.URL); ok {
+			if address, ok := WorkspaceAddress(info.URL); ok {
 				p.manual.Store(&ManualState{URL: address})
 			}
 			s.workspacePages[info.TargetID] = p

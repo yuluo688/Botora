@@ -151,7 +151,7 @@ flowchart TB
 
 | Module | Key Files | Entry Points | Responsibility |
 | --- | --- | --- | --- |
-| **CLI & Tray** | [cmd/botora/main.go](../cmd/botora/main.go)<br>[cmd/botora/update.go](../cmd/botora/update.go)<br>[cmd/botora-tray/main_windows.go](../cmd/botora-tray/main_windows.go) | `run()`, `serveInstance()`<br>`runUpdateCLI()` | Non-root & origin validation, child env sanitization, server lifecycle, update helper & Windows tray |
+| **CLI & Tray** | [cmd/botora/main.go](../cmd/botora/main.go)<br>[cmd/botora/update.go](../cmd/botora/update.go)<br>[cmd/botora-tray/main_windows.go](../cmd/botora-tray/main_windows.go) | `run()`, `serveInstance()`<br>`runUpdateCLI()` | Origin validation, child env sanitization, server lifecycle, update helper & Windows tray |
 | **Config & Storage** | [internal/config/config.go](../internal/config/config.go)<br>[internal/store/store.go](../internal/store/store.go)<br>[internal/store/schema.go](../internal/store/schema.go)<br>[internal/store/schema.sql](../internal/store/schema.sql)<br>[internal/store/tasks.go](../internal/store/tasks.go)<br>[internal/store/groups.go](../internal/store/groups.go) | `config.Load()`<br>`store.Open()`, `initDB()`<br>`ClaimNext()`, `Transition()`<br>`AdvanceGroupRun()` | Strict JSON decoding, `v2` schema initialization, optimistic task claiming & group run progression |
 | **Encryption & Vaults** | [internal/appsecret/crypto.go](../internal/appsecret/crypto.go)<br>[internal/appsettings/settings.go](../internal/appsettings/settings.go)<br>[internal/appsettings/website_logins.go](../internal/appsettings/website_logins.go) | `Vault.Load()` / `Save()`<br>`WebsiteVault` | AES-GCM encrypted persistence with `.application-key` for API keys, MCP secrets & login/personal vaults |
 | **HTTP & Signaling** | [internal/httpapi/server.go](../internal/httpapi/server.go)<br>[internal/httpapi/auth.go](../internal/httpapi/auth.go) & `setup.go`<br>[internal/httpapi/chat.go](../internal/httpapi/chat.go) & `events.go`<br>[internal/httpapi/control.go](../internal/httpapi/control.go) & `desktop_rtc.go`<br>[internal/httpapi/settings.go](../internal/httpapi/settings.go) | `NewApplication()`, `auth()`<br>`submitMessage()`, `events()`<br>`control()`, `runDesktopPeer()`<br>`NewApplicationSettings()` | Cookie + Origin + CSRF enforcement, CSP headers, SSE streaming, WS/WebRTC takeover & hot-reloaded settings |
@@ -177,7 +177,7 @@ flowchart TB
 
 ### 4.1 Server Startup Chain ([cmd/botora/main.go](../cmd/botora/main.go))
 
-1. Load config via `config.Load()` (validates `listen`, `public_origin`, `allowed_origins`, optional `remote_access`/`tailscale`, `login_client_ip_header`, `desktop_video_ip`, and `limits`), rejecting `euid == 0`.
+1. Load config via `config.Load()` (validates `listen`, `public_origin`, `allowed_origins`, optional `remote_access`/`tailscale`, `login_client_ip_header`, `desktop_video_ip`, and `limits`).
 2. Sample host memory and configure soft Go heap target (`configureRuntimeMemory()`), then bind the TCP listener.
 3. Acquire data directory lock `platform.LockData(cfg.DataDir)` (`.botora.lock`), open SQLite checking `user_version = 2` ([schema.sql](../internal/store/schema.sql)), and run `db.Recover()`.
 4. Start the controlled public-web egress proxy `browser.StartEgressProxy()`, shared `browser.Manager`, and persistent `WorkspaceProfiles` (`browser.NewDirectWorkspaceProfiles`).

@@ -31,7 +31,7 @@
 
 - **Linux systemd**：运行 `sudo systemctl status botora.service` 与 `sudo journalctl -u botora.service -b -n 80 --no-pager` 查看日志。
 - **独立运行**：检查终端是否提示端口被占用（`:8787`），或配置文件存在未知字段（`DisallowUnknownFields`）。确认 `listen`、`public_origin` 与浏览器打开的地址一致。
-- **以 `root` 用户启动被拒绝**：Botora 出于安全原因强制拒绝 `euid == 0` 运行，以确保 Chromium 保持沙箱隔离，请切换为普通账户运行。
+- **Linux root 下的 Chromium 启动**默认使用 `--no-sandbox`。如果 Bot 显式设置 `no_sandbox: false`，Chromium 可能拒绝启动。下次启动时可省略该参数，使用 Linux root 下的默认值。
 
 ### 重启服务后提示重新初始化管理员密码？
 
