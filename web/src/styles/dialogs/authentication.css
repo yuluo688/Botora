@@ -1,0 +1,153 @@
+/* Authentication */
+.signin,
+.session-status {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 24px;
+  background: var(--main);
+}
+
+.session-status {
+  color: var(--muted);
+  text-align: center;
+}
+
+.session-status [role="status"] {
+  animation: show-session-status 0s 200ms both;
+}
+
+@keyframes show-session-status {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.signin .login.panel {
+  width: min(484px, 100%);
+  margin: 0;
+  padding: 32px;
+  border: 1px solid var(--line-strong);
+  border-radius: 17px;
+  background: var(--surface);
+  box-shadow: var(--signin-shadow);
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 19px;
+  line-height: 26px;
+}
+
+.auth-brand strong {
+  font-weight: 700;
+}
+
+.auth-locale-select {
+  margin-left: auto;
+}
+
+.signin .login h1 {
+  margin: 16px 0 22px;
+  font-size: 25px;
+  line-height: 35px;
+  font-weight: 700;
+}
+
+.auth-form {
+  display: grid;
+  gap: 12px;
+}
+
+.auth-field,
+.modal-field {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.auth-field > label,
+.modal-field > label {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.auth-field input,
+.modal-field input,
+.modal-field .dark-select-trigger {
+  width: 100%;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--main);
+}
+
+.auth-field .input-with-action input {
+  padding-right: 56px;
+}
+
+.password-requirements {
+  margin: 0;
+  color: var(--muted);
+}
+
+.password-requirements[data-ok="false"],
+.auth-match {
+  color: var(--warn-text);
+}
+
+.password-requirements[data-ok="true"],
+.auth-match[data-ok="true"] {
+  color: var(--accent);
+}
+
+.auth-match {
+  margin: 0;
+}
+
+.auth-form .accent {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  margin-top: 12px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.auth-feedback {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  margin: 4px 0 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.auth-feedback svg {
+  flex: none;
+}
+
+.auth-feedback-warn {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}

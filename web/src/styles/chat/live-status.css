@@ -1,0 +1,191 @@
+/* Active working indicator, terminal note & cross-bot exchanges */
+.bot-live-status {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 6px 12px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 13px;
+  color: var(--muted);
+  max-width: 100%;
+}
+
+.bot-live-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.bot-live-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.bot-live-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bot-live-actions .text-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
+  padding: 1px 4px;
+  font-size: 12px;
+}
+
+.bot-live-actions .bot-live-process-btn {
+  color: var(--faint);
+  gap: 2px;
+}
+
+.bot-live-actions .bot-live-process-btn:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.bot-terminal-note {
+  padding: 8px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 13px;
+  color: var(--muted);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.bot-terminal-note[data-state='failed'] {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+.stop-task-btn {
+  color: var(--danger-text);
+}
+
+.stop-task-btn:hover:not(:disabled) {
+  color: var(--danger-hover);
+}
+
+.step-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+  animation: botora-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes botora-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+.bot-exchanges {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.bot-exchange-item {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bot-exchange-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.bot-exchange-head .bot-avatar {
+  width: 18px;
+  height: 18px;
+}
+
+.bot-exchange-head .badge {
+  margin-left: auto;
+}
+
+.bot-exchange-prompt,
+.bot-exchange-reply {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.bot-exchange-prompt {
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
+.bot-exchange-reply {
+  color: var(--text);
+  min-width: 0;
+}
+
+.bot-exchange-reply .markdown-text :is(h2, h3, h4, h5, h6) {
+  margin: 12px 0 6px;
+  line-height: 1.45;
+}
+
+.bot-exchange-reply .markdown-text h2 {
+  font-size: 15px;
+}
+
+.bot-exchange-reply .markdown-text h3 {
+  font-size: 14px;
+}
+
+.bot-exchange-reply .markdown-text :is(h4, h5, h6) {
+  font-size: 13px;
+}
+
+.bot-exchange-reply .markdown-text ul,
+.bot-exchange-reply .markdown-text ol {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+
+.bot-exchange-reply .markdown-text li {
+  margin: 3px 0;
+}
+
+.bot-exchange-reply .markdown-text blockquote {
+  margin: 8px 0;
+  padding-left: 10px;
+}
+
+.bot-exchange-reply .markdown-text .code-block {
+  margin: 8px 0;
+  max-width: 100%;
+}

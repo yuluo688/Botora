@@ -75,7 +75,7 @@ describe('session check on page load', () => {
     expect(wrapper.find('.signin').exists()).toBe(false)
   })
 
-  it('shows 密码错误 on invalid login and switches to setup if server reports setup_required', async () => {
+  it('shows 密码错误 on invalid login and follows the server setup state', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -86,6 +86,9 @@ describe('session check on page load', () => {
         }
         if (url === '/api/setup' && method === 'GET') {
           return Response.json({ required: false, password_minimum: 8, setup_link_required: false })
+        }
+        if (url === '/api/setup' && method === 'POST') {
+          return Response.json({ code: 'already_initialized', message: '管理员密码已设置' }, { status: 409 })
         }
         if (url === '/api/session' && method === 'POST') {
           const body = JSON.parse(String(init?.body ?? '{}')) as { password?: string }
@@ -115,6 +118,13 @@ describe('session check on page load', () => {
     await flushPromises()
     expect(wrapper.find('#setup-password').exists()).toBe(true)
     expect(wrapper.get('.auth-feedback.error').text()).toBe('尚未设置管理员密码，请先完成首次初始化')
+
+    await wrapper.get('#setup-password').setValue('Setup1!X')
+    await wrapper.get('#confirm-password').setValue('Setup1!X')
+    await wrapper.get('form.auth-form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('#setup-password').exists()).toBe(false)
+    expect((wrapper.get('#password').element as HTMLInputElement).value).toBe('')
   })
 
   it('restores a cookie session on reload and shows login after revocation', async () => {

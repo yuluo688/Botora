@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
-  changeAdminPassword,
   getAppSettings,
   saveAppSettings,
   testModelProvider,
@@ -14,7 +13,6 @@ import { useLocale, type LocalePreference } from '@/composables/useLocale'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import { themeOptions, useTheme, type ThemePreference } from '@/composables/useTheme'
 import { formatErrorMessage } from '@/utils/format'
-import { describePasswordPolicy, passwordValidationError } from '@/utils/password'
 import {
   analyzeEndpoint,
   blankProvider,
@@ -50,6 +48,7 @@ import {
   type TailscaleConfig,
   type UpdateChannel,
 } from '@/types'
+import AdminPasswordSettingsTab from './AdminPasswordSettingsTab.vue'
 import ChatGPTOAuthPanel from './ChatGPTOAuthPanel.vue'
 import MCPSettingsTab from './MCPSettingsTab.vue'
 import PasswordVaultTab from './PasswordVaultTab.vue'
@@ -99,6 +98,7 @@ const customModelInput = ref<HTMLInputElement | null>(null)
 const mcpTab = ref<InstanceType<typeof MCPSettingsTab> | null>(null)
 const skillTab = ref<InstanceType<typeof SkillSettingsTab> | null>(null)
 const vaultTab = ref<InstanceType<typeof PasswordVaultTab> | null>(null)
+const passwordTab = ref<InstanceType<typeof AdminPasswordSettingsTab> | null>(null)
 
 const PROTOCOL_OPTIONS = [
   { value: 'responses', label: 'OpenAI Responses' },
@@ -224,16 +224,7 @@ const modelBusy = ref(false)
 const modelError = ref('')
 const modelNotice = ref('')
 
-const passwordBusy = ref(false)
-const passwordError = ref('')
-const passwordNotice = ref('')
-const current = ref('')
-const next = ref('')
-const confirmPassword = ref('')
 const showApiKey = ref(false)
-const showCurrentPassword = ref(false)
-const showNewPassword = ref(false)
-const showConfirmPassword = ref(false)
 const confirmDiscard = ref(false)
 const confirmDeleteProvider = ref(false)
 
@@ -276,7 +267,7 @@ function isDraftModified(): boolean {
 }
 
 const anyBusy = computed(
-  () => loading.value || modelBusy.value || mcpBusy.value || passwordBusy.value || probeBusy.value || vaultBusy.value || remoteBusy.value || remotePrefsBusy.value || updateBusy.value || updatePrefsBusy.value || systemBusy.value,
+  () => loading.value || modelBusy.value || mcpBusy.value || passwordTab.value?.busy || probeBusy.value || vaultBusy.value || remoteBusy.value || remotePrefsBusy.value || updateBusy.value || updatePrefsBusy.value || systemBusy.value,
 )
 
 const isModelDirty = computed(() => {
@@ -294,12 +285,8 @@ const isModelDirty = computed(() => {
   return listDirty
 })
 
-const isPasswordDirty = computed(() =>
-  Boolean(current.value || next.value || confirmPassword.value),
-)
-
 const hasUnsavedChanges = computed(
-  () => isModelDirty.value || isPasswordDirty.value || mcpDirty.value || skillDirty.value || vaultDirty.value || remoteDirty.value || updateDirty.value,
+  () => isModelDirty.value || passwordTab.value?.hasUnsavedChanges || mcpDirty.value || skillDirty.value || vaultDirty.value || remoteDirty.value || updateDirty.value,
 )
 
 watch(hasUnsavedChanges, (dirty) => {
@@ -497,28 +484,9 @@ const mergedModelOptions = computed(() => {
   return out
 })
 
-const passwordIssue = computed(() => passwordValidationError(next.value, props.session.password_minimum))
-
-const passwordMatchState = computed<'empty' | 'match' | 'mismatch'>(() => {
-  if (!confirmPassword.value) return 'empty'
-  return next.value === confirmPassword.value ? 'match' : 'mismatch'
-})
-
 function clearModelFeedback(): void {
   modelError.value = ''
   modelNotice.value = ''
-}
-
-function clearPasswordFeedback(): void {
-  passwordError.value = ''
-  passwordNotice.value = ''
-}
-
-function resetPasswordVisibility(): void {
-  showApiKey.value = false
-  showCurrentPassword.value = false
-  showNewPassword.value = false
-  showConfirmPassword.value = false
 }
 
 function emitCloseOnce(): void {
@@ -552,10 +520,8 @@ function forceClose(): void {
   pendingLeave = null
   confirmDiscard.value = false
   confirmDeleteProvider.value = false
-  resetPasswordVisibility()
-  current.value = ''
-  next.value = ''
-  confirmPassword.value = ''
+  showApiKey.value = false
+  passwordTab.value?.reset()
   if (dialog.value?.open) {
     closeDialogSilently()
     queueMicrotask(() => {
@@ -1098,37 +1064,10 @@ function resetListChanges(): void {
   receive({ settings: savedSettings.value, session: props.session, notice: settingsNotice.value })
 }
 
-async function updatePassword(): Promise<void> {
-  if (passwordBusy.value) return
-  clearPasswordFeedback()
-  if (passwordIssue.value) {
-    passwordError.value = passwordIssue.value
-    return
-  }
-  if (next.value !== confirmPassword.value) {
-    passwordError.value = t('auth.passwordsMismatch')
-    return
-  }
-  passwordBusy.value = true
-  try {
-    const updatedSession = await changeAdminPassword({
-      current_password: current.value,
-      new_password: next.value,
-      confirm_password: confirmPassword.value,
-    })
-    emit('session', updatedSession)
-    current.value = ''
-    next.value = ''
-    confirmPassword.value = ''
-    resetPasswordVisibility()
-    confirmDiscard.value = false
-    passwordNotice.value = t('settings.passwordUpdatedNotice')
-  } catch (err) {
-    if (err instanceof ApiError && err.status === 401) emit('expired')
-    else passwordError.value = formatErrorMessage(err)
-  } finally {
-    passwordBusy.value = false
-  }
+function handlePasswordUpdated(session: SessionInfo): void {
+  emit('session', session)
+  showApiKey.value = false
+  confirmDiscard.value = false
 }
 
 function switchTab(tab: SettingsTab): void {
@@ -1877,119 +1816,15 @@ defineExpose({ requestLeave, hasUnsavedChanges, isSubpage })
 
         <!-- 管理员密码 -->
         <section v-show="activeTab === 'password'" class="app-settings-panel" :aria-label="t('auth.adminPassword')">
-          <div class="settings-panel-head">
-            <h3>{{ page ? t('settings.updateAdminPasswordHeading') : (mobile ? t('auth.adminPassword') : t('settings.updateAdminPasswordHeading')) }}</h3>
-          </div>
-
-          <form class="bot-settings password-settings" autocomplete="off" @submit.prevent="updatePassword">
-            <section class="modal-card password-validation">
-              <h4>{{ t('settings.passwordValidationHeading') }}</h4>
-              <div class="modal-card-content settings-fields">
-                <div class="settings-field">
-                  <label for="current-password">{{ t('settings.currentPasswordLabel') }}</label>
-                  <div class="input-with-action">
-                    <input
-                      id="current-password"
-                      v-model="current"
-                      :type="showCurrentPassword ? 'text' : 'password'"
-                      autocomplete="current-password"
-                      :placeholder="t('settings.currentPasswordPlaceholder')"
-                      required
-                      :disabled="passwordBusy"
-                      @input="clearPasswordFeedback"
-                    >
-                    <button
-                      type="button"
-                      class="input-visibility-btn"
-                      @click="showCurrentPassword = !showCurrentPassword"
-                    >
-                      {{ showCurrentPassword ? t('auth.hide') : t('auth.show') }}
-                    </button>
-                  </div>
-                </div>
-
-                <div class="password-fields">
-                  <div class="settings-field">
-                    <label for="next-password">{{ t('auth.newPassword') }}</label>
-                    <div class="input-with-action">
-                      <input
-                        id="next-password"
-                        v-model="next"
-                        :type="showNewPassword ? 'text' : 'password'"
-                        autocomplete="new-password"
-                        :placeholder="t('auth.newPasswordPlaceholder')"
-                        aria-describedby="next-password-requirements"
-                        required
-                        :disabled="passwordBusy"
-                        @input="clearPasswordFeedback"
-                      >
-                      <button
-                        type="button"
-                        class="input-visibility-btn"
-                        @click="showNewPassword = !showNewPassword"
-                      >
-                        {{ showNewPassword ? t('auth.hide') : t('auth.show') }}
-                      </button>
-                    </div>
-                    <p id="next-password-requirements" class="small password-requirements" :data-ok="next ? !passwordIssue : undefined">
-                      {{ next ? (passwordIssue || t('auth.passwordMatchesPolicy')) : describePasswordPolicy(session.password_minimum) }}
-                    </p>
-                  </div>
-
-                  <div class="settings-field">
-                    <div class="settings-label-row">
-                      <label for="confirm-next-password">{{ t('auth.confirmNewPassword') }}</label>
-                      <span
-                        v-if="passwordMatchState !== 'empty'"
-                        class="settings-key-status"
-                        :data-tone="passwordMatchState === 'match' ? 'ok' : 'warn'"
-                      >
-                        {{ passwordMatchState === 'match' ? t('auth.passwordsMatch') : t('auth.passwordsMismatch') }}
-                      </span>
-                    </div>
-                    <div class="input-with-action">
-                      <input
-                        id="confirm-next-password"
-                        v-model="confirmPassword"
-                        :type="showConfirmPassword ? 'text' : 'password'"
-                          autocomplete="new-password"
-                          :placeholder="t('auth.confirmPasswordPlaceholder')"
-                        required
-                        :disabled="passwordBusy"
-                        @input="clearPasswordFeedback"
-                      >
-                      <button
-                        type="button"
-                        class="input-visibility-btn"
-                        @click="showConfirmPassword = !showConfirmPassword"
-                      >
-                        {{ showConfirmPassword ? t('auth.hide') : t('auth.show') }}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            <div class="settings-footer">
-              <div class="settings-footer-status">
-                <p v-if="passwordError" class="error small" role="alert">{{ passwordError }}</p>
-                <p v-else-if="passwordNotice" class="settings-notice small" role="status">
-                  <Icon name="check" :size="13" /> {{ passwordNotice }}
-                </p>
-              </div>
-              <div class="settings-footer-actions">
-                <button v-if="!page" type="button" :disabled="passwordBusy" @click="requestClose">{{ t('common.close') }}</button>
-                <button
-                  type="submit"
-                  class="accent"
-                  :disabled="passwordBusy || !current || Boolean(passwordIssue) || !confirmPassword"
-                >
-                  {{ passwordBusy ? t('settings.updatingPassword') : t('settings.updatePasswordBtn') }}
-                </button>
-              </div>
-            </div>
-          </form>
+          <AdminPasswordSettingsTab
+            ref="passwordTab"
+            :password-minimum="session.password_minimum"
+            :page="page"
+            :mobile="mobile"
+            @close="requestClose"
+            @expired="emit('expired')"
+            @session="handlePasswordUpdated"
+          />
         </section>
           </div>
         </div>

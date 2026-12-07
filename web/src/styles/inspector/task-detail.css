@@ -1,0 +1,56 @@
+/* Task detail */
+.task-inspector > .back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  margin-bottom: 6px;
+}
+
+.diagnostics h2,
+.events h2 {
+  margin: 2px 0 8px;
+}
+
+:is(.diagnostics, .events, .settings-section) summary {
+  cursor: pointer;
+  padding: 4px 0;
+  font-weight: 700;
+}
+
+.diagnostics details {
+  margin: 6px 0;
+}
+
+.diagnostics footer,
+.workflow-item footer {
+  margin-top: 6px;
+}
+
+.workflow-item {
+  margin: 8px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  overflow-wrap: anywhere;
+}
+
+.detail h1 {
+  font-size: 1.16rem;
+  margin: 8px 0;
+}
+
+.events ol {
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+  font-size: 0.87rem;
+}
+
+.events li {
+  margin: 5px 0;
+}
+
+.events time {
+  color: var(--muted);
+  margin-right: 6px;
+}

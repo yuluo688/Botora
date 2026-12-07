@@ -370,6 +370,13 @@ describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
     expect(wrapper.find('form.password-settings').isVisible()).toBe(true)
 
     await wrapper.find('#current-password').setValue('old-password-1234')
+    expect(wrapper.find('.settings-dirty-badge').exists()).toBe(true)
+    await wrapper.get('form.password-settings .settings-footer-actions button[type="button"]').trigger('click')
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(document.querySelector('.confirm-dialog h2')?.textContent).toBe('放弃未保存的设置？')
+    document.querySelector<HTMLButtonElement>('.confirm-dialog footer button:first-child')?.click()
+    await flushPromises()
+
     await wrapper.find('#next-password').setValue('short')
     await wrapper.find('#confirm-next-password').setValue('short')
     await wrapper.find('form.password-settings').trigger('submit')
@@ -389,6 +396,7 @@ describe('ApplicationSettings component (V3 list-first multi-provider)', () => {
 
     expect(wrapper.find('form.password-settings .settings-notice').text()).toContain('密码已更新')
     expect(wrapper.emitted('session')?.[0]?.[0]).toMatchObject({ csrf: 'rotated-456' })
+    expect(wrapper.find('.settings-dirty-badge').exists()).toBe(false)
     wrapper.unmount()
   })
 

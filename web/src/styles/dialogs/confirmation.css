@@ -1,0 +1,127 @@
+/* Confirmation and website dialogs */
+.action-dialog {
+  --action-dialog-rule: transparent;
+  width: 454px;
+  max-width: calc(100% - 40px);
+  min-height: 233px;
+  padding: 17px 23px 0;
+  border: 1px solid var(--menu-line);
+  border-radius: 16px;
+  background: var(--menu);
+  color: var(--text);
+  box-shadow: var(--shadow-dialog);
+}
+
+.action-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.action-dialog--divided {
+  --action-dialog-rule: var(--line);
+}
+
+.confirm-glyph {
+  --confirm-glyph-fill: var(--danger-soft);
+  background: var(--confirm-glyph-fill);
+  color: var(--danger-text);
+}
+
+.confirm-glyph svg {
+  --icon-bg: var(--confirm-glyph-fill);
+}
+
+.action-dialog-title {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  gap: 11px;
+  margin-bottom: 13px;
+}
+
+.action-dialog-title h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 19px;
+  line-height: 26px;
+  font-weight: 700;
+}
+
+.action-dialog-title > .icon-button {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  margin-inline-end: -2px;
+}
+
+.action-dialog-body {
+  border-top: 1px solid var(--action-dialog-rule);
+  padding: 12px 0 16px;
+}
+
+.action-dialog-body p {
+  margin: 0;
+  white-space: pre-line;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.action-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: auto;
+  border-top: 1px solid var(--action-dialog-rule);
+  padding: 12px 0;
+}
+
+.action-dialog-actions button {
+  min-width: 88px;
+  height: 40px;
+}
+
+.action-dialog-actions .secondary-action {
+  border-color: var(--line-strong);
+}
+
+.action-dialog-actions button:last-child {
+  min-width: 100px;
+}
+
+.action-dialog-body .error {
+  margin-top: 8px;
+  color: var(--danger-text);
+}
+
+@media (max-width: 850px) {
+  .action-dialog {
+    min-height: 220px;
+  }
+
+  .action-dialog-actions {
+    gap: 10px;
+    padding-block: 8px;
+  }
+
+  .action-dialog-actions button {
+    height: 38px;
+    min-height: 38px;
+    border-radius: 9px;
+  }
+}
+
+.danger-button {
+  min-width: 90px;
+  border-color: var(--danger-text);
+  background: var(--danger-text);
+  color: var(--danger-ink);
+}
+
+button.danger-button:hover:not(:disabled) {
+  border-color: var(--danger-hover);
+  background: var(--danger-hover);
+  color: var(--danger-ink);
+}

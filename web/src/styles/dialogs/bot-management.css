@@ -1,0 +1,253 @@
+.manage-panels .manage-nav {
+  gap: 4px;
+}
+
+.manage-panels .manage-body .bot-profile {
+  padding: 0;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.manage-panels .bot-profile .profile-heading {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  min-height: 72px;
+  margin: 0 0 20px;
+  padding: 12px 10px 12px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 11px;
+  background: var(--tile);
+}
+
+.profile-heading .bot-avatar {
+  width: 40px;
+  height: 40px;
+  flex: none;
+}
+
+.manage-panels .bot-profile .profile-heading h3 {
+  overflow: hidden;
+  flex: 1;
+  font-size: 14px;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-heading button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding-inline: 10px;
+  white-space: nowrap;
+}
+
+.manage-panels .bot-profile form {
+  display: grid;
+  gap: 12px;
+}
+
+.manage-panels .bot-profile form > .modal-field {
+  margin: 0;
+}
+
+.manage-panels .bot-profile textarea {
+  min-height: 64px;
+}
+
+.bot-profile .modal-field small {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.manage-panels .bot-profile footer,
+.bot-preferences footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.manage-panels .bot-profile footer button {
+  min-width: 112px;
+  height: 40px;
+  margin-left: auto;
+}
+
+.bot-preferences footer .preference-notice {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.bot-preferences .preference-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.bot-preferences .preference-actions button {
+  min-width: 112px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.bot-preferences .preference-delete {
+  color: var(--danger-text);
+  border-color: color-mix(in srgb, var(--danger-text) 28%, var(--line-strong));
+  background: transparent;
+}
+
+.bot-preferences .preference-delete:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger-text) 45%, var(--line-strong));
+  color: var(--danger-text);
+}
+
+.manage-panels .bot-preferences {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.manage-panels .routine-panel {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.routine-panel > .section-header {
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.routine-panel > .section-header h2 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.routine-panel .routine-item {
+  margin: -1px 0 0;
+  padding: 0 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  background: transparent;
+}
+
+.routine-panel .routine-item:first-of-type {
+  border-radius: 10px 10px 0 0;
+}
+
+.routine-panel .routine-item:last-of-type {
+  border-radius: 0 0 10px 10px;
+}
+
+.routine-panel .routine-item:only-of-type {
+  border-radius: 10px;
+}
+
+.routine-panel .routine-item summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: 62px;
+  gap: 9px;
+  padding: 8px 0;
+}
+
+.routine-panel .routine-item summary span {
+  min-width: 0;
+}
+
+.routine-panel .routine-item[open] .routine-disclosure-icon {
+  transform: rotate(90deg);
+}
+
+.routine-panel .routine-item > p {
+  margin: 0 0 6px 26px;
+  overflow-wrap: anywhere;
+}
+
+.routine-panel .routine-item footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 6px 26px;
+}
+
+.routine-item footer button {
+  display: inline-flex;
+  gap: 5px;
+  min-height: 32px;
+}
+
+.routine-delete {
+  margin-left: auto;
+}
+
+.inspector:not(.expanded-workspace .inspector) .manage-panels .manage-nav {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr) minmax(0, 1.2fr);
+  gap: 4px;
+  min-height: 40px;
+  padding: 3px;
+  background: var(--main);
+}
+
+.inspector:not(.expanded-workspace .inspector) .manage-panels .manage-nav button {
+  min-height: 32px;
+  justify-content: center;
+  gap: 5px;
+  padding-inline: 4px;
+  white-space: nowrap;
+}
+
+.inspector:not(.expanded-workspace .inspector) .manage-panels .manage-nav button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+@media (max-width: 420px) {
+  .group-dialog .group-member-picker {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bot-dialog .create-actions.modal-actions,
+  .app-settings .settings-footer {
+    flex-wrap: wrap;
+  }
+
+  .modal-actions .error {
+    flex-basis: 100%;
+  }
+
+  .app-settings .settings-footer-actions:has(> .settings-danger-action) {
+    flex-basis: 100%;
+    flex-wrap: wrap;
+  }
+
+  .app-settings .settings-footer .settings-footer-actions .settings-danger-action {
+    margin-right: auto;
+  }
+}

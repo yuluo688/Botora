@@ -1,0 +1,149 @@
+/* Remote browser viewer */
+.view-head,
+.control-row,
+.input-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.view-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+  padding-bottom: 8px;
+}
+
+.view-head-main,
+.view-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.view-head-main strong {
+  font-size: 13px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.host-security-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--tile);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+  max-width: 220px;
+}
+
+.host-security-badge span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.host-security-badge[data-https="true"] svg {
+  color: var(--accent);
+}
+
+.screen {
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  background: var(--tile);
+  border-radius: 9px;
+  overflow: hidden;
+}
+
+.screen :is(canvas, .viewer-video) {
+  display: block;
+  width: min(100%, var(--frame-width, 520px), calc(62dvh * var(--frame-ratio, 0.6842)));
+  height: auto;
+  touch-action: none;
+}
+
+.controls {
+  padding: 7px 0;
+}
+
+.controls:empty,
+.viewer .controls:has(.control-row:empty) {
+  display: none;
+}
+
+.input-row {
+  padding-block: 6px;
+}
+
+.input-row input {
+  flex: 1;
+  min-width: 95px;
+}
+
+.input-row button {
+  margin: 0;
+}
+
+.handback {
+  flex: none;
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+  padding: 8px 14px max(8px, env(safe-area-inset-bottom));
+  background: var(--surface);
+}
+
+.handback small {
+  flex: 1;
+  min-width: 100px;
+}
+
+.browser-toolbar {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 8px 0 5px;
+}
+
+.browser-buttons,
+.browser-address {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.browser-address {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.browser-address input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+}
+
+.browser-buttons button,
+.browser-address button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.credential-card {
+  margin: 8px 0;
+  padding: 10px;
+}
+
+.credential-card p {
+  margin: 6px 0;
+}

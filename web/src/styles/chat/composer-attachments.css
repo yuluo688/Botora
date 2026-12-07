@@ -1,0 +1,181 @@
+/* OpenBot & Grok style chat enhancements, image uploads, live step cards, and group chat */
+.chat {
+  position: relative;
+}
+
+.drop-overlay {
+  position: absolute;
+  inset: 14px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 2px dashed var(--accent);
+  border-radius: 14px;
+  background: var(--drop-overlay-bg);
+  backdrop-filter: blur(6px);
+  color: var(--text);
+  pointer-events: none;
+}
+
+.composer-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 12px 2px;
+}
+
+.composer-image-chip {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--tile);
+  overflow: hidden;
+  flex: none;
+}
+
+.composer-image-chip img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.composer-image-remove {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--media-pill-bg);
+  color: var(--media-pill-ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.composer-file-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  max-width: 220px;
+  padding: 6px 26px 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--tile);
+  flex: none;
+}
+
+.composer-file-chip.failed {
+  border-color: color-mix(in srgb, var(--danger-text) 28%, var(--danger-soft));
+  background: var(--danger-soft);
+}
+
+.composer-file-chip:has(.composer-file-icon) {
+  height: 48px;
+}
+
+.composer-file-icon {
+  flex: none;
+  color: var(--info-text);
+}
+
+.composer-file-chip.failed .composer-file-icon {
+  color: var(--danger-text);
+}
+
+.composer-file-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.composer-file-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.composer-file-state {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.composer-file-state.error {
+  color: var(--danger-text);
+}
+
+.composer-file-remove {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.composer-file-remove:hover {
+  background: var(--tile-hover);
+  color: var(--text);
+}
+
+.composer-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 10px;
+}
+
+.composer-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.composer-tool-btn:hover:not(:disabled) {
+  background: var(--tile-hover);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.composer-tool-btn[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}

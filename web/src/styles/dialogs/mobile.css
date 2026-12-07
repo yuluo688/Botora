@@ -1,0 +1,773 @@
+@media (max-width: 600px) {
+  .signin {
+    padding: 12px;
+  }
+
+  .signin .login.panel {
+    padding: 20px 16px 22px;
+    background: var(--surface-elevated);
+  }
+
+  .signin .login h1 {
+    margin: 38px 0 24px;
+    font-size: 26px;
+    line-height: 36px;
+  }
+
+  .signin .auth-brand .app-logo {
+    width: 37px;
+    height: 37px;
+  }
+
+  .signin .login.auth-unlock h1 {
+    margin: 48px 0 36px;
+  }
+
+  .auth-unlock .auth-form .accent {
+    margin-top: 31px;
+  }
+
+  .auth-form .auth-submit-icon {
+    display: none;
+  }
+
+  .auth-form .input-visibility-btn {
+    right: 6px;
+    min-height: 32px;
+    height: 32px;
+    padding: 0 10px;
+  }
+
+  .auth-field input,
+  .auth-form .accent {
+    min-height: 44px;
+  }
+
+  dialog.bot-dialog.bot-form-dialog,
+  dialog.bot-dialog.group-dialog {
+    inset: auto 0 0;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    height: calc(100dvh - 20px);
+    min-height: 0;
+    max-height: none;
+    margin: 0;
+    border-radius: 20px 20px 0 0;
+    background: var(--surface-elevated);
+  }
+
+  dialog.bot-dialog.group-dialog {
+    height: min(730px, calc(100dvh - 28px));
+  }
+
+  .bot-dialog .section-header.modal-header {
+    position: relative;
+    height: 60px;
+    padding: 12px 12px 0 16px;
+  }
+
+  .bot-dialog .section-header.modal-header::before {
+    content: "";
+    position: absolute;
+    inset: 8px calc(50% - 16px) auto;
+    width: 32px;
+    height: 4px;
+    border-radius: 3px;
+    background: var(--faint);
+  }
+
+  .bot-dialog .section-header.modal-header h2 {
+    font-size: 18px;
+    line-height: 26px;
+  }
+
+  .bot-dialog .create-actions.modal-actions {
+    min-height: 58px;
+    padding: 10px 16px max(10px, env(safe-area-inset-bottom));
+    background: var(--surface-elevated);
+  }
+
+  .create-actions.modal-actions > button {
+    height: 38px;
+    min-height: 38px;
+    min-width: 82px;
+    border-radius: 9px;
+  }
+
+  .create-actions.modal-actions > :is(button.quiet, button.text-button) {
+    border: 1px solid var(--line-strong);
+    background: var(--tile);
+    color: var(--muted);
+  }
+
+  .create-actions.modal-actions > button.accent {
+    min-width: 112px;
+  }
+
+  .group-dialog .create-actions.modal-actions {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+  }
+
+  .group-dialog .modal-actions .error {
+    grid-column: 1 / -1;
+  }
+
+  .bot-form-content,
+  .group-form-content {
+    padding: 16px;
+  }
+
+  .group-form-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .group-member-option {
+    gap: 6px;
+    padding-inline: 7px;
+  }
+
+  .bot-profile-grid,
+  .bot-permissions-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .bot-form-content > .bot-permissions-grid {
+    margin-top: 14px;
+  }
+
+  .bot-profile-grid .modal-card,
+  .bot-permissions-grid .modal-card {
+    border: 0;
+    background: transparent;
+  }
+
+  .bot-profile-grid .modal-card > h3 {
+    display: none;
+  }
+
+  .bot-form-content :is(.bot-profile-grid, .bot-permissions-grid) .modal-card-content {
+    padding: 0;
+  }
+
+  .bot-profile-grid .bot-profile-preview {
+    grid-row: 1;
+    min-height: 62px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+  }
+
+  .bot-profile-preview .modal-card-content {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 100%;
+  }
+
+  .bot-profile-preview .modal-card-content::before {
+    content: "外观";
+    order: 1;
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 650;
+  }
+
+  .bot-profile-preview strong {
+    display: none;
+  }
+
+  .bot-profile-avatar {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+  }
+
+  .bot-profile-avatar .bot-avatar.bot-avatar-custom {
+    border-radius: 10px;
+  }
+
+  .bot-profile-preview button {
+    order: 2;
+    margin-left: auto;
+  }
+
+  .bot-appearance-desktop-label {
+    display: none;
+  }
+
+  .bot-appearance-mobile-label {
+    display: inline;
+  }
+
+  .bot-profile-grid textarea {
+    min-height: 66px;
+  }
+
+  .bot-permissions-grid .modal-card > h3 {
+    min-height: 0;
+    padding: 0;
+    margin-bottom: 8px;
+    border: 0;
+    font-size: 14px;
+  }
+
+  .bot-permissions-host .modal-card-content {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .bot-permissions-host .modal-field > label {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  .bot-permissions-host p {
+    display: none;
+  }
+
+  .bot-permissions-grid .provider-check-grid {
+    justify-items: stretch;
+  }
+
+  .bot-permissions-grid .provider-check-grid.modal-card-content .provider-check-pill {
+    min-height: 42px;
+    padding: 0 12px;
+    border-color: var(--line);
+    background: var(--surface);
+    font-weight: 650;
+  }
+
+  .bot-permissions-grid .provider-check-grid.modal-card-content .provider-check-pill:has(input:checked) {
+    border-color: var(--accent-soft);
+    background: var(--accent-soft);
+  }
+
+  .bot-permissions-grid .provider-check-pill > input {
+    order: 2;
+    margin-left: auto;
+  }
+
+  .bot-permissions-grid .provider-check-pill > input:not(:checked):not(:focus-visible) {
+    opacity: 0;
+  }
+
+  .permission-item-icon {
+    display: block;
+  }
+
+  .appearance-editor {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .appearance-preview > h3,
+  .appearance-stage small {
+    display: none;
+  }
+
+  .appearance-preview .modal-card-content {
+    gap: 0;
+    justify-items: center;
+    padding: 10px;
+  }
+
+  .appearance-stage {
+    width: 116px;
+    min-height: 116px;
+    border: 0;
+    margin: 0;
+    padding: 10px;
+    border-radius: 24px;
+    background: var(--accent-soft);
+  }
+
+  .appearance-stage .bot-avatar.bot-avatar-custom {
+    border-radius: 16px;
+  }
+
+  .custom-avatar-dropzone {
+    padding: 20px 14px;
+  }
+
+  .appearance-preview .modal-field > label {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  .appearance-preview .modal-field .dark-select-trigger {
+    min-height: 32px;
+    height: 32px;
+    border-color: transparent;
+    background: transparent;
+  }
+
+  .bot-form-dialog .appearance-editor .effect-fieldset {
+    width: 100%;
+    padding: 0;
+    border: 0;
+  }
+
+  .appearance-editor .effect-fieldset legend {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  .bot-form-dialog .appearance-editor .effect-options {
+    width: 100%;
+    margin: 0;
+  }
+
+  .appearance-editor .color-fieldset {
+    margin-top: 12px;
+    padding-bottom: 0;
+    border: 0;
+  }
+
+  .appearance-editor .color-options {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .appearance-editor .color-choice {
+    height: 30px;
+  }
+
+  .appearance-editor .color-swatch {
+    width: 20px;
+    height: 20px;
+  }
+
+  .appearance-editor .visual-fieldset {
+    margin-top: 12px;
+  }
+
+  .appearance-editor .visual-heading {
+    margin-bottom: 8px;
+  }
+
+  .appearance-editor .visual-tabs {
+    flex: 1;
+    width: 100%;
+  }
+
+  .appearance-editor .random-eyes {
+    min-height: 36px;
+    height: 36px;
+    padding-inline: 10px;
+    border-radius: 8px;
+  }
+
+  .appearance-editor .shape-options {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .appearance-editor .shape-options.eye-options {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .appearance-editor .shape-choice {
+    height: 52px;
+    padding-top: 2px;
+    gap: 0;
+  }
+
+  .appearance-editor .shape-choice .bot-avatar {
+    width: 28px;
+  }
+
+  .appearance-editor > .follow-state {
+    min-height: 32px;
+    padding: 0;
+    border: 0;
+  }
+}
+
+.app-settings-page .app-settings-body {
+  flex-direction: column;
+}
+
+.app-settings-page .app-settings-nav {
+  width: 100%;
+  flex: none;
+  display: flex;
+  flex-direction: row;
+  gap: 4px;
+  padding: 12px 16px 2px;
+  border: 0;
+  background: transparent;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.app-settings-page .app-settings-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.app-settings-page .app-settings-nav button {
+  flex: 1 0 auto;
+  width: auto;
+  justify-content: center;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 5px;
+  background: var(--surface);
+  border-color: var(--line);
+  border-radius: 8px;
+  text-align: center;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.app-settings-page .app-settings-nav button[aria-pressed="true"] {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.app-settings-page .app-settings-nav button[aria-pressed="true"]::before,
+.app-settings-page .app-settings-nav button svg,
+.app-settings-page .settings-tab-full {
+  display: none;
+}
+
+.app-settings-page .settings-tab-short {
+  display: inline;
+}
+
+.app-settings-page .app-settings-main {
+  --settings-gutter: 16px;
+  padding-top: 12px;
+}
+
+.app-settings-page .app-settings-panel:not(:has(> .settings-footer)):not(:has(> form > .settings-footer)) {
+  padding-bottom: 24px;
+}
+
+.app-settings-page.app-settings-editing .app-settings-main {
+  padding-top: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.app-settings-page.app-settings-editing .settings-subpage-head,
+.app-settings-page.app-settings-editing .settings-form-columns .modal-card > h4 {
+  display: none;
+}
+
+.app-settings-page.app-settings-editing .settings-form-columns {
+  gap: 16px;
+}
+
+.app-settings-page.app-settings-editing .settings-form-columns .modal-card {
+  display: contents;
+}
+
+.app-settings-page.app-settings-editing .settings-form-columns .modal-card-content {
+  padding: 0;
+  gap: 16px;
+}
+
+.app-settings-page .settings-grid-2 {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.app-settings-page .password-validation {
+  width: 100%;
+  border: 0;
+  background: transparent;
+}
+
+.app-settings-page .password-validation h4,
+.app-settings-page .password-settings .settings-footer-actions > button[type="button"] {
+  display: none;
+}
+
+.app-settings-page .password-validation .modal-card-content {
+  padding: 0;
+  gap: 16px;
+}
+
+.app-settings-page .password-validation .password-fields {
+  gap: 16px;
+}
+
+.app-settings-page.app-settings-editing .settings-form-columns .settings-field > label {
+  margin-bottom: 4px;
+}
+
+.app-settings-page.app-settings-editing .settings-form-columns :is(.settings-field, .modal-field) :is(input:not([type="checkbox"]), .dark-select-trigger) {
+  min-height: 40px;
+}
+
+.app-settings-page .vault-personal-field {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.app-settings-page .vault-personal-field > .modal-field:nth-child(2) {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.app-settings-page .vault-personal-field > .icon-button {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.app-settings-page.app-settings-editing .settings-panel-action {
+  justify-self: start;
+}
+
+.app-settings-page.app-settings-editing .skill-editor-card textarea {
+  min-height: 164px;
+}
+
+.app-settings-page.app-settings-editing .skill-editor-card .modal-card-content {
+  grid-template-rows: auto minmax(164px, auto);
+  gap: 4px;
+}
+
+.app-settings-page .skill-mobile-content-label {
+  display: block;
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.app-settings-page.app-settings-editing .settings-connection-test {
+  order: -1;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.app-settings-page.app-settings-editing .website-login-check {
+  order: 1;
+}
+
+.app-settings-page .mobile-settings-discard {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-elevated);
+}
+
+.app-settings-page .mobile-settings-discard p {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--warn-text);
+  font-size: 13px;
+}
+
+.app-settings-page .mobile-settings-discard > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.app-settings-page .mobile-settings-discard button {
+  min-height: 36px;
+  height: 36px;
+  min-width: 88px;
+  border-radius: 8px;
+}
+
+.app-settings-page .mobile-settings-discard .warn-button {
+  border-color: var(--warn-btn-bg);
+  background: var(--warn-btn-bg);
+  color: var(--warn-btn-ink);
+}
+
+.app-settings-page .settings-panel-head h3,
+.app-settings-page .settings-subpage-head h3 {
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.app-settings-page .settings-footer {
+  position: static;
+  flex-direction: row;
+  align-items: center;
+  min-height: 58px;
+  background: var(--main);
+}
+
+.app-settings-page.app-settings-editing .settings-footer {
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+}
+
+.app-settings-page .settings-footer .settings-footer-actions {
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.app-settings-page .settings-footer .settings-footer-actions button {
+  min-width: 0;
+  min-height: 36px;
+  height: 36px;
+  padding-inline: 12px;
+  border-radius: 8px;
+}
+
+.app-settings-page #add-provider-btn {
+  min-width: 108px;
+}
+
+.app-settings-page .settings-footer .settings-footer-actions > .accent {
+  min-width: 108px;
+}
+
+.app-settings-page .provider-card,
+.app-settings-page .settings-table,
+.app-settings-page .settings-toggle-card {
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+.app-settings-page .provider-card-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+  min-height: 72px;
+  padding: 14px 16px;
+}
+
+.app-settings-page .provider-card-title {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+}
+
+.app-settings-page .provider-mobile-icon {
+  display: block;
+  color: var(--accent);
+}
+
+.app-settings-page .provider-proto-label {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.app-settings-page .provider-proto-label::before {
+  content: none;
+}
+
+.app-settings-page .provider-card-head .provider-card-actions button {
+  min-width: 76px;
+  height: 34px;
+  min-height: 34px;
+  border-radius: 8px;
+}
+
+.app-settings-page .provider-model-row {
+  min-height: 66px;
+}
+
+.app-settings-page .provider-model-ops {
+  grid-template-columns: auto 32px;
+  justify-self: end;
+}
+
+.app-settings-page .provider-model-id {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.app-settings-page .provider-model-id > span:first-child {
+  flex-basis: 100%;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 22px;
+}
+
+.app-settings-page .settings-table table,
+.app-settings-page .settings-table tbody,
+.app-settings-page .settings-table tbody tr {
+  display: block;
+}
+
+.app-settings-page .settings-table thead {
+  position: absolute;
+  clip-path: inset(50%);
+}
+
+.app-settings-page .settings-table tbody tr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  height: auto;
+  padding: 8px;
+  column-gap: 6px;
+}
+
+.app-settings-page .settings-table tbody tr:nth-child(odd) {
+  background: transparent;
+}
+
+.app-settings-page .settings-table tbody tr > th,
+.app-settings-page .settings-table tbody tr > td {
+  padding: 5px 4px;
+}
+
+.app-settings-page .settings-table tbody tr > td:nth-child(2) {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.app-settings-page .settings-table tbody tr > td:nth-child(3) {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.app-settings-page .settings-table tbody tr > td:last-child {
+  grid-column: 1 / -1;
+}
+
+.app-settings-page .personal-vault-table tbody tr > td.settings-table-controls,
+.app-settings-page .website-logins-table tbody tr > td.settings-table-controls {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.app-settings-page .settings-table.skills-table tbody tr {
+  padding: 10px 12px;
+  gap: 4px 8px;
+}
+
+.app-settings-page .skills-table .skill-row-actions {
+  justify-content: flex-start;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.app-settings-page .skills-table .skill-row-actions .skill-op-btn {
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+.app-settings-page .skills-table .skill-row-actions .skill-edit-btn {
+  margin-left: 0;
+}
+
+@media (max-width: 600px) and (min-height: 700px) {
+  .signin .login.auth-unlock {
+    transform: translateY(-49px);
+  }
+}

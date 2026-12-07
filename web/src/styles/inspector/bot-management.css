@@ -1,0 +1,182 @@
+/* Bot management */
+.manage-panels {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+  max-width: 1020px;
+}
+
+.manage-nav {
+  min-height: 520px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 20px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.manage-nav .bot-avatar {
+  width: 44px;
+  height: 44px;
+  margin: 0 6px 10px;
+}
+
+.manage-nav > strong {
+  font-size: 14px;
+  margin: 0 10px 46px;
+}
+
+.manage-nav button {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  background: none;
+  border: 0;
+  text-align: left;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.manage-nav button[aria-pressed="true"] {
+  background: var(--tile);
+  color: var(--text);
+}
+
+.manage-nav button[aria-pressed="true"] svg {
+  color: var(--accent);
+}
+
+.manage-body .panel {
+  margin: 0;
+}
+
+.manage-body .bot-profile {
+  display: block;
+  padding: 24px 28px;
+  min-height: 400px;
+}
+
+.profile-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 26px;
+}
+
+.profile-heading h3 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.bot-profile :is(h3, p) {
+  margin: 0;
+}
+
+.bot-profile button {
+  flex: none;
+}
+
+.bot-profile form > label {
+  margin-top: 20px;
+}
+
+.bot-profile textarea {
+  min-height: 90px;
+}
+
+.bot-profile form > p {
+  margin: 20px 0;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.bot-profile footer {
+  margin-top: 30px;
+  justify-content: space-between;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.bot-profile footer button {
+  min-width: 140px;
+}
+
+.routine-panel {
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.routine-panel h2 {
+  font-size: 18px;
+}
+
+.routine-panel > .small {
+  margin: 4px 0 3px;
+}
+
+.routine-item {
+  padding: 15px 0;
+  margin-bottom: 3px;
+  border-bottom: 1px solid var(--line);
+}
+
+.routine-item summary {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.routine-item summary svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.routine-item strong,
+.routine-item small {
+  display: block;
+}
+
+.routine-item small {
+  color: var(--muted);
+}
+
+.bot-preferences {
+  padding: 24px;
+  min-height: 280px;
+}
+
+.bot-preferences textarea {
+  min-height: 110px;
+}
+
+.bot-preferences summary {
+  font-size: 16px;
+}
+
+.inspector:not(.expanded-workspace .inspector) .manage-panels {
+  grid-template-columns: 1fr;
+}
+
+.inspector:not(.expanded-workspace .inspector) .manage-nav {
+  min-height: 0;
+  flex-direction: row;
+  flex-wrap: wrap;
+  padding: 8px;
+  gap: 4px;
+}
+
+.inspector:not(.expanded-workspace .inspector) .manage-nav > .bot-avatar,
+.inspector:not(.expanded-workspace .inspector) .manage-nav > strong {
+  display: none;
+}
+
+.inspector:not(.expanded-workspace .inspector) .manage-body .panel {
+  padding: 16px 0;
+}

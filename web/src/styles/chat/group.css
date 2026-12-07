@@ -1,0 +1,261 @@
+/* @mention popover & lightbox controls */
+.lightbox-select {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-elevated);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.mention-popover {
+  position: absolute;
+  left: 13px;
+  width: min(302px, calc(100% - 26px));
+  bottom: calc(100% + 8px);
+  z-index: 35;
+  max-height: min(236px, 45dvh);
+  overflow-y: auto;
+  padding: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--menu);
+  box-shadow: var(--shadow-menu);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mention-popover > p {
+  margin: 0 5px 2px;
+  padding: 5px 0 6px;
+  border-bottom: 1px solid var(--line);
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.mention-popover [role='listbox'] {
+  display: grid;
+  gap: 2px;
+}
+
+.mention-popover button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  min-height: 48px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mention-popover button:hover {
+  background: var(--tile);
+}
+
+.mention-popover button.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.mention-popover .bot-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--tile-hover);
+}
+
+.mention-person {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mention-popover strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mention-popover small {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-group-run,
+.composer-tool-btn.mobile-mention-trigger {
+  display: none;
+}
+
+/* Group thread elements */
+.group-empty-avatars {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.group-empty-avatars .bot-avatar {
+  width: 40px;
+  height: 40px;
+}
+
+.chat-empty .group-empty-custom-avatar {
+  width: 64px;
+  height: 64px;
+  border-radius: 18px;
+  margin: 0 auto;
+}
+
+.group-role-tag {
+  font-size: 11px;
+  line-height: 1.35;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  background: var(--tile);
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 0 1 auto;
+}
+
+.group-chat .thread-flow {
+  padding: 18px 0 14px;
+}
+
+.group-chat {
+  --thread-width: 766px;
+}
+
+.group-chat .chat-turn {
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.group-chat .chat-turn.same-sender {
+  margin-top: -6px;
+}
+
+.group-chat .chat-turn:last-child {
+  margin-bottom: 0;
+}
+
+.group-chat .message-time {
+  margin: 2px 0 4px;
+}
+
+.group-chat .user-message-stack {
+  gap: 6px;
+}
+
+.group-chat .assistant-message {
+  margin-top: 0;
+  padding-left: 36px;
+}
+
+.group-chat .assistant-message > header {
+  min-height: 26px;
+  gap: 8px;
+  margin-bottom: 5px;
+  line-height: 18px;
+}
+
+.group-chat .assistant-message > header .bot-avatar {
+  width: 26px;
+  height: 26px;
+}
+
+.group-chat .assistant-message > header strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-chat .assistant-message > header .message-hover-actions.inline {
+  padding: 1px 3px;
+  gap: 1px;
+}
+
+.group-chat .assistant-message > header .message-hover-actions.inline button {
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+}
+
+.group-chat .assistant-turn-body,
+.group-chat .assistant-progress-list {
+  gap: 6px;
+}
+
+.group-chat .chat-bubble.prompt {
+  padding: 8px 14px;
+  background: var(--tile);
+  border: 1px solid var(--line);
+}
+
+.group-chat .chat-compose {
+  background: var(--surface);
+}
+
+.group-message-clock {
+  flex: none;
+  color: var(--faint);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.group-chat :is(.chat-bubble.reply, .chat-bubble.bot-progress-bubble, .bot-exchange-reply) .markdown-text p:not(:last-child) {
+  margin: 0 0 8px;
+}
+
+.group-chat .user-input-card {
+  margin-top: 0;
+  margin-left: 36px;
+}
+
+.group-chat .screenshot-attachment {
+  margin-top: 0;
+}
+
+.screenshot-preview-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: block;
+  width: 100%;
+  cursor: zoom-in;
+}
+
+.screenshot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.quote-excerpt {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

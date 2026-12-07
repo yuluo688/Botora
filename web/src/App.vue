@@ -5,7 +5,6 @@ import {
   nextTick,
   onBeforeUnmount,
   onMounted,
-  reactive,
   ref,
   watch,
 } from 'vue'
@@ -15,15 +14,9 @@ import {
   continueGroupRun,
   createBot,
   createGroup,
-  getSession,
-  getSetupStatus,
-  loginSession,
   logoutSession,
   reorderBots,
   reorderGroups,
-  restoreWorkspacePages,
-  setCsrfProvider,
-  setupAdmin,
   stopGroupRun,
   updateBot,
   updateBotUI,
@@ -48,16 +41,13 @@ import BotSidebar from '@/components/layout/BotSidebar.vue'
 import MobileNav from '@/components/layout/MobileNav.vue'
 import OnboardingCard from '@/components/layout/OnboardingCard.vue'
 import TaskDetailView from '@/components/task/TaskDetail.vue'
-import ScreenPreview, { type ScreenEntry } from '@/components/workspace/ScreenPreview.vue'
+import ScreenPreview from '@/components/workspace/ScreenPreview.vue'
 import WorkspaceFiles from '@/components/workspace/WorkspaceFiles.vue'
-import {
-  ATTENTION_STATES,
-  BUSY_BOT_STATES,
-} from '@/constants/taskStates'
-import { useBrowserControl, type ControlActionKind } from '@/composables/useBrowserControl'
+import { BUSY_BOT_STATES } from '@/constants/taskStates'
+import { useAppSession } from '@/composables/useAppSession'
+import { useAppWorkspace } from '@/composables/useAppWorkspace'
 import { useConfirmation } from '@/composables/useConfirmation'
 import { useContextMenu } from '@/composables/useContextMenu'
-import { useEventSync } from '@/composables/useEventSync'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import { useMessageSubmissions } from '@/composables/useMessageSubmissions'
 import { useModelCatalog } from '@/composables/useModelCatalog'
@@ -66,7 +56,6 @@ import { CHATGPT_USAGE_MANAGE_URL, normalizeAuthType } from '@/utils/settings'
 import { useSystemUpdate } from '@/composables/useSystemUpdate'
 import { useToast } from '@/composables/useToast'
 import { normalizeAppearance, randomAppearance } from '@/utils/avatarSvg'
-import { syncInspectorScrollbarVar } from '@/utils/chatTurn'
 import {
   formatErrorMessage,
   formatTaskState,
@@ -86,14 +75,9 @@ import {
   type ReasoningEffort,
   type ReorderPayload,
   type SessionInfo,
-  type SetupStatus,
-  type Task,
   type WorkspaceDraft,
-  type WorkspaceRestore,
 } from '@/types'
 
-type InspectorTabId = 'screen' | 'files' | 'manage'
-type GlobalPage = 'chat' | 'routines' | 'files' | 'usage' | 'settings'
 type BotDialogTab = 'profile' | 'appearance' | 'permissions'
 
 const ApplicationSettings = defineAsyncComponent(() => import('@/components/settings/ApplicationSettings.vue'))
@@ -110,12 +94,16 @@ const inspectorTabs = computed(() => [
   { id: 'manage', name: t('app.tabManage'), icon: 'sliders' },
 ] as const)
 
-const auth = ref<SessionInfo | null>(null)
-setCsrfProvider(() => auth.value?.csrf)
-
-const sessionCheck = ref<'checking' | 'ready' | 'failed'>('checking')
 const message = ref('')
-const setup = ref<SetupStatus | null>(null)
+const {
+  auth,
+  sessionCheck,
+  setup,
+  setupToken,
+  restoreSession,
+  signIn,
+} = useAppSession({ message, onSignedIn: startAuthenticatedWorkspace })
+
 const appSettings = ref<'general' | 'first-model' | null>(null)
 const settingsInitialTab = ref<'model' | 'mcp' | 'skills' | 'password' | 'vault' | 'remote' | 'system' | 'update'>('model')
 const appSettingsRef = ref<InstanceType<typeof ApplicationSettings> | null>(null)
@@ -123,52 +111,11 @@ const skillDraft = ref<{ taskId: string; create: boolean } | null>(null)
 const skillDraftRefresh = ref(0)
 const settingsReturnPane = ref<'list' | 'chat'>('list')
 const onboardingCard = ref<InstanceType<typeof OnboardingCard> | null>(null)
-const authScreen = ref<InstanceType<typeof AuthScreen> | null>(null)
-
-const setupToken = ref(
-  typeof location !== 'undefined'
-    ? new URLSearchParams(location.hash.slice(1)).get('setup') || ''
-    : '',
-)
-if (setupToken.value && typeof history !== 'undefined') {
-  history.replaceState(history.state, '', location.pathname + location.search)
-}
-
-const activeBotStorageKey = 'botora.activeBot'
-const activeGroupStorageKey = 'botora.activeGroup'
-const activeMode = ref<'bot' | 'group'>('bot')
-const activeBot = ref('')
-const activeGroup = ref('')
-const selected = ref('')
-const view = ref<'dashboard' | 'detail' | 'control'>('dashboard')
-const detailReturnTarget = ref<'workspace' | 'chat'>('workspace')
-const inspectorTab = ref<InspectorTabId>('screen')
-const groupInspectorView = ref<'overview' | 'member'>('overview')
-const groupInspectorMemberId = ref('')
-const manageMounted = ref(false)
-const fullWorkspace = ref(false)
-const globalPage = ref<GlobalPage>('chat')
-const manageSection = ref<'profile' | 'preferences' | 'routines'>('profile')
-
 const fileDrafts = ref<Record<string, WorkspaceDraft>>({})
 
 const search = ref('')
 const isNarrow = useMediaQuery('(max-width: 850px)')
-const mobilePane = ref<'list' | 'chat' | 'inspector'>(isNarrow.value ? 'list' : 'chat')
-const sidebarOpen = ref(false)
-const settingsPageActive = computed(() => Boolean(isNarrow.value && appSettings.value && globalPage.value === 'settings'))
-const settingsSubpageActive = computed(() =>
-  Boolean(settingsPageActive.value && (appSettings.value === 'first-model' || appSettingsRef.value?.isSubpage)),
-)
-const showMobileNav = computed(() => {
-  if (!isNarrow.value || view.value === 'control') return false
-  if (globalPage.value === 'chat') return mobilePane.value === 'list'
-  if (globalPage.value === 'usage') return true
-  if (globalPage.value === 'settings') return Boolean(appSettings.value && !settingsSubpageActive.value)
-  return false
-})
 const mobileModelOpen = ref(false)
-const inspectorContent = ref<HTMLDivElement | null>(null)
 
 const botDialog = ref<InstanceType<typeof BotFormDialog> | null>(null)
 const groupDialog = ref<InstanceType<typeof GroupFormDialog> | null>(null)
@@ -183,7 +130,6 @@ const botSkillIds = ref<string[]>([])
 const appearance = ref<NormalizedBotAppearance>(normalizeAppearance())
 const botError = ref('')
 const botSaving = ref(false)
-const returnGroupId = ref('')
 
 const groupEditing = ref(false)
 const groupFormName = ref('')
@@ -200,7 +146,6 @@ const deleteError = ref('')
 const groupDeleteTarget = ref<ChatGroup | null>(null)
 const groupDeleteBusy = ref(false)
 const groupDeleteError = ref('')
-const workspaceError = ref('')
 
 const botMenu = useContextMenu<Bot>()
 const groupMenu = useContextMenu<ChatGroup>()
@@ -227,19 +172,6 @@ const {
 
 const { t } = useLocale()
 
-const activeChatGPTProvider = computed(() => {
-  const pid = currentBot.value?.model_provider_id || defaultProviderId.value
-  if (!pid) return undefined
-  const prov = modelProviders.value.find((p) => p.id === pid)
-  return prov && normalizeAuthType(prov.auth_type) === 'chatgpt_oauth' ? prov : undefined
-})
-
-const activeChatGPTAccount = computed(() => {
-  const id = activeChatGPTProvider.value?.oauth_account_id
-  if (!id || !chatGPTOAuthState.value) return undefined
-  return chatGPTOAuthState.value.accounts.find((a) => a.id === id)
-})
-
 const {
   systemUpdate,
   updateBannerDismissed,
@@ -259,21 +191,74 @@ const {
   openUpdateSettings: () => openSettings('general', 'chat', 'update'),
 })
 
-const syncState = useEventSync({
-  auth,
+const {
   activeMode,
   activeBot,
   activeGroup,
-  selectedTaskId: selected,
+  currentBot,
+  currentGroup,
+  currentGroupMembers,
+  returnGroupId,
   view,
-  getSavedReview: () => control.savedReview,
+  detailReturnTarget,
   inspectorTab,
+  groupInspectorView,
+  groupInspectorMemberId,
   manageMounted,
+  fullWorkspace,
+  globalPage,
+  manageSection,
+  mobilePane,
+  sidebarOpen,
+  inspectorVisible,
+  chatVisible,
+  workspaceError,
+  activeTask,
+  needsAttention,
+  attentionAction,
+  bots,
+  groups,
+  conversation,
+  groupConversation,
+  liveChat,
+  status,
+  updated,
+  syncError,
+  workspace,
+  task,
+  applyBots,
+  applyGroups,
+  bumpSelection,
+  sync,
+  scheduleSync,
+  startEvents,
+  stopEvents,
+  control,
+  startWorkspace,
+  resetWorkspace,
+  navigateGlobal,
+  openWorkspace,
+  openTask,
+  selectBot,
+  selectGroup,
+  removeArchivedBot,
+  removeArchivedGroup,
+  home,
+  closeTaskDetail,
+  showGroupInspectorOverview,
+  openGroupMemberWorkspace,
+  takeoverFromGroup,
+  handleAttention,
+  returnToChat,
+  toggleInspector,
+  action,
+  restoreWorkspace,
+} = useAppWorkspace({
+  auth,
+  message,
+  isNarrow,
+  requestConfirmation,
   onUnauthorized: signedOut,
-  onTaskError: (msg) => {
-    message.value = msg
-  },
-  onCloseViewer: () => control.closeViewer(),
   onReminder: (text) => {
     const chars = Array.from(text)
     const summary = chars.length > 80 ? `${chars.slice(0, 80).join('')}…` : text
@@ -284,27 +269,30 @@ const syncState = useEventSync({
   onSystemUpdate: (st) => { systemUpdate.value = st },
 })
 
-const {
-  bots,
-  groups,
-  applyBots,
-  applyGroups,
-  conversation,
-  groupConversation,
-  liveChat,
-  workspace,
-  task,
-  status,
-  updated,
-  syncError,
-  selection,
-  bumpSelection,
-  sync,
-  scheduleSync,
-  startEvents,
-  stopEvents,
-  resetSyncState,
-} = syncState
+const settingsPageActive = computed(() => Boolean(isNarrow.value && appSettings.value && globalPage.value === 'settings'))
+const settingsSubpageActive = computed(() =>
+  Boolean(settingsPageActive.value && (appSettings.value === 'first-model' || appSettingsRef.value?.isSubpage)),
+)
+const showMobileNav = computed(() => {
+  if (!isNarrow.value || view.value === 'control') return false
+  if (globalPage.value === 'chat') return mobilePane.value === 'list'
+  if (globalPage.value === 'usage') return true
+  if (globalPage.value === 'settings') return Boolean(appSettings.value && !settingsSubpageActive.value)
+  return false
+})
+
+const activeChatGPTProvider = computed(() => {
+  const pid = currentBot.value?.model_provider_id || defaultProviderId.value
+  if (!pid) return undefined
+  const prov = modelProviders.value.find((p) => p.id === pid)
+  return prov && normalizeAuthType(prov.auth_type) === 'chatgpt_oauth' ? prov : undefined
+})
+
+const activeChatGPTAccount = computed(() => {
+  const id = activeChatGPTProvider.value?.oauth_account_id
+  if (!id || !chatGPTOAuthState.value) return undefined
+  return chatGPTOAuthState.value.accounts.find((a) => a.id === id)
+})
 
 const {
   drafts,
@@ -336,55 +324,10 @@ const needsModelSetup = computed(() =>
   Boolean(auth.value?.settings && !auth.value.chat && !bots.value.length),
 )
 
-const control = reactive(
-  useBrowserControl({
-    activeBot,
-    selectedTaskId: selected,
-    task,
-    workspace,
-    view,
-    inspectorTab,
-    mobilePane,
-    sidebarOpen,
-    isNarrow,
-    selection,
-    bumpSelection,
-    sync,
-    scheduleSync,
-    requestConfirmation,
-    notifyMessage: (msg) => {
-      message.value = msg
-    },
-    onWorkspaceError: (msg) => {
-      workspaceError.value = msg
-    },
-  }),
-)
-
-const currentBot = computed(() => bots.value.find((b) => b.id === activeBot.value))
 watch(
   () => JSON.stringify([currentBot.value?.mcp_servers ?? [], currentBot.value?.skills ?? []]),
   () => { void loadModelProviders() },
 )
-const currentGroup = computed(() => groups.value.find((g) => g.id === activeGroup.value))
-const currentGroupMembers = computed(() => {
-  const g = currentGroup.value
-  if (!g) return []
-  return g.member_ids
-    .map((id) => bots.value.find((b) => b.id === id))
-    .filter((b): b is Bot => Boolean(b))
-})
-
-const inspectorVisible = computed(() =>
-  isNarrow.value ? mobilePane.value === 'inspector' : sidebarOpen.value || view.value === 'control',
-)
-
-const chatVisible = computed(() =>
-  isNarrow.value
-    ? mobilePane.value === 'chat'
-    : !(view.value === 'control' && (control.interactiveWeb || control.hostDesktop) && control.wideViewer),
-)
-
 const filteredBots = computed(() => {
   const needle = search.value.trim().toLowerCase()
   return [...bots.value]
@@ -405,21 +348,6 @@ const filteredGroups = computed(() => {
     .sort((a, b) => Number(b.pinned) - Number(a.pinned))
 })
 
-const activeTask = computed(() => workspace.value?.task ?? currentBot.value?.task)
-const needsAttention = computed(() =>
-  ATTENTION_STATES.has(activeTask.value?.state ?? ''),
-)
-const attentionAction = computed(() => {
-  if (workspace.value?.can_takeover && workspace.value?.task?.id === activeTask.value?.id) {
-    const hasHostDesktop = workspace.value.pages?.some((p) => p.host_desktop)
-    const hasWebPage = workspace.value.pages?.some((p) => !p.host_desktop)
-    if (hasHostDesktop && !hasWebPage) {
-      return activeTask.value?.state === 'manual' ? t('app.reTakeoverDesktop') : t('chat.takeoverDesktop')
-    }
-    return activeTask.value?.state === 'manual' ? t('app.reTakeoverBot') : t('app.takeoverBot')
-  }
-  return activeTask.value?.state === 'manual' ? t('app.viewTakeoverStatus') : t('app.viewScreen')
-})
 const botStatus = computed(() =>
   [
     ['running', 'pausing', 'waiting_user', 'manual'].includes(activeTask.value?.state ?? '')
@@ -616,17 +544,7 @@ async function removeBot(): Promise<void> {
   try {
     const id = deleteTarget.value.id
     await archiveBot(id)
-    applyBots(bots.value.filter((b) => b.id !== id))
-    if (id === activeBot.value) {
-      activeBot.value = bots.value[0]?.id || ''
-      conversation.value = null
-      workspace.value = null
-      selected.value = ''
-      task.value = null
-      view.value = 'dashboard'
-      if (isNarrow.value) mobilePane.value = 'list'
-      bumpSelection()
-    }
+    removeArchivedBot(id)
     deleteTarget.value = null
     notify(t('app.botDeleted'))
     void sync()
@@ -700,21 +618,7 @@ async function removeGroup(): Promise<void> {
   try {
     const id = groupDeleteTarget.value.id
     await archiveGroup(id)
-    applyGroups(groups.value.filter((g) => g.id !== id))
-    if (activeMode.value === 'group' && activeGroup.value === id) {
-      if (groups.value.length) {
-        selectGroup(groups.value[0]!.id)
-      } else {
-        activeMode.value = 'bot'
-        activeGroup.value = ''
-        groupConversation.value = null
-        selected.value = ''
-        task.value = null
-        view.value = 'dashboard'
-        if (isNarrow.value) mobilePane.value = 'list'
-        bumpSelection()
-      }
-    }
+    removeArchivedGroup(id)
     groupDeleteTarget.value = null
     notify(t('app.groupDeleted'))
     void sync()
@@ -729,13 +633,6 @@ function openTokenUsage(): void {
   navigateGlobal('usage')
 }
 
-function navigateGlobal(page: GlobalPage): void {
-  if (page === 'usage' && auth.value?.token_usage_enabled === false) return
-  globalPage.value = page
-  fullWorkspace.value = false
-  mobilePane.value = page === 'chat' && isNarrow.value ? 'list' : 'chat'
-}
-
 function openAccountMenu(event: MouseEvent): void {
   accountMenu.open(event, [{ id: 'logout', label: t('app.menu.logout'), icon: 'logout' }], t('sidebar.accountActions'), null)
 }
@@ -743,14 +640,6 @@ function openAccountMenu(event: MouseEvent): void {
 function handleAccountMenuAction(id: string): void {
   accountMenu.close()
   if (id === 'logout') void logout()
-}
-
-function openWorkspace(tab: InspectorTabId): void {
-  if (view.value === 'control') return
-  globalPage.value = 'chat'
-  home(tab)
-  sidebarOpen.value = true
-  mobilePane.value = 'inspector'
 }
 
 function globalShortcut(event: KeyboardEvent): void {
@@ -784,61 +673,6 @@ function globalShortcut(event: KeyboardEvent): void {
   }
 }
 
-watch([activeMode, activeBot, activeGroup], ([mode, botId, groupId]) => {
-  if (!auth.value) return
-  try {
-    if (mode === 'group' && groupId) {
-      window.sessionStorage.setItem(activeGroupStorageKey, groupId)
-    } else {
-      window.sessionStorage.removeItem(activeGroupStorageKey)
-    }
-    if (botId) {
-      window.sessionStorage.setItem(activeBotStorageKey, botId)
-    } else {
-      window.sessionStorage.removeItem(activeBotStorageKey)
-    }
-  } catch {
-    // Active selection still works when browser storage is unavailable.
-  }
-})
-
-watch([activeMode, currentGroup, currentGroupMembers], ([mode, group, members]) => {
-  if (
-    mode !== 'group' ||
-    !group ||
-    !members.length ||
-    view.value !== 'dashboard' ||
-    groupInspectorView.value !== 'overview'
-  ) {
-    return
-  }
-  if (!members.some((member) => member.id === activeBot.value)) {
-    const nextBotId = members[0]!.id
-    bumpSelection()
-    activeBot.value = nextBotId
-    groupInspectorMemberId.value = nextBotId
-    workspace.value = null
-    workspaceError.value = ''
-    scheduleSync(['thread', 'workspace'])
-  }
-})
-
-watch([view, inspectorTab, activeBot, selected], () => {
-  if (inspectorContent.value) inspectorContent.value.scrollTop = 0
-}, { flush: 'post' })
-
-watch(inspectorContent, (el, _, onCleanup) => {
-  syncInspectorScrollbarVar(el)
-  if (!el || typeof ResizeObserver !== 'function') return
-  const observer = new ResizeObserver(() => syncInspectorScrollbarVar(el))
-  observer.observe(el)
-  onCleanup(() => observer.disconnect())
-}, { flush: 'post', immediate: true })
-
-watch([view, inspectorTab, manageSection, activeBot, selected, inspectorVisible, fullWorkspace], () => {
-  syncInspectorScrollbarVar(inspectorContent.value)
-}, { flush: 'post' })
-
 watch(mobilePane, (pane) => {
   if (!isNarrow.value || settingsPageActive.value || globalPage.value !== 'chat') return
   const targetId = {
@@ -848,12 +682,6 @@ watch(mobilePane, (pane) => {
   }[pane]
   document.getElementById(targetId)?.focus({ preventScroll: true })
 }, { flush: 'post' })
-
-watch([isNarrow, () => bots.value.length, updated, syncError, globalPage], ([narrow, count, isUpdated, hasError, page]) => {
-  if (narrow && isUpdated && !hasError && count === 0 && page === 'chat' && mobilePane.value !== 'list') {
-    mobilePane.value = 'list'
-  }
-})
 
 watch(isNarrow, (narrow) => {
   if (narrow) fullWorkspace.value = false
@@ -865,70 +693,17 @@ watch(isNarrow, (narrow) => {
   }
 })
 
-function restoreActiveSelection(): void {
-  try {
-    const storedGroup = window.sessionStorage.getItem(activeGroupStorageKey) || ''
-    const storedBot = window.sessionStorage.getItem(activeBotStorageKey) || ''
-    if (storedGroup) {
-      activeMode.value = 'group'
-      activeGroup.value = storedGroup
-      activeBot.value = storedBot
-      groupInspectorMemberId.value = ''
-      return
-    }
-    activeMode.value = 'bot'
-    activeGroup.value = ''
-    activeBot.value = storedBot
-    groupInspectorMemberId.value = ''
-  } catch {
-    // The first available Bot is selected during synchronization.
-  }
+function startAuthenticatedWorkspace(): void {
+  startWorkspace()
+  void loadModelProviders()
+  void loadSystemUpdateStatus()
 }
 
 async function handleLogin(payload: AuthSubmitPayload): Promise<void> {
   if (control.locking) return
   control.locking = true
-  message.value = ''
   try {
-    const first = Boolean(setup.value?.required)
-    if (first && payload.newPassword !== payload.confirmPassword) {
-      throw new Error(t('auth.passwordsMismatch'))
-    }
-    const nextAuth = first
-      ? await setupAdmin({
-          password: payload.newPassword,
-          confirm_password: payload.confirmPassword,
-          setup_token: payload.setupToken,
-        })
-      : await loginSession({ password: payload.password })
-
-    auth.value = nextAuth
-    restoreActiveSelection()
-    authScreen.value?.clearInputs()
-    setupToken.value = ''
-    setup.value = {
-      required: false,
-      password_minimum: nextAuth.password_minimum,
-      setup_link_required: false,
-    }
-    startEvents()
-    void loadModelProviders()
-    void loadSystemUpdateStatus()
-  } catch (err) {
-    if (err instanceof ApiError && err.code === 'already_initialized' && setup.value) {
-      setup.value.required = false
-      authScreen.value?.clearInputs()
-    } else if (err instanceof ApiError && err.code === 'setup_link_required') {
-      setupToken.value = ''
-    } else if (err instanceof ApiError && err.code === 'setup_required') {
-      setup.value = {
-        required: true,
-        password_minimum: setup.value?.password_minimum ?? 8,
-        setup_link_required: setup.value?.setup_link_required ?? false,
-      }
-      authScreen.value?.clearInputs()
-    }
-    message.value = formatErrorMessage(err)
+    await signIn(payload)
   } finally {
     control.locking = false
   }
@@ -997,21 +772,10 @@ function closeSkillDraft(): void {
 }
 
 function signedOut(): void {
-  control.stopControl()
-  resetSyncState()
+  resetWorkspace()
   auth.value = null
-  selected.value = ''
   sessionCycle += 1
-  view.value = 'dashboard'
-  detailReturnTarget.value = 'workspace'
-  activeMode.value = 'bot'
-  activeBot.value = ''
-  activeGroup.value = ''
-  returnGroupId.value = ''
   resetModelCatalog()
-  groupInspectorView.value = 'overview'
-  groupInspectorMemberId.value = ''
-  workspaceError.value = ''
   resetSubmissions()
   fileDrafts.value = {}
   message.value = ''
@@ -1024,15 +788,10 @@ function signedOut(): void {
   groupRequest = null
   groupDeleteTarget.value = null
   search.value = ''
-  mobilePane.value = isNarrow.value ? 'list' : 'chat'
-  sidebarOpen.value = false
-  inspectorTab.value = 'screen'
-  manageMounted.value = false
   appSettings.value = null
   skillDraft.value = null
   settingsInitialTab.value = 'model'
   resetSystemUpdateState()
-  globalPage.value = 'chat'
   settingsReturnPane.value = isNarrow.value ? 'list' : 'chat'
 }
 
@@ -1085,202 +844,6 @@ function updateDraft(bot: string, value: string): void {
 
 function handleGroupDraftChange(value: string): void {
   if (activeGroup.value) groupDrafts.value[activeGroup.value] = value
-}
-
-function openTask(
-  entry: Partial<Task> & { id: string },
-  origin?: 'chat' | 'workspace',
-): void {
-  if (view.value === 'control' || control.locking) return
-  const wasDetail = view.value === 'detail'
-  const nextReturnTarget: 'workspace' | 'chat' =
-    origin === 'chat'
-      ? isNarrow.value || !sidebarOpen.value || (wasDetail && detailReturnTarget.value === 'chat')
-        ? 'chat'
-        : 'workspace'
-      : wasDetail
-        ? detailReturnTarget.value
-        : 'workspace'
-  globalPage.value = 'chat'
-  if (entry.bot_id && entry.bot_id !== activeBot.value) {
-    if (activeMode.value === 'group') {
-      activeBot.value = entry.bot_id
-      groupInspectorMemberId.value = entry.bot_id
-      workspace.value = null
-      workspaceError.value = ''
-    } else {
-      selectBot(entry.bot_id)
-    }
-    inspectorTab.value = 'screen'
-  }
-  if (activeMode.value === 'group') groupInspectorView.value = 'member'
-  detailReturnTarget.value = nextReturnTarget
-  bumpSelection()
-  selected.value = entry.id
-  task.value = null
-  message.value = ''
-  view.value = 'detail'
-  mobilePane.value = 'inspector'
-  sidebarOpen.value = true
-  void sync()
-}
-
-function selectBot(id: string, fromGroup = ''): void {
-  if (view.value === 'control' || control.locking) return
-  globalPage.value = 'chat'
-  mobilePane.value = 'chat'
-  fullWorkspace.value = false
-  returnGroupId.value = fromGroup
-  if (activeMode.value === 'bot' && activeBot.value === id) return
-  bumpSelection()
-  detailReturnTarget.value = 'workspace'
-  activeMode.value = 'bot'
-  activeGroup.value = ''
-  groupConversation.value = null
-  activeBot.value = id
-  conversation.value = null
-  workspace.value = null
-  workspaceError.value = ''
-  message.value = ''
-  task.value = null
-  selected.value = ''
-  view.value = 'dashboard'
-  inspectorTab.value = 'screen'
-  manageMounted.value = false
-  void sync()
-}
-
-function selectGroup(id: string): void {
-  if (view.value === 'control' || control.locking) return
-  globalPage.value = 'chat'
-  mobilePane.value = 'chat'
-  fullWorkspace.value = false
-  returnGroupId.value = ''
-  if (activeMode.value === 'group' && activeGroup.value === id) return
-  const target = groups.value.find((g) => g.id === id)
-  const memberBotId =
-    target?.member_ids.find((mid) => bots.value.some((b) => b.id === mid)) ||
-    target?.member_ids[0] ||
-    activeBot.value
-  bumpSelection()
-  detailReturnTarget.value = 'workspace'
-  activeMode.value = 'group'
-  activeGroup.value = id
-  groupConversation.value = null
-  if (memberBotId) {
-    activeBot.value = memberBotId
-    groupInspectorMemberId.value = memberBotId
-  }
-  workspace.value = null
-  workspaceError.value = ''
-  message.value = ''
-  task.value = null
-  selected.value = ''
-  view.value = 'dashboard'
-  inspectorTab.value = 'screen'
-  groupInspectorView.value = 'overview'
-  manageMounted.value = false
-  void sync()
-}
-
-function home(tab: InspectorTabId = inspectorTab.value): void {
-  if (control.locking || view.value === 'control') return
-  inspectorTab.value = tab
-  detailReturnTarget.value = 'workspace'
-  if (activeMode.value === 'group') groupInspectorView.value = 'member'
-  if (tab === 'manage') manageMounted.value = true
-  if (view.value !== 'detail') return
-  bumpSelection()
-  selected.value = ''
-  task.value = null
-  message.value = ''
-  view.value = 'dashboard'
-  void sync()
-}
-
-function closeTaskDetail(): void {
-  const returnToConversation = detailReturnTarget.value === 'chat'
-  detailReturnTarget.value = 'workspace'
-  if (activeMode.value === 'group' && groupInspectorView.value === 'overview') {
-    showGroupInspectorOverview()
-  } else {
-    home('screen')
-  }
-  if (returnToConversation) returnToChat()
-}
-
-function showGroupInspectorOverview(): void {
-  if (control.locking || view.value === 'control') return
-  detailReturnTarget.value = 'workspace'
-  groupInspectorView.value = 'overview'
-  fullWorkspace.value = false
-  if (view.value === 'detail') {
-    bumpSelection()
-    selected.value = ''
-    task.value = null
-    message.value = ''
-    view.value = 'dashboard'
-    void sync()
-  }
-}
-
-function openGroupMemberWorkspace(botId: string, tab: 'screen' | 'files'): void {
-  if (control.locking || view.value === 'control') return
-  if (activeBot.value !== botId) {
-    bumpSelection()
-    activeBot.value = botId
-    groupInspectorMemberId.value = botId
-    workspace.value = null
-    workspaceError.value = ''
-    void sync()
-  }
-  groupInspectorView.value = 'member'
-  home(tab)
-  sidebarOpen.value = true
-  mobilePane.value = 'inspector'
-}
-
-async function takeoverFromGroup(botId: string, taskId: string): Promise<void> {
-  if (control.locking || view.value === 'control') return
-  if (activeBot.value !== botId) {
-    bumpSelection()
-    activeBot.value = botId
-    groupInspectorMemberId.value = botId
-    workspace.value = null
-    workspaceError.value = ''
-  }
-  groupInspectorView.value = 'member'
-  showScreen()
-  await action('takeover', { id: taskId, bot_id: botId })
-}
-
-function showScreen(): void {
-  if (activeMode.value === 'group') groupInspectorView.value = 'member'
-  home('screen')
-  sidebarOpen.value = true
-  mobilePane.value = 'inspector'
-}
-
-function handleAttention(): void {
-  showScreen()
-  if (workspace.value?.can_takeover && workspace.value?.task?.id === activeTask.value?.id) {
-    void action('takeover', workspace.value.task)
-  }
-}
-
-function returnToChat(): void {
-  mobilePane.value = 'chat'
-  fullWorkspace.value = false
-  if (view.value === 'control') control.wideViewer = false
-  if (!isNarrow.value) sidebarOpen.value = false
-}
-
-function toggleInspector(): void {
-  if (inspectorVisible.value) returnToChat()
-  else {
-    sidebarOpen.value = true
-    mobilePane.value = 'inspector'
-  }
 }
 
 function showGroupDialog(edit = false): void {
@@ -1484,47 +1047,6 @@ async function switchBotReasoningEffort(val: string): Promise<void> {
   }
 }
 
-async function action(
-  kind: ControlActionKind,
-  entry?: ScreenEntry | (Partial<Task> & { saved_revision?: string }),
-): Promise<void> {
-  await control.runAction(kind, entry)
-}
-
-async function restoreWorkspace(candidates: WorkspaceRestore): Promise<void> {
-  if (control.locking || !candidates.revision) return
-  const bot = activeBot.value
-  const marker = selection.value
-  const confirmed = await requestConfirmation({
-    title: isNarrow.value ? t('app.restoreTitleNarrow') : t('app.restoreTitleWide'),
-    text: isNarrow.value
-      ? t('app.restoreTextNarrow')
-      : t('app.restoreTextWide'),
-    confirm: t('app.restoreConfirm'),
-    icon: isNarrow.value ? 'globe' : 'refresh',
-    tone: 'primary',
-  })
-  if (
-    !confirmed ||
-    control.locking ||
-    marker !== selection.value ||
-    bot !== activeBot.value ||
-    workspace.value?.restore_candidates?.revision !== candidates.revision
-  ) {
-    return
-  }
-  control.locking = true
-  workspaceError.value = ''
-  try {
-    await restoreWorkspacePages(bot, candidates.revision)
-  } catch (err) {
-    if (marker === selection.value) workspaceError.value = formatErrorMessage(err)
-  } finally {
-    control.locking = false
-    void sync()
-  }
-}
-
 function handleProfileUpdated(saved: Bot): void {
   if (currentBot.value) Object.assign(currentBot.value, saved)
 }
@@ -1540,50 +1062,14 @@ function handleDraftChange(value: string): void {
   if (id) updateDraft(id, value)
 }
 
-// Review leases are not task events. Refresh the workspace so another
-// session's review, release or lease expiry becomes visible here too.
-let workspaceTimer: ReturnType<typeof setInterval> | undefined
-
 onMounted(async () => {
-  workspaceTimer = setInterval(() => {
-    if (
-      auth.value &&
-      workspace.value?.saved_revision &&
-      !control.locking &&
-      !document.hidden &&
-      inspectorVisible.value
-    ) {
-      scheduleSync(['workspace'])
-    }
-  }, 2500)
-
   window.addEventListener('beforeunload', fileDraftBeforeUnload)
   window.addEventListener('keydown', globalShortcut)
-
-  try {
-    auth.value = await getSession()
-  } catch (err) {
-    try {
-      if (!(err instanceof ApiError) || err.status !== 401) throw err
-      setup.value = await getSetupStatus()
-    } catch {
-      sessionCheck.value = 'failed'
-      return
-    }
-  }
-
-  sessionCheck.value = 'ready'
-  if (auth.value) {
-    restoreActiveSelection()
-    startEvents()
-    void loadModelProviders()
-    void loadSystemUpdateStatus()
-  }
+  await restoreSession()
 })
 
 onBeforeUnmount(() => {
   signedOut()
-  clearInterval(workspaceTimer)
   window.removeEventListener('keydown', globalShortcut)
   window.removeEventListener('beforeunload', fileDraftBeforeUnload)
 })
