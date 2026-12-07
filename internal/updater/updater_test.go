@@ -447,6 +447,31 @@ func TestApplyWithBackupAndAutoRollback(t *testing.T) {
 	}
 }
 
+func TestUpdateReadinessRequiresSetupResponse(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		body   string
+		ready  bool
+	}{
+		{http.StatusOK, `{"required":false}`, true},
+		{http.StatusOK, `{"required":true}`, true},
+		{http.StatusFound, `{"required":false}`, false},
+		{http.StatusNotFound, `{"required":false}`, false},
+		{http.StatusOK, `<html>another service</html>`, false},
+		{http.StatusOK, `{}`, false},
+	} {
+		response := httptest.NewRecorder()
+		response.WriteHeader(tc.status)
+		response.Body.WriteString(tc.body)
+		res := response.Result()
+		got := setupReady(res)
+		res.Body.Close()
+		if got != tc.ready {
+			t.Errorf("setupReady(%d, %q) = %t, want %t", tc.status, tc.body, got, tc.ready)
+		}
+	}
+}
+
 func TestManagerWaitIdleAndForceApply(t *testing.T) {
 	exeName := "botora"
 	if runtime.GOOS == "windows" {

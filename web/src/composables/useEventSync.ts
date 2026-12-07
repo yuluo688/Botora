@@ -338,6 +338,34 @@ export function useEventSync(options: UseEventSyncOptions) {
     const stream = new EventSource(`/api/events?locale=${encodeURIComponent(resolvedLocale.value)}`)
     source = stream
     let opened = false
+    let checkingSession = false
+    function afterReconnectDelay(callback: () => void): void {
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = undefined
+        if (source === stream) callback()
+      }, 2000)
+    }
+
+    async function reconnectClosedStream(): Promise<void> {
+      if (source !== stream || checkingSession || reconnectTimer !== undefined) return
+      checkingSession = true
+      try {
+        await getSession()
+        if (source !== stream) return
+        if (opened) startEvents()
+        else afterReconnectDelay(startEvents)
+      } catch (err) {
+        if (source !== stream) return
+        if (err instanceof ApiError && err.status === 401) {
+          options.onUnauthorized()
+        } else {
+          afterReconnectDelay(() => void reconnectClosedStream())
+        }
+      } finally {
+        checkingSession = false
+      }
+    }
+
     stream.addEventListener('ready', (event: MessageEvent<string>) => {
       if (source === stream && (JSON.parse(event.data) as { fresh: boolean }).fresh) {
         scheduleSync()
@@ -376,24 +404,7 @@ export function useEventSync(options: UseEventSyncOptions) {
       if (source !== stream) return
       status.value = '正在重连'
       if (stream.readyState === EventSource.CLOSED) {
-        void getSession().then(
-          () => {
-            if (source !== stream) return
-            if (opened) {
-              startEvents()
-            } else {
-              reconnectTimer = setTimeout(() => {
-                reconnectTimer = undefined
-                if (source === stream) startEvents()
-              }, 2000)
-            }
-          },
-          (err: unknown) => {
-            if (source === stream && err instanceof ApiError && err.status === 401) {
-              options.onUnauthorized()
-            }
-          },
-        )
+        void reconnectClosedStream()
       }
     }
   }

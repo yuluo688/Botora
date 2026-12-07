@@ -145,6 +145,10 @@ func TestGroupBotMentionPrioritizesNextSpeaker(t *testing.T) {
 	if err := db.AdvanceGroupRun(t1.ID, false); err != nil {
 		t.Fatal(err)
 	}
+	// A repeated completion notice must not dispatch another member turn.
+	if err := db.AdvanceGroupRun(t1.ID, false); err != nil {
+		t.Fatal(err)
+	}
 
 	t2, err := db.Claim(t.Context(), b3.ID)
 	if err != nil {

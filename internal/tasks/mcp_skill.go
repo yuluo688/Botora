@@ -94,7 +94,11 @@ func (a *assistantRun) runAssistantTurn(ctx context.Context, gen uint64, convers
 	}
 
 	skillCache := agent.NewSkillDeliveryCache()
-	reg, skillDir, activeTools := a.buildRuntimeToolsAndSkills(ctx, gen, chatModel, skillCache, true)
+	var convID string
+	if a.s != nil && a.s.db != nil && botID != "" {
+		convID, _ = a.s.db.ConversationID(botID)
+	}
+	reg, skillDir, activeTools := a.buildRuntimeToolsAndSkills(ctx, gen, chatModel, skillCache, convID, true)
 	if skillDir != "" {
 		conversation.GroupSystemPrompt = strings.TrimSpace(strings.TrimSpace(conversation.GroupSystemPrompt) + "\n\n" + skillDir)
 	}
@@ -128,10 +132,6 @@ func (a *assistantRun) runAssistantTurn(ctx context.Context, gen uint64, convers
 		}
 	}
 	if a.s != nil && a.s.db != nil && botID != "" {
-		var convID string
-		if conv, err := a.s.db.Conversation(botID, 1); err == nil {
-			convID = conv.ID
-		}
 		opts = append(opts, agent.WithArchiveStorage(a.s.db.DB(), convID, tools.DefaultMaxOutputBytes))
 	}
 	opts = append(opts, agent.WithTaskIdentity(botID, taskID, ""))
@@ -140,7 +140,7 @@ func (a *assistantRun) runAssistantTurn(ctx context.Context, gen uint64, convers
 			if !a.extensionsChanged.Swap(false) && len(current) > 0 {
 				return selectActiveTools(reg)
 			}
-			nextReg, _, nextTools := a.buildRuntimeToolsAndSkills(c, gen, chatModel, skillCache, false)
+			nextReg, _, nextTools := a.buildRuntimeToolsAndSkills(c, gen, chatModel, skillCache, convID, false)
 			reg = nextReg
 			return nextTools
 		}))
@@ -158,8 +158,8 @@ func (a *assistantRun) botTaskGroupID() (string, string, string) {
 	a.s.mu.Unlock()
 	var gid string
 	if isGrp && a.s.db != nil {
-		if info, err := a.s.db.GroupTaskContext(t, 0); err == nil {
-			gid = info.Group.ID
+		if run, _, err := a.s.db.GroupRunForTask(t.ID); err == nil {
+			gid = run.GroupID
 		}
 	}
 	return t.BotID, t.ID, gid
@@ -177,7 +177,7 @@ func selectActiveTools(reg *tools.Registry) []tool.BaseTool {
 	return reg.ActiveTools(searchTool)
 }
 
-func (a *assistantRun) buildRuntimeToolsAndSkills(ctx context.Context, gen uint64, chatModel model.ToolCallingChatModel, cache *agent.SkillDeliveryCache, notify bool) (*tools.Registry, string, []tool.BaseTool) {
+func (a *assistantRun) buildRuntimeToolsAndSkills(ctx context.Context, gen uint64, chatModel model.ToolCallingChatModel, cache *agent.SkillDeliveryCache, convID string, notify bool) (*tools.Registry, string, []tool.BaseTool) {
 	all := a.tools(gen)
 	reg := tools.NewRegistry()
 	if err := reg.RegisterAll(all, nil); err != nil {
@@ -215,13 +215,13 @@ func (a *assistantRun) buildRuntimeToolsAndSkills(ctx context.Context, gen uint6
 		}
 	}
 	if a.s != nil && a.s.db != nil && botID != "" {
-		if conv, err := a.s.db.Conversation(botID, 1); err == nil && conv.ID != "" {
+		if convID != "" {
 			var hasSummaries bool
-			if err := a.s.db.DB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM context_summaries WHERE conversation_id=?)`, conv.ID).Scan(&hasSummaries); err != nil {
-				slog.Warn("query context summaries existence failed", "conv", conv.ID, "error", err)
+			if err := a.s.db.DB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM context_summaries WHERE conversation_id=?)`, convID).Scan(&hasSummaries); err != nil {
+				slog.Warn("query context summaries existence failed", "conv", convID, "error", err)
 			} else if hasSummaries {
-				if grepTool, gerr := agent.NewContextGrepTool(a.s.db.DB(), conv.ID); gerr != nil {
-					slog.Warn("init context_grep tool failed", "conv", conv.ID, "error", gerr)
+				if grepTool, gerr := agent.NewContextGrepTool(a.s.db.DB(), convID); gerr != nil {
+					slog.Warn("init context_grep tool failed", "conv", convID, "error", gerr)
 				} else if rerr := reg.Register(grepTool, tools.DefaultMetaForTool("context_grep", "")); rerr != nil {
 					slog.Warn("register context_grep tool failed", "error", rerr)
 				}
@@ -232,10 +232,10 @@ func (a *assistantRun) buildRuntimeToolsAndSkills(ctx context.Context, gen uint6
 			if err := a.s.db.DB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tool_output_archives WHERE task_id=?)`, taskID).Scan(&hasArchives); err != nil {
 				slog.Warn("query tool archive existence failed", "task", taskID, "error", err)
 			} else if hasArchives {
-				if arcTool, aerr := tools.NewReadArchiveTool(a.s.db.DB()); aerr != nil {
+				if arcTool, aerr := tools.NewReadArchiveTool(a.s.db.DB(), taskID); aerr != nil {
 					slog.Warn("init read_tool_archive failed", "task", taskID, "error", aerr)
 				} else if rerr := reg.Register(arcTool, tools.DefaultMetaForTool("read_tool_archive", "")); rerr != nil {
-					slog.Warn("register read_tool_archive failed", "error", rerr)
+					slog.Warn("register read_tool_archive failed", "task", taskID, "error", rerr)
 				}
 			}
 		}

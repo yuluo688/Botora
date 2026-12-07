@@ -24,7 +24,7 @@ type lease struct {
 }
 
 func newLease(r *run, owner string) *lease {
-	ctx, cancel := context.WithCancel(r.ctx)
+	ctx, cancel := context.WithCancel(r.localizedContext())
 	return &lease{r: r, owner: owner, token: store.ID(), gen: r.gen, ctx: ctx, cancel: cancel}
 }
 

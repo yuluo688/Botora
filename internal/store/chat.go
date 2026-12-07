@@ -674,11 +674,18 @@ func appendChatReply(tx *sql.Tx, id, reply string) error {
 	return err
 }
 
+func (s *Store) ConversationID(botID string) (string, error) {
+	var id string
+	err := s.readDB().QueryRow(`SELECT c.id FROM conversations c JOIN bots b ON b.id=c.bot_id WHERE b.id=? AND b.archived=0`, botID).Scan(&id)
+	return id, err
+}
+
 func (s *Store) Conversation(botID string, before int64) (Conversation, error) {
-	c := Conversation{}
-	if err := s.readDB().QueryRow(`SELECT c.id FROM conversations c JOIN bots b ON b.id=c.bot_id WHERE b.id=? AND b.archived=0`, botID).Scan(&c.ID); err != nil {
-		return c, err
+	id, err := s.ConversationID(botID)
+	if err != nil {
+		return Conversation{}, err
 	}
+	c := Conversation{ID: id}
 	const pageSize = 20
 	turns, _, err := s.chatTurns(c.ID, before, pageSize+1, 0, "", -1, false)
 	if err != nil {

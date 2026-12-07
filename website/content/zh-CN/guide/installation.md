@@ -1,6 +1,6 @@
 # 安装指南
 
-Botora 支持 **Windows**、**macOS** 与 **Linux**，也支持以 `root` 启动。在 Linux 上以 root 运行 Botora 时，Chromium 默认关闭沙箱。
+Botora 支持 **Windows**、**macOS** 与 **Linux**。以 Linux root 运行 Botora 时，Chromium 默认关闭沙箱。systemd 安装脚本使用独立的 `botora` 服务账户。
 
 > **说明：** 当前可直接从源码构建运行；打上正式版本标签后，安装包会发布在 [GitHub Releases](https://github.com/yuluo688/Botora/releases)。
 

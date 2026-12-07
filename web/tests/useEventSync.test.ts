@@ -25,6 +25,7 @@ const apiMocks = vi.hoisted(() => ({
 vi.mock('@/api', () => apiMocks)
 
 class MockEventSource extends EventTarget {
+  static readonly CLOSED = 2
   static instances: MockEventSource[] = []
   readyState = 1
   onopen: ((ev: Event) => void) | null = null
@@ -141,6 +142,22 @@ describe('useEventSync liveChat transition continuity', () => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
     vi.clearAllMocks()
+  })
+
+  it('reopens a closed event stream when the session check recovers', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('EventSource', MockEventSource)
+    apiMocks.getSession.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(session)
+    const { wrapper, state } = mountSync()
+    state.startEvents()
+    const stream = MockEventSource.instances[0]!
+    stream.onopen?.(new Event('open'))
+    stream.close()
+    stream.onerror?.(new Event('error'))
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(apiMocks.getSession).toHaveBeenCalledTimes(2)
+    expect(MockEventSource.instances).toHaveLength(2)
+    wrapper.unmount()
   })
 
   it('retains streamed reply text across empty chat_stream until thread sync completes without flashing thinking status', async () => {

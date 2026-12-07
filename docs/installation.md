@@ -5,7 +5,7 @@
 
 # Installation Guide
 
-Botora runs on **Windows**, **macOS**, and **Linux** and accepts `root` on systems that provide it. Chromium launches with its sandbox disabled by default when Botora runs as Linux root.
+Botora runs on **Windows**, **macOS**, and **Linux**. Chromium defaults to disabling its sandbox when Botora runs as Linux root. The systemd installer uses the dedicated `botora` account.
 
 > **Availability:** Building from source works today. Prebuilt installers appear on [GitHub Releases](https://github.com/yuluo688/Botora/releases) once version tags are published.
 

@@ -441,7 +441,7 @@ func (a *assistantRun) reportToolFailure(name, arguments string, err error) {
 	if !errors.Is(err, context.Canceled) && !errors.Is(err, errFenced) && !errors.Is(err, errTaskWaiting) {
 		var loc i18n.Locale
 		if a != nil && a.r != nil {
-			loc = i18n.FromContext(a.r.ctx)
+			loc = i18n.FromContext(a.r.localizedContext())
 		}
 		a.event("tool_error", i18n.Localize(loc, taskToolLabel(name, arguments)+"失败。"+toolFailureReason(err)))
 	}

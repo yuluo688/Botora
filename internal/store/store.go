@@ -184,6 +184,10 @@ func OpenWithLimits(dir string, l limits.Limits) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensureGroupIndexes(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if _, err := db.Exec(`PRAGMA journal_mode=WAL`); err != nil {
 		db.Close()
 		return nil, err

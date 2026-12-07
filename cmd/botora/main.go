@@ -46,6 +46,12 @@ type exitCodeError struct {
 	code int
 }
 
+type deploymentCredentials struct {
+	updateGitHubToken string
+	turnKeyID         string
+	turnAPIToken      string
+}
+
 func (e exitCodeError) Error() string {
 	return fmt.Sprintf("exit status %d", e.code)
 }
@@ -130,12 +136,19 @@ func run(ctx context.Context, onReady func(origin, setupToken string)) error {
 		}
 		return nil
 	}
-	updGitHubToken := strings.TrimSpace(os.Getenv("BOTORA_UPDATE_GITHUB_TOKEN"))
-	// Chromium and its children must not inherit deployment credentials.
+	credentials := deploymentCredentials{
+		updateGitHubToken: strings.TrimSpace(os.Getenv("BOTORA_UPDATE_GITHUB_TOKEN")),
+		turnKeyID:         os.Getenv("BOTORA_CLOUDFLARE_TURN_KEY_ID"),
+		turnAPIToken:      os.Getenv("BOTORA_CLOUDFLARE_TURN_API_TOKEN"),
+	}
+	// Chromium, Host Control and MCP subprocesses inherit the service environment.
 	for _, name := range []string{
 		"RAINCPA_API_KEY",
 		"BOTORA_MODEL_API_KEY",
 		"BOTORA_UPDATE_GITHUB_TOKEN",
+		"BOTORA_UPDATE_SIGNING_KEY",
+		"BOTORA_CLOUDFLARE_TURN_KEY_ID",
+		"BOTORA_CLOUDFLARE_TURN_API_TOKEN",
 	} {
 		if err = os.Unsetenv(name); err != nil {
 			return err
@@ -167,7 +180,7 @@ func run(ctx context.Context, onReady func(origin, setupToken string)) error {
 			return err
 		}
 		defer closeProxy()
-		b := browser.New(context.Background(), exe, proxy, time.Minute)
+		b := browser.New(ctx, exe, proxy, time.Minute)
 		defer b.Close()
 		browserVer, err := b.Version()
 		if err != nil {
@@ -178,7 +191,7 @@ func run(ctx context.Context, onReady func(origin, setupToken string)) error {
 	}
 
 	updater.CleanupStaleHelpers()
-	systemdCfg, exitForUpdate, err := serveInstance(ctx, cfg, *file, updGitHubToken, *openPanel, *launcherPipe, onReady)
+	systemdCfg, exitForUpdate, err := serveInstance(ctx, cfg, *file, credentials, *openPanel, *launcherPipe, onReady)
 	if err != nil {
 		return err
 	}
@@ -194,7 +207,7 @@ func run(ctx context.Context, onReady func(origin, setupToken string)) error {
 	return nil
 }
 
-func serveInstance(ctx context.Context, cfg config.Config, cfgPath, updGitHubToken string, openPanel, launcherPipe bool, onReady func(string, string)) (systemdCfg *updater.HelperConfig, exitForUpdate bool, err error) {
+func serveInstance(ctx context.Context, cfg config.Config, cfgPath string, credentials deploymentCredentials, openPanel, launcherPipe bool, onReady func(string, string)) (systemdCfg *updater.HelperConfig, exitForUpdate bool, err error) {
 	sampler := host.NewResourceSampler()
 	memory := sampler.Memory().TotalBytes
 	configureRuntimeMemory(memory)
@@ -302,7 +315,7 @@ func serveInstance(ctx context.Context, cfg config.Config, cfgPath, updGitHubTok
 	}
 	if cfg.DesktopVideoIP != "" {
 		settings.SetDesktopVideoIP(net.ParseIP(cfg.DesktopVideoIP))
-	} else if err := settings.EnableDesktopTURN(os.Getenv("BOTORA_CLOUDFLARE_TURN_KEY_ID"), os.Getenv("BOTORA_CLOUDFLARE_TURN_API_TOKEN")); err != nil {
+	} else if err := settings.EnableDesktopTURN(credentials.turnKeyID, credentials.turnAPIToken); err != nil {
 		return nil, false, err
 	}
 	previousLogger, console, consoleFlags := slog.Default(), log.Writer(), log.Flags()
@@ -380,7 +393,13 @@ func serveInstance(ctx context.Context, cfg config.Config, cfgPath, updGitHubTok
 			}()
 			return nil
 		}
-		if err := updater.LaunchSelfUpdateHelper(hCfg); err != nil {
+		// Only the trusted updater inherits the credentials it needs to relaunch Botora.
+		updateEnv := append(os.Environ(),
+			"BOTORA_UPDATE_GITHUB_TOKEN="+credentials.updateGitHubToken,
+			"BOTORA_CLOUDFLARE_TURN_KEY_ID="+credentials.turnKeyID,
+			"BOTORA_CLOUDFLARE_TURN_API_TOKEN="+credentials.turnAPIToken,
+		)
+		if err := updater.LaunchSelfUpdateHelper(hCfg, updateEnv); err != nil {
 			svc.AbortUpdate()
 			return err
 		}
@@ -404,7 +423,7 @@ func serveInstance(ctx context.Context, cfg config.Config, cfgPath, updGitHubTok
 		TrayPID:        trayPID,
 		HealthURL:      "http://" + platform.LocalTCPAddress(listenAddr) + "/api/setup",
 		OpenPanel:      openPanel || launcherPipe,
-		GitHubToken:    updGitHubToken,
+		GitHubToken:    credentials.updateGitHubToken,
 	}, settings.UpdatePreferences(), blockerProbe, onApply)
 	settings.SetUpdater(updMgr)
 	updMgr.StartBackground(envDuration(30*time.Second, "BOTORA_UPDATE_STARTUP_DELAY"), envDuration(6*time.Hour, "BOTORA_UPDATE_CHECK_INTERVAL"))

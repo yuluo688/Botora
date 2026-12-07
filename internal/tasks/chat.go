@@ -54,10 +54,11 @@ func (s *Service) groupChatContext(task store.Task, budget int) (agent.Conversat
 	if err != nil {
 		return agent.Conversation{}, "", err
 	}
-	memberNames := make(map[string]string, len(info.Members))
+	members := info.Group.Members
+	memberNames := make(map[string]string, len(members))
 	var roster strings.Builder
 	selfName := task.BotID
-	for _, m := range info.Members {
+	for _, m := range members {
 		memberNames[m.ID] = m.Name
 		if m.ID == task.BotID {
 			selfName = m.Name
@@ -66,7 +67,7 @@ func (s *Service) groupChatContext(task store.Task, budget int) (agent.Conversat
 		roster.WriteString(m.Name)
 		if m.Role != "" {
 			role := m.Role
-			if len(info.Members) > 16 {
+			if len(members) > 16 {
 				role = clipHostNotice(role, 80)
 			}
 			roster.WriteString("：")
@@ -374,7 +375,7 @@ func (s *Service) chat(r *run, task store.Task) {
 		a.allowed[site.URL] = site
 	}
 	defer a.close()
-	prepareCtx, stopPreparing := a.startWaitHeartbeat(r.ctx)
+	prepareCtx, stopPreparing := a.startWaitHeartbeat(r.localizedContext())
 	a.initExtensions(prepareCtx)
 	if olderBefore > 0 && !scheduled {
 		summaryCtx := context.WithValue(prepareCtx, modelWaitLabelKey{}, "正在等待模型整理较早的对话")
@@ -561,7 +562,7 @@ func (s *Service) chat(r *run, task store.Task) {
 		}
 		conversation.OlderHistory = a.canReadHistory()
 		currentTask := r.t
-		ctx, cancel := context.WithCancel(r.ctx)
+		ctx, cancel := context.WithCancel(r.localizedContext())
 		r.stepCancel = cancel
 		s.mu.Unlock()
 		r.gate.Unlock()
@@ -699,9 +700,9 @@ func (a *assistantRun) stageCurrentTaskInputs(task store.Task, isGroup, hasImage
 	var imgs []store.ChatImageInfo
 	var files []store.ChatInputFileInfo
 	if isGroup {
-		if info, err := a.s.db.GroupTaskContext(task, 0); err == nil && info.Run.TriggerMessageID > 0 {
-			imgs, _ = a.s.db.GroupMessageImageInfos(info.Run.TriggerMessageID)
-			files, _ = a.s.db.GroupMessageFileInfos(info.Run.TriggerMessageID)
+		if run, _, err := a.s.db.GroupRunForTask(task.ID); err == nil && run.TriggerMessageID > 0 {
+			imgs, _ = a.s.db.GroupMessageImageInfos(run.TriggerMessageID)
+			files, _ = a.s.db.GroupMessageFileInfos(run.TriggerMessageID)
 		}
 	} else {
 		if hasImages {
@@ -833,13 +834,14 @@ func (s *Service) finishAssistantGeneration(a *assistantRun, gen uint64, reply s
 			blocked = a.gateError
 		}
 		if modelErr != nil && blocked == "" {
-			blocked = modelFailureCtx(r.ctx, modelErr, "模型未返回有效回复")
-			if s.retryRoutine(r, modelErr, i18n.Tr(i18n.FromContext(r.ctx), "模型服务暂时不可用。")) {
+			localized := r.localizedContext()
+			blocked = modelFailureCtx(localized, modelErr, "模型未返回有效回复")
+			if s.retryRoutine(r, modelErr, i18n.Tr(i18n.FromContext(localized), "模型服务暂时不可用。")) {
 				return true
 			}
 		}
 		if strings.TrimSpace(reply) == "" && blocked == "" {
-			blocked = i18n.Tr(i18n.FromContext(r.ctx), "模型未返回有效回复")
+			blocked = i18n.Tr(i18n.FromContext(r.localizedContext()), "模型未返回有效回复")
 		}
 		shot := a.screenshot
 		attachment := a.attachment
@@ -916,8 +918,8 @@ func (s *Service) finishAssistantGeneration(a *assistantRun, gen uint64, reply s
 	// because RecordTaskEvolution acquires s.mu to schedule async evolution.
 	var groupID string
 	if a.isGroup && s.db != nil {
-		if info, gerr := s.db.GroupTaskContext(updated, 0); gerr == nil {
-			groupID = info.Group.ID
+		if run, _, gerr := s.db.GroupRunForTask(updated.ID); gerr == nil {
+			groupID = run.GroupID
 		}
 	}
 	if s.eventBus != nil {

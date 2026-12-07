@@ -6,7 +6,7 @@ fail() {
   exit 1
 }
 
-main() {
+main() (
   if [[ ${1:-} == -h || ${1:-} == --help ]]; then
     printf '用法：curl -fsSL https://github.com/yuluo688/Botora/releases/latest/download/botora-install-linux.sh | bash [-s -- v版本号]\n'
     exit 0
@@ -65,6 +65,6 @@ main() {
   else
     sudo bash "${installers[0]}"
   fi
-}
+)
 
 main "$@"

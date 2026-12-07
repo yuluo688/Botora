@@ -5,6 +5,7 @@ on:
   pull_request:
     branches: [master]
   push:
+    branches: [master]
     tags:
       - 'v*'
 
@@ -48,7 +49,12 @@ jobs:
             fi
           fi
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            version=${GITHUB_REF_NAME#v}
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
+              echo "Release tags must use vMAJOR.MINOR.PATCH with an optional prerelease suffix."
+              exit 1
+            fi
+            echo "version=$version" >> "$GITHUB_OUTPUT"
           else
             echo "version=1.0.0-dev" >> "$GITHUB_OUTPUT"
           fi
@@ -63,6 +69,24 @@ jobs:
         run: go test ./...
       - name: Go vet
         run: go vet ./...
+      - name: Go race detector
+        if: runner.os == 'Linux'
+        env:
+          CGO_ENABLED: '1'
+        run: go test -race -p 1 ./...
+      - name: Go static analysis and vulnerability scan
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          "$(go env GOPATH)/bin/staticcheck" -checks='SA*' ./...
+          go build -trimpath -o "$RUNNER_TEMP/botora-vulnerability-scan" ./cmd/botora
+          "$(go env GOPATH)/bin/govulncheck" -mode=binary "$RUNNER_TEMP/botora-vulnerability-scan"
+      - name: Audit web dependencies
+        if: runner.os == 'Linux'
+        working-directory: web
+        run: npm audit --audit-level=high --registry=https://registry.npmjs.org
       - name: Browser regression on Windows
         if: runner.os == 'Windows'
         env:

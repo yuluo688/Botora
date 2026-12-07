@@ -694,7 +694,7 @@ func (a *assistantRun) runDeleteGroupTool(ctx context.Context, in deleteGroupToo
 		return nil, err
 	}
 	if a.isGroup {
-		if info, gerr := a.s.db.GroupTaskContext(a.r.t, 0); gerr == nil && info.Group.ID == target.ID {
+		if run, _, gerr := a.s.db.GroupRunForTask(a.r.t.ID); gerr == nil && run.GroupID == target.ID {
 			return nil, errors.New("无法在当前群聊讨论中删除该群聊自身，请切换至单独 Bot 对话后再删除")
 		}
 	}

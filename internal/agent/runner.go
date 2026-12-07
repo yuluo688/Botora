@@ -656,6 +656,8 @@ func executeSingleToolCall(
 	}
 
 	// Archival bounded truncation prevents huge tool outputs from saturating context.
-	out = tools.ArchiveToolOutput(ctx, cfg.archiveDB, cfg.taskID, cfg.conversationID, toolName, out, cfg.maxToolOutputBytes)
+	if toolName != "read_tool_archive" {
+		out = tools.ArchiveToolOutput(ctx, cfg.archiveDB, cfg.taskID, cfg.conversationID, toolName, out, cfg.maxToolOutputBytes)
+	}
 	return schema.ToolMessage(out, call.ID, schema.WithToolName(toolName)), nil
 }

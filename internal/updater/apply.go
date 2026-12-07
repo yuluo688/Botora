@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -226,7 +227,7 @@ func pruneOldBackups(parent string, keep int) {
 // LaunchSelfUpdateHelper copies the running binary into os.TempDir() and spawns
 // `botora update-helper ...` detached so it can wait for this process (and tray)
 // to exit and release locks before swapping files and restarting.
-func LaunchSelfUpdateHelper(cfg HelperConfig) error {
+func LaunchSelfUpdateHelper(cfg HelperConfig, env []string) error {
 	if _, err := verifiedStagedAsset(cfg.Staged, cfg.Kind, cfg.OldVersion, cfg.SchemaVersion, cfg.PublicKey); err != nil {
 		return err
 	}
@@ -272,11 +273,13 @@ func LaunchSelfUpdateHelper(cfg HelperConfig) error {
 	}
 	cmd := exec.Command(helperPath, args...)
 	cmd.Dir = os.TempDir()
+	cmd.Env = env
 	configureDetachedProcess(cmd)
 	if err := cmd.Start(); err != nil {
 		_ = os.Remove(helperPath)
 		return fmt.Errorf("启动更新辅助进程失败: %w", err)
 	}
+	go func() { _ = cmd.Wait() }()
 	return nil
 }
 
@@ -439,30 +442,52 @@ func buildServeArgs(configPath string, openPanel bool) []string {
 }
 
 func launchAndVerify(ctx context.Context, exePath, workDir string, args []string, healthURL string) error {
+	var probeReq *http.Request
+	if healthURL != "" {
+		var err error
+		probeReq, err = http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
+		if err != nil {
+			return err
+		}
+	}
 	cmd := exec.Command(exePath, args...)
 	cmd.Dir = workDir
 	configureDetachedProcess(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
+	exited := make(chan struct{})
+	var exitErr error
+	go func() { exitErr = cmd.Wait(); close(exited) }()
+	verified := false
+	defer func() {
+		if !verified {
+			_ = cmd.Process.Kill()
+			<-exited
+		}
+	}()
 
 	if healthURL == "" {
 		select {
-		case err := <-exited:
-			if err != nil {
-				return fmt.Errorf("新程序立即退出: %w", err)
+		case <-exited:
+			if exitErr != nil {
+				return fmt.Errorf("新程序立即退出: %w", exitErr)
 			}
 			return errors.New("新程序意外提前退出")
 		case <-time.After(1200 * time.Millisecond):
+			verified = true
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
 		}
 	}
 
-	probeClient := &http.Client{Timeout: 1500 * time.Millisecond}
+	probeClient := &http.Client{
+		Timeout: 1500 * time.Millisecond,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	deadline := time.NewTimer(healthProbeMax)
 	defer deadline.Stop()
 	ticker := time.NewTicker(200 * time.Millisecond)
@@ -470,37 +495,40 @@ func launchAndVerify(ctx context.Context, exePath, workDir string, args []string
 
 	for {
 		select {
-		case err := <-exited:
-			if err != nil {
-				return fmt.Errorf("新程序在就绪前退出: %w", err)
+		case <-exited:
+			if exitErr != nil {
+				return fmt.Errorf("新程序在就绪前退出: %w", exitErr)
 			}
 			return errors.New("新程序在就绪前退出")
 		case <-deadline.C:
-			if cmd.Process != nil {
-				_ = cmd.Process.Kill()
-				<-exited
-			}
 			return errors.New("新程序健康检查超时")
 		case <-ctx.Done():
-			if cmd.Process != nil {
-				_ = cmd.Process.Kill()
-				<-exited
-			}
 			return ctx.Err()
 		case <-ticker.C:
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
-			if err != nil {
-				return err
-			}
-			resp, err := probeClient.Do(req)
+			resp, err := probeClient.Do(probeReq.Clone(ctx))
 			if err == nil {
-				_ = resp.Body.Close()
-				if resp.StatusCode < 500 {
-					return nil
+				ready := setupReady(resp)
+				resp.Body.Close()
+				if ready {
+					select {
+					case <-exited:
+						return errors.New("新程序在就绪检查期间退出")
+					default:
+						verified = true
+						return nil
+					}
 				}
 			}
 		}
 	}
+}
+
+func setupReady(resp *http.Response) bool {
+	var setup struct {
+		Required *bool `json:"required"`
+	}
+	return resp.StatusCode == http.StatusOK &&
+		json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&setup) == nil && setup.Required != nil
 }
 
 func replaceFileSafe(src, dst string, mode os.FileMode) error {

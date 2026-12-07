@@ -165,6 +165,7 @@ type run struct {
 	interjection            bool
 	opt                     *Options // immutable settings as of queue claim
 	ctx                     context.Context
+	locale                  atomic.Pointer[i18n.Locale]
 	cancel                  context.CancelFunc
 	page                    *browser.Page
 	gate                    sync.Mutex
@@ -391,9 +392,8 @@ func (s *Service) retainIdleWorkspaceLocked(bot string, session *browser.Profile
 	s.idleOrder[bot] = s.idleSeq
 	s.idleBrowsers[bot] = session
 	if ttl := s.workspaceIdleTTL(); ttl > 0 && !s.closing {
-		var timer *time.Timer
-		timer = time.AfterFunc(ttl, func() { s.evictIdleWorkspace(bot, session, timer) })
-		s.idleTimers[bot] = timer
+		seq := s.idleSeq
+		s.idleTimers[bot] = time.AfterFunc(ttl, func() { s.evictIdleWorkspace(bot, seq) })
 	}
 }
 
@@ -499,19 +499,17 @@ func (s *Service) reclaimIdleWorkspaces(excludeBot string, keepMax int) {
 	}
 }
 
-func (s *Service) evictIdleWorkspace(bot string, expected *browser.ProfileSession, expectedTimer *time.Timer) {
+func (s *Service) evictIdleWorkspace(bot string, seq int64) {
 	s.mu.Lock()
-	if s.closing || s.idleBrowsers[bot] != expected || (expectedTimer != nil && s.idleTimers[bot] != expectedTimer) {
+	if s.closing || s.idleOrder[bot] != seq {
 		s.mu.Unlock()
 		return
 	}
-	delete(s.idleBrowsers, bot)
-	delete(s.idleTimers, bot)
-	delete(s.idleOrder, bot)
+	session := s.takeIdleWorkspaceLocked(bot)
 	doneCh := s.beginClosingBrowserLocked(bot)
 	s.wg.Add(1)
 	s.mu.Unlock()
-	s.finishIdleSession(bot, expected, doneCh)
+	s.finishIdleSession(bot, session, doneCh)
 }
 
 func (s *Service) ChatEnabled() bool {
@@ -618,20 +616,18 @@ func (s *Service) claimNextAvailable() bool {
 		}
 		return false
 	}
-	s.launchClaimedRunLocked(nil, t)
+	s.launchClaimedRunLocked("", t)
 	s.mu.Unlock()
 	return true
 }
 
 // Caller holds s.mu.
-func (s *Service) launchClaimedRunLocked(ctx context.Context, t store.Task) {
-	if ctx != nil {
-		if loc := i18n.FromContext(ctx); loc != "" {
-			if s.taskLocales == nil {
-				s.taskLocales = make(map[string]i18n.Locale)
-			}
-			s.taskLocales[t.ID] = loc
+func (s *Service) launchClaimedRunLocked(loc i18n.Locale, t store.Task) {
+	if loc != "" {
+		if s.taskLocales == nil {
+			s.taskLocales = make(map[string]i18n.Locale)
 		}
+		s.taskLocales[t.ID] = loc
 	}
 	r := s.registerRun(t, s.opt.Load(), false)
 	r.resumedInput = s.resumedInputs[t.ID]
@@ -652,7 +648,7 @@ func (s *Service) SetTaskLocale(taskID string, loc i18n.Locale) {
 		s.taskLocales = make(map[string]i18n.Locale)
 	}
 	if r := s.active[taskID]; r != nil {
-		r.ctx = i18n.WithLocale(r.ctx, loc)
+		r.locale.Store(new(loc))
 	} else {
 		if len(s.taskLocales) > 1024 {
 			clear(s.taskLocales)
@@ -660,6 +656,14 @@ func (s *Service) SetTaskLocale(taskID string, loc i18n.Locale) {
 		s.taskLocales[taskID] = loc
 	}
 	s.mu.Unlock()
+}
+
+// localizedContext snapshots the current locale without replacing the task's cancellation context.
+func (r *run) localizedContext() context.Context {
+	if loc := r.locale.Load(); loc != nil {
+		return i18n.WithLocale(r.ctx, *loc)
+	}
+	return r.ctx
 }
 
 // Called under s.mu for both queued work and read-only interjections.

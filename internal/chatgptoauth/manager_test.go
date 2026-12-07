@@ -206,9 +206,9 @@ func TestManagerDynamicRegistrationPKCEAndMultiAccount(t *testing.T) {
 	store := &memoryVaultStore{}
 	var openedURL string
 	mgr, err := NewManager(context.Background(), store, Config{
-		Issuer:         oidc.server.URL,
-		DiscoveryURL:   oidc.server.URL + "/.well-known/openid-configuration",
-		ModelsEndpoint: oidc.server.URL + "/v1/models",
+		Issuer:                  oidc.server.URL,
+		DiscoveryURL:            oidc.server.URL + "/.well-known/openid-configuration",
+		ModelsEndpoint:          oidc.server.URL + "/v1/models",
 		HTTPClient:              oidc.server.Client(),
 		DesktopBrowserSupported: func() bool { return true },
 		OpenBrowser: func(_ context.Context, target string) error {
@@ -542,6 +542,79 @@ func TestWriteCallbackHTMLCloseButtonAndCSP(t *testing.T) {
 type testRoundTripper func(*http.Request) (*http.Response, error)
 
 func (f testRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestCancelFlowDuringTokenExchange(t *testing.T) {
+	oidc := newFakeOIDC(t)
+	started := make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	base := oidc.server.Client().Transport
+	vault := &memoryVaultStore{}
+	mgr, err := NewManager(ctx, vault, Config{
+		Issuer:       oidc.server.URL,
+		DiscoveryURL: oidc.server.URL + "/.well-known/openid-configuration",
+		HTTPClient: &http.Client{Transport: testRoundTripper(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path != "/api/accounts/oauth/token" {
+				return base.RoundTrip(r)
+			}
+			close(started)
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	flow, err := mgr.StartFlow(ctx, StartFlowOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	urlForAuth, err := url.Parse(flow.AuthorizeURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := url.Values{"state": {urlForAuth.Query().Get("state")}, "code": {"test-code"}, "client_id": {"test-client"}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, flow.RedirectURI+"?"+query.Encode(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	callbackDone := make(chan error, 1)
+	go func() {
+		res, cbErr := http.DefaultClient.Do(req)
+		if cbErr == nil {
+			res.Body.Close()
+			if res.StatusCode != http.StatusBadRequest {
+				cbErr = errors.New("cancelled callback did not report failure")
+			}
+		}
+		callbackDone <- cbErr
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("callback did not reach token exchange")
+	}
+	if aborted, ok := mgr.CancelFlow(ctx, flow.FlowID); !ok || aborted.Status != FlowStatusCancelled {
+		t.Fatalf("cancel flow: %+v", aborted)
+	}
+	select {
+	case err := <-callbackDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("token exchange stayed active after cancellation")
+	}
+	// The commit path must also reject a token response that arrived just before cancellation.
+	if _, _, err := mgr.completeAuthorization(ctx, mgr.flows[flow.FlowID], discoveryDoc{}, "test-client", verifiedIdentity{Subject: "test-subject"}, tokenEndpointResponse{AccessToken: "test-token"}); err == nil {
+		t.Fatal("cancelled flow saved an OAuth account")
+	}
+	snapshot, err := mgr.PublicState(ctx, true)
+	if err != nil || len(snapshot.Accounts) != 0 {
+		t.Fatalf("cancelled flow changed accounts: %+v (%v)", snapshot.Accounts, err)
+	}
+}
 
 func TestManagerEnsureAccessTokenWrapsProviderErrors(t *testing.T) {
 	seedExpired := func(t *testing.T, mgr *Manager, issuer string) {

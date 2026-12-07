@@ -52,6 +52,9 @@ func IsSensitiveReadPath(dataDir, baseWorkspace, absPath string) (bool, string) 
 	}
 	norm := pathForSensitiveMatch(resolved)
 	slash := filepath.ToSlash(norm)
+	if runtime.GOOS == "linux" && strings.HasPrefix(slash, "/proc/") && filepath.Base(slash) == "environ" {
+		return true, "目标包含进程环境变量及部署凭据"
+	}
 	for _, seg := range strings.Split(slash, "/") {
 		switch seg {
 		case ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker":

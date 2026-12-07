@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -74,13 +75,37 @@ func TestArchiveToolOutputAndReadToolArchive(t *testing.T) {
 	rest := preview[idx+len("archive_id="):]
 	id := strings.Split(rest, "，")[0]
 
-	readTool, err := NewReadArchiveTool(s.DB())
+	readTool, err := NewReadArchiveTool(s.DB(), task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	res, err := readTool.InvokableRun(t.Context(), `{"archive_id":"`+id+`","offset":0,"limit":256}`)
 	if err != nil || !strings.Contains(res, "日志第一段数据记录") {
 		t.Fatalf("read archive failed: res=%s err=%v", res, err)
+	}
+	res, err = readTool.InvokableRun(t.Context(), `{"archive_id":"`+id+`","limit":1}`)
+	var page struct {
+		Content    string `json:"content"`
+		NextOffset int    `json:"next_offset"`
+	}
+	if err != nil || json.Unmarshal([]byte(res), &page) != nil || page.Content != "日" || page.NextOffset != len("日") {
+		t.Fatalf("page did not advance across a multibyte rune: %s (%v)", res, err)
+	}
+	other, err := s.CreateBot("Other", "Other", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherTask, err := s.SubmitChat(other.ID, "req-other", "test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherReader, err := NewReadArchiveTool(s.DB(), otherTask.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign, err := otherReader.InvokableRun(t.Context(), `{"archive_id":"`+id+`"}`)
+	if err != nil || !strings.Contains(foreign, "找不到指定的归档输出") {
+		t.Fatalf("archive was visible to another Bot: %s (%v)", foreign, err)
 	}
 	missingRes, err := readTool.InvokableRun(t.Context(), `{"archive_id":"arc-missing"}`)
 	if err != nil || !strings.Contains(missingRes, "找不到指定的归档输出") {

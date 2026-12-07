@@ -24,6 +24,21 @@ func SchemaVersion() int { return schemaVersion }
 //go:embed schema.sql
 var schema string
 
+// These indexes are additive, so existing and older v2 binaries can share the
+// same data format. Install them atomically on both fresh and existing stores.
+func ensureGroupIndexes(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS group_task_links_run_message ON group_task_links(group_run_id,group_message_id);
+		CREATE INDEX IF NOT EXISTS group_messages_run_bot ON group_messages(group_run_id) WHERE sender_type='bot';`); err != nil {
+		return fmt.Errorf("初始化群聊索引: %w", err)
+	}
+	return tx.Commit()
+}
+
 func sqliteURI(file string, options url.Values) string {
 	name := filepath.ToSlash(file)
 	if filepath.VolumeName(file) != "" && !strings.HasPrefix(name, "/") {

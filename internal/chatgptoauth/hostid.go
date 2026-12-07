@@ -1,8 +1,7 @@
 package chatgptoauth
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -14,15 +13,12 @@ import (
 // GenerateHostID creates a stable host identifier compliant with RFC 9278
 // JWK thumbprint URI format ("urn:ietf:params:oauth:jwk-thumbprint:sha-256:...").
 func GenerateHostID() (string, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {
 		return "", fmt.Errorf("生成 ChatGPT Host ID 密钥失败: %w", err)
 	}
-	const coordSize = 32 // P-256 scalar byte length
-	xb := make([]byte, coordSize)
-	yb := make([]byte, coordSize)
-	key.PublicKey.X.FillBytes(xb)
-	key.PublicKey.Y.FillBytes(yb)
+	const coordSize = 32                  // P-256 scalar byte length
+	coords := key.PublicKey().Bytes()[1:] // SEC 1 uncompressed point: prefix, X, Y.
 
 	// RFC 7638 canonical JSON key ordering for EC public JWK: crv, kty, x, y.
 	canonical, err := json.Marshal(struct {
@@ -33,8 +29,8 @@ func GenerateHostID() (string, error) {
 	}{
 		Crv: "P-256",
 		Kty: "EC",
-		X:   base64.RawURLEncoding.EncodeToString(xb),
-		Y:   base64.RawURLEncoding.EncodeToString(yb),
+		X:   base64.RawURLEncoding.EncodeToString(coords[:coordSize]),
+		Y:   base64.RawURLEncoding.EncodeToString(coords[coordSize:]),
 	})
 	if err != nil {
 		return "", fmt.Errorf("编码 Host JWK 失败: %w", err)

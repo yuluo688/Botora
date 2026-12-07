@@ -53,7 +53,7 @@ By default (`internal/limits/limits.go`), Botora enforces streaming-safe limits 
 
 ## Runtime Environment Variables
 
-See [`.env.example`](../.env.example). Botora reads variables directly from its process environment and automatically strips sensitive deployment variables (`RAINCPA_API_KEY`, `BOTORA_MODEL_API_KEY`, `BOTORA_UPDATE_GITHUB_TOKEN`) before launching Chromium or host child processes.
+Botora reads its process environment directly and removes known deployment credentials, including TURN and GitHub update credentials, from Chromium, Host Control and MCP child environments. [`.env.example`](../.env.example)
 
 - **Browser & Workspace Idle Recycling**:
   - `BOTORA_BROWSER_IDLE` — Idle browser recycle timeout (default `1m`).

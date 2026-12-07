@@ -24,7 +24,7 @@ No. Botora runs as a single executable with embedded Vue assets and pure-Go SQLi
 
 | Symptom | What to Check |
 | --- | --- |
-| **Panel fails to open** | On Linux, inspect `systemctl status botora.service` and `journalctl -u botora.service -b -n 80`. For standalone runs, check for port `:8787` conflicts, unknown config JSON keys, or running as `root` (prohibited). |
+| **Panel fails to open** | On Linux, inspect `systemctl status botora.service` and `journalctl -u botora.service -b -n 80`. For standalone runs, check for port `:8787` conflicts and unknown config JSON keys. |
 | **Local works, remote fails** | Check Tailscale ACLs, MagicDNS/HTTPS certs, domain DNS, Caddy config, and firewall rules (`80`/`443` open, `8787` blocked publicly). Verify the exact origin in **Application Settings → Remote Access**. |
 | **Login or saving settings returns `403`** | Ensure the browser URL's scheme, hostname, and port exactly match `public_origin`, `allowed_origins`, or **Allowed IPs or Domains**, and confirm your reverse proxy preserves `Host` and sends `X-Forwarded-Proto: https`. |
 | **Caddy returns `502`** | Run `curl --noproxy '*' -fsS http://127.0.0.1:8787/api/setup` on the server to confirm Botora is listening where Caddy expects. |

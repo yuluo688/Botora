@@ -21,41 +21,54 @@ import (
 )
 
 func TestWorkspaceSandboxSwitchClearsClosedSession(t *testing.T) {
-	a := newTestAssistant(t)
-	profiles, err := browser.NewDirectWorkspaceProfiles(t.Context(), t.TempDir(), "", "unused", new(browser.Manager))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer profiles.Close()
-	a.r.opt.WorkspaceProfiles = profiles
-	finished := 0
-	session := &browser.ProfileSession{Finish: func() error { finished++; return nil }}
-	a.workspaceSession, a.r.workspaceSession, a.r.workspaceWeb = session, session, true
-	a.s.incBrowser()
+	for _, tc := range []struct {
+		name, input string
+		wasDisabled bool
+	}{
+		{name: "open_browser_workspace", input: `{"target":"https://example.org/","no_sandbox":true}`},
+		{name: "search_public_web", input: `{"query":"Botora","index":"bing","no_sandbox":false}`, wasDisabled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newTestAssistant(t)
+			// A missing profile directory stops the relaunch before Chromium starts.
+			profiles, err := browser.NewDirectWorkspaceProfiles(t.Context(), t.TempDir(), "", "unused", new(browser.Manager))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer profiles.Close()
+			a.r.opt.WorkspaceProfiles = profiles
+			finished := 0
+			session := &browser.ProfileSession{NoSandbox: tc.wasDisabled, Finish: func() error { finished++; return nil }}
+			a.workspaceSession, a.r.workspaceSession, a.r.workspaceWeb = session, session, true
+			a.s.incBrowser()
 
-	for _, base := range a.tools(a.r.gen) {
-		info, err := base.Info(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if info.Name != "open_browser_workspace" {
-			continue
-		}
-		open := base.(tool.InvokableTool)
-		out, err := open.InvokableRun(t.Context(), `{"target":"file:///unavailable","no_sandbox":true}`)
-		if err != nil || !strings.Contains(out, "HTTP 或 HTTPS") || finished != 0 {
-			t.Fatalf("invalid address disturbed the live session: %s, %v, closes=%d", out, err, finished)
-		}
-		out, err = open.InvokableRun(t.Context(), `{"target":"https://example.org/","no_sandbox":true}`)
-		if err != nil || !strings.Contains(out, "浏览器资料的上层") || finished != 1 {
-			t.Fatalf("sandbox switch did not attempt a new launch: %s, %v, closes=%d", out, err, finished)
-		}
-		if a.workspaceSession != nil || a.r.workspaceSession != nil || a.r.workspaceWeb || a.s.browserActive.Load() != 0 {
-			t.Fatal("failed browser relaunch retained the old session or a browser slot")
-		}
-		return
+			for _, base := range a.tools(a.r.gen) {
+				info, err := base.Info(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if info.Name != tc.name {
+					continue
+				}
+				invoke := base.(tool.InvokableTool).InvokableRun
+				if tc.name == "open_browser_workspace" {
+					out, err := invoke(t.Context(), `{"target":"file:///unavailable","no_sandbox":true}`)
+					if err != nil || !strings.Contains(out, "HTTP 或 HTTPS") || finished != 0 {
+						t.Fatalf("invalid address disturbed the live session: %s, %v, closes=%d", out, err, finished)
+					}
+				}
+				out, err := invoke(t.Context(), tc.input)
+				if err != nil || !strings.Contains(out, "浏览器资料的上层") || finished != 1 {
+					t.Fatalf("sandbox switch did not attempt a new launch: %s, %v, closes=%d", out, err, finished)
+				}
+				if a.workspaceSession != nil || a.r.workspaceSession != nil || a.r.workspaceWeb || a.s.browserActive.Load() != 0 {
+					t.Fatal("failed browser relaunch retained the old session or a browser slot")
+				}
+				return
+			}
+			t.Fatal("browser tool missing")
+		})
 	}
-	t.Fatal("browser tool missing")
 }
 
 func TestWorkspaceNavigationFailureReachesBotAsFacts(t *testing.T) {
@@ -558,8 +571,11 @@ func TestOpenWorkspaceReusesRetainedIdleBrowser(t *testing.T) {
 	a1.r.ctx, a1.r.cancel = context.WithCancel(ctx)
 	a1.r.opt = &Options{WorkspaceProfiles: profiles, WorkspaceIdleTTL: time.Minute, WorkspaceIdleMax: 1}
 	a1.s.opt.Store(a1.r.opt)
-	if _, err := a1.openWorkspace(ctx, browserWorkspaceOpenInput{Target: site.URL + "/first"}); err != nil {
+	if _, err := a1.openWorkspace(ctx, browserWorkspaceOpenInput{Target: site.URL + "/first", NoSandbox: new(true)}); err != nil {
 		t.Fatal(err)
+	}
+	if !a1.workspaceSession.NoSandbox {
+		t.Fatal("browser did not start in the requested mode")
 	}
 	firstPage := a1.workspaceSession.Page
 	a1.close()
@@ -582,7 +598,7 @@ func TestOpenWorkspaceReusesRetainedIdleBrowser(t *testing.T) {
 	if _, err := a2.openWorkspace(ctx, browserWorkspaceOpenInput{Target: site.URL + "/second"}); err != nil {
 		t.Fatal(err)
 	}
-	if a2.workspaceSession == nil || a2.workspaceSession.Page != firstPage || a2.s.Usage().BrowserSessions != 1 {
+	if a2.workspaceSession == nil || a2.workspaceSession.Page != firstPage || !a2.workspaceSession.NoSandbox || a2.s.Usage().BrowserSessions != 1 {
 		t.Fatalf("expected retained page reuse with 1 browser session, got session=%v usage=%+v", a2.workspaceSession, a2.s.Usage())
 	}
 	if !strings.Contains(a2.workspaceView.Text, "/second") {

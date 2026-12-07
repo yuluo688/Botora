@@ -201,7 +201,8 @@ func TestRemoteAccessBootstrapAllowsInitialSetup(t *testing.T) {
 	defer server.Close()
 	h := NewApplication(db, svc, localOrigin, token, settings, ApplicationOptions{Server: server, StartupRemoteAccess: bootstrap})
 
-	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	// The final setup request runs the production bcrypt cost, including under -race.
+	client := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 	setupRequest := func(method, body string, want int) *http.Response {
 		t.Helper()
 		req, err := http.NewRequestWithContext(t.Context(), method, "http://"+address+"/api/setup", strings.NewReader(body))

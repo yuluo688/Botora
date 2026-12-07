@@ -24,7 +24,7 @@
 
 | 现象 | 排查要点 |
 | --- | --- |
-| **管理面板打不开** | Linux 先查看 `systemctl status botora.service` 与 `journalctl -u botora.service -b -n 80`。独立运行需检查 `:8787` 端口冲突、配置文件未知字段，或是否误用 `root` 启动（禁止以 `root` 运行）。 |
+| **管理面板打不开** | Linux 先查看 `systemctl status botora.service` 与 `journalctl -u botora.service -b -n 80`。独立运行需检查 `:8787` 端口冲突和配置文件未知字段。 |
 | **本机正常，远程打不开** | 检查 Tailnet ACL、MagicDNS / HTTPS 证书、域名 DNS、Caddy 与防火墙（`80`/`443` 放行，公网屏蔽 `8787`），并在「**应用设置 → 远程访问**」核对允许地址。 |
 | **登录或保存设置报 `403`** | 确保浏览器地址栏的协议、域名、非默认端口与 `public_origin`、`allowed_origins` 或面板设置完全一致，且反代保留了 `Host` 与 `X-Forwarded-Proto: https`。 |
 | **Caddy 返回 `502`** | 在主机执行 `curl --noproxy '*' -fsS http://127.0.0.1:8787/api/setup` 确认 Botora 服务处于监听状态且端口与反代配置一致。 |

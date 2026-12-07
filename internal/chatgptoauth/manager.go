@@ -73,6 +73,8 @@ type oauthFlow struct {
 	expiresAt      time.Time
 	listener       net.Listener
 	server         *http.Server
+	expiryTimer    *time.Timer
+	callbackCancel context.CancelFunc
 	mu             sync.Mutex
 	completedOnce  bool
 	done           chan struct{}
@@ -92,6 +94,8 @@ type Manager struct {
 	refreshMu map[string]*sync.Mutex
 	flows     map[string]*oauthFlow
 	latestID  string
+	closed    bool
+	flowStart sync.Mutex
 
 	discoveryMu    sync.Mutex
 	discoveryCache *discoveryDoc
@@ -169,6 +173,15 @@ func NewManager(baseCtx context.Context, store VaultStore, cfg Config) (*Manager
 
 // Close shuts down background keep-alive workers and active loopback OAuth callback servers cleanly.
 func (m *Manager) Close() {
+	m.mu.Lock()
+	m.closed = true
+	flows := make([]*oauthFlow, 0, len(m.flows))
+	for _, f := range m.flows {
+		f.cancel("cancelled", "服务已停止，ChatGPT 登录授权已取消")
+		flows = append(flows, f)
+	}
+	m.mu.Unlock()
+
 	m.keepAliveMu.Lock()
 	m.keepAliveClosed = true
 	cancel := m.keepAliveCancel
@@ -177,17 +190,10 @@ func (m *Manager) Close() {
 	if cancel != nil {
 		cancel()
 	}
-	m.keepAliveWG.Wait()
-
-	m.mu.Lock()
-	flows := make([]*oauthFlow, 0, len(m.flows))
-	for _, f := range m.flows {
-		flows = append(flows, f)
-	}
-	m.mu.Unlock()
 	for _, f := range flows {
 		f.closeListener()
 	}
+	m.keepAliveWG.Wait()
 }
 
 // StartKeepAlive starts a single background worker that proactively refreshes
@@ -413,7 +419,12 @@ func (m *Manager) saveLocked(ctx context.Context) error {
 		return err
 	}
 	defer clear(raw)
-	return m.store.SaveRaw(ctx, raw)
+	if err := m.store.SaveRaw(ctx, raw); err != nil {
+		m.loaded = false
+		m.state = vaultPayload{}
+		return err
+	}
+	return nil
 }
 
 func (m *Manager) refreshMutexFor(accountID string) *sync.Mutex {
@@ -580,7 +591,13 @@ func (m *Manager) StartFlow(ctx context.Context, opts StartFlowOptions) (PublicF
 		return PublicFlow{}, err
 	}
 
+	m.flowStart.Lock()
+	defer m.flowStart.Unlock()
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return PublicFlow{}, context.Canceled
+	}
 	if err := m.loadLocked(ctx); err != nil {
 		m.mu.Unlock()
 		return PublicFlow{}, err
@@ -609,16 +626,7 @@ func (m *Manager) StartFlow(ctx context.Context, opts StartFlowOptions) (PublicF
 	// Close any previous still-pending flow so preferred loopback port 1455 is freed.
 	var stale []*oauthFlow
 	for _, f := range m.flows {
-		f.mu.Lock()
-		isPending := f.status == FlowStatusPending
-		if isPending {
-			f.status = FlowStatusCancelled
-			f.errorCode = "superseded"
-			f.errorMessage = "已启动新的授权流程"
-			closeDoneLocked(f)
-		}
-		f.mu.Unlock()
-		if isPending {
+		if f.cancel("superseded", "已启动新的授权流程") {
 			stale = append(stale, f)
 		}
 	}
@@ -723,27 +731,26 @@ func (m *Manager) StartFlow(ctx context.Context, opts StartFlowOptions) (PublicF
 	mux.HandleFunc("/auth/callback", func(w http.ResponseWriter, r *http.Request) {
 		m.handleCallback(flow, doc, w, r)
 	})
-	flow.server = &http.Server{
+	srv := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	flow.server = srv
 
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		_ = ln.Close()
+		return PublicFlow{}, context.Canceled
+	}
 	// Prune older completed/expired flows to keep memory tiny.
 	for id, old := range m.flows {
 		if id != flowID && !old.isPending(now) && len(m.flows) > 8 {
 			delete(m.flows, id)
 		}
 	}
-	m.flows[flowID] = flow
-	m.latestID = flowID
-	m.mu.Unlock()
-
-	go func(srv *http.Server, ln net.Listener) {
-		_ = srv.Serve(ln)
-	}(flow.server, ln)
-
-	time.AfterFunc(flowTTL, func() {
+	flow.mu.Lock()
+	flow.expiryTimer = time.AfterFunc(flowTTL, func() {
 		flow.mu.Lock()
 		expired := flow.status == FlowStatusPending
 		if expired {
@@ -757,6 +764,11 @@ func (m *Manager) StartFlow(ctx context.Context, opts StartFlowOptions) (PublicF
 			flow.closeListener()
 		}
 	})
+	flow.mu.Unlock()
+	m.flows[flowID] = flow
+	m.latestID = flowID
+	m.mu.Unlock()
+	go func() { _ = srv.Serve(ln) }()
 
 	if opts.OpenLocal && m.cfg.DesktopBrowserSupported() {
 		if err := m.cfg.OpenBrowser(ctx, flow.launchURL); err == nil {
@@ -812,17 +824,9 @@ func (m *Manager) CancelFlow(_ context.Context, flowID string) (PublicFlow, bool
 	if !ok {
 		return PublicFlow{}, false
 	}
-	f.mu.Lock()
-	if f.status == FlowStatusPending {
-		f.status = FlowStatusCancelled
-		f.errorCode = "cancelled"
-		f.errorMessage = "已取消 ChatGPT 登录授权"
-		closeDoneLocked(f)
-	}
-	snap := f.publicSnapshotLocked(m.cfg.Clock())
-	f.mu.Unlock()
+	f.cancel("cancelled", "已取消 ChatGPT 登录授权")
 	f.closeListener()
-	return snap, true
+	return f.publicSnapshot(m.cfg.Clock()), true
 }
 
 func (m *Manager) handleCallback(flow *oauthFlow, doc discoveryDoc, w http.ResponseWriter, r *http.Request) {
@@ -854,7 +858,10 @@ func (m *Manager) handleCallback(flow *oauthFlow, doc discoveryDoc, w http.Respo
 		return
 	}
 	flow.completedOnce = true
+	reqCtx, cancel := context.WithTimeout(m.baseCtx, oauthHTTPTimeout)
+	flow.callbackCancel = cancel
 	flow.mu.Unlock()
+	defer cancel()
 
 	defer func() {
 		go flow.closeListener()
@@ -862,10 +869,14 @@ func (m *Manager) handleCallback(flow *oauthFlow, doc discoveryDoc, w http.Respo
 
 	fail := func(httpStatus int, code, msg string) {
 		flow.mu.Lock()
-		flow.status = FlowStatusFailed
-		flow.errorCode = code
-		flow.errorMessage = msg
-		closeDoneLocked(flow)
+		if flow.status == FlowStatusPending {
+			flow.status = FlowStatusFailed
+			flow.errorCode = code
+			flow.errorMessage = msg
+			closeDoneLocked(flow)
+		} else {
+			msg = flow.errorMessage
+		}
 		flow.mu.Unlock()
 		writeCallbackHTML(w, loc, httpStatus, false, "ChatGPT 授权未完成", msg)
 	}
@@ -898,9 +909,6 @@ func (m *Manager) handleCallback(flow *oauthFlow, doc discoveryDoc, w http.Respo
 		return
 	}
 
-	reqCtx, cancel := context.WithTimeout(m.baseCtx, oauthHTTPTimeout)
-	defer cancel()
-
 	tokResp, errCode, err := m.exchangeAuthorizationCode(reqCtx, doc.TokenEndpoint, effectiveClientID, code, flow.codeVerifier, flow.redirectURI)
 	if err != nil {
 		msg := "换取访问令牌失败，请重新发起授权。"
@@ -927,13 +935,6 @@ func (m *Manager) handleCallback(flow *oauthFlow, doc discoveryDoc, w http.Respo
 		return
 	}
 
-	flow.mu.Lock()
-	flow.status = FlowStatusCompleted
-	flow.accountID = acctPub.ID
-	flow.account = &acctPub
-	closeDoneLocked(flow)
-	flow.mu.Unlock()
-
 	if !acctPub.PlanUsageEnabled {
 		writeCallbackHTML(w, loc, http.StatusOK, true, "身份已登录，但未启用 ChatGPT 套餐额度", "已保存账号登录状态，但未授予 chatgpt.tokens.use.direct 权限。请返回 Botora 点击“启用套餐额度”。")
 		return
@@ -944,6 +945,25 @@ func (m *Manager) handleCallback(flow *oauthFlow, doc discoveryDoc, w http.Respo
 func (m *Manager) completeAuthorization(ctx context.Context, flow *oauthFlow, doc discoveryDoc, clientID string, id verifiedIdentity, tok tokenEndpointResponse) (PublicAccount, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	flow.mu.Lock()
+	defer flow.mu.Unlock()
+	if m.closed || flow.status != FlowStatusPending {
+		return PublicAccount{}, "cancelled", errors.New("授权流程已结束")
+	}
+	if !m.cfg.Clock().Before(flow.expiresAt) {
+		return PublicAccount{}, "flow_expired", errors.New("授权等待已超时，请重新发起 ChatGPT 登录")
+	}
+	acct, code, err := m.saveAuthorizedAccountLocked(ctx, flow, doc, clientID, id, tok)
+	if err == nil {
+		flow.status = FlowStatusCompleted
+		flow.accountID = acct.ID
+		flow.account = &acct
+		closeDoneLocked(flow)
+	}
+	return acct, code, err
+}
+
+func (m *Manager) saveAuthorizedAccountLocked(ctx context.Context, flow *oauthFlow, doc discoveryDoc, clientID string, id verifiedIdentity, tok tokenEndpointResponse) (PublicAccount, string, error) {
 	if err := m.loadLocked(ctx); err != nil {
 		return PublicAccount{}, "storage_error", err
 	}
@@ -1883,7 +1903,26 @@ func (f *oauthFlow) closeListener() {
 	}
 }
 
+func (f *oauthFlow) cancel(code, message string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.status != FlowStatusPending {
+		return false
+	}
+	f.status, f.errorCode, f.errorMessage = FlowStatusCancelled, code, message
+	closeDoneLocked(f)
+	return true
+}
+
 func closeDoneLocked(f *oauthFlow) {
+	if f.callbackCancel != nil {
+		f.callbackCancel()
+		f.callbackCancel = nil
+	}
+	if f.expiryTimer != nil {
+		f.expiryTimer.Stop()
+		f.expiryTimer = nil
+	}
 	select {
 	case <-f.done:
 	default:

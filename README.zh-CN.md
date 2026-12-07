@@ -212,7 +212,7 @@ curl -fsSL https://github.com/yuluo688/Botora/releases/latest/download/botora-in
 
 ## 安全说明
 
-Botora 支持以 `root`（`euid == 0`）运行。Linux root 下 Chromium 默认关闭沙箱，其他情况下默认开启。Bot 可以在打开工作区浏览器时选择沙箱模式。
+Botora 支持以 `root`（`euid == 0`）运行。Bot 可以在打开网页或搜索时通过 `no_sandbox` 选择 Chromium 沙箱模式。新启动的浏览器在 Linux root 下默认关闭沙箱，在其他环境默认开启。
 
 - **认证与 Web 安全**：Bcrypt 管理员密码、`HttpOnly` + `SameSite=Strict` 会话 Cookie（HTTPS 下带 `Secure`）、变更请求校验 `Origin` 与 `X-CSRF-Token`、全站返回严格 CSP（`default-src 'self'; object-src 'none'; frame-ancestors 'none'`）。
 - **本地加密保险库**：模型密钥、MCP 凭据、网站登录密码库、个人资料库与 OAuth 令牌均经 `<data_dir>/.application-key` 以 AES-GCM 加密存储；网站自动填充仅向同源页面注入，不向模型暴露明文。

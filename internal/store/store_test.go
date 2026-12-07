@@ -78,6 +78,37 @@ func TestSchemaVersionAndRejectsUnsupportedDatabase(t *testing.T) {
 	}
 }
 
+func TestExistingV2GetsAdditiveGroupIndexes(t *testing.T) {
+	dir := t.TempDir()
+	previous, err := openSQLite(filepath.Join(dir, dbFilename), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := previous.Exec(schema + `; PRAGMA user_version=2; INSERT INTO settings(key,value) VALUES('audit-existing','keep');`); err != nil {
+		previous.Close()
+		t.Fatal(err)
+	}
+	if err := previous.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		db, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var indexes, version int
+		var seed string
+		err = db.db.QueryRow(`SELECT (SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN ('group_task_links_run_message','group_messages_run_bot')),
+			(SELECT user_version FROM pragma_user_version), (SELECT value FROM settings WHERE key='audit-existing')`).Scan(&indexes, &version, &seed)
+		if closeErr := db.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		if err != nil || indexes != 2 || version != 2 || seed != "keep" {
+			t.Fatalf("indexes=%d version=%d seed=%q: %v", indexes, version, seed, err)
+		}
+	}
+}
+
 func TestQueueRecovery(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "数据 目录 #%")
 	db, err := openWithTestBot(dir)

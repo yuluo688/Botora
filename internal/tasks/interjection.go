@@ -218,10 +218,10 @@ func (s *Service) prepareBotForDirectLocked(ctx context.Context, bot string, all
 		if r.t.State == "pausing" {
 			s.mu.Unlock()
 			r.gate.Lock()
-			r.gate.Unlock()
 			s.mu.Lock()
 			if r.t.State == "pausing" {
 				closed := s.forceCancelRunLocked(r, "已由新消息直接打断")
+				r.gate.Unlock()
 				s.mu.Unlock()
 				select {
 				case <-closed:
@@ -230,6 +230,8 @@ func (s *Service) prepareBotForDirectLocked(ctx context.Context, bot string, all
 					return nil, store.ErrConflict
 				}
 				s.mu.Lock()
+			} else {
+				r.gate.Unlock()
 			}
 			continue
 		}
@@ -243,7 +245,7 @@ func (s *Service) prepareBotForDirectLocked(ctx context.Context, bot string, all
 // Caller holds s.mu.
 func (s *Service) finishSteerLocked(ctx context.Context, r *run, t store.Task, prevPrompt *store.UserInputPrompt) {
 	if loc := i18n.FromContext(ctx); loc != "" {
-		r.ctx = i18n.WithLocale(r.ctx, loc)
+		r.locale.Store(new(loc))
 	}
 	s.adoptSteerTaskLocked(r, t)
 	if prevPrompt != nil {
@@ -310,7 +312,7 @@ func (s *Service) SubmitDirectMessage(ctx context.Context, bot, owner, key, text
 			}
 			if resumedID != "" {
 				if claimed, claimErr := s.db.ClaimByID(s.ctx, resumedID); claimErr == nil {
-					s.launchClaimedRunLocked(ctx, claimed)
+					s.launchClaimedRunLocked(i18n.FromContext(ctx), claimed)
 					if resumedID == t.ID {
 						t = claimed
 					}
@@ -326,7 +328,7 @@ func (s *Service) SubmitDirectMessage(ctx context.Context, bot, owner, key, text
 	}
 	t, claimedNow, err := s.db.SubmitAndClaimDirect(bot, owner, key, text, imageIDs, fileIDs, modelEnabled, directURL, quotes...)
 	if err == nil && claimedNow {
-		s.launchClaimedRunLocked(ctx, t)
+		s.launchClaimedRunLocked(i18n.FromContext(ctx), t)
 	}
 	s.mu.Unlock()
 	return t, err
@@ -386,7 +388,7 @@ func (s *Service) PromoteQueuedMessage(ctx context.Context, bot, taskID string) 
 		s.mu.Unlock()
 		return store.Task{}, err
 	}
-	s.launchClaimedRunLocked(ctx, claimed)
+	s.launchClaimedRunLocked(i18n.FromContext(ctx), claimed)
 	s.mu.Unlock()
 	return claimed, nil
 }
@@ -465,7 +467,7 @@ func (s *Service) finishGroupDirectStart(ctx context.Context, run store.GroupRun
 	}
 	if s.activeBot(firstTask.BotID) == nil && !s.closing && !s.db.TaskAdmissionPaused() {
 		if claimed, err := s.db.ClaimByID(s.ctx, firstTask.ID); err == nil {
-			s.launchClaimedRunLocked(ctx, claimed)
+			s.launchClaimedRunLocked(i18n.FromContext(ctx), claimed)
 		}
 	}
 	s.mu.Unlock()
@@ -517,7 +519,7 @@ func (s *Service) replyInterjection(r *run, t store.Task, parentID, parentGoal s
 	var reply string
 	if err == nil {
 		conversation.Runtime = s.interjectionRuntime(t.BotID, parentID, parentGoal)
-		reply, err = agent.RunChat(provider.WithContextBudget(r.ctx), m, conversation, t.Goal)
+		reply, err = agent.RunChat(provider.WithContextBudget(r.localizedContext()), m, conversation, t.Goal)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -529,7 +531,7 @@ func (s *Service) replyInterjection(r *run, t store.Task, parentID, parentGoal s
 		s.completeChat(r, reply)
 		return
 	}
-	_ = s.change(r, "failed", modelFailureCtx(r.ctx, err, "回复未能生成；浏览器会话不受影响"))
+	_ = s.change(r, "failed", modelFailureCtx(r.localizedContext(), err, "回复未能生成；浏览器会话不受影响"))
 }
 
 func supersededInputNotice(title string) string {

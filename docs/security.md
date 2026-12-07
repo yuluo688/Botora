@@ -58,7 +58,7 @@ Every tool invocation checks a generation counter (`r.gen`) protected by strict 
 
 ## Browser, Workspace & Update Security
 
-- **Chromium sandboxing** is enabled by default except when Botora runs as Linux root. Bots can set `no_sandbox` in `open_browser_workspace` or `search_public_web`. A mode change restarts Chromium with the same Bot profile (`<data_dir>/bots/<bot_id>/browser-workspace`) and closes live tabs. With `--no-sandbox`, Chromium's OS sandbox protections are disabled.
+- **Chromium sandboxing.** Bots select `no_sandbox` through `open_browser_workspace` or `search_public_web`. `true` disables Chromium's OS sandbox and `false` enables it. Omitting the option keeps the live browser's mode. A new launch defaults to disabling the sandbox under Linux root and enabling it elsewhere. Changing mode restarts Chromium with the same Bot profile (`<data_dir>/bots/<bot_id>/browser-workspace`) and closes live tabs.
 - **Chromium networking** disables non-proxied WebRTC UDP in headless mode. Browsers configured for public-web access use the controlled CONNECT egress proxy.
 - **Filesystem Containment**: Bot file workspaces are confined using Go's `os.Root` (`internal/workspace`) to prevent symlink or path-traversal escapes.
 - **WASI-Free Wasm Verification**: `botora workspace-check` runs user-supplied WebAssembly modules in `tetratelabs/wazero` without WASI host access.

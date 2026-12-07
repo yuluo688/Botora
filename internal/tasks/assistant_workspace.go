@@ -18,7 +18,7 @@ import (
 
 type browserWorkspaceOpenInput struct {
 	Target    string `json:"target" jsonschema:"required" jsonschema_description:"HTTP(S) address or search candidate ID"`
-	NoSandbox *bool  `json:"no_sandbox,omitempty" jsonschema_description:"Optional Chromium launch flag. True disables the sandbox and false enables it. Omit to reuse the current mode or use the platform default on first launch (true for Linux root, false otherwise). Changing the mode restarts the browser with the same profile and discards live tabs. Base this choice on the user task and local startup requirements."`
+	NoSandbox *bool  `json:"no_sandbox,omitempty" jsonschema_description:"Optional Chromium launch flag. Choose based on the task and local startup requirements. True disables the sandbox and false enables it. Omit to keep the live mode or use the platform default on a new launch (true for Linux root, false otherwise). Switching modes restarts this Bot's browser with the same profile and closes its live tabs."`
 }
 
 func (a *assistantRun) openWorkspace(ctx context.Context, input browserWorkspaceOpenInput) (any, error) {
@@ -26,10 +26,8 @@ func (a *assistantRun) openWorkspace(ctx context.Context, input browserWorkspace
 	if site, ok := a.allowed[target]; ok {
 		target = site.URL
 	}
-	if input.NoSandbox != nil {
-		if _, ok := browser.WorkspaceAddress(target); !ok {
-			return nil, errors.New("请输入有效的 HTTP 或 HTTPS 地址")
-		}
+	if _, ok := browser.WorkspaceAddress(target); !ok {
+		return nil, errors.New("请输入有效的 HTTP 或 HTTPS 地址")
 	}
 	a.workspaceObserved = false
 	a.workspaceObservation = ""

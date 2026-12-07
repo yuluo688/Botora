@@ -66,7 +66,7 @@ func (p *Profiles) reserve(bot string, noSandbox *bool) (*Manager, error) {
 	config.DirectWorkspace = p.direct
 	config.NativeWorkspace = p.direct && nativeWorkspaceAvailable()
 	if noSandbox != nil {
-		config.NoSandbox = noSandbox
+		config.NoSandbox = new(*noSandbox)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

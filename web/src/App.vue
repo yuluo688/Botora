@@ -33,7 +33,6 @@ import {
 import AuthScreen, { type AuthSubmitPayload } from '@/components/auth/AuthScreen.vue'
 import BotAvatar from '@/components/bot/BotAvatar.vue'
 import BotFormDialog from '@/components/bot/BotFormDialog.vue'
-import BotManagePanel from '@/components/bot/BotManagePanel.vue'
 import BotModelControl from '@/components/chat/BotModelControl.vue'
 import ChatModelPicker from '@/components/chat/ChatModelPicker.vue'
 import ChatPanel from '@/components/chat/ChatPanel.vue'
@@ -45,15 +44,10 @@ import ToastNotification from '@/components/common/ToastNotification.vue'
 import GroupAvatar from '@/components/group/GroupAvatar.vue'
 import GroupFormDialog from '@/components/group/GroupFormDialog.vue'
 import GroupInspector from '@/components/group/GroupInspector.vue'
-import GlobalFilesView from '@/components/global/GlobalFilesView.vue'
-import GlobalRoutinesView from '@/components/global/GlobalRoutinesView.vue'
-import TokenUsageView from '@/components/global/TokenUsageView.vue'
 import BotSidebar from '@/components/layout/BotSidebar.vue'
 import MobileNav from '@/components/layout/MobileNav.vue'
 import OnboardingCard from '@/components/layout/OnboardingCard.vue'
-import ApplicationSettings from '@/components/settings/ApplicationSettings.vue'
 import TaskDetailView from '@/components/task/TaskDetail.vue'
-import RemoteViewer from '@/components/workspace/RemoteViewer.vue'
 import ScreenPreview, { type ScreenEntry } from '@/components/workspace/ScreenPreview.vue'
 import WorkspaceFiles from '@/components/workspace/WorkspaceFiles.vue'
 import {
@@ -102,7 +96,13 @@ type InspectorTabId = 'screen' | 'files' | 'manage'
 type GlobalPage = 'chat' | 'routines' | 'files' | 'usage' | 'settings'
 type BotDialogTab = 'profile' | 'appearance' | 'permissions'
 
+const ApplicationSettings = defineAsyncComponent(() => import('@/components/settings/ApplicationSettings.vue'))
+const BotManagePanel = defineAsyncComponent(() => import('@/components/bot/BotManagePanel.vue'))
+const GlobalFilesView = defineAsyncComponent(() => import('@/components/global/GlobalFilesView.vue'))
+const GlobalRoutinesView = defineAsyncComponent(() => import('@/components/global/GlobalRoutinesView.vue'))
+const RemoteViewer = defineAsyncComponent(() => import('@/components/workspace/RemoteViewer.vue'))
 const SkillDraftDialog = defineAsyncComponent(() => import('@/components/settings/SkillDraftDialog.vue'))
+const TokenUsageView = defineAsyncComponent(() => import('@/components/global/TokenUsageView.vue'))
 
 const inspectorTabs = computed(() => [
   { id: 'screen', name: t('app.tabScreen'), icon: 'screen' },

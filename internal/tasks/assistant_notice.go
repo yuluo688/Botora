@@ -62,7 +62,7 @@ func (a *assistantRun) outputSecrets() []string {
 func (a *assistantRun) redactOutput(text string) string {
 	loc := i18n.ZhCN
 	if a != nil && a.r != nil {
-		loc = i18n.FromContext(a.r.ctx)
+		loc = i18n.FromContext(a.r.localizedContext())
 	}
 	return redactSecretsLocale(text, a.outputSecrets(), loc)
 }

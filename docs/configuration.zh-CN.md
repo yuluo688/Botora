@@ -53,7 +53,7 @@ Botora 默认采用流式磁盘处理并设定了在 2 核 2 GiB 主机上也可
 
 ## 运行时环境变量
 
-参考 [`.env.example`](../.env.example)。Botora 直接读取进程环境变量，并在启动 Chromium 或宿主机子进程前自动剔除敏感部署变量（`RAINCPA_API_KEY`、`BOTORA_MODEL_API_KEY`、`BOTORA_UPDATE_GITHUB_TOKEN`）。
+Botora 直接读取进程环境变量，并从 Chromium、宿主机控制和 MCP 的子进程环境中剔除已知部署凭据，包括 TURN 和 GitHub 更新凭据。[`.env.example`](../.env.example)
 
 - **浏览器与工作区空闲回收**：
   - `BOTORA_BROWSER_IDLE` — 浏览器空闲回收时间（默认 `1m`）。

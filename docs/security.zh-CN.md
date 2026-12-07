@@ -58,7 +58,7 @@ Botora 面向单管理员自托管场景设计，坚持本地数据主权与明�
 
 ## 浏览器、工作区与更新安全
 
-- **Chromium 沙箱**通常默认开启，在 Linux root 下默认关闭。Bot 可以通过 `open_browser_workspace` 或 `search_public_web` 传入 `no_sandbox`。切换模式时，Chromium 会用同一份 Bot 浏览器资料重启，并关闭当前标签页。使用 `--no-sandbox` 会关闭 Chromium 的操作系统沙箱隔离。
+- **Chromium 沙箱。** Bot 通过 `open_browser_workspace` 或 `search_public_web` 选择 `no_sandbox`。`true` 关闭 Chromium 的操作系统沙箱，`false` 启用沙箱。省略时沿用现有浏览器的模式，新启动时 Linux root 默认关闭沙箱，其他环境默认开启。切换模式会使用同一份 Bot 浏览器资料（`<data_dir>/bots/<bot_id>/browser-workspace`）重启 Chromium，并关闭当前标签页。
 - **Chromium 网络**在无头模式下禁用非代理 WebRTC UDP。配置为公开网页访问的浏览器通过受控 CONNECT 出口代理联网。
 - **工作区防逃逸**：基于 Go 标准库 `os.Root`（`internal/workspace`）限制路径访问，防止符号链接或目录穿越。
 - **无 WASI 沙盒检查**：`botora workspace-check` 使用 `tetratelabs/wazero` 在无 WASI 权限环境下运行工作区 WebAssembly 检查模块。

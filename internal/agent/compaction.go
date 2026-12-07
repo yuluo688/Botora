@@ -99,7 +99,7 @@ func foldHistoricalImages(msgs []*schema.Message, keepLastMediaTurns int) []*sch
 			}
 		}
 		if len(m.MultiContent) > 0 {
-			filtered := make([]schema.ChatMessagePart, 0, len(m.MultiContent))
+			filtered := m.MultiContent[:0:0]
 			removed := 0
 			for _, part := range m.MultiContent {
 				if part.Type == schema.ChatMessagePartTypeImageURL || part.ImageURL != nil {
@@ -109,6 +109,7 @@ func foldHistoricalImages(msgs []*schema.Message, keepLastMediaTurns int) []*sch
 				filtered = append(filtered, part)
 			}
 			if removed > 0 {
+				//lint:ignore SA1019 Legacy model messages can still carry images in MultiContent.
 				filtered = append(filtered, schema.ChatMessagePart{
 					Type: schema.ChatMessagePartTypeText,
 					Text: fmt.Sprintf("[已折叠 %d 张早期图片]", removed),

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strings"
 
 	"botora/internal/bus"
@@ -241,7 +242,7 @@ func cloneMessage(m *schema.Message) *schema.Message {
 		cp.UserInputMultiContent = append([]schema.MessageInputPart(nil), m.UserInputMultiContent...)
 	}
 	if len(m.MultiContent) > 0 {
-		cp.MultiContent = append([]schema.ChatMessagePart(nil), m.MultiContent...)
+		cp.MultiContent = slices.Clone(m.MultiContent)
 	}
 	return &cp
 }

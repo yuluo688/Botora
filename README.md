@@ -212,7 +212,7 @@ Visit the online docs and interactive preview at **[yuluo688.github.io/Botora](h
 
 ## Security
 
-Botora can run as `root` (`euid == 0`). Chromium defaults to its standard sandbox except when Botora runs as Linux root. Bots can choose the sandbox mode when opening their workspace browsers.
+Botora can run as `root` (`euid == 0`). Bots choose the Chromium sandbox mode through `no_sandbox` when opening or searching the web. A new browser defaults to disabling its sandbox under Linux root and enabling it elsewhere.
 
 - **Web & Session Hardening**: Bcrypt administrator password, `HttpOnly` + `SameSite=Strict` cookies (`Secure` over HTTPS), `Origin` and `X-CSRF-Token` checks on mutations, and strict CSP (`default-src 'self'; object-src 'none'; frame-ancestors 'none'`).
 - **Encrypted Local Vault**: Model API keys, MCP env/headers, website logins, personal vault entries, and OAuth tokens are encrypted at rest with AES-GCM using `<data_dir>/.application-key`. Website autofill injects matching-origin credentials directly into the browser without exposing plaintext to the model.

@@ -256,7 +256,7 @@ func TestGroupChatAndImageUploadUI(t *testing.T) {
 	)
 	capture("global-routines-desktop.png")
 	run(
-		chromedp.Click(`.global-rail button[aria-label="全部文件"]`),
+		chromedp.Click(`.global-rail button[aria-label="所有文件"]`),
 		chromedp.WaitVisible(`#global-files-title`),
 		pollJS(`document.documentElement.scrollWidth <= 1440 && document.querySelectorAll('.global-masonry-item, .global-file-row').length >= 1`),
 	)

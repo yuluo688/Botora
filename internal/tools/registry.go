@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cloudwego/eino/components/tool"
 	toolutils "github.com/cloudwego/eino/components/tool/utils"
@@ -387,20 +388,28 @@ func ArchiveToolOutput(ctx context.Context, db *sql.DB, taskID, convID, toolName
 
 type readArchiveInput struct {
 	ArchiveID string `json:"archive_id" jsonschema:"description=tool_output_archives 的归档 ID"`
-	Offset    int    `json:"offset,omitempty" jsonschema:"description=起始字符/字节偏移量"`
+	Offset    int    `json:"offset,omitempty" jsonschema:"description=起始字节偏移量，请使用上页返回的 next_offset"`
 	Limit     int    `json:"limit,omitempty" jsonschema:"description=读取最大字节数, 默认 8192"`
 }
 
-func NewReadArchiveTool(db *sql.DB) (tool.InvokableTool, error) {
+func NewReadArchiveTool(db *sql.DB, taskID string) (tool.InvokableTool, error) {
 	return toolutils.InferTool(
 		"read_tool_archive",
-		"分页读取被截断归档的工具完整原始输出（传入 archive_id）。",
+		"分页读取本任务中已截断归档的工具输出（传入 archive_id）。",
 		func(ctx context.Context, in readArchiveInput) (string, error) {
-			if db == nil {
+			if db == nil || taskID == "" {
 				return `{"error":"未配置归档存储"}`, nil
 			}
-			var content, toolName string
-			err := db.QueryRowContext(ctx, `SELECT tool_name, content FROM tool_output_archives WHERE id=?`, strings.TrimSpace(in.ArchiveID)).Scan(&toolName, &content)
+			offset := max(0, in.Offset)
+			limit := in.Limit
+			if limit <= 0 || limit > 16384 {
+				limit = 8192
+			}
+			var total int
+			var page, toolName string
+			err := db.QueryRowContext(ctx, `SELECT tool_name, byte_size, substr(CAST(content AS BLOB),min(?,byte_size)+1,?)
+				FROM tool_output_archives WHERE id=? AND task_id=?`, offset, limit+utf8.UTFMax-1, strings.TrimSpace(in.ArchiveID), taskID).
+				Scan(&toolName, &total, &page)
 			if err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					return `{"error":"找不到指定的归档输出"}`, nil
@@ -408,30 +417,26 @@ func NewReadArchiveTool(db *sql.DB) (tool.InvokableTool, error) {
 				b, _ := json.Marshal(map[string]string{"error": "读取归档输出失败: " + err.Error()})
 				return string(b), nil
 			}
-			offset := in.Offset
-			if offset < 0 {
-				offset = 0
+			offset = min(offset, total)
+			for len(page) > 0 && !utf8.RuneStart(page[0]) {
+				page = page[1:]
+				offset++
 			}
-			if offset > len(content) {
-				offset = len(content)
+			content := safeUTF8Prefix(page, limit)
+			if content == "" && len(page) > 0 {
+				// A byte limit smaller than one rune must still advance the cursor.
+				_, n := utf8.DecodeRuneInString(page)
+				content = page[:n]
 			}
-			limit := in.Limit
-			if limit <= 0 || limit > 16384 {
-				limit = 8192
-			}
-			end := offset + limit
-			if end > len(content) {
-				end = len(content)
-			}
-			slice := content[offset:end]
+			end := offset + len(content)
 			raw, _ := json.Marshal(map[string]any{
 				"archive_id":  in.ArchiveID,
 				"tool_name":   toolName,
-				"total_bytes": len(content),
+				"total_bytes": total,
 				"offset":      offset,
 				"next_offset": end,
-				"has_more":    end < len(content),
-				"content":     slice,
+				"has_more":    end < total,
+				"content":     content,
 			})
 			return string(raw), nil
 		},

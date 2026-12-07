@@ -148,8 +148,6 @@ func deleteGroupQueueMetaTx(tx *sql.Tx, msgID int64) error {
 type GroupTaskInfo struct {
 	Group   ChatGroup
 	Run     GroupRun
-	Message GroupMessage
-	Members []Bot
 	History []GroupMessage
 	BotRole string
 }
@@ -609,7 +607,7 @@ func (s *Store) GroupConversation(groupID string, before int64) (GroupConversati
 		return GroupConversation{}, err
 	}
 	const pageSize = 30
-	msgs, err := s.queryGroupMessages(groupID, before, pageSize+1, false)
+	msgs, err := s.queryGroupMessages(groupID, before, pageSize+1)
 	if err != nil {
 		return GroupConversation{}, err
 	}
@@ -626,7 +624,7 @@ func (s *Store) GroupConversation(groupID string, before int64) (GroupConversati
 	}, nil
 }
 
-func (s *Store) queryGroupMessages(groupID string, before int64, limit int, ascending bool) ([]GroupMessage, error) {
+func (s *Store) queryGroupMessages(groupID string, before int64, limit int) ([]GroupMessage, error) {
 	query := `SELECT m.id,m.group_id,m.sender_type,COALESCE(m.sender_bot_id,''),COALESCE(m.task_id,''),COALESCE(m.group_run_id,''),m.round,m.body,m.state,m.status_text,m.created_at,
 		COALESCE(b.observed_url,''),COALESCE(b.evidence,''),
 		COALESCE(p.source_url,''),COALESCE(p.width,0),COALESCE(p.height,0),
@@ -643,19 +641,11 @@ func (s *Store) queryGroupMessages(groupID string, before int64, limit int, asce
 	WHERE m.group_id=? AND m.deleted=0`
 	args := []any{groupID}
 	if before > 0 {
-		if ascending {
-			query += ` AND m.id<=?`
-		} else {
-			query += ` AND m.id<?`
-		}
+		query += ` AND m.id<?`
 		args = append(args, before)
 	}
-	if limit > 0 {
-		query += ` ORDER BY m.id DESC LIMIT ?`
-		args = append(args, limit)
-	} else {
-		query += ` ORDER BY m.id DESC`
-	}
+	query += ` ORDER BY m.id DESC LIMIT ?`
+	args = append(args, limit)
 	rows, err := s.readDB().Query(query, args...)
 	if err != nil {
 		return nil, err
@@ -1399,7 +1389,8 @@ func (s *Store) AdvanceGroupRun(taskID string, endRequested bool) error {
 
 	var groupID, runID string
 	var msgID int64
-	err = tx.QueryRow(`SELECT group_id,group_run_id,group_message_id FROM group_task_links WHERE task_id=?`, taskID).
+	err = tx.QueryRow(`SELECT l.group_id,l.group_run_id,l.group_message_id FROM group_task_links l WHERE l.task_id=?
+		AND NOT EXISTS (SELECT 1 FROM group_task_links newer WHERE newer.group_run_id=l.group_run_id AND newer.group_message_id>l.group_message_id)`, taskID).
 		Scan(&groupID, &runID, &msgID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -1483,11 +1474,12 @@ func (s *Store) AdvanceGroupRun(taskID string, endRequested bool) error {
 	}
 	pending = filteredPending
 
-	var totalTurns int
-	_ = tx.QueryRow(`SELECT COUNT(*) FROM group_messages WHERE group_run_id=? AND sender_type='bot'`, runID).Scan(&totalTurns)
-
 	if endRequested {
 		return closeRun("completed")
+	}
+	var totalTurns int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM group_messages WHERE group_run_id=? AND sender_type='bot'`, runID).Scan(&totalTurns); err != nil {
+		return err
 	}
 
 	// Detect explicit @Bot mentions in this bot's reply (excluding self) and
@@ -1565,21 +1557,27 @@ func (s *Store) IsGroupTask(taskID string) (bool, error) {
 	return ok, err
 }
 
+// GroupRunForTask reads run metadata even after the run has finished.
+func (s *Store) GroupRunForTask(taskID string) (GroupRun, int64, error) {
+	var run GroupRun
+	var messageID int64
+	err := s.readDB().QueryRow(`SELECT r.id,l.group_id,r.trigger_message_id,r.state,r.current_round,r.max_rounds,r.created_at,r.updated_at,l.group_message_id
+		FROM group_task_links l JOIN group_runs r ON r.id=l.group_run_id WHERE l.task_id=?`, taskID).
+		Scan(&run.ID, &run.GroupID, &run.TriggerMessageID, &run.State, &run.CurrentRound, &run.MaxRounds, &run.CreatedAt, &run.UpdatedAt, &messageID)
+	return run, messageID, err
+}
+
 func (s *Store) GroupTaskContext(t Task, budget int) (GroupTaskInfo, error) {
 	var info GroupTaskInfo
-	var groupID, runID string
-	var msgID int64
-	err := s.readDB().QueryRow(`SELECT group_id,group_run_id,group_message_id FROM group_task_links WHERE task_id=?`, t.ID).
-		Scan(&groupID, &runID, &msgID)
+	run, msgID, err := s.GroupRunForTask(t.ID)
 	if err != nil {
 		return info, err
 	}
-	g, err := s.Group(groupID)
+	g, err := s.Group(run.GroupID)
 	if err != nil {
 		return info, err
 	}
-	info.Group = g
-	info.Members = g.Members
+	info.Group, info.Run = g, run
 	for _, m := range g.Members {
 		if m.ID == t.BotID {
 			info.BotRole = m.Role
@@ -1591,11 +1589,8 @@ func (s *Store) GroupTaskContext(t Task, budget int) (GroupTaskInfo, error) {
 			info.BotRole = b.Role
 		}
 	}
-	_ = s.readDB().QueryRow(`SELECT id,group_id,trigger_message_id,state,current_round,max_rounds,created_at,updated_at FROM group_runs WHERE id=?`, runID).
-		Scan(&info.Run.ID, &info.Run.GroupID, &info.Run.TriggerMessageID, &info.Run.State, &info.Run.CurrentRound, &info.Run.MaxRounds, &info.Run.CreatedAt, &info.Run.UpdatedAt)
-
 	queryLimit := max(60, len(g.Members)*2)
-	all, err := s.queryGroupMessages(groupID, msgID, queryLimit, false)
+	all, err := s.queryGroupMessages(run.GroupID, msgID, queryLimit)
 	if err != nil {
 		return info, err
 	}

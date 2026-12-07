@@ -5,7 +5,7 @@ Botora pairs autonomous browser and host execution with live human takeover so y
 ## Persistent Browser Workspace & Live Takeover
 
 - **Isolated Persistent Profiles**: Each Bot uses `<data_dir>/bots/<bot_id>/browser-workspace` and `browser-downloads`, keeping cookies and site sessions across tasks (`1440 × 810` default viewport) behind Botora's controlled public-web CONNECT egress proxy.
-- **Chromium sandboxing** defaults to enabled except when Botora runs as Linux root. The Bot can select `no_sandbox` when opening or searching the web. Changing the mode restarts Chromium with the same profile and closes live tabs.
+- **Chromium sandboxing.** Bots can select `no_sandbox` when opening or searching the web. `true` disables the sandbox and `false` enables it. Omitting it keeps the live browser's mode. New launches default to disabling the sandbox under Linux root and enabling it elsewhere. A mode change restarts Chromium with the same profile and closes live tabs.
 - **Live Human Takeover**:
   1. Open **Workspace → Screen** in the conversation header to view active or retained browser tabs.
   2. Click **Take Over** to lock the session for human control. The Bot pauses and fences any in-flight tool steps.
