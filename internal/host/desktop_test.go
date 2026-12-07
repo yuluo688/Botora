@@ -2,6 +2,7 @@ package host
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -124,20 +125,22 @@ func TestBackgroundManagerStartPollAndStop(t *testing.T) {
 		t.Fatalf("BgManager.Start failed: %+v %v", job, err)
 	}
 
-	var out BgJobStatus
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		out, err = mgr.Output(t.Context(), "b1", job.JobID, 1)
+	// Allow for a cold shell startup on busy CI runners while checking live output.
+	pollCtx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	out := job
+	for {
+		current, err := mgr.Output(pollCtx, "b1", job.JobID, 1)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("waiting for background stdout: %v (last status: %+v)", err, out)
+		}
+		out = current
+		if !out.Running {
+			t.Fatalf("background job exited before its live output was observed: %+v", out)
 		}
 		if strings.Contains(out.Stdout, "bg-ready") {
 			break
 		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if !strings.Contains(out.Stdout, "bg-ready") {
-		t.Fatalf("did not observe background stdout: %+v", out)
 	}
 
 	listed := mgr.List("b1")
