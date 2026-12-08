@@ -62,7 +62,7 @@ Every tool invocation checks a generation counter (`r.gen`) protected by strict 
 - **Chromium networking** disables non-proxied WebRTC UDP in headless mode. Browsers configured for public-web access use the controlled CONNECT egress proxy.
 - **Filesystem Containment**: Bot file workspaces are confined using Go's `os.Root` (`internal/workspace`) to prevent symlink or path-traversal escapes.
 - **WASI-Free Wasm Verification**: `botora workspace-check` runs user-supplied WebAssembly modules in `tetratelabs/wazero` without WASI host access.
-- **Verified Releases & Signed Self-Updates**: `botora-install-linux.sh` verifies release archive SHA-256 checksums against `SHA256SUMS` over HTTPS, while `botora update` verifies Ed25519 manifest signatures (`manifest.json.sig`) and archive SHA-256 checksums before replacing binaries (refusing redirects to non-HTTPS URLs except loopback HTTP in tests).
+- **Verified Releases & Signed Self-Updates**: `botora-install-linux.sh` verifies the archive against `SHA256SUMS` over HTTPS. GitHub is the default Release source. Configure only mirrors you trust to supply both files. `botora update` verifies Ed25519 manifest signatures (`manifest.json.sig`) and archive SHA-256 checksums before replacing binaries (refusing redirects to non-HTTPS URLs except loopback HTTP in tests).
 
 ---
 

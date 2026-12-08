@@ -60,7 +60,7 @@ Stop and back up Botora before upgrading:
 
 - **Windows**: Quit from the tray and run the new installer targeting the same directory.
 - **macOS**: Quit from the menu bar and replace `Botora.app` in **Applications** from the new DMG.
-- **Linux systemd**: Re-run the `botora-install-linux.sh` one-line installer or `sudo bash deploy/linux/install.sh ./bin/botora`.
+- **Linux systemd**: Re-run the [Linux release installer](./installation#linux) or `sudo bash deploy/linux/install.sh ./bin/botora`.
 - **In-app self-update**: Writable installations (and systemd units with `RestartForceExitStatus=42`) can check and apply Ed25519-signed updates in **Application Settings → Updates** or with `botora update`.
 
 > **Schema compatibility:** Current Botora requires SQLite schema `v2`. If startup reports a schema mismatch against an older pre-release `v1` database, back up with the matching older build and initialize the new version with a separate `data_dir`.

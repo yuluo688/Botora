@@ -1,3 +1,5 @@
+import { copyFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitepress'
 
@@ -28,6 +30,9 @@ export default defineConfig({
   description: 'Self-hosted multi-Bot AI workspace with persistent browser sessions and live human takeover.',
   base,
   srcDir: 'content',
+  buildEnd({ outDir }) {
+    return copyFile(new URL('../../install.sh', import.meta.url), join(outDir, 'install.sh'))
+  },
   vite: {
     plugins: [{
       name: 'botora-website-preview-api',

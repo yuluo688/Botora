@@ -50,7 +50,7 @@ export const homeCopy = {
     platforms: {
       windows: 'Installer & portable ZIP (amd64 / arm64)',
       macos: 'Universal DMG · macOS 12+ (arm64 / amd64)',
-      linux: 'systemd installer & .tar.gz (amd64 / arm64)'
+      linux: 'systemd installer script via GitHub or jsDelivr (amd64 / arm64)'
     },
     docsTitle: 'Documentation',
     docsLinks: [
@@ -111,7 +111,7 @@ export const homeCopy = {
     platforms: {
       windows: '安装程序与便携 ZIP（amd64 / arm64）',
       macos: '通用 DMG · macOS 12+（arm64 / amd64）',
-      linux: 'systemd 安装脚本与归档（amd64 / arm64）'
+      linux: 'systemd 安装脚本可从 GitHub 或 jsDelivr 下载（amd64 / arm64）'
     },
     docsTitle: '文档索引',
     docsLinks: [

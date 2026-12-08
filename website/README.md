@@ -7,7 +7,7 @@
 
 # Botora Website & Documentation
 
-This directory contains the standalone VitePress website and user documentation site for **Botora**. It does not participate in the main Go binary build (`internal/httpapi/ui/dist`). Only `content/` is published to GitHub Pages; developer architecture guides live in [`docs/`](../docs/).
+This directory contains the standalone VitePress website and user documentation site for **Botora**. It does not participate in the main Go binary build (`internal/httpapi/ui/dist`). The site build renders `content/` and copies the repository's Linux installer to `/Botora/install.sh` for GitHub Pages. Developer architecture guides live in [`docs/`](../docs/).
 
 ## Local Development
 
@@ -46,7 +46,7 @@ If binding a custom domain, update `base` in `.vitepress/config.mts` to `'/'`.
 
 # Botora 官网与文档站维护
 
-本目录为独立的 VitePress 官网与用户文档站点，不参与 Botora 主程序构建。仅 `content/` 目录内容会发布至官网；面向开发者的源码文档存放在 [`docs/`](../docs/)。
+本目录为独立的 VitePress 官网与用户文档站点，不参与 Botora 主程序构建。站点构建会渲染 `content/`，并将仓库中的 Linux 安装脚本复制到官网的 `/Botora/install.sh`，供 GitHub Pages 发布。面向开发者的源码文档存放在 [`docs/`](../docs/)。
 
 ## 本地开发
 

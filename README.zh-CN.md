@@ -145,12 +145,36 @@ go build -trimpath -ldflags="-s -w" -o bin/botora.exe ./cmd/botora
 
 ### 方式三：平台安装包与 Linux Systemd 服务
 
-在运行 `systemd` 的 Linux 上，安装脚本默认选择最新 Stable 版。添加 `--beta` 可安装最新 Beta 版。
+在运行 `systemd` 的 Linux（`x86-64` 或 `ARM64`）上，以 `root` 或具有 `sudo` 权限的账户使用官网短地址安装最新 Stable。
 
 ```bash
-curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 30 --retry 2 --retry-max-time 45 \
-  https://raw.githubusercontent.com/yuluo688/Botora/master/install.sh -o botora-install-linux.sh &&
-  bash ./botora-install-linux.sh
+curl -fsSL --proto '=https' -o botora.sh https://yuluo688.github.io/Botora/install.sh && bash botora.sh
+```
+
+安装最新 Beta 时加 `--beta`。
+
+```bash
+curl -fsSL --proto '=https' -o botora.sh https://yuluo688.github.io/Botora/install.sh && bash botora.sh --beta
+```
+
+官网访问失败时可使用下面的 jsDelivr 命令，或将短地址替换为 GitHub Raw 地址。要安装 Beta，在命令末尾加 `--beta`。[GitHub Raw](https://raw.githubusercontent.com/yuluo688/Botora/master/install.sh)
+
+```bash
+curl -fsSL --proto '=https' -o botora.sh https://cdn.jsdelivr.net/gh/yuluo688/Botora@master/install.sh && bash botora.sh
+```
+
+指定已发布的版本时，运行 `bash botora.sh v1.2.3` 并替换为所需标签。
+
+jsDelivr 仅分发安装脚本，版本信息、发行归档和校验文件仍默认来自 GitHub Releases。jsDelivr 的 `@master` 分支缓存可持续 12 小时。需要某次已知提交的脚本时，可将 `@master` 换成完整的提交 SHA。[jsDelivr 缓存规则](https://github.com/jsdelivr/jsdelivr#caching)
+
+通过 `--add-mirror` 添加可信的 HTTPS 发行包镜像并参与自动选线，或通过 `--mirror` 直接指定一个镜像并跳过测速。镜像格式见下方安装指南。
+
+需要后台安装时，先只执行上方命令中 `&&` 前的 `curl`，再启动安装服务。可在脚本路径后添加 `--beta`、版本号或镜像选项。
+
+```bash
+sudo systemd-run --unit=botora-install --collect \
+  -p "StandardOutput=append:$PWD/botora.log" -p StandardError=inherit /bin/bash "$PWD/botora.sh"
+tail -F botora.log
 ```
 
 **Windows**（`botora-setup-windows-amd64.exe` / `-arm64.exe`）、**macOS**（`botora-macos.dmg`）与 **Linux systemd**（支持 SHA-256 校验的一键安装脚本或基于源码的 `deploy/linux/install.sh`）的完整安装与升级步骤，请参阅 **[安装指南](docs/installation.zh-CN.md)**。

@@ -145,15 +145,39 @@ go build -trimpath -ldflags="-s -w" -o bin/botora.exe ./cmd/botora
 
 ### Option 3: Installers & Linux Systemd Service
 
-On Linux with `systemd`, run the installer to select the latest Stable release. Pass `--beta` to install the latest Beta release.
+Use the short URL on the Botora website to install the latest Stable release on `systemd`-based Linux (`x86-64` or `ARM64`) with `root` or `sudo` access.
 
 ```bash
-curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 30 --retry 2 --retry-max-time 45 \
-  https://raw.githubusercontent.com/yuluo688/Botora/master/install.sh -o botora-install-linux.sh &&
-  bash ./botora-install-linux.sh
+curl -fsSL --proto '=https' -o botora.sh https://yuluo688.github.io/Botora/install.sh && bash botora.sh
 ```
 
-For full details covering **Windows** (`botora-setup-windows-amd64.exe` / `-arm64.exe`), **macOS** (`botora-macos.dmg`), **Linux systemd** (one-line release installer with SHA-256 verification or `deploy/linux/install.sh` from source), and upgrades, see the **[Installation Guide](docs/installation.md)**.
+For the latest Beta, use `--beta`.
+
+```bash
+curl -fsSL --proto '=https' -o botora.sh https://yuluo688.github.io/Botora/install.sh && bash botora.sh --beta
+```
+
+If the website is unavailable, use the jsDelivr command below or replace the short URL with the GitHub Raw URL. Append `--beta` for the Beta release. [GitHub Raw](https://raw.githubusercontent.com/yuluo688/Botora/master/install.sh)
+
+```bash
+curl -fsSL --proto '=https' -o botora.sh https://cdn.jsdelivr.net/gh/yuluo688/Botora@master/install.sh && bash botora.sh
+```
+
+To pin a published version, run `bash botora.sh v1.2.3` with its tag.
+
+jsDelivr serves the installer script. Release metadata, archives, and checksum files still come from GitHub Releases by default. jsDelivr caches the `@master` branch for up to 12 hours. For a known revision, replace `@master` with its full commit SHA. [jsDelivr caching policy](https://github.com/jsdelivr/jsdelivr#caching)
+
+Use `--add-mirror` to include a trusted HTTPS Release mirror in automatic selection or `--mirror` to use one source directly and skip speed tests. See the installation guide below for the mirror layout.
+
+For a background install, run only the `curl` part before `&&` in an install command above, then start the service. Append `--beta`, a tag, or mirror options to the script path.
+
+```bash
+sudo systemd-run --unit=botora-install --collect \
+  -p "StandardOutput=append:$PWD/botora.log" -p StandardError=inherit /bin/bash "$PWD/botora.sh"
+tail -F botora.log
+```
+
+For Windows, macOS, Linux source builds, and upgrades, see the [Installation Guide](docs/installation.md).
 
 ### First Launch
 

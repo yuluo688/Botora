@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+readonly github_releases=https://github.com/yuluo688/Botora/releases
+readonly version_pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$'
+
 fail() {
   printf 'Error: %s\n' "$*" >&2 || :
   exit 1
+}
+
+fail_source() {
+  fail "$* Use --mirror HTTPS_URL to use a trusted source directly, or remove mirror options to use GitHub directly."
 }
 
 interrupted() {
@@ -12,7 +19,7 @@ interrupted() {
 }
 
 request() {
-  curl -q --fail --location --proto '=https' --proto-redir '=https' --max-redirs 5 \
+  curl -q --globoff --fail --location --proto '=https' --proto-redir '=https' --max-redirs 5 \
     --connect-timeout 10 "$@"
 }
 
@@ -21,55 +28,234 @@ fetch_metadata() {
     --retry-max-time 45 "$@"
 }
 
+resolve_version() {
+  local source=$1 channel=$2 redirect manifest tag
+  shift 2
+  if [[ $channel == --beta ]]; then
+    manifest=$("$@" "$source/download/channel-beta/manifest.json") || return 1
+    tag=v$(sed -nE 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"([^"]+)"[[:space:]]*,?[[:space:]]*$/\1/p' <<< "$manifest")
+    if [[ ! $tag =~ $version_pattern || $tag != *-* ]]; then
+      printf 'The Beta channel manifest at %s has an invalid version. Pass a published Beta tag.\n' "$source" >&2
+      return 1
+    fi
+  else
+    redirect=$("$@" --head --no-location --output /dev/null --write-out '%{redirect_url}' "$source/latest") || return 1
+    tag=${redirect##*/tag/}
+    if [[ ! $tag =~ $version_pattern || $tag == *-* ]]; then
+      printf 'No Stable release is available at %s/latest. Use --beta or pass a published tag.\n' "$source" >&2
+      return 1
+    fi
+  fi
+  printf '%s\n' "$tag"
+}
+
+release_checksum() {
+  local url=$1 archive=$2 sums line checksum='' matches=0
+  shift 2
+  if ! sums=$("$@" "$url"); then
+    printf 'Cannot fetch %s. Check the curl message above and whether the source has this release.\n' "$url" >&2
+    return 1
+  fi
+  while IFS= read -r line; do
+    line=${line%$'\r'}
+    [[ $line =~ ^([[:xdigit:]]{64})[[:blank:]]+\*?([^[:space:]]+)$ ]] || continue
+    if [[ ${BASH_REMATCH[2]} == "$archive" ]]; then
+      checksum=${BASH_REMATCH[1],,}
+      ((matches += 1))
+    fi
+  done <<< "$sums"
+  if (( matches != 1 )); then
+    printf '%s must contain one SHA-256 entry for %s.\n' "$url" "$archive" >&2
+    return 1
+  fi
+  printf '%s\n' "$checksum"
+}
+
+probe_version() {
+  local work_dir=$1 channel=$2 i job
+  shift 2
+  local -a sources=("$@") jobs=()
+  for i in "${!sources[@]}"; do
+    resolve_version "${sources[i]}" "$channel" request --silent --show-error --max-time 2 \
+      >"$work_dir/version.$i" 2>"$work_dir/version-error.$i" &
+    jobs+=("$!")
+  done
+  for job in "${jobs[@]}"; do wait "$job" || :; done
+  # Prefer GitHub's channel metadata, then the configured mirrors in order.
+  for i in "${!sources[@]}"; do
+    if [[ -s "$work_dir/version.$i" ]]; then
+      printf 'Using release metadata from %s.\n' "${sources[i]}" >&2
+      cat -- "$work_dir/version.$i"
+      return
+    fi
+    printf 'Could not resolve a version at %s.\n' "${sources[i]}" >&2
+    cat -- "$work_dir/version-error.$i" >&2
+  done
+  fail_source 'No configured source resolved the release within the probe window. Pass a published tag if the mirror only hosts release files.'
+}
+
+probe_archive() {
+  local url=$1 bytes=65536 metrics status=0
+  # Cap the output even if a server ignores Range and sends a chunked response.
+  metrics=$(request --silent --max-time 3 --range "0-$((bytes - 1))" --max-filesize "$bytes" \
+    --output >(head -c "$bytes" >/dev/null) --write-out '%{http_code} %{time_starttransfer} %{speed_download} %{size_download}' "$url") || status=$?
+  printf '%s %s\n' "$status" "$metrics"
+}
+
+rank_sources() {
+  local work_dir=$1 tag=$2 archive=$3 i job url checksum='' candidate status http latency speed bytes
+  shift 3
+  local -a sources=("$@") jobs=()
+  for i in "${!sources[@]}"; do
+    url="${sources[i]}/download/$tag"
+    release_checksum "$url/SHA256SUMS" "$archive" request --silent --show-error --max-time 3 \
+      >"$work_dir/checksum.$i" 2>"$work_dir/checksum-error.$i" &
+    jobs+=("$!")
+    probe_archive "$url/$archive" >"$work_dir/probe.$i" &
+    jobs+=("$!")
+  done
+  for job in "${jobs[@]}"; do wait "$job" || :; done
+
+  : >"$work_dir/speeds"
+  for i in "${!sources[@]}"; do
+    candidate=$(<"$work_dir/checksum.$i")
+    if [[ -z $candidate ]]; then
+      cat -- "$work_dir/checksum-error.$i" >&2
+      continue
+    fi
+    # Prefer GitHub's checksum, then the order configured by the user.
+    checksum=${checksum:-$candidate}
+    if [[ $candidate != "$checksum" ]]; then
+      printf 'Skipping %s: SHA-256 differs for %s.\n' "${sources[i]}" "$tag" >&2
+      continue
+    fi
+    read -r status http latency speed bytes < "$work_dir/probe.$i"
+    if [[ $status == 0 && ( $http == 206 || $http == 200 ) && $bytes != 0 ]]; then
+      printf '  %s  response %s s, sample %s B/s\n' "${sources[i]}" "$latency" "$speed" >&2
+      printf '%s %s %s\n' "$speed" "$latency" "$i" >>"$work_dir/speeds"
+    else
+      printf '  %s  no speed sample (curl %s, HTTP %s)\n' "${sources[i]}" "$status" "${http:-000}" >&2
+      if [[ $http != 404 && $http != 410 ]]; then
+        printf '0 99 %s\n' "$i" >>"$work_dir/speeds"
+      fi
+    fi
+  done
+  [[ -s "$work_dir/speeds" ]] || fail_source "No usable source supplied a compatible archive for $tag within the probe window."
+  printf '%s\n' "$checksum"
+  LC_ALL=C sort -k1,1nr -k2,2n -k3,3n "$work_dir/speeds" | while read -r speed latency i; do
+    printf '%s\n' "${sources[i]}"
+  done
+}
+
 verify_archive() {
   printf '%s  %s\n' "$1" "$2" | sha256sum --strict --check "$3" -
 }
 
 download_archive() {
-  local url=$1 partial=$2 checksum=$3 attempt status http_code max_attempts=3
+  local tag=$1 archive=$2 partial=$3 checksum=$4 source=$5
+  shift 5
+  local -a alternates=("$@")
+  local attempt status http_code reason retry reset candidate candidate_checksum next=0 max_attempts=3
   for ((attempt=1; attempt<=max_attempts; attempt++)); do
-    printf 'Download attempt %d/%d. Curl shows size, speed and time left.\n' "$attempt" "$max_attempts"
+    printf 'Download attempt %d/%d from %s\n' "$attempt" "$max_attempts" "$source"
+    retry=true reset=false
     # A new invocation reads the current file size for each retry.
     if http_code=$(request --max-time 600 --speed-limit 1024 --speed-time 30 \
-      --continue-at - --output "$partial" --write-out '%{http_code}' "$url"); then
-      return 0
+      --continue-at - --output "$partial" --write-out '%{http_code}' "$source/download/$tag/$archive"); then
+      printf '\n[Verify] Checking archive SHA-256\n'
+      if verify_archive "$checksum" "$partial" --quiet; then return 0; fi
+      rm -f -- "$partial"
+      reason='SHA-256 mismatch. The cached archive was removed.'
+      retry=false
     else
       status=$?
+      reason="Archive download failed (curl $status, HTTP $http_code). Check the curl message above."
+      case "$status:$http_code" in
+        33:*|22:416)
+          # The offset can already be at the end when an earlier transfer was interrupted.
+          if verify_archive "$checksum" "$partial" --status; then
+            printf '\n[Verify] Cached archive passed SHA-256\n'
+            return 0
+          fi
+          reset=true
+          ;;
+        5:*|6:*|7:*|16:*|18:*|28:*|35:*|52:*|55:*|56:*|92:*|22:408|22:429|22:5??) ;;
+        22:404)
+          reason='The release archive is missing (HTTP 404). Check the published tag and Linux assets at the selected source.'
+          retry=false
+          ;;
+        23:*) fail "Cannot write to $PWD. Check free space and permissions." ;;
+        *) retry=false ;;
+      esac
     fi
-    case "$status:$http_code" in
-      33:*|22:416)
-        # A server can reject the range when the previous run already downloaded the whole file.
-        if verify_archive "$checksum" "$partial" --status; then return 0; fi
-        rm -f -- "$partial"
-        printf 'The server rejected the resume offset. Restarting the download from byte zero.\n' >&2
-        ;;
-      5:*|6:*|7:*|16:*|18:*|28:*|35:*|52:*|55:*|56:*|92:*|22:408|22:429|22:5??)
-        ;;
-      22:404) fail 'The release archive is missing. Check the tag and Linux assets on GitHub Releases.' ;;
-      23:*) fail "Cannot write to $PWD. Check free space and permissions." ;;
-      *) fail "Archive download failed (curl $status, HTTP $http_code). Check the curl message above." ;;
-    esac
+
+    while (( attempt < max_attempts && next < ${#alternates[@]} )); do
+      candidate=${alternates[next]}
+      ((next += 1))
+      if candidate_checksum=$(release_checksum "$candidate/download/$tag/SHA256SUMS" "$archive" \
+        request --silent --show-error --max-time 3) && [[ $candidate_checksum == "$checksum" ]]; then
+        printf '%s Switching to %s for %s.\n' "$reason" "$candidate" "$tag" >&2
+        source=$candidate
+        continue 2
+      fi
+      printf 'Skipping %s: matching SHA-256 could not be confirmed for %s.\n' "$candidate" "$tag" >&2
+    done
+
+    if $reset; then
+      rm -f -- "$partial"
+      printf 'The server rejected the resume offset. Restarting the download from byte zero.\n' >&2
+    fi
+    if ! $retry; then fail_source "$reason"; fi
     if (( attempt < max_attempts )); then sleep 2; fi
   done
-  fail 'Download attempts exhausted. Check your connection to GitHub and rerun to resume.'
+  fail_source "Download attempts exhausted. $reason Rerun with the same version to resume."
 }
 
 main() (
-  local arg=${1:-} tag version_url manifest tool arch
-  local release_base=https://github.com/yuluo688/Botora/releases
-  local version_pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$'
-  (( $# <= 1 )) || fail 'Choose one release: --beta or a version such as v1.2.3. See --help.'
-  case "$arg" in
-    -h|--help)
-      cat <<'EOF'
-Usage: bash botora-install-linux.sh [--beta | VERSION]
+  local arg='' direct_source='' mirror tag tool arch
+  local -a sources=("$github_releases") routes=() plan=()
+  local mirror_pattern='^https://[^/@?#[:space:]]+(/[^?#[:space:]]*)?$'
+  while (( $# )); do
+    case "$1" in
+      -h|--help)
+        cat <<'EOF'
+Usage: bash botora-install-linux.sh [--mirror HTTPS_URL | --add-mirror HTTPS_URL ...] [--beta | VERSION]
 
-  No argument    Install the latest Stable release.
-  --beta         Install the latest Beta release.
-  VERSION        Install a published tag such as v1.2.3 or 1.2.4-beta.1.
+  No version option       Install the latest Stable release.
+  --beta                  Install the latest Beta release.
+  VERSION                 Install a published tag such as v1.2.3 or 1.2.4-beta.1.
+  --mirror HTTPS_URL      Use only this trusted Release source and skip speed tests.
+  --add-mirror HTTPS_URL  Add a trusted Release mirror to automatic selection with GitHub. Repeat to add more.
+
+Without mirror options, the installer uses GitHub directly. Mirror URLs use the GitHub Releases path layout.
 EOF
-      exit 0
-      ;;
+        exit 0
+        ;;
+      --mirror|--add-mirror)
+        mirror=${2:-}
+        [[ $mirror =~ $mirror_pattern ]] ||
+          fail "$1 requires an HTTPS base URL without credentials, a query or a fragment. Example: https://mirror.example.com/Botora/releases"
+        mirror=${mirror%/}
+        if [[ $1 == --mirror ]]; then
+          [[ -z $direct_source ]] || fail 'Choose one source with --mirror. Use --add-mirror for automatic selection.'
+          direct_source=$mirror
+        elif [[ " ${sources[*]} " != *" $mirror "* ]]; then
+          sources+=("$mirror")
+        fi
+        shift
+        ;;
+      *)
+        [[ -z $arg ]] || fail 'Choose one release: --beta or a version such as v1.2.3. See --help.'
+        arg=$1
+        ;;
+    esac
+    shift
+  done
+  if [[ -n $direct_source ]]; then
+    (( ${#sources[@]} == 1 )) || fail 'Use either --mirror for a direct source or --add-mirror for automatic selection.'
+    sources=("$direct_source")
+  fi
+  case "$arg" in
     ''|--beta) ;;
     *) [[ v${arg#v} =~ $version_pattern ]] || fail 'Use --beta or a version such as v1.2.3. See --help.' ;;
   esac
@@ -91,29 +277,7 @@ EOF
     fi
   fi
 
-  printf '\n[Version] Resolving the release\n'
-  case "$arg" in
-    '')
-      version_url=$(fetch_metadata --head --no-location --output /dev/null \
-        --write-out '%{redirect_url}' "$release_base/latest") ||
-        fail 'Cannot reach GitHub Releases. Check your network or HTTPS proxy and retry.'
-      tag=${version_url#"$release_base/tag/"}
-      [[ $tag =~ $version_pattern && $tag != *-* ]] ||
-        fail 'No Stable release is available. Use --beta or pass a published tag from GitHub Releases.'
-      ;;
-    --beta)
-      manifest=$(fetch_metadata "$release_base/download/channel-beta/manifest.json") ||
-        fail 'Cannot fetch the Beta channel manifest. Check GitHub Releases and your network, or pass a published Beta tag.'
-      tag=v$(sed -nE 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"([^"]+)"[[:space:]]*,?[[:space:]]*$/\1/p' <<< "$manifest")
-      [[ $tag =~ $version_pattern && $tag == *-* ]] ||
-        fail 'The Beta channel manifest has an invalid version. Pass a published Beta tag from GitHub Releases.'
-      ;;
-    *) tag=v${arg#v} ;;
-  esac
-  printf 'Selected %s (linux-%s).\n' "$tag" "$arch"
-
-  local archive="botora-linux-$arch.tar.gz" release_url="$release_base/download/$tag"
-  local work_dir checksum line match_count=0
+  local archive="botora-linux-$arch.tar.gz" work_dir checksum
   umask 077
   work_dir=$(mktemp -d) || fail 'Cannot create a temporary directory. Check free space and TMPDIR.'
   if [[ $work_dir != /* ]]; then work_dir="$PWD/$work_dir"; fi
@@ -122,18 +286,29 @@ EOF
   trap 'interrupted 130' INT
   trap 'interrupted 143' TERM
 
-  printf '\n[Download] Fetching the checksum and %s\n' "$archive"
-  fetch_metadata --output "$work_dir/SHA256SUMS" "$release_url/SHA256SUMS" ||
-    fail "Cannot fetch SHA256SUMS for $tag. Check that the release is published and accessible from this host."
-  while IFS= read -r line; do
-    line=${line%$'\r'}
-    [[ $line =~ ^([[:xdigit:]]{64})[[:blank:]]+\*?([^[:space:]]+)$ ]] || continue
-    if [[ ${BASH_REMATCH[2]} == "$archive" ]]; then
-      checksum=${BASH_REMATCH[1]}
-      ((match_count += 1))
-    fi
-  done < "$work_dir/SHA256SUMS"
-  (( match_count == 1 )) || fail "SHA256SUMS must contain one entry for $archive. Check the release assets."
+  printf '\n[Version] Resolving the release\n'
+  if [[ -n $arg && $arg != --beta ]]; then
+    tag=v${arg#v}
+  elif (( ${#sources[@]} > 1 )); then
+    tag=$(probe_version "$work_dir" "$arg" "${sources[@]}")
+  else
+    tag=$(resolve_version "${sources[0]}" "$arg" fetch_metadata) ||
+      fail_source "Cannot resolve the requested release at ${sources[0]}. Check the message above or pass a published tag."
+  fi
+  printf 'Selected %s (linux-%s).\n' "$tag" "$arch"
+
+  if (( ${#sources[@]} > 1 )); then
+    printf '\n[Sources] Testing the configured Release sources in parallel\n'
+    rank_sources "$work_dir" "$tag" "$archive" "${sources[@]}" > "$work_dir/routes"
+    mapfile -t plan < "$work_dir/routes"
+    checksum=${plan[0]}
+    routes=("${plan[@]:1}")
+  else
+    printf '\n[Download] Fetching SHA256SUMS from %s\n' "${sources[0]}"
+    checksum=$(release_checksum "${sources[0]}/download/$tag/SHA256SUMS" "$archive" fetch_metadata) ||
+      fail_source "Cannot verify the checksum for $tag."
+    routes=("${sources[0]}")
+  fi
 
   local default_cache=~/.cache partial="$tag-$checksum-$archive.part"
   local cache_dir="${XDG_CACHE_HOME:-$default_cache}/botora"
@@ -142,13 +317,8 @@ EOF
   fi
   exec 9>download.lock
   flock -n 9 || fail 'Another Botora download is using this cache. Retry when it finishes.'
-  download_archive "$release_url/$archive" "$partial" "$checksum"
-
-  printf '\n[Verify] Checking archive SHA-256\n'
-  if ! verify_archive "$checksum" "$partial" --quiet; then
-    rm -f -- "$partial"
-    fail 'SHA-256 mismatch. The cached archive was removed. Rerun to download it again.'
-  fi
+  printf '\n[Download] Fetching %s\n' "$archive"
+  download_archive "$tag" "$archive" "$partial" "$checksum" "${routes[@]}"
 
   printf '\n[Extract] Unpacking %s\n' "$archive"
   tar -xzf "$partial" -C "$work_dir" --no-same-owner --no-same-permissions ||

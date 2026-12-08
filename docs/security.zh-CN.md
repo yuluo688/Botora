@@ -62,7 +62,7 @@ Botora 面向单管理员自托管场景设计，坚持本地数据主权与明�
 - **Chromium 网络**在无头模式下禁用非代理 WebRTC UDP。配置为公开网页访问的浏览器通过受控 CONNECT 出口代理联网。
 - **工作区防逃逸**：基于 Go 标准库 `os.Root`（`internal/workspace`）限制路径访问，防止符号链接或目录穿越。
 - **无 WASI 沙盒检查**：`botora workspace-check` 使用 `tetratelabs/wazero` 在无 WASI 权限环境下运行工作区 WebAssembly 检查模块。
-- **安装校验与 Ed25519 签名自更新**：`botora-install-linux.sh` 通过 HTTPS 核对 `SHA256SUMS` 归档摘要；安装后的 `botora update` 在替换二进制前继续校验 `manifest.json.sig` 的 Ed25519 签名及归档 SHA-256 摘要，并拒绝非 HTTPS 下载重定向。
+- **安装校验与 Ed25519 签名自更新**：`botora-install-linux.sh` 通过 HTTPS 核对 `SHA256SUMS` 归档摘要。发行包默认来自 GitHub。请只配置你信任的镜像来提供归档和校验文件。`botora update` 在替换二进制前校验 `manifest.json.sig` 的 Ed25519 签名及归档 SHA-256 摘要，并拒绝非 HTTPS 下载重定向。
 
 ---
 

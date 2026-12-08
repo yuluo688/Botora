@@ -39,20 +39,45 @@ Botora runs on **Windows**, **macOS**, and **Linux**. Chromium defaults to disab
 
 ### Option A: Release Installer
 
-On `systemd`-based Linux (`x86-64` or `ARM64`) with `curl` and `root` or `sudo` access, download and run the installer. It selects the latest Stable release by default.
+Use the short URL on the Botora website to install the latest Stable release on `systemd`-based Linux (`x86-64` or `ARM64`) with `root` or `sudo` access.
 
 ```bash
-curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 30 --retry 2 --retry-max-time 45 \
-  https://raw.githubusercontent.com/yuluo688/Botora/master/install.sh -o botora-install-linux.sh &&
-  bash ./botora-install-linux.sh
+curl -fsSL --proto '=https' -o botora.sh https://yuluo688.github.io/Botora/install.sh && bash botora.sh
 ```
 
-To choose another release, replace the last command with one of the following. If only Beta releases are available, use `--beta` or a published Beta tag.
+For the latest Beta, use `--beta`.
 
 ```bash
-bash ./botora-install-linux.sh --beta     # Latest Beta
-bash ./botora-install-linux.sh v1.2.3     # Replace with a published version
+curl -fsSL --proto '=https' -o botora.sh https://yuluo688.github.io/Botora/install.sh && bash botora.sh --beta
 ```
+
+If the website is unavailable, use the jsDelivr command below or replace the short URL with the GitHub Raw URL. Append `--beta` for the Beta release. [GitHub Raw](https://raw.githubusercontent.com/yuluo688/Botora/master/install.sh)
+
+```bash
+curl -fsSL --proto '=https' -o botora.sh https://cdn.jsdelivr.net/gh/yuluo688/Botora@master/install.sh && bash botora.sh
+```
+
+To pin a published version, run `bash botora.sh v1.2.3` with its tag.
+
+jsDelivr serves the installer script. Release metadata, archives, and checksum files still come from GitHub Releases by default. jsDelivr caches the `@master` branch for up to 12 hours. For a known revision, replace `@master` with its full commit SHA. [jsDelivr caching policy](https://github.com/jsdelivr/jsdelivr#caching)
+
+#### Release mirrors
+
+Add a trusted HTTPS mirror with `--add-mirror`. You can repeat the option to add more. The installer tests GitHub and the configured mirrors in parallel in about five seconds, measuring response time and speed with a small archive download. It prefers GitHub's version information and SHA-256 when available.
+
+```bash
+bash botora.sh --add-mirror https://mirror.example.com/Botora/releases --beta
+```
+
+Use `--mirror` to select one Release source directly and skip speed tests.
+
+```bash
+bash botora.sh --mirror https://mirror.example.com/Botora/releases v1.2.3
+```
+
+Replace the example with your mirror's base URL. The mirror serves `/download/<tag>/SHA256SUMS` and `/download/<tag>/botora-linux-<arch>.tar.gz`. To resolve the latest Stable release, `/latest` redirects to a URL ending in `/tag/<tag>`. The latest Beta uses `/download/channel-beta/manifest.json`. For an asset-only mirror, pass a tag or use `--add-mirror` when another source can resolve the version.
+
+Automatic selection can switch sources after a failed transfer or 30 seconds below 1 KiB/s. Before resuming on another source, the installer rechecks that its SHA-256 matches for the selected tag. Remove the mirror options to use GitHub directly. Each source supplies its archive and checksum, so only configure mirrors you trust.
 
 The archive download shows size, speed and time remaining, with up to three attempts. To resume an interrupted download, rerun the installer as the same user with the version tag it displayed. Partial downloads are stored in `${XDG_CACHE_HOME:-$HOME/.cache}/botora`. The installer verifies SHA-256 before extraction and runs the service installer bundled with the selected release.
 
@@ -60,16 +85,15 @@ The systemd installer replaces the program in `/opt/botora`, keeps data in `/var
 
 #### Keep the installation running over SSH
 
-After saving `botora-install-linux.sh`, start it as a separate systemd service. Add `--beta` or a version after the script path to select a release.
+For a background install, run only the `curl` part before `&&` in an install command above, then start the service. Append `--beta`, a tag, or mirror options to the script path.
 
 ```bash
 sudo systemd-run --unit=botora-install --collect \
-  --property="StandardOutput=append:$PWD/botora-install.log" --property=StandardError=inherit \
-  /bin/bash "$PWD/botora-install-linux.sh"
-tail -F botora-install.log
+  -p "StandardOutput=append:$PWD/botora.log" -p StandardError=inherit /bin/bash "$PWD/botora.sh"
+tail -F botora.log
 ```
 
-After reconnecting, run `tail -F botora-install.log` from the same directory to see live download progress and the result. If systemd cannot start the background job, run `sudo journalctl -u botora-install.service -n 50 --no-pager`.
+After reconnecting, run `tail -F botora.log` from the same directory to see live download progress and the result. If systemd cannot start the background job, run `sudo journalctl -u botora-install.service -n 50 --no-pager`.
 
 > **Status:** `amd64` is verified in CI via unit tests and CLI smoke tests; `arm64` is cross-compiled only. Desktop takeover requires an active X11 or Wayland session (see [Remote Access & Desktop Control](remote-access.md#desktop-takeover--streaming-requirements)).
 
@@ -168,5 +192,5 @@ Always stop Botora and run [`botora backup`](configuration.md#backup--restore-pr
 
 - **Windows**: Exit from the system tray and run the new installer targeting the same directory.
 - **macOS**: Quit Botora from the menu bar and replace `Botora.app` in **Applications**.
-- **Linux systemd**: Re-run the one-line installer command (or `sudo bash deploy/linux/install.sh ./bin/botora` for source builds); startup failures roll back automatically.
+- **Linux systemd**: Re-run the release installer or use `sudo bash deploy/linux/install.sh ./bin/botora` for a source build. Startup failures roll back automatically.
 - **In-app self-update**: Check and apply signed updates in **Application Settings → Updates** or via `botora update`.

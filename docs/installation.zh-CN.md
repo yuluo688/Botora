@@ -39,20 +39,45 @@ Botora 支持 **Windows**、**macOS** 与 **Linux**。以 Linux root 运行 Boto
 
 ### 方式一：使用发行包安装
 
-在运行 `systemd` 的 Linux（`x86-64` 或 `ARM64`）上，使用 `curl` 下载脚本，并以 `root` 或具有 `sudo` 权限的账户运行。默认安装最新 Stable 版。
+在运行 `systemd` 的 Linux（`x86-64` 或 `ARM64`）上，以 `root` 或具有 `sudo` 权限的账户使用官网短地址安装最新 Stable。
 
 ```bash
-curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 30 --retry 2 --retry-max-time 45 \
-  https://raw.githubusercontent.com/yuluo688/Botora/master/install.sh -o botora-install-linux.sh &&
-  bash ./botora-install-linux.sh
+curl -fsSL --proto '=https' -o botora.sh https://yuluo688.github.io/Botora/install.sh && bash botora.sh
 ```
 
-要选择其他版本，把最后一条命令换成下面的一条。若 GitHub 目前只有 Beta 发行版，请使用 `--beta` 或已发布的 Beta 标签。
+安装最新 Beta 时加 `--beta`。
 
 ```bash
-bash ./botora-install-linux.sh --beta     # 最新 Beta 版
-bash ./botora-install-linux.sh v1.2.3     # 替换成要安装的已发布版本
+curl -fsSL --proto '=https' -o botora.sh https://yuluo688.github.io/Botora/install.sh && bash botora.sh --beta
 ```
+
+官网访问失败时可使用下面的 jsDelivr 命令，或将短地址替换为 GitHub Raw 地址。要安装 Beta，在命令末尾加 `--beta`。[GitHub Raw](https://raw.githubusercontent.com/yuluo688/Botora/master/install.sh)
+
+```bash
+curl -fsSL --proto '=https' -o botora.sh https://cdn.jsdelivr.net/gh/yuluo688/Botora@master/install.sh && bash botora.sh
+```
+
+指定已发布的版本时，运行 `bash botora.sh v1.2.3` 并替换为所需标签。
+
+jsDelivr 仅分发安装脚本，版本信息、发行归档和校验文件仍默认来自 GitHub Releases。jsDelivr 的 `@master` 分支缓存可持续 12 小时。需要某次已知提交的脚本时，可将 `@master` 换成完整的提交 SHA。[jsDelivr 缓存规则](https://github.com/jsdelivr/jsdelivr#caching)
+
+#### 发行包镜像
+
+使用 `--add-mirror` 加入可信的 HTTPS 镜像，可重复指定多个。脚本会在约 5 秒内并行检测 GitHub 和这些镜像，以少量实际下载测速，并显示响应时间和速度。GitHub 的版本信息和 SHA-256 摘要可用时优先采用。
+
+```bash
+bash botora.sh --add-mirror https://mirror.example.com/Botora/releases --beta
+```
+
+如需直接指定下载源并跳过测速，使用 `--mirror`。
+
+```bash
+bash botora.sh --mirror https://mirror.example.com/Botora/releases v1.2.3
+```
+
+将示例地址替换为自己的镜像基址。镜像需提供 `/download/<tag>/SHA256SUMS` 和 `/download/<tag>/botora-linux-<arch>.tar.gz`。镜像用于发现最新 Stable 时，`/latest` 需重定向到以 `/tag/<tag>` 结尾的地址。最新 Beta 使用 `/download/channel-beta/manifest.json`。只同步归档和校验文件的镜像可配合指定版本使用，也可在其他源能解析版本时加入自动选线。
+
+下载失败或速度连续 30 秒低于 1 KiB/s 时，脚本可自动切换线路。只有重新核对所选版本的 SHA-256 一致，才会在新线路上续传。去掉镜像选项即可直接使用 GitHub。归档与校验文件由各下载源提供，请只添加可信镜像。
 
 下载会显示文件大小、速度和预计剩余时间，最多尝试三次。中断后，用原账户和脚本先前显示的版本号重跑，即可从 `${XDG_CACHE_HOME:-$HOME/.cache}/botora` 中的临时文件继续下载。脚本在解压前校验 SHA-256，然后运行所选发行包自带的服务安装脚本。
 
@@ -60,16 +85,15 @@ systemd 安装脚本会更新 `/opt/botora` 中的程序，保留 `/var/lib/boto
 
 #### 断开 SSH 后继续安装
 
-保存 `botora-install-linux.sh` 后，可通过独立的 systemd 服务运行安装。要选择版本，在脚本路径后添加 `--beta` 或版本号。
+需要后台安装时，先只执行上方命令中 `&&` 前的 `curl`，再启动安装服务。可在脚本路径后添加 `--beta`、版本号或镜像选项。
 
 ```bash
 sudo systemd-run --unit=botora-install --collect \
-  --property="StandardOutput=append:$PWD/botora-install.log" --property=StandardError=inherit \
-  /bin/bash "$PWD/botora-install-linux.sh"
-tail -F botora-install.log
+  -p "StandardOutput=append:$PWD/botora.log" -p StandardError=inherit /bin/bash "$PWD/botora.sh"
+tail -F botora.log
 ```
 
-断开 SSH 后，重新连接并在原目录运行 `tail -F botora-install.log`，即可继续查看下载进度、安装结果和错误。若后台任务本身无法启动，运行 `sudo journalctl -u botora-install.service -n 50 --no-pager`。
+断开 SSH 后，重新连接并在原目录运行 `tail -F botora.log`，即可继续查看下载进度、安装结果和错误。若后台任务本身无法启动，运行 `sudo journalctl -u botora-install.service -n 50 --no-pager`。
 
 > **状态：** `amd64` 已通过 CI 单元测试与 CLI 检查，`arm64` 为交叉编译；桌面接管需活跃的 X11 / Wayland 会话（见[远程访问与桌面接管](remote-access.zh-CN.md#宿主机桌面接管与推流依赖)）。
 
@@ -168,5 +192,5 @@ go build -trimpath -ldflags="-s -w -H=windowsgui" -o bin/botora-tray.exe ./cmd/b
 
 - **Windows**：从托盘退出后运行新版安装包覆盖原目录。
 - **macOS**：退出应用后将新版 DMG 中的 `Botora.app` 拖入「应用程序」替换。
-- **Linux systemd**：重新运行一键安装命令（源码部署则重跑 `sudo bash deploy/linux/install.sh ./bin/botora`），启动失败时会自动回滚。
+- **Linux systemd**：重新运行发行包安装脚本。源码部署可重跑 `sudo bash deploy/linux/install.sh ./bin/botora`。启动失败时会自动回滚。
 - **应用内自更新**：在「**应用设置 → 系统更新**」或执行 `botora update` 即可检查并应用签名更新。
