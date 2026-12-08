@@ -61,6 +61,7 @@ uninstall_privileged() {
   local service_file="/etc/systemd/system/$service"
   local service_dropin_dir="/etc/systemd/system/$service.d"
   local service_want="/etc/systemd/system/multi-user.target.wants/$service"
+  local sudoers_file=/etc/sudoers.d/botora
   local data_dir=/var/lib/botora
   local backups_dir=/var/lib/botora-backups
   local service_user=botora
@@ -158,6 +159,12 @@ uninstall_privileged() {
   if [[ -e "$install_dir" || -L "$install_dir" ]]; then
     rm -rf -- "$install_dir"
     install_dir_removed=1
+  fi
+
+  local sudoers_action=absent
+  if [[ -e "$sudoers_file" || -L "$sudoers_file" ]]; then
+    rm -f -- "$sudoers_file"
+    sudoers_action=removed
   fi
 
   local data_action=absent backups_action=absent cache_action=absent account_action=absent
@@ -300,6 +307,9 @@ uninstall_privileged() {
     printf '  Program   Not found\n'
   fi
 
+  if [[ "$sudoers_action" == removed ]]; then
+    printf '  Sudoers   Removed %s\n' "$sudoers_file"
+  fi
   case "$data_action" in
     preserved) printf '  Data      Preserved at %s (rerun with --purge to remove)\n' "$data_dir" ;;
     removed) printf '  Data      Removed %s\n' "$data_dir" ;;

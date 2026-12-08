@@ -29,6 +29,7 @@ require (
 	google.golang.org/genai v1.70.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.63.0
+	mvdan.cc/sh/v3 v3.15.0
 	tailscale.com v1.106.3
 )
 

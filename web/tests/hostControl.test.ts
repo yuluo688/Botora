@@ -60,6 +60,10 @@ describe('Host desktop UI & bot permissions', () => {
       },
     })
 
+    const navButtons = dialog.findAll('.bot-form-navigation button')
+    expect(navButtons.map((b) => b.text())).toEqual(['资料', '外观'])
+    expect(dialog.find('.bot-permissions-grid').attributes('style') ?? '').not.toContain('display: none')
+
     const select = dialog.find('select#bot-host-control')
     expect((select.element as HTMLSelectElement).value).toBe('standard')
     await select.setValue('full')

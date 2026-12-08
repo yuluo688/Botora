@@ -284,7 +284,6 @@ func TestHostControlWaitHeartbeatAndImageResizeE2E(t *testing.T) {
 		chromedp.SendKeys(`#bot-name`, "电脑控制专员"),
 	)
 	step("open host_control select",
-		chromedp.Click(chromedp.Search(`//dialog[@open]//nav[@aria-label='Bot 设置分类']/button[normalize-space(.)='权限']`)),
 		chromedp.WaitVisible(`dialog.bot-dialog button.dark-select-trigger[aria-label="电脑控制权限"]`),
 		chromedp.Click(`dialog.bot-dialog button.dark-select-trigger[aria-label="电脑控制权限"]`),
 	)

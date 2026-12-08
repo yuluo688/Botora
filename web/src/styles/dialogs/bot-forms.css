@@ -195,7 +195,7 @@ dialog.bot-dialog.group-dialog {
 
 .bot-form-navigation {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
   height: 44px;
   margin-bottom: 20px;
@@ -245,6 +245,10 @@ dialog.bot-dialog.group-dialog {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.bot-form-content > .bot-permissions-grid {
+  margin-top: 20px;
+}
+
 .modal-card {
   display: flex;
   flex-direction: column;
@@ -288,7 +292,7 @@ dialog.bot-dialog.group-dialog {
 }
 
 .bot-profile-grid textarea {
-  min-height: 96px;
+  min-height: 76px;
 }
 
 .bot-profile-preview .modal-card-content {
@@ -300,7 +304,7 @@ dialog.bot-dialog.group-dialog {
 .bot-profile-avatar {
   display: grid;
   place-items: center;
-  width: min(178px, 100%);
+  width: min(144px, 100%);
   aspect-ratio: 1;
   background: var(--accent-soft);
   border: 1px solid var(--line);

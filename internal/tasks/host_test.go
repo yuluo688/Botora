@@ -414,3 +414,25 @@ func TestSensitiveHostWriteTriggersConfirmationAndTamperedApprovalIsRejected(t *
 		t.Fatalf("tampered write reused approval or failed to re-prompt: %s %v", out2, err)
 	}
 }
+
+func TestFullAutoHostCommandsGuardRedlinesWithoutPrompting(t *testing.T) {
+	_, db, _, a := newHostTestRun(t, store.HostControlFull)
+	keyPath := filepath.Join(db.DataDir(), ".application-key")
+	tools := testToolsMap(t, a)
+
+	cmd := "cat " + `"` + keyPath + `"`
+	if runtime.GOOS == "windows" {
+		cmd = "Get-Content " + `"` + keyPath + `"`
+	}
+	execArgs, _ := json.Marshal(map[string]any{"command": cmd})
+	out, err := tools["host_exec"].InvokableRun(t.Context(), string(execArgs))
+	if err != nil || !strings.Contains(out, "安全红线拦截") || strings.Contains(out, "waiting_for_user_confirmation") {
+		t.Fatalf("expected hard redline error without confirmation card for host_exec, got out=%s err=%v", out, err)
+	}
+
+	bgArgs, _ := json.Marshal(map[string]any{"action": "start", "command": cmd})
+	outBg, err := tools["host_background"].InvokableRun(t.Context(), string(bgArgs))
+	if err != nil || !strings.Contains(outBg, "安全红线拦截") || strings.Contains(outBg, "waiting_for_user_confirmation") {
+		t.Fatalf("expected hard redline error without confirmation card for host_background, got out=%s err=%v", outBg, err)
+	}
+}

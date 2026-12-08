@@ -24,6 +24,13 @@ func (a *assistantRun) botWorkspaceDir() string {
 	return ws
 }
 
+func (a *assistantRun) botDataDir() string {
+	if a == nil || a.s == nil || a.s.db == nil {
+		return ""
+	}
+	return a.s.db.DataDir()
+}
+
 type hostEmptyInput struct{}
 
 type hostListInput struct {
@@ -353,6 +360,9 @@ func (a *assistantRun) approveHostCommand(ctx context.Context, kind, action, com
 		return "", nil, err
 	}
 	if a.hostControl == store.HostControlFull {
+		if err := host.CheckFullAutoCommand(command, cwd, a.botDataDir(), a.botWorkspaceDir()); err != nil {
+			return "", nil, err
+		}
 		return cwd, nil, nil
 	}
 	// A free-form shell command cannot be proven read-only by its text.

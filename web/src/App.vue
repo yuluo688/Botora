@@ -78,7 +78,7 @@ import {
   type WorkspaceDraft,
 } from '@/types'
 
-type BotDialogTab = 'profile' | 'appearance' | 'permissions'
+type BotDialogTab = 'profile' | 'appearance'
 
 const ApplicationSettings = defineAsyncComponent(() => import('@/components/settings/ApplicationSettings.vue'))
 const BotManagePanel = defineAsyncComponent(() => import('@/components/bot/BotManagePanel.vue'))

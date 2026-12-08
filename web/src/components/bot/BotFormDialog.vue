@@ -78,12 +78,11 @@ const selectedModelKey = computed({
 })
 
 
-type BotDialogTab = 'profile' | 'appearance' | 'permissions'
+type BotDialogTab = 'profile' | 'appearance'
 
 const tabs = computed(() => [
   { id: 'profile', name: t('bot.form.tabProfile'), icon: 'bot' },
   { id: 'appearance', name: t('bot.form.tabAppearance'), icon: 'sparkle' },
-  { id: 'permissions', name: t('bot.form.tabPermissions'), icon: 'lock' },
 ] as const)
 const tab = ref<BotDialogTab>('profile')
 const mobile = useMediaQuery('(max-width: 600px)')
@@ -236,7 +235,7 @@ defineExpose({ showModal, close })
 
         <AppearanceEditor v-show="tab === 'appearance'" ref="appearanceEditor" v-model="appearance" :disabled="saving" />
 
-        <div v-show="tab === 'permissions' || showMobileForm" class="bot-permissions-grid">
+        <div v-show="tab === 'profile' || showMobileForm" class="bot-permissions-grid">
           <section class="modal-card bot-permissions-host">
             <h3>{{ t('bot.form.sectionPermissions') }}</h3>
             <div class="modal-card-content">

@@ -306,25 +306,57 @@ report_remote_access() {
   fi
 }
 
+configure_sudoers_bootstrap() {
+  local sudoers_file=/etc/sudoers.d/botora tmp_dir candidate
+  if [[ -e "$sudoers_file" || -L "$sudoers_file" ]]; then
+    return 0
+  fi
+  if [[ ! -d /etc/sudoers.d ]] || ! command -v sudo >/dev/null || ! command -v visudo >/dev/null; then
+    printf 'Warning: sudo or visudo is unavailable; skipping %s.\n' "$sudoers_file" >&2
+    return 0
+  fi
+  tmp_dir=$(mktemp -d) || return 1
+  candidate="$tmp_dir/botora.sudoers"
+  cat > "$candidate" <<'EOF'
+Defaults:botora !requiretty, logfile="/var/log/botora-sudo.log"
+botora ALL=(ALL) NOPASSWD: ALL
+EOF
+  if ! visudo -cf "$candidate" >/dev/null 2>&1; then
+    printf 'botora ALL=(ALL) NOPASSWD: ALL\n' > "$candidate"
+    if ! visudo -cf "$candidate" >/dev/null 2>&1; then
+      rm -rf -- "$tmp_dir"
+      fail 'Cannot validate the sudoers rule for botora.'
+    fi
+  fi
+  chown root:root -- "$candidate"
+  chmod 0440 -- "$candidate"
+  mv -fT -- "$candidate" "$sudoers_file"
+  rm -rf -- "$tmp_dir"
+}
+
 main() (
-  local arg='' direct_source='' mirror tag tool arch
+  local arg='' direct_source='' mirror tag tool arch enable_sudoers=1
   local -a sources=("$github_releases") routes=() plan=()
   local mirror_pattern='^https://[^/@?#[:space:]]+(/[^?#[:space:]]*)?$'
   while (( $# )); do
     case "$1" in
       -h|--help)
         cat <<'EOF'
-Usage: bash botora-install-linux.sh [--mirror HTTPS_URL | --add-mirror HTTPS_URL ...] [--beta | VERSION]
+Usage: bash botora-install-linux.sh [--mirror HTTPS_URL | --add-mirror HTTPS_URL ...] [--no-passwordless-sudo] [--beta | VERSION]
 
   No version option       Install the latest Stable release.
   --beta                  Install the latest Beta release.
   VERSION                 Install a published tag such as v1.2.3 or 1.2.4-beta.1.
   --mirror HTTPS_URL      Use only this trusted Release source and skip speed tests.
   --add-mirror HTTPS_URL  Add a trusted Release mirror to automatic selection with GitHub. Repeat to add more.
+  --no-passwordless-sudo  Skip configuring /etc/sudoers.d/botora for passwordless sudo.
 
 Without mirror options, the installer uses GitHub directly. Mirror URLs use the GitHub Releases path layout.
 EOF
         exit 0
+        ;;
+      --no-passwordless-sudo)
+        enable_sudoers=0
         ;;
       --mirror|--add-mirror)
         mirror=${2:-}
@@ -423,9 +455,10 @@ EOF
   printf '\n[Install] Running the verified installer\n'
   # Report access from the bootstrap so this also works with already published archives.
   local privileged_script
-  privileged_script=$(declare -f detect_public_host open_http_firewall_port current_setup_code report_remote_access)
-  privileged_script+=$'\nexport PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nbash "$1"\nreport_remote_access\n'
-  local -a install_command=(bash -euo pipefail -c "$privileged_script" -- "$installer")
+  privileged_script=$(declare -f fail detect_public_host open_http_firewall_port current_setup_code report_remote_access configure_sudoers_bootstrap)
+  privileged_script+=$'\nexport PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n'
+  privileged_script+=$'if (( $2 )); then\n  bash "$1"\n  configure_sudoers_bootstrap\nelif grep -q -- "--no-passwordless-sudo" "$1"; then\n  bash "$1" --no-passwordless-sudo\nelse\n  bash "$1"\nfi\nreport_remote_access\n'
+  local -a install_command=(bash -euo pipefail -c "$privileged_script" -- "$installer" "$enable_sudoers")
   if (( EUID != 0 )); then install_command=(sudo "${install_command[@]}"); fi
   "${install_command[@]}" || fail 'The packaged installer failed. Check the output above and sudo journalctl -u botora.service -n 50.'
   rm -f -- "$partial"

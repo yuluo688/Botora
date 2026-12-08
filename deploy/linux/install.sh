@@ -78,9 +78,18 @@ wait_ready() {
 
 # Keep the backup until the pending marker is cleared, including across failed recovery attempts.
 rollback() {
-  local new_unit was_active new_cli
-  read -r new_unit was_active new_cli < "$stage/pending" || return 1
+  local new_unit was_active new_cli sudoers_changed=0
+  read -r new_unit was_active new_cli sudoers_changed < "$stage/pending" || return 1
+  sudoers_changed=${sudoers_changed:-0}
   if [[ ! -e "$stage/botora" ]]; then
+    if (( sudoers_changed )); then
+      if [[ -f "$stage/previous-sudoers" ]]; then
+        chmod 0440 -- "$stage/previous-sudoers" && chown root:root -- "$stage/previous-sudoers" &&
+          mv -fT -- "$stage/previous-sudoers" "$sudoers_file" || return 1
+      else
+        rm -f -- "$sudoers_file" || return 1
+      fi
+    fi
     if (( new_unit )) && [[ -f "$service_file" ]]; then
       systemctl daemon-reload || return 1
     fi
@@ -125,10 +134,56 @@ cleanup() {
   exit "$status"
 }
 
-if [[ ${1:-} == -h || ${1:-} == --help ]]; then
-  printf 'Usage: sudo bash deploy/linux/install.sh [PATH_TO_BOTORA_BINARY]\n'
-  exit 0
-fi
+configure_sudoers() {
+  local candidate="$stage/botora.sudoers"
+  if [[ ! -d /etc/sudoers.d ]] || ! command -v sudo >/dev/null || ! command -v visudo >/dev/null; then
+    printf 'Warning: sudo or visudo is unavailable; skipping %s.\n' "$sudoers_file" >&2
+    return 0
+  fi
+  cat > "$candidate" <<'EOF'
+Defaults:botora !requiretty, logfile="/var/log/botora-sudo.log"
+botora ALL=(ALL) NOPASSWD: ALL
+EOF
+  if ! visudo -cf "$candidate" >/dev/null 2>&1; then
+    # Fallback for sudo-rs or builds that reject legacy Defaults options.
+    printf 'botora ALL=(ALL) NOPASSWD: ALL\n' > "$candidate"
+    visudo -cf "$candidate" >/dev/null 2>&1 ||
+      fail "Cannot validate the sudoers rule for botora."
+  fi
+  if [[ -f "$sudoers_file" && ! -L "$sudoers_file" ]]; then
+    cp -p -- "$sudoers_file" "$stage/previous-sudoers"
+  fi
+  sudoers_changed=1
+  printf '%s %s %s %s\n' "$new_unit" "$was_active" "$new_cli" "$sudoers_changed" > "$stage/state"
+  mv -fT -- "$stage/state" "$stage/pending"
+  chown root:root -- "$candidate"
+  chmod 0440 -- "$candidate"
+  mv -fT -- "$candidate" "$sudoers_file"
+}
+
+enable_sudoers=1
+while (( $# )); do
+  case "$1" in
+    -h|--help)
+      printf 'Usage: sudo bash deploy/linux/install.sh [--no-passwordless-sudo] [PATH_TO_BOTORA_BINARY]\n'
+      exit 0
+      ;;
+    --no-passwordless-sudo)
+      enable_sudoers=0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      fail "Unknown option: $1. Use --help for usage."
+      ;;
+    *)
+      break
+      ;;
+  esac
+  shift
+done
 (( $# <= 1 )) || fail 'Pass one Botora binary or run the installer from an extracted release archive.'
 [[ $(uname -s) == Linux ]] || fail 'This installer requires Linux.'
 (( EUID == 0 )) || fail 'Re-run the installer with sudo or as root.'
@@ -155,6 +210,7 @@ installed_binary="$install_dir/botora"
 cli=/usr/local/bin/botora
 service=botora.service
 service_file="/etc/systemd/system/$service"
+sudoers_file=/etc/sudoers.d/botora
 access_url=http://127.0.0.1:8787
 stage="$install_dir/.install"
 systemctl show --property=Version --value >/dev/null || fail 'Boot a Linux host with systemd running and retry.'
@@ -165,7 +221,7 @@ fi
 rm -rf -- "$stage"
 
 service_state=$(systemctl show --property=LoadState --value "$service")
-new_unit=0 was_active=0 new_cli=0
+new_unit=0 was_active=0 new_cli=0 sudoers_changed=0
 if [[ "$service_state" == not-found && ! -e "$service_file" && ! -L "$service_file" ]]; then
   new_unit=1
 else
@@ -199,9 +255,12 @@ install -m 0755 -- "$source_binary" "$stage/botora"
 if [[ -f "$installed_binary" ]]; then
   cp -p -- "$installed_binary" "$stage/previous"
 fi
-printf '%s %s %s\n' "$new_unit" "$was_active" "$new_cli" > "$stage/state"
+printf '%s %s %s %s\n' "$new_unit" "$was_active" "$new_cli" "$sudoers_changed" > "$stage/state"
 mv -T -- "$stage/state" "$stage/pending"
 mv -fT -- "$stage/botora" "$installed_binary"
+if (( enable_sudoers )); then
+  configure_sudoers
+fi
 if (( new_unit )); then
   install -m 0644 -- "$service_template" "$service_file.install"
   mv -T -- "$service_file.install" "$service_file"
@@ -221,11 +280,21 @@ rm -f -- "$stage/pending"
 systemctl enable "$service" || fail 'Botora is running. To retry enabling startup at boot, run sudo systemctl enable botora.service.'
 boot_status=$(systemctl is-enabled "$service")
 
+sudoers_status='disabled (--no-passwordless-sudo)'
+if (( enable_sudoers )); then
+  if [[ -f "$sudoers_file" ]]; then
+    sudoers_status="$sudoers_file (passwordless sudo enabled)"
+  else
+    sudoers_status='skipped (sudo/visudo unavailable)'
+  fi
+fi
+
 cat <<EOF
 
 Botora installation complete
   Version  ${version#Botora }
   Service  $service_status ($boot_status at boot)
+  Sudoers  $sudoers_status
   Open     $access_url
 
   botora version
