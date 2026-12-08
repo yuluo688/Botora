@@ -145,10 +145,12 @@ go build -trimpath -ldflags="-s -w" -o bin/botora.exe ./cmd/botora
 
 ### 方式三：平台安装包与 Linux Systemd 服务
 
-在 Linux（`systemd`，正式发布版本标签后可用）可直接使用一行命令安装：
+在运行 `systemd` 的 Linux 上，安装脚本默认选择最新 Stable 版。添加 `--beta` 可安装最新 Beta 版。
 
 ```bash
-curl -fsSL https://github.com/yuluo688/Botora/releases/latest/download/botora-install-linux.sh | bash
+curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 30 --retry 2 --retry-max-time 45 \
+  https://raw.githubusercontent.com/yuluo688/Botora/master/install.sh -o botora-install-linux.sh &&
+  bash ./botora-install-linux.sh
 ```
 
 **Windows**（`botora-setup-windows-amd64.exe` / `-arm64.exe`）、**macOS**（`botora-macos.dmg`）与 **Linux systemd**（支持 SHA-256 校验的一键安装脚本或基于源码的 `deploy/linux/install.sh`）的完整安装与升级步骤，请参阅 **[安装指南](docs/installation.zh-CN.md)**。

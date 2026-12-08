@@ -37,17 +37,39 @@ Botora 支持 **Windows**、**macOS** 与 **Linux**。以 Linux root 运行 Boto
 
 ## Linux
 
-### 方式一：一键安装（发布后可用）
+### 方式一：使用发行包安装
 
-适用于运行 `systemd` 的 Linux（`x86-64` / `ARM64`），需要 `curl` 及 `root` 或 `sudo` 权限：
+在运行 `systemd` 的 Linux（`x86-64` 或 `ARM64`）上，使用 `curl` 下载脚本，并以 `root` 或具有 `sudo` 权限的账户运行。默认安装最新 Stable 版。
 
 ```bash
-curl -fsSL https://github.com/yuluo688/Botora/releases/latest/download/botora-install-linux.sh | bash
+curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 30 --retry 2 --retry-max-time 45 \
+  https://raw.githubusercontent.com/yuluo688/Botora/master/install.sh -o botora-install-linux.sh &&
+  bash ./botora-install-linux.sh
 ```
 
-- 指定版本：在末尾加上版本参数即可（`... | bash -s -- v1.2.3`）。
-- 自动完成 SHA-256 校验、安装到 `/opt/botora` 并配置 `botora.service`（数据在 `/var/lib/botora`，无 swap 时自动创建 2 GiB 交换文件）。
-- 后续通过应用内或 `botora update` 升级会自动验证 Ed25519 签名。
+要选择其他版本，把最后一条命令换成下面的一条。若 GitHub 目前只有 Beta 发行版，请使用 `--beta` 或已发布的 Beta 标签。
+
+```bash
+bash ./botora-install-linux.sh --beta     # 最新 Beta 版
+bash ./botora-install-linux.sh v1.2.3     # 替换成要安装的已发布版本
+```
+
+下载会显示文件大小、速度和预计剩余时间，最多尝试三次。中断后，用原账户和脚本先前显示的版本号重跑，即可从 `${XDG_CACHE_HOME:-$HOME/.cache}/botora` 中的临时文件继续下载。脚本在解压前校验 SHA-256，然后运行所选发行包自带的服务安装脚本。
+
+systemd 安装脚本会更新 `/opt/botora` 中的程序，保留 `/var/lib/botora` 中的数据。主机未启用 swap 时会创建 2 GiB 交换文件。新版服务启动或就绪检查失败时，脚本会恢复原二进制和服务状态。若安装被强制终止，重跑安装脚本可恢复未完成的程序替换。安装完成后，在主机打开 `http://127.0.0.1:8787`，也可使用下方的 SSH 隧道。应用内升级与 `botora update` 会校验 Ed25519 签名。
+
+#### 断开 SSH 后继续安装
+
+保存 `botora-install-linux.sh` 后，可通过独立的 systemd 服务运行安装。要选择版本，在脚本路径后添加 `--beta` 或版本号。
+
+```bash
+sudo systemd-run --unit=botora-install --collect \
+  --property="StandardOutput=append:$PWD/botora-install.log" --property=StandardError=inherit \
+  /bin/bash "$PWD/botora-install-linux.sh"
+tail -F botora-install.log
+```
+
+断开 SSH 后，重新连接并在原目录运行 `tail -F botora-install.log`，即可继续查看下载进度、安装结果和错误。若后台任务本身无法启动，运行 `sudo journalctl -u botora-install.service -n 50 --no-pager`。
 
 > **状态：** `amd64` 已通过 CI 单元测试与 CLI 检查，`arm64` 为交叉编译；桌面接管需活跃的 X11 / Wayland 会话（见[远程访问与桌面接管](remote-access.zh-CN.md#宿主机桌面接管与推流依赖)）。
 

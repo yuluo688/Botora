@@ -32,17 +32,39 @@ Botora runs on **Windows**, **macOS**, and **Linux**. Chromium defaults to disab
 
 ## Linux {#linux}
 
-### One-Line Installer (When Released)
+### Release Installer
 
-For `systemd`-based Linux (`x86-64` / `ARM64`) with `curl` and `root` or `sudo` access:
+On `systemd`-based Linux (`x86-64` or `ARM64`) with `curl` and `root` or `sudo` access, download and run the installer. It selects the latest Stable release by default.
 
 ```bash
-curl -fsSL https://github.com/yuluo688/Botora/releases/latest/download/botora-install-linux.sh | bash
+curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 30 --retry 2 --retry-max-time 45 \
+  https://raw.githubusercontent.com/yuluo688/Botora/master/install.sh -o botora-install-linux.sh &&
+  bash ./botora-install-linux.sh
 ```
 
-- Pin a version: pass a tag at the end (`... | bash -s -- v1.2.3`).
-- Automatically verifies SHA-256, installs to `/opt/botora`, and enables `botora.service` (data in `/var/lib/botora`; creates a 2 GiB swap file if none is active).
-- Subsequent in-app or `botora update` upgrades verify Ed25519 signatures automatically.
+To choose another release, replace the last command with one of the following. If only Beta releases are available, use `--beta` or a published Beta tag.
+
+```bash
+bash ./botora-install-linux.sh --beta     # Latest Beta
+bash ./botora-install-linux.sh v1.2.3     # Replace with a published version
+```
+
+The archive download shows size, speed and time remaining, with up to three attempts. To resume an interrupted download, rerun the installer as the same user with the version tag it displayed. Partial downloads are stored in `${XDG_CACHE_HOME:-$HOME/.cache}/botora`. The installer verifies SHA-256 before extraction and runs the service installer bundled with the selected release.
+
+The systemd installer replaces the program in `/opt/botora`, keeps data in `/var/lib/botora`, and creates a 2 GiB swap file if none is active. If the new service fails to start or pass its health check, the installer restores the previous binary and service state. After a forced termination, rerun the installer to recover any pending replacement. On success, open `http://127.0.0.1:8787` on the host or use the SSH tunnel below. In-app updates and `botora update` verify Ed25519 signatures.
+
+#### Keep the installation running over SSH
+
+After saving `botora-install-linux.sh`, start it as a separate systemd service. Add `--beta` or a version after the script path to select a release.
+
+```bash
+sudo systemd-run --unit=botora-install --collect \
+  --property="StandardOutput=append:$PWD/botora-install.log" --property=StandardError=inherit \
+  /bin/bash "$PWD/botora-install-linux.sh"
+tail -F botora-install.log
+```
+
+After reconnecting, run `tail -F botora-install.log` from the same directory to see live download progress and the result. If systemd cannot start the background job, run `sudo journalctl -u botora-install.service -n 50 --no-pager`.
 
 > **Status:** `amd64` is verified in CI via unit tests and CLI smoke tests; `arm64` is cross-compiled only. Desktop takeover requires an active X11 or Wayland session (see [Browser & Host Control](./host-control#desktop-streaming)).
 

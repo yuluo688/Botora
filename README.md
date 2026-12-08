@@ -145,10 +145,12 @@ go build -trimpath -ldflags="-s -w" -o bin/botora.exe ./cmd/botora
 
 ### Option 3: Installers & Linux Systemd Service
 
-On Linux (`systemd`, once a release tag is published):
+On Linux with `systemd`, run the installer to select the latest Stable release. Pass `--beta` to install the latest Beta release.
 
 ```bash
-curl -fsSL https://github.com/yuluo688/Botora/releases/latest/download/botora-install-linux.sh | bash
+curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 30 --retry 2 --retry-max-time 45 \
+  https://raw.githubusercontent.com/yuluo688/Botora/master/install.sh -o botora-install-linux.sh &&
+  bash ./botora-install-linux.sh
 ```
 
 For full details covering **Windows** (`botora-setup-windows-amd64.exe` / `-arm64.exe`), **macOS** (`botora-macos.dmg`), **Linux systemd** (one-line release installer with SHA-256 verification or `deploy/linux/install.sh` from source), and upgrades, see the **[Installation Guide](docs/installation.md)**.
