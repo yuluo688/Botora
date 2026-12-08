@@ -56,7 +56,7 @@ jobs:
             fi
             echo "version=$version" >> "$GITHUB_OUTPUT"
           else
-            echo "version=1.0.0-dev" >> "$GITHUB_OUTPUT"
+            echo "version=0.9.0-dev" >> "$GITHUB_OUTPUT"
           fi
           echo "commit=$(git rev-parse --short=8 HEAD)" >> "$GITHUB_OUTPUT"
           echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"

@@ -5,8 +5,8 @@ import "strings"
 
 var (
 	// Version is the semantic version string (without leading "v" for releases),
-	// defaulting to "1.0.0-dev" for local source builds.
-	Version = "1.0.0-dev"
+	// defaulting to "0.9.0-dev" for local source builds.
+	Version = "0.9.0-dev"
 
 	// Commit is the short Git commit SHA injected during release builds.
 	Commit = "dev"

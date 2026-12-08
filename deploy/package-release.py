@@ -154,7 +154,7 @@ def main():
     parser.add_argument("--darwin-amd64", type=Path)
     parser.add_argument("--macos-installer", type=Path)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--version", default="1.0.0-dev")
+    parser.add_argument("--version", default="0.9.0-dev")
     parser.add_argument("--channel", default="stable")
     parser.add_argument("--repo", default="yuluo688/Botora")
     parser.add_argument("--tag", default="")
