@@ -30,8 +30,11 @@ export default defineConfig({
   description: 'Self-hosted multi-Bot AI workspace with persistent browser sessions and live human takeover.',
   base,
   srcDir: 'content',
-  buildEnd({ outDir }) {
-    return copyFile(new URL('../../install.sh', import.meta.url), join(outDir, 'install.sh'))
+  async buildEnd({ outDir }) {
+    await Promise.all([
+      copyFile(new URL('../../install.sh', import.meta.url), join(outDir, 'install.sh')),
+      copyFile(new URL('../../uninstall.sh', import.meta.url), join(outDir, 'uninstall.sh'))
+    ])
   },
   vite: {
     plugins: [{

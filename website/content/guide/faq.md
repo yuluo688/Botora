@@ -33,6 +33,6 @@ No. Botora runs as a single executable with embedded Vue assets and pure-Go SQLi
 | **Browser fails to launch** | Confirm sandbox-capable Chrome, Edge, or Chromium is installed for the service account, or set `browser_executable`. Run `botora doctor` while stopped. |
 | **Desktop takeover fails or shows no video** | Check [Browser & Host Control](./host-control#desktop-streaming) platform requirements (interactive session, FFmpeg/`ddagrab`, macOS permissions, Linux X11/Wayland Portal + PipeWire + GStreamer). Behind Cloudflare Tunnel or strict NAT, configure Cloudflare TURN env vars or `desktop_video_ip`. |
 
-### How do I sign in with ChatGPT OAuth on a headless server?
+### How do I sign in with ChatGPT OAuth on a headless or remote server?
 
-Use SSH local port forwarding (`ssh -N -L 1455:127.0.0.1:1455 user@server`) and run `botora chatgpt-oauth login`, or export and import credentials via `botora chatgpt-oauth export` / `import`. See [Models & Providers](./models#chatgpt-oauth).
+You can sign in directly from the remote Web UI by pasting the redirected `http://127.0.0.1:.../auth/callback?...` URL back into Botora. Alternatively, use SSH local port forwarding (`ssh -N -L 1455:127.0.0.1:1455 user@server`) and `botora chatgpt-oauth login`, or export and import credentials via `botora chatgpt-oauth export` / `import`. See [Models & Providers](./models#chatgpt-oauth).

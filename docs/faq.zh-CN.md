@@ -70,9 +70,9 @@ Botora 对变更与登录请求执行严格的 `Origin` 校验，请确认：
 2. 点击「**测试并拉取模型**」验证接口地址、密钥与模型 ID。
 3. 针对 OpenAI Responses 接口兼容性排查，可运行 [`rainprobe`](models.zh-CN.md#模型接口探针rainprobe) 工具探测。
 
-### 如何在无桌面服务器上登录 ChatGPT OAuth？
+### 如何在无桌面或远程服务器上登录 ChatGPT OAuth？
 
-在本地终端通过 SSH 转发 `1455` 端口（`ssh -N -L 1455:127.0.0.1:1455 user@server`），再在服务器执行 `botora chatgpt-oauth login`；或在本地完成授权后通过 `export` / `import` 迁移凭据。详见[模型配置指南](models.zh-CN.md#chatgpt-oauth)。
+可直接在远程网页端完成登录：在 **ChatGPT 登录** 中发起授权、打开授权页登录后，将浏览器跳转的 `http://127.0.0.1:.../auth/callback?...` 回调链接粘贴回面板即可。也可通过 SSH 转发 `1455` 端口（`ssh -N -L 1455:127.0.0.1:1455 user@server`）配合网页或 `botora chatgpt-oauth login` 自动回调，或在本机授权后用 `export` / `import` 迁移凭据。详见[模型配置指南](models.zh-CN.md#chatgpt-oauth)。
 
 ---
 

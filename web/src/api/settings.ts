@@ -116,6 +116,14 @@ export function getChatGPTOAuthFlow(flowId: string): Promise<ChatGPTOAuthFlow> {
   return apiRequest<ChatGPTOAuthFlow>(`/settings/chatgpt-oauth/flows/${encodeURIComponent(flowId)}`)
 }
 
+export function submitChatGPTOAuthCallback(flowId: string, callbackUrl: string): Promise<ChatGPTOAuthFlow> {
+  return apiRequest<ChatGPTOAuthFlow>(
+    `/settings/chatgpt-oauth/flows/${encodeURIComponent(flowId)}/callback`,
+    'POST',
+    { callback_url: callbackUrl },
+  )
+}
+
 export function cancelChatGPTOAuthFlow(flowId: string): Promise<ChatGPTOAuthFlow> {
   return apiRequest<ChatGPTOAuthFlow>(`/settings/chatgpt-oauth/flows/${encodeURIComponent(flowId)}`, 'DELETE')
 }

@@ -70,9 +70,9 @@ Run `curl --noproxy '*' -fsS http://127.0.0.1:8787/api/setup` on the server. If 
 2. Click **Test & Fetch Models** to verify connectivity and authentication.
 3. For OpenAI Responses compatibility debugging, run [`rainprobe`](models.md#diagnostic-probe-rainprobe).
 
-### How do I sign in with ChatGPT OAuth on a headless server?
+### How do I sign in with ChatGPT OAuth on a headless or remote server?
 
-Use SSH local port forwarding on port `1455` (`ssh -N -L 1455:127.0.0.1:1455 user@server`) and run `botora chatgpt-oauth login` on the server, or sign in locally and transfer credentials with `export` / `import`. See [Models & Providers](models.md#chatgpt-oauth).
+You can sign in directly from the remote Web UI: start **ChatGPT Sign-In**, open the authorization page in your browser, and paste the redirected `http://127.0.0.1:.../auth/callback?...` URL back into Botora. Alternatively, use SSH local port forwarding on port `1455` (`ssh -N -L 1455:127.0.0.1:1455 user@server`) with the Web UI or `botora chatgpt-oauth login`, or transfer credentials with `export` / `import`. See [Models & Providers](models.md#chatgpt-oauth).
 
 ---
 

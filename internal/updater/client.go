@@ -24,10 +24,6 @@ import (
 )
 
 const (
-	DefaultRepo       = "yuluo688/Botora"
-	StableManifestURL = "https://github.com/" + DefaultRepo + "/releases/latest/download/manifest.json"
-	BetaManifestURL   = "https://github.com/" + DefaultRepo + "/releases/download/channel-beta/manifest.json"
-
 	maxManifestBytes = 512 << 10 // 512 KiB
 	maxSigBytes      = 4 << 10   // 4 KiB
 	maxAssetBytes    = 512 << 20 // 512 MiB
@@ -91,11 +87,11 @@ type updateSource struct {
 }
 
 func sourceFor(opts Options) updateSource {
-	channel := ChannelStable
-	if strings.TrimSpace(opts.Channel) == ChannelBeta {
-		channel = ChannelBeta
+	return updateSource{
+		Channel:     normalizeChannel(opts.Channel, opts.CurrentVersion),
+		Mirror:      opts.MirrorURL,
+		ManifestURL: resolveManifestOverride(opts),
 	}
-	return updateSource{Channel: channel, Mirror: opts.MirrorURL, ManifestURL: resolveManifestOverride(opts)}
 }
 
 func (s signedManifest) verify(pub ed25519.PublicKey) (Manifest, error) {
@@ -136,35 +132,18 @@ func ApplyMirror(targetURL, mirrorPrefix string) (string, error) {
 	return prefix + "/" + strings.TrimLeft(targetURL, "/"), nil
 }
 
-// ResolveManifestURL returns the manifest URL for the channel and optional mirror.
-func ResolveManifestURL(channel, mirrorPrefix, override string) (string, error) {
-	if strings.TrimSpace(override) != "" {
-		return validateDownloadURL(strings.TrimSpace(override), "")
-	}
-	base := StableManifestURL
-	if strings.TrimSpace(channel) == ChannelBeta {
-		base = BetaManifestURL
-	}
-	resolved, err := ApplyMirror(base, mirrorPrefix)
-	if err != nil {
-		return "", err
-	}
-	return validateDownloadURL(resolved, mirrorPrefix)
-}
-
-func validateDownloadURL(raw, mirrorPrefix string) (string, error) {
+func validateDownloadURL(raw string) error {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" || u.User != nil {
-		return "", fmt.Errorf("无效下载地址: %q", raw)
+		return fmt.Errorf("无效下载地址: %q", raw)
 	}
 	if u.Scheme == "https" {
-		return u.String(), nil
+		return nil
 	}
 	if u.Scheme == "http" && isLoopbackHost(u.Hostname()) {
-		return u.String(), nil
+		return nil
 	}
-	_ = mirrorPrefix
-	return "", fmt.Errorf("更新地址必须使用 HTTPS: %q", raw)
+	return fmt.Errorf("更新地址必须使用 HTTPS: %q", raw)
 }
 
 func isLoopbackHost(host string) bool {
@@ -244,83 +223,6 @@ func resolveGitHubAPIBase(opts Options) string {
 	return "https://api.github.com"
 }
 
-type githubReleaseAsset struct {
-	Name string `json:"name"`
-	URL  string `json:"url"`
-}
-
-type githubRelease struct {
-	TagName    string               `json:"tag_name"`
-	Draft      bool                 `json:"draft"`
-	Prerelease bool                 `json:"prerelease"`
-	Assets     []githubReleaseAsset `json:"assets"`
-}
-
-func findReleaseAssetURL(rel githubRelease, name string) (string, bool) {
-	for _, a := range rel.Assets {
-		if a.Name == name && a.URL != "" {
-			return a.URL, true
-		}
-	}
-	return "", false
-}
-
-func fetchGitHubJSON(ctx context.Context, client *http.Client, rawURL, token string, dst any) (int, error) {
-	if _, err := validateDownloadURL(rawURL, ""); err != nil {
-		return 0, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return 0, err
-	}
-	req.Header.Set("User-Agent", "Botora-Updater/1.0")
-	req.Header.Set("Accept", "application/vnd.github+json")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return resp.StatusCode, fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxManifestBytes))
-	if err != nil {
-		return resp.StatusCode, err
-	}
-	return resp.StatusCode, json.Unmarshal(body, dst)
-}
-
-func fetchGitHubReleaseForChannel(ctx context.Context, client *http.Client, apiBase, repo, channel, token string) (githubRelease, error) {
-	if channel == ChannelBeta {
-		var rel githubRelease
-		status, err := fetchGitHubJSON(ctx, client, fmt.Sprintf("%s/repos/%s/releases/tags/channel-beta", apiBase, repo), token, &rel)
-		if err == nil {
-			return rel, nil
-		}
-		if status != http.StatusNotFound {
-			return githubRelease{}, err
-		}
-		var list []githubRelease
-		if _, err := fetchGitHubJSON(ctx, client, fmt.Sprintf("%s/repos/%s/releases?per_page=10", apiBase, repo), token, &list); err != nil {
-			return githubRelease{}, err
-		}
-		for _, item := range list {
-			if !item.Draft {
-				return item, nil
-			}
-		}
-		return githubRelease{}, errors.New("未找到可用的预发布版本")
-	}
-	var rel githubRelease
-	if _, err := fetchGitHubJSON(ctx, client, fmt.Sprintf("%s/repos/%s/releases/latest", apiBase, repo), token, &rel); err != nil {
-		return githubRelease{}, err
-	}
-	return rel, nil
-}
-
 func isGitHubAPIURL(rawURL, apiBase string) bool {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -333,112 +235,107 @@ func isGitHubAPIURL(rawURL, apiBase string) bool {
 	return strings.EqualFold(u.Host, b.Host)
 }
 
-// Check queries the release manifest, verifies its signature (when configured),
-// and determines compatibility with the running version and database schema.
+// Check selects the highest eligible release and verifies its signed manifest.
 func Check(ctx context.Context, opts Options) (CheckResult, error) {
-	env := detectFromOptions(opts)
-	source := sourceFor(opts)
+	current, err := ParseVersion(opts.CurrentVersion)
+	if err != nil {
+		return CheckResult{}, err
+	}
 	pubKey, err := resolvePublicKey(opts)
 	if err != nil {
 		return CheckResult{}, err
 	}
-	channel, override := source.Channel, source.ManifestURL
+	source := sourceFor(opts)
 	token := resolveGitHubToken(opts)
 	apiBase := resolveGitHubAPIBase(opts)
 	client := effectiveHTTPClient(opts.HTTPClient)
 
-	var (
-		manifestURL   string
-		manifestBytes []byte
-		sigBytes      []byte
-		privateRel    *githubRelease
-	)
-
-	if override == "" && token != "" {
-		rel, relErr := fetchGitHubReleaseForChannel(ctx, client, apiBase, DefaultRepo, channel, token)
-		if relErr != nil {
-			return CheckResult{}, fmt.Errorf("检查私有仓库更新失败: %w", relErr)
-		}
-		privateRel = &rel
-		mAssetURL, ok := findReleaseAssetURL(rel, "manifest.json")
-		if !ok {
-			return CheckResult{}, errors.New("私有仓库 Release 中缺少 manifest.json")
-		}
-		manifestURL = mAssetURL
-		manifestBytes, err = fetchSmallAuth(ctx, client, mAssetURL, maxManifestBytes, token, apiBase)
-		if err != nil {
-			return CheckResult{}, fmt.Errorf("检查更新失败: %w", err)
-		}
-		sAssetURL, ok := findReleaseAssetURL(rel, "manifest.json.sig")
-		if !ok {
-			return CheckResult{}, errors.New("私有仓库 Release 中缺少 manifest.json.sig")
-		}
-		sigBytes, err = fetchSmallAuth(ctx, client, sAssetURL, maxSigBytes, token, apiBase)
+	var candidates []releaseCandidate
+	mirror := ""
+	if source.ManifestURL != "" {
+		candidates = []releaseCandidate{{manifestURL: source.ManifestURL, signatureURL: source.ManifestURL + ".sig"}}
+		// Custom manifests are fetched directly without repository credentials.
+		token = ""
 	} else {
-		manifestURL, err = ResolveManifestURL(channel, opts.MirrorURL, override)
-		if err != nil {
-			return CheckResult{}, err
-		}
-		manifestBytes, err = fetchSmall(ctx, client, manifestURL, maxManifestBytes)
-		if err != nil {
-			return CheckResult{}, fmt.Errorf("检查更新失败: %w", err)
-		}
-		sigBytes, err = fetchSmall(ctx, client, manifestURL+".sig", maxSigBytes)
-	}
-	if err != nil {
-		return CheckResult{}, fmt.Errorf("无法获取更新清单签名: %w", err)
-	}
-	signed := signedManifest{Document: manifestBytes, Signature: strings.TrimSpace(string(sigBytes))}
-	manifest, err := signed.verify(pubKey)
-	if err != nil {
-		return CheckResult{}, err
-	}
-	if manifest.Channel != channel {
-		return CheckResult{}, errors.New("更新清单渠道与当前设置不匹配")
-	}
-	key, asset, ok := SelectAsset(manifest, runtime.GOOS, runtime.GOARCH, env.Kind)
-	if !ok {
-		return CheckResult{}, fmt.Errorf("更新清单未包含当前平台产物 (%s/%s)", runtime.GOOS, runtime.GOARCH)
-	}
-	if privateRel != nil {
-		if assetAPIURL, found := findReleaseAssetURL(*privateRel, asset.Name); found {
-			asset.URL = assetAPIURL
-		} else {
-			tagName := "v" + strings.TrimPrefix(manifest.Version, "v")
-			var targetRel githubRelease
-			if _, err := fetchGitHubJSON(ctx, client, fmt.Sprintf("%s/repos/%s/releases/tags/%s", apiBase, DefaultRepo, tagName), token, &targetRel); err == nil {
-				if assetAPIURL, found := findReleaseAssetURL(targetRel, asset.Name); found {
-					asset.URL = assetAPIURL
-				}
+		if token == "" {
+			mirror, err = ValidateMirrorURL(source.Mirror)
+			if err != nil {
+				return CheckResult{}, err
 			}
 		}
-	} else if opts.MirrorURL != "" && override == "" {
-		mirrored, err := ApplyMirror(asset.URL, opts.MirrorURL)
+		candidates, err = listReleaseCandidates(ctx, client, apiBase, source.Channel, token)
+		if err != nil {
+			return CheckResult{}, fmt.Errorf("检查更新失败: %w", err)
+		}
+	}
+	env := detectFromOptions(opts)
+	var rejected error
+	for _, candidate := range candidates {
+		manifestURL, err := ApplyMirror(candidate.manifestURL, mirror)
 		if err != nil {
 			return CheckResult{}, err
 		}
-		asset.URL = mirrored
+		signatureURL, err := ApplyMirror(candidate.signatureURL, mirror)
+		if err != nil {
+			return CheckResult{}, err
+		}
+		document, err := fetchSmallAuth(ctx, client, manifestURL, maxManifestBytes, token, apiBase)
+		if err != nil {
+			return CheckResult{}, fmt.Errorf("检查更新失败: %w", err)
+		}
+		sig, err := fetchSmallAuth(ctx, client, signatureURL, maxSigBytes, token, apiBase)
+		if err != nil {
+			return CheckResult{}, fmt.Errorf("无法获取更新清单签名: %w", err)
+		}
+		signed := signedManifest{Document: document, Signature: strings.TrimSpace(string(sig))}
+		manifest, invalid := signed.verify(pubKey)
+		key, asset, hasAsset := SelectAsset(manifest, runtime.GOOS, runtime.GOARCH, env.Kind)
+		if invalid == nil {
+			switch tag := candidate.release.TagName; {
+			case !manifest.supportsChannel(source.Channel):
+				invalid = errors.New("更新清单渠道与当前设置不匹配")
+			case tag != "" && strings.TrimPrefix(tag, "v") != strings.TrimPrefix(manifest.Version, "v"):
+				invalid = errors.New("更新清单版本与发行标签不匹配")
+			case !hasAsset:
+				invalid = fmt.Errorf("更新清单未包含当前平台产物 (%s/%s)", runtime.GOOS, runtime.GOARCH)
+			}
+		}
+		if invalid != nil {
+			if rejected == nil {
+				rejected = invalid
+			}
+			continue
+		}
+		if token != "" {
+			if apiURL := candidate.release.assetURL(asset.Name, true); apiURL != "" {
+				asset.URL = apiURL
+			}
+		}
+		asset.URL, err = ApplyMirror(asset.URL, mirror)
+		if err != nil {
+			return CheckResult{}, err
+		}
+		if err := validateDownloadURL(asset.URL); err != nil {
+			return CheckResult{}, err
+		}
+		version, _ := ParseVersion(manifest.Version) // ParseManifest already validated the version.
+		return CheckResult{
+			signedManifest:    signed,
+			source:            source,
+			Manifest:          manifest,
+			AssetKey:          key,
+			Asset:             asset,
+			UpdateAvailable:   version.Compare(current) > 0,
+			SchemaCompatible:  opts.SchemaVersion == 0 || manifest.SchemaVersion == opts.SchemaVersion,
+			SignatureVerified: true,
+			ManifestURL:       manifestURL,
+			CheckedAt:         time.Now().UTC().Format(time.RFC3339),
+		}, nil
 	}
-	if _, err := validateDownloadURL(asset.URL, opts.MirrorURL); err != nil {
-		return CheckResult{}, err
+	if rejected != nil {
+		return CheckResult{}, rejected
 	}
-	cmp, err := CompareVersions(manifest.Version, opts.CurrentVersion)
-	if err != nil {
-		return CheckResult{}, err
-	}
-	schemaOK := opts.SchemaVersion == 0 || manifest.SchemaVersion == opts.SchemaVersion
-	return CheckResult{
-		signedManifest:    signed,
-		source:            source,
-		Manifest:          manifest,
-		AssetKey:          key,
-		Asset:             asset,
-		UpdateAvailable:   cmp > 0,
-		SchemaCompatible:  schemaOK,
-		SignatureVerified: true,
-		ManifestURL:       manifestURL,
-		CheckedAt:         time.Now().UTC().Format(time.RFC3339),
-	}, nil
+	return CheckResult{source: source, CheckedAt: time.Now().UTC().Format(time.RFC3339)}, nil
 }
 
 func detectFromOptions(opts Options) Environment {
@@ -448,11 +345,10 @@ func detectFromOptions(opts Options) Environment {
 	return DetectEnvironment(opts.ExecPath, opts.CurrentVersion, opts.IsTrayChild)
 }
 
-func fetchSmall(ctx context.Context, client *http.Client, rawURL string, limit int64) ([]byte, error) {
-	return fetchSmallAuth(ctx, client, rawURL, limit, "", "")
-}
-
 func fetchSmallAuth(ctx context.Context, client *http.Client, rawURL string, limit int64, token, apiBase string) ([]byte, error) {
+	if err := validateDownloadURL(rawURL); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
@@ -513,7 +409,7 @@ func LoadStaged(dataDir string, opts Options) (*StagedUpdate, error) {
 		return nil, err
 	}
 	staged.SchemaCompatible = opts.SchemaVersion == 0 || staged.Manifest.SchemaVersion == opts.SchemaVersion
-	if opts.CurrentVersion != "" && staged.Source != sourceFor(opts) {
+	if opts.CurrentVersion != "" && (staged.Source != sourceFor(opts) || !staged.Manifest.supportsChannel(staged.Source.Channel)) {
 		return nil, nil
 	}
 	return &staged, nil
@@ -545,8 +441,15 @@ func downloadAsset(ctx context.Context, opts Options, check CheckResult, onProgr
 		return StagedUpdate{}, err
 	}
 	source := sourceFor(opts)
-	if check.source != source || manifest.Channel != source.Channel {
+	if check.source != source || !manifest.supportsChannel(source.Channel) {
 		return StagedUpdate{}, errors.New("更新来源已改变，请重新检查更新")
+	}
+	order, err := CompareVersions(manifest.Version, opts.CurrentVersion)
+	if err != nil {
+		return StagedUpdate{}, err
+	}
+	if order <= 0 {
+		return StagedUpdate{}, errors.New("当前已是最新版本")
 	}
 	env := detectFromOptions(opts)
 	key, asset, found := SelectAsset(manifest, runtime.GOOS, runtime.GOARCH, env.Kind)
@@ -556,7 +459,7 @@ func downloadAsset(ctx context.Context, opts Options, check CheckResult, onProgr
 	if opts.SchemaVersion != 0 && manifest.SchemaVersion != opts.SchemaVersion {
 		return StagedUpdate{}, ErrSchemaMismatch
 	}
-	if _, err := validateDownloadURL(check.Asset.URL, opts.MirrorURL); err != nil {
+	if err := validateDownloadURL(check.Asset.URL); err != nil {
 		return StagedUpdate{}, err
 	}
 	updatesDir, err := filepath.Abs(StagingRoot(opts.DataDir))

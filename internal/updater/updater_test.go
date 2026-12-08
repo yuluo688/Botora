@@ -42,6 +42,10 @@ func TestSemVerCompare(t *testing.T) {
 		{"1.0.0-beta.1", "1.0.0-alpha.9", 1},
 		{"1.0.0-beta.2", "1.0.0-beta.10", -1},
 		{"1.2.0", "1.2.0-rc.1", 1},
+		{"1.2.0+build-with-hyphens.01", "1.2.0", 0},
+		{"1.2.0-100000000000000000000", "1.2.0-99999999999999999999", 1},
+		{"1.2.0-100000000000000000000", "1.2.0-a", -1},
+		{"100000000000000000000.0.0", "99999999999999999999.0.0", 1},
 	}
 	for _, tc := range cases {
 		got, err := CompareVersions(tc.a, tc.b)
@@ -50,6 +54,14 @@ func TestSemVerCompare(t *testing.T) {
 		}
 		if got != tc.want {
 			t.Errorf("CompareVersions(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+func TestParseVersionRejectsInvalidSemVer(t *testing.T) {
+	for _, version := range []string{"channel-beta", "v1.2", "1.2.03", "1.2.3-", "1.2.3-beta.01", "1.2.3-beta_1", "1.2.3+", "1.2.3+build..1"} {
+		if _, err := ParseVersion(version); err == nil {
+			t.Errorf("accepted invalid version %q", version)
 		}
 	}
 }
@@ -158,11 +170,12 @@ func TestCheckDownloadVerifyAndSchemaMismatch(t *testing.T) {
 	archiveSHA := sha256.Sum256(archiveBytes)
 
 	var srvURL string
+	version := "1.1.0"
 	var schemaVer int = 30
 	var tamperZip bool
 	currentManifestBytes := func() []byte {
 		man := Manifest{
-			Version:          "1.1.0",
+			Version:          version,
 			Channel:          ChannelStable,
 			PublishedAt:      "2026-11-28T10:00:00Z",
 			SchemaVersion:    schemaVer,
@@ -292,6 +305,11 @@ func TestCheckDownloadVerifyAndSchemaMismatch(t *testing.T) {
 	}
 	if _, err := Download(context.Background(), opts, resMismatch, nil); !errors.Is(err, ErrSchemaMismatch) {
 		t.Fatalf("expected schema mismatch, got %v", err)
+	}
+
+	version = "1.1.0-rc.1"
+	if _, err := Check(t.Context(), opts); err == nil || !strings.Contains(err.Error(), "清单渠道") {
+		t.Fatalf("Stable accepted a prerelease from a custom manifest: %v", err)
 	}
 }
 
@@ -639,23 +657,17 @@ func TestPrivateGitHubAPICheckAndDownload(t *testing.T) {
 			return
 		}
 		switch r.URL.Path {
-		case "/repos/" + DefaultRepo + "/releases/tags/channel-beta":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"tag_name":   "channel-beta",
-				"prerelease": true,
-				"assets": []map[string]string{
-					{"name": "manifest.json", "url": apiSrvURL + "/repos/" + DefaultRepo + "/releases/assets/1"},
-					{"name": "manifest.json.sig", "url": apiSrvURL + "/repos/" + DefaultRepo + "/releases/assets/2"},
+		case "/repos/" + DefaultRepo + "/releases":
+			assetsURL := apiSrvURL + "/repos/" + DefaultRepo + "/releases/assets/"
+			_ = json.NewEncoder(w).Encode([]githubRelease{{
+				TagName:    "v1.0.2-beta.1",
+				Prerelease: true,
+				Assets: []githubReleaseAsset{
+					{Name: "manifest.json", APIURL: assetsURL + "1"},
+					{Name: "manifest.json.sig", APIURL: assetsURL + "2"},
+					{Name: "botora-archive.zip", APIURL: assetsURL + "3"},
 				},
-			})
-		case "/repos/" + DefaultRepo + "/releases/tags/v1.0.2-beta.1":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"tag_name":   "v1.0.2-beta.1",
-				"prerelease": true,
-				"assets": []map[string]string{
-					{"name": "botora-archive.zip", "url": apiSrvURL + "/repos/" + DefaultRepo + "/releases/assets/3"},
-				},
-			})
+			}})
 		case "/repos/" + DefaultRepo + "/releases/assets/1":
 			if r.Header.Get("Accept") != "application/octet-stream" {
 				http.Error(w, "missing octet-stream accept", http.StatusBadRequest)

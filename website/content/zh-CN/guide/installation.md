@@ -114,6 +114,34 @@ systemctl status botora.service
 sudo journalctl -u botora.service -b -n 50 --no-pager
 ```
 
+### 卸载 Linux 服务 {#linux-uninstall}
+
+运行官方卸载脚本会停止并移除 `botora.service`、`/opt/botora` 与 `/usr/local/bin/botora`，同时默认保留用户数据（`/var/lib/botora`）、备份目录（`/var/lib/botora-backups`）以及 Botora 创建的 Swap（`/var/lib/botora-swap`）：
+
+```bash
+curl -fsSL --proto '=https' -o botora-uninstall.sh https://yuluo688.github.io/Botora/uninstall.sh && bash botora-uninstall.sh
+```
+
+官网访问失败时可使用 jsDelivr 或 [GitHub Raw](https://raw.githubusercontent.com/yuluo688/Botora/master/uninstall.sh)，也可在克隆的源码目录或解压后的 Linux 发行包中直接执行 `bash uninstall.sh`：
+
+```bash
+curl -fsSL --proto '=https' -o botora-uninstall.sh https://cdn.jsdelivr.net/gh/yuluo688/Botora@master/uninstall.sh && bash botora-uninstall.sh
+```
+
+> **彻底卸载（`--purge`）：** 执行前请先用 [`botora backup`](./deployment#backup) 备份重要数据。传入 `--purge` 会永久删除 `/var/lib/botora`、`/var/lib/botora-backups`、安装脚本下载缓存（`${XDG_CACHE_HOME:-$HOME/.cache}/botora`）以及 `botora` 系统账户。
+
+```bash
+bash botora-uninstall.sh --purge
+```
+
+即使传入 `--purge`，Botora 创建的 Swap（`/var/lib/botora-swap` 与对应 systemd swap 单元）仍会默认保留，避免低内存服务器因关闭交换空间触发 OOM。如需一并停用并删除，请显式追加 `--remove-swap`（可单独使用或与 `--purge` 组合）：
+
+```bash
+bash botora-uninstall.sh --purge --remove-swap
+```
+
+安装脚本此前在 UFW 或 firewalld 中放行的 TCP `8787` 规则默认保持不动，脚本会在输出中给出检测提示以便按需手动清理。
+
 ---
 
 ## 从源码构建 {#source}

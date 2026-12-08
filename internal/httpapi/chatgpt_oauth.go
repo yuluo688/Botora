@@ -54,10 +54,6 @@ func (a *API) chatgptOAuthStartFlow(w http.ResponseWriter, r *http.Request, _ au
 		a.problem(w, r, 404, "not_found", "未启用 ChatGPT OAuth", nil)
 		return
 	}
-	if !a.isOAuthLoopbackAccess(r) {
-		a.problem(w, r, 403, "oauth_loopback_required", "OpenAI ChatGPT OAuth 仅允许通过本机回环地址（127.0.0.1 / localhost）发起授权回调。请在运行 Botora 的本机浏览器中完成登录授权；已连接的账号可直接在当前远程设备切换使用。", nil)
-		return
-	}
 	var in struct {
 		Mode      string `json:"mode"`
 		AccountID string `json:"account_id"`
@@ -72,10 +68,31 @@ func (a *API) chatgptOAuthStartFlow(w http.ResponseWriter, r *http.Request, _ au
 		AccountID: strings.TrimSpace(in.AccountID),
 		Label:     strings.TrimSpace(in.Label),
 		Locale:    i18n.FromRequest(r),
-		OpenLocal: true,
+		OpenLocal: a.isOAuthLoopbackAccess(r),
 	})
 	if err != nil {
 		a.writeChatGPTOAuthError(w, r, "oauth_start_failed", err)
+		return
+	}
+	jsonOut(w, 200, localizeChatGPTOAuthFlow(i18n.FromRequest(r), flow))
+}
+
+func (a *API) chatgptOAuthCompleteFlowCallback(w http.ResponseWriter, r *http.Request, _ authInfo) {
+	if a.settings == nil || a.settings.chatgptOAuth == nil {
+		a.problem(w, r, 404, "not_found", "未启用 ChatGPT OAuth", nil)
+		return
+	}
+	var in struct {
+		CallbackURL string `json:"callback_url"`
+	}
+	if a.decode(w, r, &in) != nil {
+		a.problem(w, r, 400, "invalid_request", "OAuth 回调请求参数格式无效", nil)
+		return
+	}
+	flowID := strings.TrimSpace(r.PathValue("id"))
+	flow, err := a.settings.chatgptOAuth.CompleteFlowCallback(r.Context(), flowID, in.CallbackURL)
+	if err != nil {
+		a.writeChatGPTOAuthError(w, r, "oauth_callback_failed", err)
 		return
 	}
 	jsonOut(w, 200, localizeChatGPTOAuthFlow(i18n.FromRequest(r), flow))
@@ -243,7 +260,7 @@ func (a *API) writeChatGPTOAuthError(w http.ResponseWriter, r *http.Request, def
 }
 
 func chatGPTOAuthHTTPStatus(code string, err error) int {
-	if code == "account_not_found" {
+	if code == "account_not_found" || code == "flow_not_found" {
 		return http.StatusNotFound
 	}
 	if errors.Is(err, context.DeadlineExceeded) {

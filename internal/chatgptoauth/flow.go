@@ -309,6 +309,95 @@ func (m *Manager) CancelFlow(_ context.Context, flowID string) (PublicFlow, bool
 	return f.publicSnapshot(m.cfg.Clock()), true
 }
 
+// CompleteFlowCallback completes a pending OAuth flow using a callback URL (or query string)
+// manually pasted from a remote browser after OpenAI redirected to 127.0.0.1/auth/callback.
+func (m *Manager) CompleteFlowCallback(ctx context.Context, flowID, rawCallback string) (PublicFlow, error) {
+	q, err := parseManualCallbackQuery(rawCallback)
+	if err != nil {
+		return PublicFlow{}, err
+	}
+
+	m.mu.Lock()
+	flow, ok := m.flows[flowID]
+	m.mu.Unlock()
+	if !ok {
+		return PublicFlow{}, &Error{Code: "flow_not_found", Message: "授权流程不存在或已结束"}
+	}
+
+	gotState := strings.TrimSpace(q.Get("state"))
+	flow.mu.Lock()
+	if gotState == "" {
+		flow.mu.Unlock()
+		return PublicFlow{}, &Error{Code: "missing_state", Message: "回调链接缺少 state 参数，请复制浏览器跳转后的完整回调地址"}
+	}
+	if subtle.ConstantTimeCompare([]byte(gotState), []byte(flow.state)) != 1 {
+		flow.mu.Unlock()
+		return PublicFlow{}, &Error{Code: "state_mismatch", Message: "回调链接中的授权状态（state）与当前登录流程不匹配，请确认复制的是本次跳转后的完整地址。"}
+	}
+	now := m.cfg.Clock()
+	if flow.completedOnce || flow.status != FlowStatusPending {
+		snap := flow.publicSnapshotLocked(now)
+		flow.mu.Unlock()
+		if snap.Status == FlowStatusCompleted || (flow.completedOnce && snap.Status == FlowStatusPending) {
+			return snap, nil
+		}
+		if snap.Status == FlowStatusExpired {
+			return PublicFlow{}, &Error{Code: "flow_expired", Message: "授权等待已超时，请重新发起 ChatGPT 登录"}
+		}
+		return PublicFlow{}, &Error{Code: "flow_ended", Message: "授权流程不存在或已结束"}
+	}
+	if !now.Before(flow.expiresAt) {
+		flow.status = FlowStatusExpired
+		flow.errorCode = "flow_expired"
+		flow.errorMessage = "授权等待已超时，请重新发起 ChatGPT 登录"
+		closeDoneLocked(flow)
+		flow.mu.Unlock()
+		go flow.closeListener()
+		return PublicFlow{}, &Error{Code: "flow_expired", Message: "授权等待已超时，请重新发起 ChatGPT 登录"}
+	}
+	if strings.TrimSpace(q.Get("error")) == "" && strings.TrimSpace(q.Get("code")) == "" {
+		flow.mu.Unlock()
+		return PublicFlow{}, &Error{Code: "missing_code", Message: "回调链接缺少授权码（code），请复制浏览器跳转后的完整回调地址"}
+	}
+	flow.mu.Unlock()
+
+	base := m.baseCtx
+	if ctx != nil {
+		base = ctx
+	}
+	doc, err := m.discover(base)
+	if err != nil {
+		return PublicFlow{}, err
+	}
+
+	flow.mu.Lock()
+	if flow.completedOnce || flow.status != FlowStatusPending {
+		snap := flow.publicSnapshotLocked(m.cfg.Clock())
+		flow.mu.Unlock()
+		if snap.Status == FlowStatusCompleted || (flow.completedOnce && snap.Status == FlowStatusPending) {
+			return snap, nil
+		}
+		if snap.Status == FlowStatusExpired {
+			return PublicFlow{}, &Error{Code: "flow_expired", Message: "授权等待已超时，请重新发起 ChatGPT 登录"}
+		}
+		return PublicFlow{}, &Error{Code: "flow_ended", Message: "授权流程不存在或已结束"}
+	}
+	flow.completedOnce = true
+	reqCtx, cancel := context.WithTimeout(base, oauthHTTPTimeout)
+	flow.callbackCancel = cancel
+	flow.mu.Unlock()
+	defer cancel()
+	defer func() {
+		go flow.closeListener()
+	}()
+
+	_, _, errCode, errMsg := m.finishCallbackExchange(reqCtx, flow, doc, q)
+	if errCode != "" {
+		flow.failPending(errCode, errMsg)
+	}
+	return flow.publicSnapshot(m.cfg.Clock()), nil
+}
+
 func (m *Manager) handleCallback(flow *oauthFlow, doc discoveryDoc, w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet || r.URL.Path != "/auth/callback" {
 		http.NotFound(w, r)
@@ -347,71 +436,10 @@ func (m *Manager) handleCallback(flow *oauthFlow, doc discoveryDoc, w http.Respo
 		go flow.closeListener()
 	}()
 
-	fail := func(httpStatus int, code, msg string) {
-		flow.mu.Lock()
-		if flow.status == FlowStatusPending {
-			flow.status = FlowStatusFailed
-			flow.errorCode = code
-			flow.errorMessage = msg
-			closeDoneLocked(flow)
-		} else {
-			msg = flow.errorMessage
-		}
-		flow.mu.Unlock()
+	acctPub, httpStatus, errCode, errMsg := m.finishCallbackExchange(reqCtx, flow, doc, q)
+	if errCode != "" {
+		msg := flow.failPending(errCode, errMsg)
 		writeCallbackHTML(w, loc, httpStatus, false, "ChatGPT 授权未完成", msg)
-	}
-
-	if oauthErr := strings.TrimSpace(q.Get("error")); oauthErr != "" {
-		if oauthErr == "access_denied" {
-			fail(http.StatusOK, oauthErr, "授权已被取消或未授予权限。")
-			return
-		}
-		fail(http.StatusBadRequest, oauthErr, "OpenAI 返回授权错误，请在 Botora 中重试。")
-		return
-	}
-
-	code := strings.TrimSpace(q.Get("code"))
-	if code == "" {
-		fail(http.StatusBadRequest, "missing_code", "回调缺少授权码（code），请重新授权。")
-		return
-	}
-
-	cbClientID := strings.TrimSpace(q.Get("client_id"))
-	effectiveClientID := flow.clientID
-	if flow.mode == FlowModeNewAccount {
-		if cbClientID == "" || cbClientID == DynamicAgentClientID {
-			fail(http.StatusBadRequest, "missing_client_id", "注册回调未返回有效的新客户端 ID，无法完成登记。")
-			return
-		}
-		effectiveClientID = cbClientID
-	} else if cbClientID != "" && cbClientID != flow.clientID {
-		fail(http.StatusBadRequest, "client_id_mismatch", "回调返回的客户端 ID 与原账号不一致，已拒绝覆盖原注册。")
-		return
-	}
-
-	tokResp, errCode, err := m.exchangeAuthorizationCode(reqCtx, doc.TokenEndpoint, effectiveClientID, code, flow.codeVerifier, flow.redirectURI)
-	if err != nil {
-		msg := "换取访问令牌失败，请重新发起授权。"
-		if errCode == "invalid_grant" {
-			msg = "授权码已失效或已使用（invalid_grant），请重新发起授权。"
-		}
-		fail(http.StatusBadRequest, errCode, msg)
-		return
-	}
-	if strings.TrimSpace(tokResp.IDToken) == "" {
-		fail(http.StatusBadRequest, "missing_id_token", "令牌响应缺少 ID Token，无法验证账号身份。")
-		return
-	}
-
-	id, err := m.verifyIDToken(reqCtx, doc, tokResp.IDToken, effectiveClientID, flow.nonce, true)
-	if err != nil {
-		fail(http.StatusBadRequest, "invalid_id_token", "ID Token 校验失败："+err.Error())
-		return
-	}
-
-	acctPub, saveErrCode, saveErr := m.completeAuthorization(reqCtx, flow, doc, effectiveClientID, id, tokResp)
-	if saveErr != nil {
-		fail(http.StatusBadRequest, saveErrCode, saveErr.Error())
 		return
 	}
 
@@ -420,6 +448,113 @@ func (m *Manager) handleCallback(flow *oauthFlow, doc discoveryDoc, w http.Respo
 		return
 	}
 	writeCallbackHTML(w, loc, http.StatusOK, true, "ChatGPT 登录成功", "授权已完成且套餐权限已验证，您可以关闭此页面并返回 Botora。")
+}
+
+func (m *Manager) finishCallbackExchange(reqCtx context.Context, flow *oauthFlow, doc discoveryDoc, q url.Values) (PublicAccount, int, string, string) {
+	if oauthErr := strings.TrimSpace(q.Get("error")); oauthErr != "" {
+		if oauthErr == "access_denied" {
+			return PublicAccount{}, http.StatusOK, oauthErr, "授权已被取消或未授予权限。"
+		}
+		return PublicAccount{}, http.StatusBadRequest, oauthErr, "OpenAI 返回授权错误，请在 Botora 中重试。"
+	}
+
+	code := strings.TrimSpace(q.Get("code"))
+	if code == "" {
+		return PublicAccount{}, http.StatusBadRequest, "missing_code", "回调缺少授权码（code），请重新授权。"
+	}
+
+	cbClientID := strings.TrimSpace(q.Get("client_id"))
+	effectiveClientID := flow.clientID
+	if flow.mode == FlowModeNewAccount {
+		if cbClientID == "" || cbClientID == DynamicAgentClientID {
+			return PublicAccount{}, http.StatusBadRequest, "missing_client_id", "注册回调未返回有效的新客户端 ID，无法完成登记。"
+		}
+		effectiveClientID = cbClientID
+	} else if cbClientID != "" && cbClientID != flow.clientID {
+		return PublicAccount{}, http.StatusBadRequest, "client_id_mismatch", "回调返回的客户端 ID 与原账号不一致，已拒绝覆盖原注册。"
+	}
+
+	tokResp, errCode, err := m.exchangeAuthorizationCode(reqCtx, doc.TokenEndpoint, effectiveClientID, code, flow.codeVerifier, flow.redirectURI)
+	if err != nil {
+		msg := "换取访问令牌失败，请重新发起授权。"
+		if errCode == "invalid_grant" {
+			msg = "授权码已失效或已使用（invalid_grant），请重新发起授权。"
+		}
+		return PublicAccount{}, http.StatusBadRequest, errCode, msg
+	}
+	if strings.TrimSpace(tokResp.IDToken) == "" {
+		return PublicAccount{}, http.StatusBadRequest, "missing_id_token", "令牌响应缺少 ID Token，无法验证账号身份。"
+	}
+
+	id, err := m.verifyIDToken(reqCtx, doc, tokResp.IDToken, effectiveClientID, flow.nonce, true)
+	if err != nil {
+		return PublicAccount{}, http.StatusBadRequest, "invalid_id_token", "ID Token 校验失败：" + err.Error()
+	}
+
+	acctPub, saveErrCode, saveErr := m.completeAuthorization(reqCtx, flow, doc, effectiveClientID, id, tokResp)
+	if saveErr != nil {
+		return PublicAccount{}, http.StatusBadRequest, saveErrCode, saveErr.Error()
+	}
+	return acctPub, http.StatusOK, "", ""
+}
+
+func (f *oauthFlow) failPending(code, msg string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.status == FlowStatusPending {
+		f.status = FlowStatusFailed
+		f.errorCode = code
+		f.errorMessage = msg
+		closeDoneLocked(f)
+		return msg
+	}
+	return f.errorMessage
+}
+
+func parseManualCallbackQuery(raw string) (url.Values, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, &Error{Code: "missing_callback_url", Message: "请粘贴授权完成后浏览器地址栏中的回调链接"}
+	}
+	candidate := trimmed
+	if !strings.Contains(candidate, "://") {
+		lower := strings.ToLower(candidate)
+		if strings.HasPrefix(lower, "127.0.0.1") || strings.HasPrefix(lower, "localhost") || strings.HasPrefix(lower, "[::1]") {
+			candidate = "http://" + candidate
+		}
+	}
+	if strings.Contains(candidate, "://") {
+		parsed, err := url.Parse(candidate)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+			return nil, &Error{Code: "invalid_callback_url", Message: "回调链接格式无效，请粘贴完整的 http://127.0.0.1:.../auth/callback?... 链接"}
+		}
+		q := parsed.Query()
+		if parsed.Path == "/api/accounts/authorize" || q.Get("code_challenge") != "" || q.Get("response_type") == "code" {
+			return nil, &Error{Code: "authorize_url_pasted", Message: "这是登录授权页链接，不是回调地址。请在浏览器完成登录后，复制跳转后地址栏中的回调链接。"}
+		}
+		if parsed.Path != "" && parsed.Path != "/auth/callback" {
+			return nil, &Error{Code: "invalid_callback_url", Message: "回调链接路径应为 /auth/callback，请复制浏览器跳转后的完整地址"}
+		}
+		return q, nil
+	}
+	if idx := strings.IndexByte(candidate, '?'); idx >= 0 {
+		pathPart := candidate[:idx]
+		if pathPart != "" && pathPart != "/auth/callback" && pathPart != "auth/callback" {
+			return nil, &Error{Code: "invalid_callback_url", Message: "回调链接路径应为 /auth/callback，请复制浏览器跳转后的完整地址"}
+		}
+		candidate = candidate[idx+1:]
+	}
+	if idx := strings.IndexByte(candidate, '#'); idx >= 0 {
+		candidate = candidate[:idx]
+	}
+	q, err := url.ParseQuery(candidate)
+	if err != nil {
+		return nil, &Error{Code: "invalid_callback_url", Message: "回调链接格式无效，请粘贴完整的 http://127.0.0.1:.../auth/callback?... 链接"}
+	}
+	if q.Get("code_challenge") != "" || q.Get("response_type") == "code" {
+		return nil, &Error{Code: "authorize_url_pasted", Message: "这是登录授权页链接，不是回调地址。请在浏览器完成登录后，复制跳转后地址栏中的回调链接。"}
+	}
+	return q, nil
 }
 
 func listenLoopbackCallback(preferredPort int) (net.Listener, int, error) {

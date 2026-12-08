@@ -149,13 +149,18 @@ func TestChatGPTOAuthEndpointsLoopbackAndChatFlow(t *testing.T) {
 
 	// Replace manager with test-endpoint manager using the real encrypted ChatGPTOAuthStore.
 	settings.chatgptOAuth.Close()
+	var openBrowserCalls atomic.Int32
 	settings.chatgptOAuth, err = chatgptoauth.NewManager(context.Background(), settings.vault.ChatGPTOAuthStore(), chatgptoauth.Config{
-		Issuer:         upstream.server.URL,
-		DiscoveryURL:   upstream.server.URL + "/.well-known/openid-configuration",
-		ModelsEndpoint: upstream.server.URL + "/v1/models",
-		HTTPClient:     upstream.server.Client(),
-		PreferredPort:  0,
-		OpenBrowser:    func(context.Context, string) error { return nil },
+		Issuer:                  upstream.server.URL,
+		DiscoveryURL:            upstream.server.URL + "/.well-known/openid-configuration",
+		ModelsEndpoint:          upstream.server.URL + "/v1/models",
+		HTTPClient:              upstream.server.Client(),
+		PreferredPort:           0,
+		DesktopBrowserSupported: func() bool { return true },
+		OpenBrowser: func(context.Context, string) error {
+			openBrowserCalls.Add(1)
+			return nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -177,10 +182,15 @@ func TestChatGPTOAuthEndpointsLoopbackAndChatFlow(t *testing.T) {
 	var setupResp struct{ CSRF string }
 	_ = json.Unmarshal(w.Body.Bytes(), &setupResp)
 
-	// Remote non-loopback origin MUST be blocked from initiating OAuth flow.
-	remoteReq := webCall(h, "POST", "https://remote.example", "/api/settings/chatgpt-oauth/flows", `{"mode":"new_account"}`, session, setupResp.CSRF)
-	if remoteReq.Code != http.StatusForbidden || !strings.Contains(remoteReq.Body.String(), "oauth_loopback_required") {
-		t.Fatalf("expected 403 oauth_loopback_required from remote origin, got %d %s", remoteReq.Code, remoteReq.Body.String())
+	// Remote non-loopback origin can inspect state and start manual OAuth without opening host browser.
+	remoteStateRes := webCall(h, "GET", "https://remote.example", "/api/settings/chatgpt-oauth", "", session, setupResp.CSRF)
+	if remoteStateRes.Code != http.StatusOK {
+		t.Fatalf("remote state failed: %d %s", remoteStateRes.Code, remoteStateRes.Body.String())
+	}
+	var remoteState chatgptoauth.PublicState
+	_ = json.Unmarshal(remoteStateRes.Body.Bytes(), &remoteState)
+	if remoteState.LoopbackRequest || !remoteState.CanStartOAuth || remoteState.StartBlockReason != "" {
+		t.Fatalf("unexpected remote PublicState: %+v", remoteState)
 	}
 
 	// Ack welcome modal on loopback.
@@ -189,10 +199,54 @@ func TestChatGPTOAuthEndpointsLoopbackAndChatFlow(t *testing.T) {
 		t.Fatalf("welcome-ack failed: %d %s", ackRes.Code, ackRes.Body.String())
 	}
 
+	remoteStartRes := webCall(h, "POST", "https://remote.example", "/api/settings/chatgpt-oauth/flows", `{"mode":"new_account","label":"Remote Pro"}`, session, setupResp.CSRF)
+	if remoteStartRes.Code != http.StatusOK {
+		t.Fatalf("remote start flow failed: %d %s", remoteStartRes.Code, remoteStartRes.Body.String())
+	}
+	if openBrowserCalls.Load() != 0 {
+		t.Fatalf("remote start must not launch host desktop browser, got %d calls", openBrowserCalls.Load())
+	}
+	var remoteFlow chatgptoauth.PublicFlow
+	_ = json.Unmarshal(remoteStartRes.Body.Bytes(), &remoteFlow)
+	if !remoteFlow.ManualRequired || remoteFlow.BrowserOpened {
+		t.Fatalf("expected ManualRequired=true BrowserOpened=false on remote start, got %+v", remoteFlow)
+	}
+	ru, _ := url.Parse(remoteFlow.AuthorizeURL)
+	upstream.nonces.Store("oaiapp_remote_1", ru.Query().Get("nonce"))
+
+	// Invalid/mismatched state callback submission returns 400 and leaves flow pending.
+	badCBBody, _ := json.Marshal(map[string]string{"callback_url": "http://127.0.0.1:1455/auth/callback?code=c_bad&state=wrong"})
+	badCBRes := webCall(h, "POST", "https://remote.example", "/api/settings/chatgpt-oauth/flows/"+remoteFlow.FlowID+"/callback", string(badCBBody), session, setupResp.CSRF)
+	if badCBRes.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on state mismatch callback submit, got %d %s", badCBRes.Code, badCBRes.Body.String())
+	}
+
+	// Unknown flow returns 404.
+	notFoundCB := webCall(h, "POST", "https://remote.example", "/api/settings/chatgpt-oauth/flows/flow_missing/callback", string(badCBBody), session, setupResp.CSRF)
+	if notFoundCB.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown flow callback submit, got %d %s", notFoundCB.Code, notFoundCB.Body.String())
+	}
+
+	// Valid manual callback URL completes the remote OAuth flow cleanly without leaking tokens.
+	goodCBURL := remoteFlow.RedirectURI + "?code=code-remote&state=" + url.QueryEscape(ru.Query().Get("state")) + "&client_id=oaiapp_remote_1"
+	goodCBBody, _ := json.Marshal(map[string]string{"callback_url": goodCBURL})
+	goodCBRes := webCall(h, "POST", "https://remote.example", "/api/settings/chatgpt-oauth/flows/"+remoteFlow.FlowID+"/callback", string(goodCBBody), session, setupResp.CSRF)
+	if goodCBRes.Code != http.StatusOK || strings.Contains(goodCBRes.Body.String(), "access-http-1") || strings.Contains(goodCBRes.Body.String(), "refresh-http-1") {
+		t.Fatalf("remote callback submit failed or leaked secrets: %d %s", goodCBRes.Code, goodCBRes.Body.String())
+	}
+	var doneRemoteFlow chatgptoauth.PublicFlow
+	_ = json.Unmarshal(goodCBRes.Body.Bytes(), &doneRemoteFlow)
+	if doneRemoteFlow.Status != chatgptoauth.FlowStatusCompleted || doneRemoteFlow.Account == nil {
+		t.Fatalf("expected completed remote flow with account, got %+v", doneRemoteFlow)
+	}
+
 	// Start OAuth flow on loopback.
 	startRes := webCall(h, "POST", origin, "/api/settings/chatgpt-oauth/flows", `{"mode":"new_account","label":"My Pro"}`, session, setupResp.CSRF)
 	if startRes.Code != 200 {
 		t.Fatalf("start flow failed: %d %s", startRes.Code, startRes.Body.String())
+	}
+	if openBrowserCalls.Load() != 1 {
+		t.Fatalf("expected loopback start to open host browser once, got %d", openBrowserCalls.Load())
 	}
 	var flow chatgptoauth.PublicFlow
 	_ = json.Unmarshal(startRes.Body.Bytes(), &flow)

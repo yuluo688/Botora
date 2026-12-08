@@ -184,7 +184,7 @@ go build -trimpath -ldflags="-s -w -H=windowsgui" -o bin/botora-tray.exe ./cmd/b
 ## 首次启动配置
 
 1. **设置管理员密码**：在运行 Botora 的设备打开 `http://127.0.0.1:8787`（远程主机请使用 SSH 端口转发或启动日志中的一次性初始化链接/码）。
-2. **添加模型提供商**：进入「**应用设置 → 模型配置 → 添加提供商**」，填写接口与密钥并勾选模型（ChatGPT 订阅可选择 **Sign in with ChatGPT (Plus / Pro)**，详见[模型配置指南](models.zh-CN.md)）。
+2. **添加模型提供商**：进入「**应用设置 → 模型配置 → 添加提供商**」，填写接口与密钥并勾选模型（ChatGPT 订阅可选择 **ChatGPT 登录**，详见[模型配置指南](models.zh-CN.md)）。
 3. **新建 Bot 开始对话**：在侧栏点击「新建 Bot」、设定角色后即可发送任务。
 
 ---
@@ -197,3 +197,37 @@ go build -trimpath -ldflags="-s -w -H=windowsgui" -o bin/botora-tray.exe ./cmd/b
 - **macOS**：退出应用后将新版 DMG 中的 `Botora.app` 拖入「应用程序」替换。
 - **Linux systemd**：重新运行发行包安装脚本。源码部署可重跑 `sudo bash deploy/linux/install.sh ./bin/botora`。启动失败时会自动回滚。
 - **应用内自更新**：在「**应用设置 → 系统更新**」或执行 `botora update` 即可检查并应用签名更新。
+
+---
+
+## 卸载方式
+
+- **Windows**：在 Windows「**设置 → 应用**」中卸载 **Botora**。卸载向导默认保留 `%LOCALAPPDATA%\Botora`，也可按需选择删除本地数据。
+- **macOS**：从菜单栏退出 **Botora**，将「应用程序」中的 `Botora.app` 移到废纸篓；数据保留在 `~/Library/Application Support/Botora`，如需清理请手动删除。
+- **Linux systemd**：
+
+  运行官方卸载脚本会停止并移除 `botora.service`、`/opt/botora` 与 `/usr/local/bin/botora`，同时默认保留用户数据（`/var/lib/botora`）、备份目录（`/var/lib/botora-backups`）以及 Botora 创建的 Swap（`/var/lib/botora-swap`）：
+
+  ```bash
+  curl -fsSL --proto '=https' -o botora-uninstall.sh https://yuluo688.github.io/Botora/uninstall.sh && bash botora-uninstall.sh
+  ```
+
+  官网访问失败时可使用 jsDelivr 或 [GitHub Raw](https://raw.githubusercontent.com/yuluo688/Botora/master/uninstall.sh)，也可在克隆的源码目录或解压后的 Linux 发行包中直接执行 `bash uninstall.sh`：
+
+  ```bash
+  curl -fsSL --proto '=https' -o botora-uninstall.sh https://cdn.jsdelivr.net/gh/yuluo688/Botora@master/uninstall.sh && bash botora-uninstall.sh
+  ```
+
+  > **彻底卸载（`--purge`）：** 执行前请先用 [`botora backup`](configuration.zh-CN.md#备份与恢复流程) 备份重要数据。传入 `--purge` 会永久删除 `/var/lib/botora`、`/var/lib/botora-backups`、安装脚本下载缓存（`${XDG_CACHE_HOME:-$HOME/.cache}/botora`）以及 `botora` 系统账户。
+
+  ```bash
+  bash botora-uninstall.sh --purge
+  ```
+
+  即使传入 `--purge`，Botora 创建的 Swap（`/var/lib/botora-swap` 与对应 systemd swap 单元）仍会默认保留，避免低内存服务器因关闭交换空间触发 OOM。如需一并停用并删除，请显式追加 `--remove-swap`（可单独使用或与 `--purge` 组合）：
+
+  ```bash
+  bash botora-uninstall.sh --purge --remove-swap
+  ```
+
+  安装脚本此前在 UFW 或 firewalld 中放行的 TCP `8787` 规则默认保持不动，脚本会在输出中给出检测提示以便按需手动清理。

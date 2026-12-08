@@ -101,7 +101,7 @@ Botora 面向需要跨网页登录、本地文件、定时运行与多角色协�
 - 网页自动化需要安装 Google Chrome、Microsoft Edge 或 Chromium。
 - **源码构建工具链**：Go `1.27.4`、Node.js `24.15.0`+ 与 npm。
 
-> **发行包说明：** Windows、macOS 与 Linux 均支持直接从源码构建运行；打上版本标签发布时，构建流水线会在 [GitHub Releases](https://github.com/yuluo688/Botora/releases) 生成 Windows 安装包（`botora-setup-windows-*.exe`）、macOS 通用镜像（`botora-macos.dmg`）、Linux 归档与一键安装脚本 `botora-install-linux.sh`。
+> **发行包说明：** Windows、macOS 与 Linux 均支持直接从源码构建运行；打上版本标签发布时，构建流水线会在 [GitHub Releases](https://github.com/yuluo688/Botora/releases) 生成 Windows 安装包（`botora-setup-windows-*.exe`）、macOS 通用镜像（`botora-macos.dmg`）、Linux 归档、一键安装脚本 `botora-install-linux.sh` 与卸载脚本 `botora-uninstall-linux.sh`。
 
 ### 方式一：从源码运行开发环境
 
@@ -178,12 +178,20 @@ sudo systemd-run --unit=botora-install --collect \
 tail -F "$log"
 ```
 
-**Windows**（`botora-setup-windows-amd64.exe` / `-arm64.exe`）、**macOS**（`botora-macos.dmg`）与 **Linux systemd**（支持 SHA-256 校验的一键安装脚本或基于源码的 `deploy/linux/install.sh`）的完整安装与升级步骤，请参阅 **[安装指南](docs/installation.zh-CN.md)**。
+如需卸载 Linux systemd 服务并默认保留用户数据（`/var/lib/botora`）与 Botora 创建的 Swap：
+
+```bash
+curl -fsSL --proto '=https' -o botora-uninstall.sh https://yuluo688.github.io/Botora/uninstall.sh && bash botora-uninstall.sh
+```
+
+追加 `--purge` 可删除用户数据、备份、下载缓存与 `botora` 系统账户；追加 `--remove-swap` 可一并移除 `/var/lib/botora-swap`。
+
+**Windows**（`botora-setup-windows-amd64.exe` / `-arm64.exe`）、**macOS**（`botora-macos.dmg`）与 **Linux systemd**（含 jsDelivr / GitHub Raw 卸载入口、源码部署、升级与卸载说明）的完整步骤，请参阅 **[安装指南](docs/installation.zh-CN.md)**。
 
 ### 首次初始化
 
 1. Linux 一键安装后，打开输出中的初始化链接设置管理员密码。安装脚本会检测公网地址并尝试放行主机的 TCP `8787`。云服务器也需要在安全组放行该端口。本机运行则打开 `http://127.0.0.1:8787`。
-2. 进入「**应用设置 → 模型配置 → 添加提供商**」，选择对应协议（或选择 **Sign in with ChatGPT (Plus / Pro)**），测试连通性并勾选模型。
+2. 进入「**应用设置 → 模型配置 → 添加提供商**」，选择对应协议（或选择 **ChatGPT 登录**），测试连通性并勾选模型。
 3. 在左侧栏新建 Bot、设定角色，即可开始发送任务。
 
 ---
@@ -227,7 +235,7 @@ tail -F "$log"
 
 | 文档 | 内容范围 |
 | --- | --- |
-| [安装指南](docs/installation.zh-CN.md) | Windows、macOS、Linux（`botora-install-linux.sh` 与 systemd）、源码构建与升级 |
+| [安装指南](docs/installation.zh-CN.md) | Windows、macOS、Linux（`botora-install-linux.sh` / `uninstall.sh` 与 systemd）、源码构建、升级与卸载 |
 | [模型配置指南](docs/models.zh-CN.md) | 四大协议、ChatGPT OAuth（网页端与无头命令行）、推理与备用模型、`rainprobe` |
 | [配置与 CLI 手册](docs/configuration.zh-CN.md) | JSON 配置字段、`limits` 容量覆盖、环境变量、CLI 运维命令、备份与恢复 |
 | [远程访问与桌面接管](docs/remote-access.zh-CN.md) | 访问策略、Tailscale（`client` / `tsnet`）、Caddy HTTPS、TURN、分平台桌面推流要求 |

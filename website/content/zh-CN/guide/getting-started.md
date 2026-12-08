@@ -42,7 +42,7 @@ go build -trimpath -ldflags="-s -w" -o bin/botora.exe ./cmd/botora
 
 1. **创建管理员密码**。打开 Linux 一键安装输出的初始化链接，或在运行 Botora 的设备上打开 `http://127.0.0.1:8787`。密码须至少 8 个字符、不超过 72 字节，并包含大写字母、小写字母、数字和符号。
 2. **添加模型提供商**。打开「**应用设置 → 模型配置 → 添加提供商**」，选择匹配接口的协议（`OpenAI Responses`、`OpenAI Chat Completions`、`Anthropic Messages` 或 `Google Gemini`），填写 API 地址和密钥，点击「测试并拉取模型」后勾选至少一个模型。
-   如使用 ChatGPT 订阅账号，可在回环地址选择 **Sign in with ChatGPT (Plus / Pro)**，或参照[无头服务器 OAuth 指南](./models#chatgpt-oauth)。
+   如使用 ChatGPT 订阅账号，可选择 **ChatGPT 登录**（远程浏览器支持直接粘贴跳转后的回调链接完成授权，也可参照[无头服务器 OAuth 指南](./models#chatgpt-oauth)）。
 3. **新建首个 Bot**。在左侧栏点击「新建 Bot」并设定角色，在对话顶部选择模型，发送一条示例任务，如“请把这些笔记整理成行动清单”。
 
 ## 下一步

@@ -46,6 +46,17 @@ type Manifest struct {
 	Assets           map[string]Asset `json:"assets"`
 }
 
+func (m Manifest) supportsChannel(channel string) bool {
+	switch channel {
+	case ChannelBeta:
+		return m.Channel == ChannelStable || m.Channel == ChannelBeta
+	case ChannelStable:
+		return m.Channel == ChannelStable && DefaultChannel(m.Version) == ChannelStable
+	default:
+		return false
+	}
+}
+
 // ParseManifest decodes and validates a release manifest JSON payload.
 func ParseManifest(data []byte) (Manifest, error) {
 	var m Manifest

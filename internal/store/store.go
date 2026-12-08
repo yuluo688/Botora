@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -158,6 +159,22 @@ const dbFilename = "botora.sqlite"
 
 func Open(dir string) (*Store, error) {
 	return OpenWithLimits(dir, limits.Default())
+}
+
+// OpenReadOnly opens an existing data store without running schema initialization.
+func OpenReadOnly(dir string) (*Store, error) {
+	file, err := filepath.Abs(filepath.Join(dir, dbFilename))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(file); err != nil {
+		return nil, err
+	}
+	db, err := openSQLite(file, url.Values{"mode": {"ro"}})
+	if err != nil {
+		return nil, err
+	}
+	return &Store{db: db, dir: dir, limits: limits.Default()}, nil
 }
 
 // OpenWithLimits opens the SQLite store with explicit capacity limits.

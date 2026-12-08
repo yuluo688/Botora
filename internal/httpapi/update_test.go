@@ -17,12 +17,50 @@ import (
 	"testing"
 
 	"botora/internal/appsettings"
+	"botora/internal/buildinfo"
 	"botora/internal/store"
 	"botora/internal/tasks"
 	"botora/internal/updater"
 )
 
+func TestUpdateChannelDefaultsAndPersists(t *testing.T) {
+	originalVersion := buildinfo.Version
+	t.Cleanup(func() { buildinfo.Version = originalVersion })
+	for _, tt := range []struct {
+		initial, replacement, want string
+	}{
+		{"1.2.0+build-with-hyphens", "1.3.0-beta.1", updater.ChannelStable},
+		{"v1.2.0-rc.1+build", "1.2.0", updater.ChannelBeta},
+	} {
+		t.Run(tt.initial, func(t *testing.T) {
+			dir := t.TempDir()
+			db, err := store.Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+
+			for _, version := range []string{tt.initial, tt.replacement} {
+				buildinfo.Version = version
+				settings, _, err := NewApplicationSettings(db, dir, "http://localhost", appsettings.Settings{}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				prefs := settings.UpdatePreferences()
+				settings.Close()
+				if prefs.Channel != tt.want {
+					t.Fatalf("running %s with channel %q, want %q", version, prefs.Channel, tt.want)
+				}
+			}
+		})
+	}
+}
+
 func TestSystemUpdateEndpointsAndPreferencesValidation(t *testing.T) {
+	originalVersion := buildinfo.Version
+	buildinfo.Version = "1.0.0"
+	t.Cleanup(func() { buildinfo.Version = originalVersion })
+
 	dir := t.TempDir()
 	db, err := store.Open(dir)
 	if err != nil {
@@ -60,10 +98,10 @@ func TestSystemUpdateEndpointsAndPreferencesValidation(t *testing.T) {
 		case "/manifest.json", "/manifest.json.sig":
 			doc, _ := json.Marshal(updater.Manifest{
 				Version:       "1.0.2",
-				Channel:       updater.ChannelBeta,
+				Channel:       updater.ChannelStable,
 				PublishedAt:   "2026-11-28T10:00:00Z",
 				SchemaVersion: store.SchemaVersion(),
-				ReleaseNotes:  "HTTP API 测试版",
+				ReleaseNotes:  "HTTP API 测试发布说明",
 				Assets: map[string]updater.Asset{
 					runtime.GOOS + "-" + runtime.GOARCH + "-archive": {
 						Name:   "botora.zip",
@@ -147,6 +185,11 @@ func TestSystemUpdateEndpointsAndPreferencesValidation(t *testing.T) {
 	goodSettings := `{"revision":0,"update_auto_check":false,"update_auto_download":false,"update_channel":"beta","update_mirror_url":"https://mirror.example.com/"}`
 	if w := webCall(h, "PUT", origin, "/api/settings", goodSettings, cookie, sess.CSRF); w.Code != 200 {
 		t.Fatalf("expected 200 for valid update prefs, got %d %s", w.Code, w.Body.String())
+	}
+	withoutChannel := `{"revision":1,"update_auto_check":false,"update_auto_download":false,"update_mirror_url":"https://mirror.example.com"}`
+	w := webCall(h, "PUT", origin, "/api/settings", withoutChannel, cookie, sess.CSRF)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"update_channel":"beta"`) || mgr.Status().Preferences.Channel != updater.ChannelBeta {
+		t.Fatalf("omitting the channel changed Beta preference: %d %s", w.Code, w.Body.String())
 	}
 
 	// Check + Download + Blocked Apply -> 409; Unblocked Apply -> 202.

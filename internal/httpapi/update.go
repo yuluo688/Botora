@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"botora/internal/appsettings"
 	"botora/internal/buildinfo"
 	"botora/internal/i18n"
 	"botora/internal/store"
@@ -14,6 +15,10 @@ func (a *API) systemUpdateStatus(w http.ResponseWriter, r *http.Request, _ authI
 	loc := i18n.FromRequest(r)
 	if a.updater == nil {
 		env := updater.DetectEnvironment("", buildinfo.Version, false)
+		prefs := (appsettings.Settings{}).UpdatePrefs()
+		if a.settings != nil {
+			prefs = a.settings.UpdatePreferences()
+		}
 		jsonOut(w, http.StatusOK, localizeUpdateStatus(loc, updater.Status{
 			CurrentVersion: buildinfo.Version,
 			Commit:         buildinfo.Commit,
@@ -23,7 +28,7 @@ func (a *API) systemUpdateStatus(w http.ResponseWriter, r *http.Request, _ authI
 			CanSelfRestart: false,
 			EnvReason:      env.Reason,
 			State:          updater.StateIdle,
-			Preferences:    updater.Preferences{AutoCheck: true, AutoDownload: true, Channel: updater.ChannelStable},
+			Preferences:    prefs,
 		}))
 		return
 	}

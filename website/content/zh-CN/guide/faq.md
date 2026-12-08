@@ -33,6 +33,6 @@
 | **浏览器无法启动** | 确认服务运行账户可调用支持沙箱的 Chrome、Edge 或 Chromium，或在 `config.json` 设置 `browser_executable`。停机后运行 `botora doctor` 排查。 |
 | **桌面接管失败或黑屏** | 检查[浏览器与宿主机控制](./host-control#desktop-streaming)对应的平台要求（交互式桌面会话、FFmpeg/`ddagrab`、macOS 权限、Linux X11/Wayland Portal + PipeWire + GStreamer）。在 Cloudflare Tunnel 或严格 NAT 后方，请配置 Cloudflare TURN 环境变量或 `desktop_video_ip`。 |
 
-### 如何在无桌面服务器完成 ChatGPT OAuth 登录？
+### 如何在无桌面或远程服务器完成 ChatGPT OAuth 登录？
 
-在本地终端通过 SSH 转发 `1455` 端口（`ssh -N -L 1455:127.0.0.1:1455 user@server`），并在服务器执行 `botora chatgpt-oauth login`；或在本机授权后使用 `export` / `import` 迁移凭据。详见[模型与提供商](./models#chatgpt-oauth)。
+可直接在远程网页端发起 **ChatGPT 登录** 授权，并在浏览器登录后将跳转的 `http://127.0.0.1:.../auth/callback?...` 回调链接粘贴回面板完成连接；也可在本地终端通过 SSH 转发 `1455` 端口（`ssh -N -L 1455:127.0.0.1:1455 user@server`）配合 `botora chatgpt-oauth login`，或在本机授权后使用 `export` / `import` 迁移凭据。详见[模型与提供商](./models#chatgpt-oauth)。

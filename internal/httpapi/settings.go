@@ -153,10 +153,20 @@ func NewApplicationSettings(db *store.Store, dir, origin string, initial appsett
 	case !exists:
 		saved = initial
 	}
+	initializeChannel := a.notice == "" && (!exists || strings.TrimSpace(saved.UpdateChannel) == "")
+	if initializeChannel {
+		saved.UpdateChannel = saved.UpdatePrefs().Channel
+	}
 	opt, err := a.options(saved)
 	if err != nil {
 		oauthMgr.Close()
 		return nil, tasks.Options{}, err
+	}
+	if initializeChannel {
+		if err := a.vault.Save(saved); err != nil {
+			oauthMgr.Close()
+			return nil, tasks.Options{}, fmt.Errorf("保存默认更新渠道失败：%w", err)
+		}
 	}
 	if err := a.systemLog.Configure(saved.SystemLogEnabled(), nil); err != nil {
 		slog.Warn("无法开启系统日志", "error", err)
@@ -815,7 +825,11 @@ func (a *API) appSettings(w http.ResponseWriter, r *http.Request, info authInfo)
 		return
 	}
 	next.UpdateChannel = strings.TrimSpace(next.UpdateChannel)
-	if next.UpdateChannel != "" && next.UpdateChannel != updater.ChannelStable && next.UpdateChannel != updater.ChannelBeta {
+	switch next.UpdateChannel {
+	case "":
+		next.UpdateChannel = old.UpdatePrefs().Channel
+	case updater.ChannelStable, updater.ChannelBeta:
+	default:
 		a.problem(w, r, 400, "invalid_settings", "更新渠道仅支持 stable 或 beta", nil)
 		return
 	}

@@ -328,6 +328,7 @@ func (a *API) settingsRoutes(m *http.ServeMux) {
 		m.HandleFunc("POST /api/settings/chatgpt-oauth/welcome-ack", a.auth(a.chatgptOAuthWelcomeAck))
 		m.HandleFunc("POST /api/settings/chatgpt-oauth/flows", a.auth(a.chatgptOAuthStartFlow))
 		m.HandleFunc("GET /api/settings/chatgpt-oauth/flows/{id}", a.auth(a.chatgptOAuthFlowStatus))
+		m.HandleFunc("POST /api/settings/chatgpt-oauth/flows/{id}/callback", a.auth(a.chatgptOAuthCompleteFlowCallback))
 		m.HandleFunc("DELETE /api/settings/chatgpt-oauth/flows/{id}", a.auth(a.chatgptOAuthCancelFlow))
 		m.HandleFunc("POST /api/settings/chatgpt-oauth/accounts/{id}/models", a.auth(a.chatgptOAuthDiscoverModels))
 		m.HandleFunc("PATCH /api/settings/chatgpt-oauth/accounts/{id}", a.auth(a.chatgptOAuthRenameAccount))

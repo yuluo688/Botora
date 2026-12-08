@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	"botora/internal/appsecret"
+	"botora/internal/buildinfo"
 	"botora/internal/store"
 	"botora/internal/tailscale"
 	"botora/internal/updater"
@@ -98,8 +99,8 @@ func (s Settings) UpdatePrefs() updater.Preferences {
 	autoCheck := s.UpdateAutoCheck == nil || *s.UpdateAutoCheck
 	autoDownload := s.UpdateAutoDownload == nil || *s.UpdateAutoDownload
 	channel := strings.TrimSpace(s.UpdateChannel)
-	if channel != updater.ChannelBeta {
-		channel = updater.ChannelStable
+	if channel != updater.ChannelStable && channel != updater.ChannelBeta {
+		channel = updater.DefaultChannel(buildinfo.Version)
 	}
 	return updater.Preferences{
 		AutoCheck:    autoCheck,
@@ -190,6 +191,7 @@ func (s Settings) Public() Settings {
 	s.AutoStart = new(s.AutoStartEnabled())
 	s.TokenUsage = new(s.TokenUsageEnabled())
 	s.SystemLog = new(s.SystemLogEnabled())
+	s.UpdateChannel = s.UpdatePrefs().Channel
 	return s
 }
 

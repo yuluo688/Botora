@@ -197,7 +197,7 @@ def main():
             )
 
     # Linux and macOS tar.gz archives
-    linux_files = [*common, root / "deploy" / "linux" / "install.sh"]
+    linux_files = [*common, root / "deploy" / "linux" / "install.sh", root / "uninstall.sh"]
     for platform, binary_path, files in (
         ("linux-amd64", args.linux, linux_files),
         ("linux-arm64", args.linux_arm64, linux_files),
@@ -233,11 +233,14 @@ def main():
                 assets,
             )
 
-    linux_install_name = "botora-install-linux.sh"
-    linux_install_script = (root / "install.sh").read_bytes()
-    with (args.output / linux_install_name).open("xb") as output:
-        output.write(linux_install_script)
-    checksums.append(f"{sha(linux_install_script)}  {linux_install_name}\n")
+    for asset_name, script_path in (
+        ("botora-install-linux.sh", root / "install.sh"),
+        ("botora-uninstall-linux.sh", root / "uninstall.sh"),
+    ):
+        script_bytes = script_path.read_bytes()
+        with (args.output / asset_name).open("xb") as output:
+            output.write(script_bytes)
+        checksums.append(f"{sha(script_bytes)}  {asset_name}\n")
 
     with (args.output / "SHA256SUMS").open("x", encoding="ascii", newline="\n") as output:
         output.writelines(checksums)

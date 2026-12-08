@@ -10,6 +10,7 @@ import {
   removeChatGPTOAuthAccount,
   renameChatGPTOAuthAccount,
   startChatGPTOAuthFlow,
+  submitChatGPTOAuthCallback,
 } from '@/api'
 import { ApiError } from '@/types'
 import type {
@@ -44,9 +45,11 @@ const welcomePromptMode = ref<'new_account' | 'reauthorize' | 'enable_plan' | nu
 const welcomePromptAccountId = ref('')
 const loadingState = ref(false)
 const actionBusy = ref(false)
+const submittingCallback = ref(false)
 const discoveringId = ref('')
 const editingLabelId = ref('')
 const labelDraft = ref('')
+const callbackUrlDraft = ref('')
 const oauthError = ref('')
 const oauthNotice = ref('')
 const copiedUrl = ref(false)
@@ -69,6 +72,9 @@ watch(
 const accounts = computed(() => localState.value?.accounts ?? [])
 const canStartOAuth = computed(() => localState.value?.can_start_oauth ?? false)
 const usageManageUrl = computed(() => localState.value?.usage_manage_url || CHATGPT_USAGE_MANAGE_URL)
+const isManualFlow = computed(() =>
+  Boolean(activeFlow.value && (activeFlow.value.manual_required || !localState.value?.loopback_request)),
+)
 
 function stopPolling(): void {
   if (pollTimer !== null) {
@@ -110,29 +116,56 @@ function startPolling(flowId: string): void {
   }, 1000)
 }
 
+async function applyFlowResult(flow: ChatGPTOAuthFlow): Promise<void> {
+  activeFlow.value = flow
+  if (flow.status === 'pending') return
+  stopPolling()
+  callbackUrlDraft.value = ''
+  if (flow.status === 'completed' && flow.account) {
+    await refreshState()
+    emit('update:selectedAccountId', flow.account.id)
+    if (flow.account.plan_usage_enabled) {
+      oauthNotice.value = t('oauth.signedInAccount', {
+        name: flow.account.email || flow.account.label || flow.account.id,
+      })
+      await runDiscoverModels(flow.account.id, true)
+    } else {
+      oauthError.value = t('oauth.planDisabledWarning')
+    }
+    return
+  }
+  oauthError.value = flow.error_message || t('oauth.authIncomplete')
+}
+
 async function pollFlow(flowId: string): Promise<void> {
+  if (submittingCallback.value) return
   try {
     const flow = await getChatGPTOAuthFlow(flowId)
-    activeFlow.value = flow
-    if (flow.status === 'pending') return
-    stopPolling()
-    if (flow.status === 'completed' && flow.account) {
-      await refreshState()
-      emit('update:selectedAccountId', flow.account.id)
-      if (flow.account.plan_usage_enabled) {
-        oauthNotice.value = t('oauth.signedInAccount', {
-          name: flow.account.email || flow.account.label || flow.account.id,
-        })
-        await runDiscoverModels(flow.account.id, true)
-      } else {
-        oauthError.value = t('oauth.planDisabledWarning')
-      }
-      return
-    }
-    oauthError.value = flow.error_message || t('oauth.authIncomplete')
+    if (activeFlow.value?.flow_id !== flowId || activeFlow.value?.status !== 'pending') return
+    await applyFlowResult(flow)
   } catch (err) {
     stopPolling()
     if (err instanceof ApiError && err.status === 401) emit('expired')
+  }
+}
+
+async function submitCallbackUrl(): Promise<void> {
+  const flowId = activeFlow.value?.flow_id
+  const raw = callbackUrlDraft.value.trim()
+  if (!flowId || !raw || actionBusy.value || submittingCallback.value) return
+  actionBusy.value = true
+  submittingCallback.value = true
+  oauthError.value = ''
+  oauthNotice.value = ''
+  try {
+    const flow = await submitChatGPTOAuthCallback(flowId, raw)
+    await applyFlowResult(flow)
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) emit('expired')
+    else oauthError.value = formatErrorMessage(err)
+  } finally {
+    submittingCallback.value = false
+    actionBusy.value = false
   }
 }
 
@@ -191,6 +224,7 @@ async function beginFlow(mode: 'new_account' | 'reauthorize' | 'enable_plan', ac
       account_id: accountId || undefined,
     })
     activeFlow.value = flow
+    callbackUrlDraft.value = ''
     copiedUrl.value = false
     if (flow.status === 'pending') {
       startPolling(flow.flow_id)
@@ -210,6 +244,7 @@ async function handleCancelFlow(): Promise<void> {
   try {
     const cancelled = await cancelChatGPTOAuthFlow(activeFlow.value.flow_id)
     activeFlow.value = cancelled
+    callbackUrlDraft.value = ''
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) emit('expired')
     else oauthError.value = formatErrorMessage(err)
@@ -352,13 +387,22 @@ function accountStatusText(status: string): string {
 
 <template>
   <div class="chatgpt-oauth-panel">
-    <div v-if="localState && !canStartOAuth" class="chatgpt-oauth-banner is-warn" role="status">
+    <div
+      v-if="localState && (!canStartOAuth || (!localState.loopback_request && activeFlow?.status !== 'pending'))"
+      class="chatgpt-oauth-banner"
+      :class="canStartOAuth ? 'is-info' : 'is-warn'"
+      role="status"
+    >
       <Icon name="info" :size="15" />
-      <p>
-        {{
-          localState.start_block_reason || t('oauth.remoteNotice')
-        }}
-      </p>
+      <div class="chatgpt-oauth-banner-body">
+        <template v-if="!canStartOAuth">
+          <p>{{ localState.start_block_reason || t('oauth.remoteNotice') }}</p>
+        </template>
+        <template v-else>
+          <strong>{{ t('oauth.remoteBannerTitle') }}</strong>
+          <p>{{ t('oauth.remoteBannerBody') }}</p>
+        </template>
+      </div>
     </div>
 
     <div class="chatgpt-oauth-actions-bar">
@@ -395,21 +439,15 @@ function accountStatusText(status: string): string {
           {{ t('common.cancel') }}
         </button>
       </div>
-      <p class="muted small">
-        {{ t('oauth.loopbackCallback') }}<code>{{ activeFlow.redirect_uri }}</code>
-      </p>
-      <p
-        v-if="localState && !localState.desktop_browser_supported"
-        class="muted small"
-      >
-        {{ t('oauth.headlessHint') }}
+      <p v-if="isManualFlow" class="muted small">
+        {{ t('oauth.manualCallbackHint') }}
       </p>
       <div v-if="activeFlow.authorize_url" class="chatgpt-oauth-manual-row">
         <a
           :href="activeFlow.authorize_url"
           target="_blank"
           rel="noopener noreferrer"
-          class="text-button"
+          :class="isManualFlow ? 'chatgpt-open-auth-link' : 'text-button'"
         >
           <Icon name="external" :size="13" />
           {{ t('oauth.openAuthPage') }}
@@ -419,6 +457,30 @@ function accountStatusText(status: string): string {
           {{ copiedUrl ? t('oauth.copiedLink') : t('oauth.copyAuthLink') }}
         </button>
       </div>
+      <div v-if="isManualFlow" class="chatgpt-callback-row">
+        <input
+          v-model="callbackUrlDraft"
+          type="url"
+          data-oai-callback-input
+          :aria-label="t('oauth.callbackInputAria')"
+          :placeholder="t('oauth.callbackPlaceholder')"
+          :disabled="actionBusy"
+          @keydown.enter.prevent="submitCallbackUrl"
+        >
+        <button
+          type="button"
+          class="accent settings-compact-btn"
+          data-oai-callback-submit
+          :disabled="actionBusy || !callbackUrlDraft.trim()"
+          @click="submitCallbackUrl"
+        >
+          <Icon name="check" :size="13" />
+          {{ submittingCallback ? t('oauth.completingLogin') : t('oauth.completeLogin') }}
+        </button>
+      </div>
+      <p class="muted small chatgpt-oauth-callback-uri">
+        {{ t('oauth.loopbackCallback') }}<code>{{ activeFlow.redirect_uri }}</code>
+      </p>
     </div>
 
     <p v-if="oauthError" class="error small" role="alert">{{ oauthError }}</p>

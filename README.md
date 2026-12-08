@@ -101,7 +101,7 @@ Most self-hosted AI UIs wrap a single stateless prompt loop. Botora is built for
 - Install Chrome, Microsoft Edge, or Chromium for web automation.
 - **Source build toolchain**: Go `1.27.4`, Node.js `24.15.0`+ and npm.
 
-> **Release status:** Building from source works immediately on Windows, macOS, and Linux. Prebuilt installers and archives (`botora-setup-windows-*.exe`, `botora-macos.dmg`, `botora-linux-*.tar.gz`, and `botora-install-linux.sh`) are generated when release tags are published on [GitHub Releases](https://github.com/yuluo688/Botora/releases).
+> **Release status:** Building from source works immediately on Windows, macOS, and Linux. Prebuilt installers and archives (`botora-setup-windows-*.exe`, `botora-macos.dmg`, `botora-linux-*.tar.gz`, `botora-install-linux.sh`, and `botora-uninstall-linux.sh`) are generated when release tags are published on [GitHub Releases](https://github.com/yuluo688/Botora/releases).
 
 ### Option 1: Run from Source (Dev Mode)
 
@@ -178,12 +178,20 @@ sudo systemd-run --unit=botora-install --collect \
 tail -F "$log"
 ```
 
-For Windows, macOS, Linux source builds, and upgrades, see the [Installation Guide](docs/installation.md).
+To uninstall the Linux systemd service while keeping user data (`/var/lib/botora`) and Botora-created swap:
+
+```bash
+curl -fsSL --proto '=https' -o botora-uninstall.sh https://yuluo688.github.io/Botora/uninstall.sh && bash botora-uninstall.sh
+```
+
+Add `--purge` to delete user data, backups, download cache, and the `botora` service account, and add `--remove-swap` to also remove `/var/lib/botora-swap`.
+
+For Windows, macOS, Linux source builds, upgrades, and full uninstall details (including jsDelivr/GitHub Raw URLs), see the [Installation Guide](docs/installation.md).
 
 ### First Launch
 
 1. After the Linux one-click install, open the printed setup link to set the administrator password. The installer detects the public address and opens TCP `8787` in the host firewall when supported. Cloud security groups also need that port. For local access, open `http://127.0.0.1:8787`.
-2. Go to **Application Settings → Models → Add Provider**, pick a protocol (or choose **Sign in with ChatGPT (Plus / Pro)**), test the connection, and select a model.
+2. Go to **Application Settings → Models → Add Provider**, pick a protocol (or choose **ChatGPT Sign-In**), test the connection, and select a model.
 3. Create a Bot from the sidebar, assign a role, and send your first task.
 
 ---
@@ -227,7 +235,7 @@ Visit the online docs and interactive preview at **[yuluo688.github.io/Botora](h
 
 | Guide | Topics Covered |
 | --- | --- |
-| [Installation Guide](docs/installation.md) | Windows, macOS, Linux (`botora-install-linux.sh` & systemd), source builds, upgrades |
+| [Installation Guide](docs/installation.md) | Windows, macOS, Linux (`botora-install-linux.sh` / `uninstall.sh` & systemd), source builds, upgrades, uninstall |
 | [Models & Providers](docs/models.md) | Protocols, ChatGPT OAuth (web & headless CLI), reasoning, fallback models, `rainprobe` |
 | [Configuration & CLI](docs/configuration.md) | JSON config fields, `limits` overrides, environment variables, CLI commands, backup & restore |
 | [Remote Access & Desktop Control](docs/remote-access.md) | Access policies, Tailscale (`client` / `tsnet`), Caddy HTTPS, TURN, desktop streaming deps |

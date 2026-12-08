@@ -226,11 +226,8 @@ func (m *Manager) publicState(ctx context.Context, loopbackRequest, ensureHost b
 		UsageManageURL:          UsageManageURL,
 		DesktopBrowserSupported: desktop,
 		LoopbackRequest:         loopbackRequest,
-		CanStartOAuth:           loopbackRequest,
+		CanStartOAuth:           true,
 		Accounts:                accounts,
-	}
-	if !loopbackRequest {
-		out.StartBlockReason = "OpenAI ChatGPT OAuth 要求回环地址回调（http://127.0.0.1:<port>/auth/callback）。当前通过远程地址访问，请在运行 Botora 的本机浏览器中完成登录授权；已连接的账号可直接在当前设备切换和使用。"
 	}
 	if m.latestID != "" {
 		if f, ok := m.flows[m.latestID]; ok {

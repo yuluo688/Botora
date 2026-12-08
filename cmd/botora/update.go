@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"botora/internal/appsettings"
 	"botora/internal/buildinfo"
 	"botora/internal/config"
 	"botora/internal/platform"
@@ -102,8 +103,8 @@ func runUpdateCLI(args []string) error {
 	case "check", "download", "apply":
 		fs := flag.NewFlagSet("update "+sub, flag.ContinueOnError)
 		cfgFile := fs.String("config", "", "JSON 配置路径")
-		channel := fs.String("channel", buildinfo.Channel(), "更新渠道（stable|beta）")
-		mirror := fs.String("mirror", "", "HTTPS 下载镜像前缀")
+		channel := fs.String("channel", "", "覆盖已保存的更新渠道（stable|beta）")
+		mirror := fs.String("mirror", "", "覆盖已保存的 HTTPS 下载镜像前缀")
 		manifestURL := fs.String("manifest-url", "", "覆盖清单地址")
 		targetExe := fs.String("target", "", "目标主程序路径（默认当前可执行文件）")
 		skipBackup := fs.Bool("skip-backup", false, "跳过更新前数据备份")
@@ -117,6 +118,31 @@ func runUpdateCLI(args []string) error {
 		cfg, err := config.Load(*cfgFile)
 		if err != nil {
 			return err
+		}
+		channelSet, mirrorSet := false, false
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "channel":
+				channelSet = true
+			case "mirror":
+				mirrorSet = true
+			}
+		})
+		*channel = strings.TrimSpace(*channel)
+		if channelSet && *channel != updater.ChannelStable && *channel != updater.ChannelBeta {
+			return errors.New("更新渠道仅支持 stable 或 beta")
+		}
+		if !channelSet || !mirrorSet {
+			prefs, err := loadUpdatePreferences(cfg.DataDir)
+			if err != nil {
+				return fmt.Errorf("读取更新偏好失败: %w", err)
+			}
+			if !channelSet {
+				*channel = prefs.Channel
+			}
+			if !mirrorSet {
+				*mirror = prefs.MirrorURL
+			}
 		}
 		exePath := *targetExe
 		if exePath == "" {
@@ -217,6 +243,22 @@ func runUpdateCLI(args []string) error {
 	default:
 		return fmt.Errorf("未知 update 子命令 %q（支持 check|download|apply|keygen|sign）", sub)
 	}
+}
+
+func loadUpdatePreferences(dataDir string) (updater.Preferences, error) {
+	db, err := store.OpenReadOnly(dataDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return (appsettings.Settings{}).UpdatePrefs(), nil
+	}
+	if err != nil {
+		return updater.Preferences{}, err
+	}
+	defer db.Close()
+	saved, _, err := appsettings.NewVault(db, dataDir).Load()
+	if err != nil {
+		return updater.Preferences{}, err
+	}
+	return saved.UpdatePrefs(), nil
 }
 
 func runUpdateHelperCLI(args []string) error {

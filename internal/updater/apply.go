@@ -61,18 +61,16 @@ func verifiedStagedAsset(staged StagedUpdate, kind InstallKind, version string, 
 	if err != nil {
 		return Asset{}, err
 	}
-	if version != "" {
-		order, err := CompareVersions(manifest.Version, version)
-		if err != nil || order <= 0 {
-			return Asset{}, errors.New("暂存更新版本不高于当前版本")
-		}
+	order, err := CompareVersions(manifest.Version, version)
+	if err != nil || order <= 0 {
+		return Asset{}, errors.New("暂存更新版本不高于当前版本")
 	}
 	if schema != 0 && manifest.SchemaVersion != schema {
 		return Asset{}, ErrSchemaMismatch
 	}
 	id, asset, found := SelectAsset(manifest, runtime.GOOS, runtime.GOARCH, kind)
 	if !found || id != staged.AssetKey || !sameInstallLayout(staged.InstallKind, kind) ||
-		manifest.Channel != staged.Source.Channel || (kind == KindWindowsInstaller) != (asset.Kind == AssetKindInstaller) {
+		!manifest.supportsChannel(staged.Source.Channel) || (kind == KindWindowsInstaller) != (asset.Kind == AssetKindInstaller) {
 		return Asset{}, errors.New("暂存更新与当前渠道或安装形态不匹配")
 	}
 	return asset, nil

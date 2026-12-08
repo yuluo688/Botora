@@ -8,7 +8,7 @@
 .chatgpt-oauth-banner {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 10px;
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--line-strong);
@@ -17,8 +17,44 @@
   line-height: 1.5;
 }
 
+.chatgpt-oauth-banner > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.chatgpt-oauth-banner-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.chatgpt-oauth-banner-body strong {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
 .chatgpt-oauth-banner p {
   margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.chatgpt-oauth-banner.is-info {
+  border-color: color-mix(in srgb, var(--info-text) 28%, var(--line-strong));
+  background: var(--info-soft);
+  background: color-mix(in srgb, var(--info-soft) 42%, var(--main));
+  color: var(--text);
+}
+
+.chatgpt-oauth-banner.is-info > svg {
+  color: var(--info-text);
+}
+
+.chatgpt-oauth-banner.is-info p {
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .chatgpt-oauth-banner.is-warn {
@@ -88,7 +124,60 @@
 .chatgpt-oauth-manual-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  align-items: center;
+  gap: 10px;
+}
+
+.chatgpt-open-auth-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--tile);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 550;
+  text-decoration: none;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.chatgpt-open-auth-link:hover {
+  background: var(--tile-hover);
+  border-color: var(--accent-border);
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.chatgpt-callback-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chatgpt-callback-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.chatgpt-callback-row button {
+  min-height: 40px;
+  flex: none;
+  white-space: nowrap;
+}
+
+.chatgpt-oauth-callback-uri {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 560px) {
+  .chatgpt-callback-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 
 .chatgpt-account-list {

@@ -80,3 +80,9 @@ botora version
 # Linux systemd 服务：
 sudo -u botora env XDG_DATA_HOME=/var/lib /opt/botora/botora doctor
 ```
+
+## 卸载方式 {#uninstall}
+
+- **Windows**：在 Windows「**设置 → 应用**」卸载 **Botora**（可在向导中选择保留或删除 `%LOCALAPPDATA%\Botora`）。
+- **macOS**：退出 **Botora** 后将 `Botora.app` 移到废纸篓（除非手动删除，否则数据保留在 `~/Library/Application Support/Botora`）。
+- **Linux systemd**：运行 [`uninstall.sh`](./installation#linux-uninstall) 默认仅卸载服务与程序并保留 `/var/lib/botora` 与 `/var/lib/botora-swap`；追加 `--purge` 可删除用户数据，追加 `--remove-swap` 可删除 Botora 创建的 Swap。

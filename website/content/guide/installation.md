@@ -114,6 +114,34 @@ systemctl status botora.service
 sudo journalctl -u botora.service -b -n 50 --no-pager
 ```
 
+### Uninstall Linux Service {#linux-uninstall}
+
+Run the official uninstaller to stop and remove `botora.service`, `/opt/botora`, and `/usr/local/bin/botora` while preserving user data (`/var/lib/botora`), backups (`/var/lib/botora-backups`), and Botora-created swap (`/var/lib/botora-swap`):
+
+```bash
+curl -fsSL --proto '=https' -o botora-uninstall.sh https://yuluo688.github.io/Botora/uninstall.sh && bash botora-uninstall.sh
+```
+
+If the website is unavailable, use jsDelivr or [GitHub Raw](https://raw.githubusercontent.com/yuluo688/Botora/master/uninstall.sh), or run `bash uninstall.sh` directly from a cloned repository or extracted Linux release archive:
+
+```bash
+curl -fsSL --proto '=https' -o botora-uninstall.sh https://cdn.jsdelivr.net/gh/yuluo688/Botora@master/uninstall.sh && bash botora-uninstall.sh
+```
+
+> **Complete removal (`--purge`):** Back up any data you want to keep with [`botora backup`](./deployment#backup) first. Passing `--purge` permanently deletes `/var/lib/botora`, `/var/lib/botora-backups`, the installer download cache (`${XDG_CACHE_HOME:-$HOME/.cache}/botora`), and the `botora` system account.
+
+```bash
+bash botora-uninstall.sh --purge
+```
+
+Botora-created swap (`/var/lib/botora-swap` and its systemd swap unit) remains preserved by default—even with `--purge`—to avoid OOM failures on low-memory hosts. Pass `--remove-swap` (alone or with `--purge`) to deactivate and delete it as well:
+
+```bash
+bash botora-uninstall.sh --purge --remove-swap
+```
+
+Any UFW or firewalld rule opened for TCP `8787` is left untouched; the uninstaller reports detected rules so you can remove them manually if no longer needed.
+
 ---
 
 ## Build from Source {#source}

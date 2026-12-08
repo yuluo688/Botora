@@ -1,41 +1,39 @@
 package updater
 
 import (
+	"cmp"
 	"fmt"
-	"strconv"
 	"strings"
 )
 
 // SemVer represents a parsed Semantic Version 2.0.0 string.
 type SemVer struct {
-	Major      int
-	Minor      int
-	Patch      int
+	Major      string
+	Minor      string
+	Patch      string
 	PreRelease []string
-	Raw        string
 }
 
 // ParseVersion parses a semantic version such as "1.2.3", "v1.2.3-beta.1", or "1.0.0-dev".
 func ParseVersion(raw string) (SemVer, error) {
-	s := strings.TrimSpace(raw)
-	s = strings.TrimPrefix(s, "v")
+	s := strings.TrimPrefix(strings.TrimSpace(raw), "v")
 	if s == "" {
 		return SemVer{}, fmt.Errorf("版本号为空")
 	}
-	if idx := strings.IndexByte(s, '+'); idx >= 0 {
-		s = s[:idx]
-	}
-	core := s
-	var pre []string
-	if idx := strings.IndexByte(s, '-'); idx >= 0 {
-		core = s[:idx]
-		preRaw := s[idx+1:]
-		if preRaw == "" {
-			return SemVer{}, fmt.Errorf("无效预发布版本: %q", raw)
+	version, build, hasBuild := strings.Cut(s, "+")
+	if hasBuild {
+		for _, part := range strings.Split(build, ".") {
+			if !validVersionIdentifier(part) {
+				return SemVer{}, fmt.Errorf("无效语义化版本: %q", raw)
+			}
 		}
-		pre = strings.Split(preRaw, ".")
+	}
+	core, prerelease, hasPrerelease := strings.Cut(version, "-")
+	var pre []string
+	if hasPrerelease {
+		pre = strings.Split(prerelease, ".")
 		for _, part := range pre {
-			if part == "" {
+			if !validVersionIdentifier(part) || (numericVersionIdentifier(part) && hasLeadingZero(part)) {
 				return SemVer{}, fmt.Errorf("无效预发布版本段: %q", raw)
 			}
 		}
@@ -44,36 +42,58 @@ func ParseVersion(raw string) (SemVer, error) {
 	if len(parts) != 3 {
 		return SemVer{}, fmt.Errorf("无效语义化版本: %q", raw)
 	}
-	major, err := parseNonNegInt(parts[0])
-	if err != nil {
-		return SemVer{}, fmt.Errorf("无效主版本号 %q: %w", raw, err)
-	}
-	minor, err := parseNonNegInt(parts[1])
-	if err != nil {
-		return SemVer{}, fmt.Errorf("无效次版本号 %q: %w", raw, err)
-	}
-	patch, err := parseNonNegInt(parts[2])
-	if err != nil {
-		return SemVer{}, fmt.Errorf("无效修订版本号 %q: %w", raw, err)
+	for _, part := range parts {
+		if !numericVersionIdentifier(part) || hasLeadingZero(part) {
+			return SemVer{}, fmt.Errorf("无效语义化版本: %q", raw)
+		}
 	}
 	return SemVer{
-		Major:      major,
-		Minor:      minor,
-		Patch:      patch,
+		Major:      parts[0],
+		Minor:      parts[1],
+		Patch:      parts[2],
 		PreRelease: pre,
-		Raw:        strings.TrimSpace(raw),
 	}, nil
 }
 
-func parseNonNegInt(s string) (int, error) {
-	if s == "" || (len(s) > 1 && s[0] == '0') {
-		return 0, fmt.Errorf("数字格式无效")
+func validVersionIdentifier(s string) bool {
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '-') {
+			return false
+		}
 	}
-	n, err := strconv.Atoi(s)
-	if err != nil || n < 0 {
-		return 0, fmt.Errorf("数字格式无效")
+	return s != ""
+}
+
+func numericVersionIdentifier(s string) bool {
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
 	}
-	return n, nil
+	return s != ""
+}
+
+func hasLeadingZero(s string) bool {
+	return len(s) > 1 && s[0] == '0'
+}
+
+// DefaultChannel selects the update channel for an installed version with no saved preference.
+func DefaultChannel(version string) string {
+	v, err := ParseVersion(version)
+	if err == nil && len(v.PreRelease) != 0 {
+		return ChannelBeta
+	}
+	return ChannelStable
+}
+
+func normalizeChannel(channel, version string) string {
+	channel = strings.TrimSpace(channel)
+	switch channel {
+	case ChannelStable, ChannelBeta:
+		return channel
+	default:
+		return DefaultChannel(version)
+	}
 }
 
 // CompareVersions compares two semantic version strings, returning -1, 0, or +1.
@@ -91,23 +111,17 @@ func CompareVersions(a, b string) (int, error) {
 
 // Compare compares v with other according to SemVer 2.0.0 precedence rules.
 func (v SemVer) Compare(other SemVer) int {
-	if v.Major != other.Major {
-		return cmpInt(v.Major, other.Major)
+	if order := compareNumericIdentifiers(v.Major, other.Major); order != 0 {
+		return order
 	}
-	if v.Minor != other.Minor {
-		return cmpInt(v.Minor, other.Minor)
+	if order := compareNumericIdentifiers(v.Minor, other.Minor); order != 0 {
+		return order
 	}
-	if v.Patch != other.Patch {
-		return cmpInt(v.Patch, other.Patch)
+	if order := compareNumericIdentifiers(v.Patch, other.Patch); order != 0 {
+		return order
 	}
-	if len(v.PreRelease) == 0 && len(other.PreRelease) == 0 {
-		return 0
-	}
-	if len(v.PreRelease) == 0 {
-		return 1
-	}
-	if len(other.PreRelease) == 0 {
-		return -1
+	if len(v.PreRelease) == 0 || len(other.PreRelease) == 0 {
+		return cmp.Compare(len(other.PreRelease), len(v.PreRelease))
 	}
 	n := min(len(v.PreRelease), len(other.PreRelease))
 	for i := 0; i < n; i++ {
@@ -115,30 +129,26 @@ func (v SemVer) Compare(other SemVer) int {
 			return c
 		}
 	}
-	return cmpInt(len(v.PreRelease), len(other.PreRelease))
+	return cmp.Compare(len(v.PreRelease), len(other.PreRelease))
 }
 
 func comparePrePart(a, b string) int {
-	na, errA := strconv.Atoi(a)
-	nb, errB := strconv.Atoi(b)
+	numericA, numericB := numericVersionIdentifier(a), numericVersionIdentifier(b)
 	switch {
-	case errA == nil && errB == nil:
-		return cmpInt(na, nb)
-	case errA == nil:
+	case numericA && numericB:
+		return compareNumericIdentifiers(a, b)
+	case numericA:
 		return -1
-	case errB == nil:
+	case numericB:
 		return 1
 	default:
 		return strings.Compare(a, b)
 	}
 }
 
-func cmpInt(a, b int) int {
-	if a < b {
-		return -1
+func compareNumericIdentifiers(a, b string) int {
+	if order := cmp.Compare(len(a), len(b)); order != 0 {
+		return order
 	}
-	if a > b {
-		return 1
-	}
-	return 0
+	return strings.Compare(a, b)
 }

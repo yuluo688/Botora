@@ -80,3 +80,9 @@ With the service stopped, run `botora doctor` under the service account and conf
 # Or for Linux systemd:
 sudo -u botora env XDG_DATA_HOME=/var/lib /opt/botora/botora doctor
 ```
+
+## Uninstalling {#uninstall}
+
+- **Windows**: Uninstall **Botora** from Windows **Settings → Apps** (choose whether to keep or remove `%LOCALAPPDATA%\Botora`).
+- **macOS**: Quit **Botora** and move `Botora.app` to the Trash (data stays in `~/Library/Application Support/Botora` unless deleted).
+- **Linux systemd**: Run [`uninstall.sh`](./installation#linux-uninstall) to remove the service and binary while keeping `/var/lib/botora` and `/var/lib/botora-swap` by default; pass `--purge` to delete user data and `--remove-swap` to remove Botora's swap file.

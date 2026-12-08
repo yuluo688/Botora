@@ -184,7 +184,7 @@ Run checks and start with a loopback `config.json`:
 ## First Launch
 
 1. **Create the administrator account**: Open `http://127.0.0.1:8787` on the host machine (or use an SSH tunnel / startup setup token remotely).
-2. **Add a model provider**: Open **Application Settings → Models → Add Provider**, configure your protocol, endpoint, and key, and select a model (for ChatGPT subscriptions, choose **Sign in with ChatGPT (Plus / Pro)**; see [Models & Providers](models.md)).
+2. **Add a model provider**: Open **Application Settings → Models → Add Provider**, configure your protocol, endpoint, and key, and select a model (for ChatGPT subscriptions, choose **ChatGPT Sign-In**; see [Models & Providers](models.md)).
 3. **Start your first Bot**: Click **New Bot** in the sidebar, define a role, and send a task.
 
 ---
@@ -197,3 +197,37 @@ Always stop Botora and run [`botora backup`](configuration.md#backup--restore-pr
 - **macOS**: Quit Botora from the menu bar and replace `Botora.app` in **Applications**.
 - **Linux systemd**: Re-run the release installer or use `sudo bash deploy/linux/install.sh ./bin/botora` for a source build. Startup failures roll back automatically.
 - **In-app self-update**: Check and apply signed updates in **Application Settings → Updates** or via `botora update`.
+
+---
+
+## Uninstalling
+
+- **Windows**: Uninstall **Botora** from Windows **Settings → Apps**. The uninstaller keeps `%LOCALAPPDATA%\Botora` by default unless you choose to remove local data.
+- **macOS**: Quit **Botora** from the menu bar and move `Botora.app` from **Applications** to the Trash. Data remains in `~/Library/Application Support/Botora` unless you delete it manually.
+- **Linux systemd**:
+
+  Run the official uninstaller to stop and remove `botora.service`, `/opt/botora`, and `/usr/local/bin/botora` while preserving user data (`/var/lib/botora`), backups (`/var/lib/botora-backups`), and Botora-created swap (`/var/lib/botora-swap`):
+
+  ```bash
+  curl -fsSL --proto '=https' -o botora-uninstall.sh https://yuluo688.github.io/Botora/uninstall.sh && bash botora-uninstall.sh
+  ```
+
+  If the website is unavailable, use jsDelivr or [GitHub Raw](https://raw.githubusercontent.com/yuluo688/Botora/master/uninstall.sh), or run `bash uninstall.sh` directly from a cloned repository or extracted Linux release archive:
+
+  ```bash
+  curl -fsSL --proto '=https' -o botora-uninstall.sh https://cdn.jsdelivr.net/gh/yuluo688/Botora@master/uninstall.sh && bash botora-uninstall.sh
+  ```
+
+  > **Data removal (`--purge`):** Back up any data you want to keep with [`botora backup`](configuration.md#backup--restore-procedures) first. Passing `--purge` permanently deletes `/var/lib/botora`, `/var/lib/botora-backups`, the installer download cache (`${XDG_CACHE_HOME:-$HOME/.cache}/botora`), and the `botora` system account.
+
+  ```bash
+  bash botora-uninstall.sh --purge
+  ```
+
+  Botora-created swap (`/var/lib/botora-swap` and its systemd swap unit) remains preserved by default—even with `--purge`—to avoid OOM failures on low-memory hosts. Pass `--remove-swap` (alone or with `--purge`) if you also want to deactivate and delete it:
+
+  ```bash
+  bash botora-uninstall.sh --purge --remove-swap
+  ```
+
+  Any UFW or firewalld rule opened for TCP `8787` is left untouched; the uninstaller reports detected rules so you can remove them manually if no longer needed.

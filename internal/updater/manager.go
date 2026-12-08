@@ -94,9 +94,7 @@ type Manager struct {
 }
 
 func NewManager(ctx context.Context, opts Options, prefs Preferences, blockerProbe func() Blockers, onApply func(HelperConfig) error) *Manager {
-	if prefs.Channel != ChannelBeta {
-		prefs.Channel = ChannelStable
-	}
+	prefs.Channel = normalizeChannel(prefs.Channel, opts.CurrentVersion)
 	opts.Channel, opts.MirrorURL = prefs.Channel, prefs.MirrorURL
 	env := detectFromOptions(opts)
 	m := &Manager{
@@ -188,10 +186,8 @@ func (m *Manager) StartBackground(startupDelay, interval time.Duration) {
 
 // UpdatePreferences updates runtime update settings and clears stale check cache when channel/mirror changed.
 func (m *Manager) UpdatePreferences(prefs Preferences) {
-	if prefs.Channel != ChannelBeta {
-		prefs.Channel = ChannelStable
-	}
 	m.mu.Lock()
+	prefs.Channel = normalizeChannel(prefs.Channel, m.opts.CurrentVersion)
 	changedSource := m.prefs.Channel != prefs.Channel || m.prefs.MirrorURL != prefs.MirrorURL
 	m.prefs = prefs
 	m.opts.Channel = prefs.Channel
@@ -275,7 +271,7 @@ func (m *Manager) Status() Status {
 	if m.staged != nil {
 		s.StagedVersion = m.staged.Manifest.Version
 	}
-	if m.lastCheck != nil {
+	if m.lastCheck != nil && m.lastCheck.Manifest.Version != "" {
 		man := m.lastCheck.Manifest
 		asset := m.lastCheck.Asset
 		s.Latest = &man

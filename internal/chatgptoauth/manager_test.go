@@ -1021,3 +1021,95 @@ func TestManagerKeepAliveRefreshesAndBackoff(t *testing.T) {
 		}
 	})
 }
+
+func TestManagerManualCallbackCompletion(t *testing.T) {
+	oidc := newFakeOIDC(t)
+	mgr, err := NewManager(context.Background(), &memoryVaultStore{}, Config{
+		Issuer:         oidc.server.URL,
+		DiscoveryURL:   oidc.server.URL + "/.well-known/openid-configuration",
+		ModelsEndpoint: oidc.server.URL + "/v1/models",
+		HTTPClient:     oidc.server.Client(),
+		PreferredPort:  0,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close()
+
+	remoteSnap, err := mgr.PublicState(context.Background(), false)
+	if err != nil {
+		t.Fatalf("PublicState remote: %v", err)
+	}
+	if remoteSnap.LoopbackRequest || !remoteSnap.CanStartOAuth || remoteSnap.StartBlockReason != "" {
+		t.Fatalf("unexpected remote PublicState: %+v", remoteSnap)
+	}
+
+	flow, err := mgr.StartFlow(context.Background(), StartFlowOptions{
+		Mode:      FlowModeNewAccount,
+		Label:     "Remote VPS",
+		OpenLocal: false,
+	})
+	if err != nil {
+		t.Fatalf("StartFlow: %v", err)
+	}
+	if !flow.ManualRequired || flow.BrowserOpened {
+		t.Fatalf("expected ManualRequired=true BrowserOpened=false, got %+v", flow)
+	}
+
+	u, _ := url.Parse(flow.AuthorizeURL)
+	state := u.Query().Get("state")
+	nonce := u.Query().Get("nonce")
+
+	// Reject empty, authorize URL, missing state, wrong state, and missing code without killing the pending flow.
+	for _, bad := range []struct {
+		raw  string
+		code string
+	}{
+		{"", "missing_callback_url"},
+		{flow.AuthorizeURL, "authorize_url_pasted"},
+		{"http://127.0.0.1:1455/auth/callback?code=c1", "missing_state"},
+		{"http://127.0.0.1:1455/auth/callback?code=c1&state=wrong-state&client_id=oaiapp_m1", "state_mismatch"},
+		{"http://127.0.0.1:1455/auth/callback?state=" + url.QueryEscape(state), "missing_code"},
+		{"https://evil.example/other?code=c1&state=" + url.QueryEscape(state), "invalid_callback_url"},
+	} {
+		_, err := mgr.CompleteFlowCallback(context.Background(), flow.FlowID, bad.raw)
+		var oauthErr *Error
+		if !errors.As(err, &oauthErr) || oauthErr.Code != bad.code {
+			t.Fatalf("raw=%q: got err=%v, want code=%s", bad.raw, err, bad.code)
+		}
+		if snap, ok := mgr.FlowStatus(context.Background(), flow.FlowID); !ok || snap.Status != FlowStatusPending {
+			t.Fatalf("expected flow to stay pending after %s, got %+v", bad.code, snap)
+		}
+	}
+
+	// Scheme-less 127.0.0.1 callback URL completes the flow cleanly.
+	testNonceStore.Store("oaiapp_manual_1", nonce)
+	cbNoScheme := "127.0.0.1:1455/auth/callback?code=code-manual&state=" + url.QueryEscape(state) + "&client_id=oaiapp_manual_1"
+	done, err := mgr.CompleteFlowCallback(context.Background(), flow.FlowID, cbNoScheme)
+	if err != nil {
+		t.Fatalf("CompleteFlowCallback: %v", err)
+	}
+	if done.Status != FlowStatusCompleted || done.Account == nil || done.Account.ClientID != "oaiapp_manual_1" {
+		t.Fatalf("unexpected completed flow: %+v", done)
+	}
+
+	// Repeated submission on completed flow is idempotent.
+	again, err := mgr.CompleteFlowCallback(context.Background(), flow.FlowID, cbNoScheme)
+	if err != nil || again.Status != FlowStatusCompleted {
+		t.Fatalf("expected idempotent completed snapshot, got %+v err=%v", again, err)
+	}
+
+	// Query-only callback with access_denied transitions pending flow to failed.
+	flow2, err := mgr.StartFlow(context.Background(), StartFlowOptions{Mode: FlowModeNewAccount})
+	if err != nil {
+		t.Fatalf("StartFlow 2: %v", err)
+	}
+	u2, _ := url.Parse(flow2.AuthorizeURL)
+	failed, err := mgr.CompleteFlowCallback(context.Background(), flow2.FlowID, "?error=access_denied&state="+url.QueryEscape(u2.Query().Get("state")))
+	if err != nil {
+		t.Fatalf("CompleteFlowCallback access_denied: %v", err)
+	}
+	if failed.Status != FlowStatusFailed || failed.ErrorCode != "access_denied" {
+		t.Fatalf("expected failed access_denied snapshot, got %+v", failed)
+	}
+}

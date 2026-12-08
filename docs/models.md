@@ -38,11 +38,14 @@ Manage providers in **Application Settings → Models → Add Provider**:
 
 Botora includes an official loopback PKCE authorization flow for ChatGPT Plus / Pro accounts with automatic token keep-alive, JWKS verification, multi-account management, and eligible model discovery (`GET /v1/models` filtered to listed models).
 
-### Web UI Setup (Local Host)
+### Web UI Setup (Local or Remote)
 
-1. Open Botora on a loopback address (`http://127.0.0.1:8787` or `http://localhost:5173`).
+1. Open Botora locally (`http://127.0.0.1:8787` or `http://localhost:5173`) or from a remote browser.
 2. Go to **Application Settings → Models → Add Provider**.
-3. Choose **Sign in with ChatGPT (Plus / Pro)**, start the authorization flow, complete login in your browser, and sync available models.
+3. Choose **ChatGPT Sign-In** and start the authorization flow:
+   - **Local host**: The browser redirects to `http://127.0.0.1:<port>/auth/callback` automatically.
+   - **Remote browser**: Open the authorization link in your browser, finish sign-in, and paste the redirected `http://127.0.0.1:.../auth/callback?...` URL back into Botora (or forward port `1455` over SSH so it completes automatically).
+4. Sync available models and save the provider.
 
 ### Headless Server Setup via CLI & SSH Tunnel
 

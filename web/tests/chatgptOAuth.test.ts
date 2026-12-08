@@ -172,15 +172,85 @@ describe('ChatGPT OAuth integration & i18n UI', () => {
     wrapper.unmount()
   })
 
-  it('blocks starting OAuth when accessed remotely and supports zh-CN/en locale switching', async () => {
-    const remoteOAuth = baseOAuthState({
+  it('supports remote OAuth login via callback URL paste, locale switching, and legacy block banner', async () => {
+    setCsrfProvider(() => 'csrf-remote')
+    let oauthState = baseOAuthState({
+      welcome_acked: true,
+      desktop_browser_supported: false,
       loopback_request: false,
-      can_start_oauth: false,
-      start_block_reason: '远程访问不支持发起回环 OAuth 登录',
+      can_start_oauth: true,
     })
+    let callbackPayload: { callback_url?: string } | null = null
+
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(JSON.stringify({ settings: { revision: 0 }, session: sampleSession, chatgpt_oauth: remoteOAuth }), { status: 200 })),
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/settings') && (!init?.method || init.method === 'GET')) {
+          return new Response(JSON.stringify({ settings: { revision: 0 }, session: sampleSession, chatgpt_oauth: oauthState }), { status: 200 })
+        }
+        if (url.endsWith('/locale') && init?.method === 'PUT') {
+          return new Response(JSON.stringify({ locale: 'en', resolved: 'en' }), { status: 200 })
+        }
+        if (url.endsWith('/settings/chatgpt-oauth/flows') && init?.method === 'POST') {
+          return new Response(
+            JSON.stringify({
+              flow_id: 'flow_remote',
+              mode: 'new_account',
+              redirect_uri: 'http://127.0.0.1:1455/auth/callback',
+              authorize_url: 'https://auth.openai.com/api/accounts/authorize?client_id=dynamic_agent_client',
+              browser_opened: false,
+              manual_required: true,
+              status: 'pending',
+              expires_at: '2026-12-04T19:30:00Z',
+            }),
+            { status: 200 },
+          )
+        }
+        if (url.endsWith('/settings/chatgpt-oauth/flows/flow_remote/callback') && init?.method === 'POST') {
+          callbackPayload = JSON.parse(String(init.body))
+          const acct = {
+            id: 'cgo_remote',
+            label: 'Remote Account',
+            issuer: 'https://auth.openai.com',
+            subject: 'sub-remote',
+            email: 'remote@example.com',
+            client_id: 'oaiapp_remote',
+            has_refresh_token: true,
+            plan_usage_enabled: true,
+            status: 'connected',
+          }
+          oauthState = { ...oauthState, accounts: [acct] }
+          return new Response(
+            JSON.stringify({
+              flow_id: 'flow_remote',
+              mode: 'new_account',
+              redirect_uri: 'http://127.0.0.1:1455/auth/callback',
+              browser_opened: false,
+              manual_required: true,
+              status: 'completed',
+              account: acct,
+              expires_at: '2026-12-04T19:30:00Z',
+            }),
+            { status: 200 },
+          )
+        }
+        if (url.endsWith('/settings/chatgpt-oauth')) {
+          return new Response(JSON.stringify(oauthState), { status: 200 })
+        }
+        if (url.endsWith('/settings/chatgpt-oauth/accounts/cgo_remote/models') && init?.method === 'POST') {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              account: oauthState.accounts[0],
+              models: [{ id: 'gpt-5.3-codex', display_name: 'GPT-5.3 Codex' }],
+              latency_ms: 64,
+            }),
+            { status: 200 },
+          )
+        }
+        return new Response('{}', { status: 404 })
+      }),
     )
 
     const wrapper = mount(ApplicationSettings, {
@@ -201,8 +271,22 @@ describe('ChatGPT OAuth integration & i18n UI', () => {
     await wrapper.findAll('.auth-type-switch button')[1].trigger('click')
 
     const siwcBtn = wrapper.get<HTMLButtonElement>('[data-oai-siwc-button]')
-    expect(siwcBtn.element.disabled).toBe(true)
-    expect(wrapper.find('.chatgpt-oauth-banner.is-warn').text()).toContain('远程访问不支持发起回环 OAuth 登录')
+    expect(siwcBtn.element.disabled).toBe(false)
+    expect(wrapper.find('.chatgpt-oauth-banner.is-info').text()).toContain('Remote access mode')
+
+    await siwcBtn.trigger('click')
+    await flushPromises()
+
+    const cbInput = wrapper.get<HTMLInputElement>('[data-oai-callback-input]')
+    await cbInput.setValue('http://127.0.0.1:1455/auth/callback?code=c_rem&state=s_rem&client_id=oaiapp_remote')
+    await wrapper.get('[data-oai-callback-submit]').trigger('click')
+    await flushPromises()
+
+    expect(callbackPayload).toEqual({
+      callback_url: 'http://127.0.0.1:1455/auth/callback?code=c_rem&state=s_rem&client_id=oaiapp_remote',
+    })
+    expect(wrapper.text()).toContain('remote@example.com')
+    expect(wrapper.text()).toContain('GPT-5.3 Codex (gpt-5.3-codex)')
     wrapper.unmount()
   })
 
