@@ -160,7 +160,7 @@ download_archive() {
     printf 'Download attempt %d/%d from %s\n' "$attempt" "$max_attempts" "$source"
     retry=true reset=false
     # A new invocation reads the current file size for each retry.
-    if http_code=$(request --max-time 600 --speed-limit 1024 --speed-time 30 \
+    if http_code=$(request --speed-limit 1024 --speed-time 30 \
       --continue-at - --output "$partial" --write-out '%{http_code}' "$source/download/$tag/$archive"); then
       printf '\n[Verify] Checking archive SHA-256\n'
       if verify_archive "$checksum" "$partial" --quiet; then return 0; fi
@@ -209,6 +209,101 @@ download_archive() {
     if (( attempt < max_attempts )); then sleep 2; fi
   done
   fail_source "Download attempts exhausted. $reason Rerun with the same version to resume."
+}
+
+detect_public_host() {
+  local address octet='(25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})'
+  # Ask from the server itself so cloud NAT works and the download proxy's IP is ignored.
+  address=$(curl -q -fsS --proto '=https' --noproxy '*' --max-time 5 https://api64.ipify.org) || return 1
+  if [[ $address =~ ^($octet\.){3}${octet}$ ]]; then
+    printf '%s\n' "$address"
+  elif [[ $address =~ ^[23][[:xdigit:]]{3}:[[:xdigit:]:]{1,34}$ ]]; then
+    printf '[%s]\n' "$address"
+  else
+    return 1
+  fi
+}
+
+open_http_firewall_port() {
+  local family=$1 status interface zone
+  if command -v ufw >/dev/null && status=$(LC_ALL=C ufw status 2>/dev/null) && [[ $status == 'Status: active'* ]]; then
+    if ufw allow 8787/tcp >/dev/null; then
+      printf '  Firewall  UFW allows TCP 8787\n'
+    else
+      printf 'Warning: UFW could not open TCP 8787.\n' >&2
+    fi
+  elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+    local -a zone_option=()
+    if command -v ip >/dev/null &&
+      interface=$(ip "$family" route show default | awk 'NR == 1 { for (i=1; i<NF; i++) if ($i == "dev") { print $(i+1); break } }') &&
+      [[ -n $interface ]] && zone=$(firewall-cmd --get-zone-of-interface="$interface" 2>/dev/null) &&
+      [[ -n $zone && $zone != 'no zone' ]]; then
+      zone_option=("--zone=$zone")
+    fi
+    if firewall-cmd "${zone_option[@]}" --permanent --add-port=8787/tcp >/dev/null &&
+      firewall-cmd "${zone_option[@]}" --add-port=8787/tcp >/dev/null; then
+      printf '  Firewall  firewalld allows TCP 8787\n'
+    else
+      printf 'Warning: firewalld could not open TCP 8787.\n' >&2
+    fi
+  else
+    printf '  Firewall  No active UFW or firewalld detected\n'
+  fi
+}
+
+current_setup_code() {
+  local invocation entry code attempt
+  invocation=$(systemctl show --property=InvocationID --value botora.service) || return 1
+  [[ $invocation =~ ^[0-9a-f]{32}$ ]] || return 1
+  for attempt in {1..4}; do
+    if entry=$(journalctl --no-pager -o cat -n 1 -u botora.service \
+      --grep='/#setup=[0-9a-f]{48}$' "_SYSTEMD_INVOCATION_ID=$invocation" 2>/dev/null); then
+      code=${entry##*/#setup=}
+      if [[ $code =~ ^[0-9a-f]{48}$ ]]; then
+        printf '%s\n' "$code"
+        return 0
+      fi
+    fi
+    sleep 0.25
+  done
+  return 1
+}
+
+report_remote_access() {
+  local local_url=http://127.0.0.1:8787 url=http://127.0.0.1:8787 public_host status='' code family=-4
+  local required_field='"required"[[:space:]]*:[[:space:]]*(true|false)'
+  if ! systemctl is-active --quiet botora.service 2>/dev/null; then
+    printf 'Warning: botora.service is inactive. The installer could not determine the access URL.\n' >&2
+    return
+  fi
+  if public_host=$(detect_public_host); then
+    # Exercise the public Host header against the local listener without requiring NAT hairpinning.
+    if status=$(curl -q -fs --noproxy '*' --max-time 2 -H "Host: $public_host:8787" "$local_url/api/setup") &&
+      [[ $status =~ $required_field ]]; then
+      url="http://$public_host:8787"
+      if [[ $public_host == \[* ]]; then family=-6; fi
+    else
+      printf 'Botora did not accept direct HTTP at the detected address %s. Check the Remote Access policy.\n' "$public_host" >&2
+    fi
+  else
+    printf 'Could not detect a public IP address.\n' >&2
+  fi
+
+  printf '\n[Access]\n  Open      %s\n' "$url"
+  if [[ $url != "$local_url" ]]; then
+    open_http_firewall_port "$family"
+    printf '  Cloud servers also need inbound TCP 8787 in their security group.\n'
+  else
+    status=$(curl -q -fs --noproxy '*' --max-time 2 "$local_url/api/setup") || status=''
+  fi
+  if [[ $status =~ $required_field && ${BASH_REMATCH[1]} == true ]]; then
+    if code=$(current_setup_code); then
+      printf '  Setup code  %s\n' "$code"
+      if [[ $url != "$local_url" ]]; then printf '  Setup link  %s/#setup=%s\n' "$url" "$code"; fi
+    else
+      printf 'Warning: Could not read the setup code for the current service invocation.\n' >&2
+    fi
+  fi
 }
 
 main() (
@@ -326,7 +421,11 @@ EOF
   local installer="$work_dir/botora-${tag#v}-linux-$arch/deploy/linux/install.sh"
   [[ -f $installer ]] || fail 'The verified archive is missing its Linux installer. Check the release assets.'
   printf '\n[Install] Running the verified installer\n'
-  local -a install_command=(bash "$installer")
+  # Report access from the bootstrap so this also works with already published archives.
+  local privileged_script
+  privileged_script=$(declare -f detect_public_host open_http_firewall_port current_setup_code report_remote_access)
+  privileged_script+=$'\nexport PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nbash "$1"\nreport_remote_access\n'
+  local -a install_command=(bash -euo pipefail -c "$privileged_script" -- "$installer")
   if (( EUID != 0 )); then install_command=(sudo "${install_command[@]}"); fi
   "${install_command[@]}" || fail 'The packaged installer failed. Check the output above and sudo journalctl -u botora.service -n 50.'
   rm -f -- "$partial"

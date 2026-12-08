@@ -5,7 +5,8 @@ Connect to Botora across laptops, phones, or remote workstations via private Tai
 ## First Access & Headless Initialization {#first-access}
 
 - **On the Botora host**: Open `http://127.0.0.1:8787` to create the administrator account.
-- **On a headless Linux server (recommended)**: Establish an SSH local port forward from your workstation, verify local port `8787` is free, and open `http://127.0.0.1:8787`:
+- **Linux one-click install**: Open the public setup link printed by the installer to set the administrator password. If you use a cloud security group, allow inbound TCP `8787` there as well.
+- **Over SSH on a headless server**: Forward port `8787` from your workstation, then open `http://127.0.0.1:8787`:
 
   ```bash
   ssh -N -L 127.0.0.1:8787:127.0.0.1:8787 deploy@server.example.com

@@ -76,19 +76,22 @@ bash botora.sh --mirror https://mirror.example.com/Botora/releases v1.2.3
 
 下载会显示文件大小、速度和预计剩余时间，最多尝试三次。中断后，用原账户和脚本先前显示的版本号重跑，即可从 `${XDG_CACHE_HOME:-$HOME/.cache}/botora` 中的临时文件继续下载。脚本在解压前校验 SHA-256，然后运行所选发行包自带的服务安装脚本。
 
-systemd 安装脚本会更新 `/opt/botora` 中的程序，保留 `/var/lib/botora` 中的数据。主机未启用 swap 时会创建 2 GiB 交换文件。新版服务启动或就绪检查失败时，脚本会恢复原二进制和服务状态。若安装被强制终止，重跑安装脚本可恢复未完成的程序替换。安装完成后，在主机打开 `http://127.0.0.1:8787`，也可使用下方的 SSH 隧道。应用内升级与 `botora update` 会校验 Ed25519 签名。
+systemd 安装脚本会更新 `/opt/botora` 中的程序，保留 `/var/lib/botora` 中的数据。主机未启用 swap 时会创建 2 GiB 交换文件。新版服务启动或就绪检查失败时，脚本会恢复原二进制和服务状态。若安装被强制终止，重跑安装脚本可恢复未完成的程序替换。应用内升级与 `botora update` 会校验 Ed25519 签名。
+
+一键安装脚本会识别公网地址并检查 Botora 是否允许该地址通过 HTTP 访问，然后在活动的 UFW 或 firewalld 中放行 TCP `8787`。首次安装会直接显示初始化码和链接，打开链接即可设置管理员密码。云服务器的安全组也需要放行 TCP `8787` 入站。如果公网访问不可用，脚本会显示本机地址 `http://127.0.0.1:8787`，可在服务器本机打开或通过 SSH 转发。
 
 #### 断开 SSH 后继续安装
 
 需要后台安装时，先只执行上方命令中 `&&` 前的 `curl`，再启动安装服务。可在脚本路径后添加 `--beta`、版本号或镜像选项。
 
 ```bash
+log=$(mktemp "$PWD/botora.XXXXXX.log") &&
 sudo systemd-run --unit=botora-install --collect \
-  -p "StandardOutput=append:$PWD/botora.log" -p StandardError=inherit /bin/bash "$PWD/botora.sh"
-tail -F botora.log
+  -p "StandardOutput=append:$log" -p StandardError=inherit /bin/bash "$PWD/botora.sh" &&
+tail -F "$log"
 ```
 
-断开 SSH 后，重新连接并在原目录运行 `tail -F botora.log`，即可继续查看下载进度、安装结果和错误。若后台任务本身无法启动，运行 `sudo journalctl -u botora-install.service -n 50 --no-pager`。
+下载进度和初始化链接会写到命令创建的私有 `botora.*.log` 文件。重新连接 SSH 后，用 `tail -F` 继续查看同一个文件。若后台任务本身无法启动，运行 `sudo journalctl -u botora-install.service -n 50 --no-pager`。
 
 > **状态：** `amd64` 已通过 CI 单元测试与 CLI 检查，`arm64` 为交叉编译；桌面接管需活跃的 X11 / Wayland 会话（见[浏览器与宿主机控制](./host-control#desktop-streaming)）。
 

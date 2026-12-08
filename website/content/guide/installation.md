@@ -76,19 +76,22 @@ Automatic selection can switch sources after a failed transfer or 30 seconds bel
 
 The archive download shows size, speed and time remaining, with up to three attempts. To resume an interrupted download, rerun the installer as the same user with the version tag it displayed. Partial downloads are stored in `${XDG_CACHE_HOME:-$HOME/.cache}/botora`. The installer verifies SHA-256 before extraction and runs the service installer bundled with the selected release.
 
-The systemd installer replaces the program in `/opt/botora`, keeps data in `/var/lib/botora`, and creates a 2 GiB swap file if none is active. If the new service fails to start or pass its health check, the installer restores the previous binary and service state. After a forced termination, rerun the installer to recover any pending replacement. On success, open `http://127.0.0.1:8787` on the host or use the SSH tunnel below. In-app updates and `botora update` verify Ed25519 signatures.
+The systemd installer replaces the program in `/opt/botora`, keeps data in `/var/lib/botora`, and creates a 2 GiB swap file if none is active. If the new service fails to start or pass its health check, the installer restores the previous binary and service state. After a forced termination, rerun the installer to recover any pending replacement. In-app updates and `botora update` verify Ed25519 signatures.
+
+The one-click installer prints the detected public URL after checking that Botora accepts direct HTTP at that address. It opens TCP `8787` in an active UFW or firewalld firewall and prints the setup code and link for a new instance. Open the printed link to create the administrator password. Cloud security groups also need inbound TCP `8787`. If public access is unavailable, the installer prints `http://127.0.0.1:8787` for local access or SSH forwarding.
 
 #### Keep the installation running over SSH
 
 For a background install, run only the `curl` part before `&&` in an install command above, then start the service. Append `--beta`, a tag, or mirror options to the script path.
 
 ```bash
+log=$(mktemp "$PWD/botora.XXXXXX.log") &&
 sudo systemd-run --unit=botora-install --collect \
-  -p "StandardOutput=append:$PWD/botora.log" -p StandardError=inherit /bin/bash "$PWD/botora.sh"
-tail -F botora.log
+  -p "StandardOutput=append:$log" -p StandardError=inherit /bin/bash "$PWD/botora.sh" &&
+tail -F "$log"
 ```
 
-After reconnecting, run `tail -F botora.log` from the same directory to see live download progress and the result. If systemd cannot start the background job, run `sudo journalctl -u botora-install.service -n 50 --no-pager`.
+The download progress and setup link appear in the private `botora.*.log` file created by the command. After reconnecting, follow that same file with `tail -F`. If systemd cannot start the job, run `sudo journalctl -u botora-install.service -n 50 --no-pager`.
 
 > **Status:** `amd64` is verified in CI via unit tests and CLI smoke tests; `arm64` is cross-compiled only. Desktop takeover requires an active X11 or Wayland session (see [Browser & Host Control](./host-control#desktop-streaming)).
 

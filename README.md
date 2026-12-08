@@ -172,16 +172,17 @@ Use `--add-mirror` to include a trusted HTTPS Release mirror in automatic select
 For a background install, run only the `curl` part before `&&` in an install command above, then start the service. Append `--beta`, a tag, or mirror options to the script path.
 
 ```bash
+log=$(mktemp "$PWD/botora.XXXXXX.log") &&
 sudo systemd-run --unit=botora-install --collect \
-  -p "StandardOutput=append:$PWD/botora.log" -p StandardError=inherit /bin/bash "$PWD/botora.sh"
-tail -F botora.log
+  -p "StandardOutput=append:$log" -p StandardError=inherit /bin/bash "$PWD/botora.sh" &&
+tail -F "$log"
 ```
 
 For Windows, macOS, Linux source builds, and upgrades, see the [Installation Guide](docs/installation.md).
 
 ### First Launch
 
-1. Open `http://127.0.0.1:8787` on the host (or use an SSH tunnel / startup setup token on headless servers) and set the administrator password.
+1. After the Linux one-click install, open the printed setup link to set the administrator password. The installer detects the public address and opens TCP `8787` in the host firewall when supported. Cloud security groups also need that port. For local access, open `http://127.0.0.1:8787`.
 2. Go to **Application Settings → Models → Add Provider**, pick a protocol (or choose **Sign in with ChatGPT (Plus / Pro)**), test the connection, and select a model.
 3. Create a Bot from the sidebar, assign a role, and send your first task.
 

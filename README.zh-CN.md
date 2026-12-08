@@ -172,16 +172,17 @@ jsDelivr 仅分发安装脚本，版本信息、发行归档和校验文件仍�
 需要后台安装时，先只执行上方命令中 `&&` 前的 `curl`，再启动安装服务。可在脚本路径后添加 `--beta`、版本号或镜像选项。
 
 ```bash
+log=$(mktemp "$PWD/botora.XXXXXX.log") &&
 sudo systemd-run --unit=botora-install --collect \
-  -p "StandardOutput=append:$PWD/botora.log" -p StandardError=inherit /bin/bash "$PWD/botora.sh"
-tail -F botora.log
+  -p "StandardOutput=append:$log" -p StandardError=inherit /bin/bash "$PWD/botora.sh" &&
+tail -F "$log"
 ```
 
 **Windows**（`botora-setup-windows-amd64.exe` / `-arm64.exe`）、**macOS**（`botora-macos.dmg`）与 **Linux systemd**（支持 SHA-256 校验的一键安装脚本或基于源码的 `deploy/linux/install.sh`）的完整安装与升级步骤，请参阅 **[安装指南](docs/installation.zh-CN.md)**。
 
 ### 首次初始化
 
-1. 在运行 Botora 的设备上访问 `http://127.0.0.1:8787`（无桌面服务器可使用 SSH 端口转发或启动日志中的一次性初始化链接/码）创建管理员密码。
+1. Linux 一键安装后，打开输出中的初始化链接设置管理员密码。安装脚本会检测公网地址并尝试放行主机的 TCP `8787`。云服务器也需要在安全组放行该端口。本机运行则打开 `http://127.0.0.1:8787`。
 2. 进入「**应用设置 → 模型配置 → 添加提供商**」，选择对应协议（或选择 **Sign in with ChatGPT (Plus / Pro)**），测试连通性并勾选模型。
 3. 在左侧栏新建 Bot、设定角色，即可开始发送任务。
 

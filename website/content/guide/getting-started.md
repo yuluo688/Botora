@@ -40,7 +40,7 @@ For hot-reload frontend development, see [Build from Source](./installation#sour
 
 ## First Launch {#first-run}
 
-1. **Create the administrator account**. Open `http://127.0.0.1:8787` on the host machine (or forward port `8787` over SSH on a headless server) and set an administrator password (8+ characters, max 72 bytes, containing uppercase, lowercase, a digit, and a symbol).
+1. **Create the administrator account**. Open the setup link from the Linux one-click installer, or use `http://127.0.0.1:8787` on the host. Set an administrator password with uppercase and lowercase letters, a digit, and a symbol (at least 8 characters and at most 72 bytes).
 2. **Add a model provider**. Open **Application Settings → Models → Add Provider**. Pick the protocol matching your upstream endpoint (`OpenAI Responses`, `OpenAI Chat Completions`, `Anthropic Messages`, or `Google Gemini`), enter the API endpoint and key, click **Test & Fetch Models**, and select at least one model.
    To connect a ChatGPT subscription, select **Sign in with ChatGPT (Plus / Pro)** on a loopback address or follow the [headless CLI OAuth guide](./models#chatgpt-oauth).
 3. **Create your first Bot**. Click **New Bot** in the sidebar, describe its role, select a model in the chat header, and send a task such as `"Organize these notes into an action list."`

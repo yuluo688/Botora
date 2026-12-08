@@ -10,7 +10,8 @@ Botora adapts cleanly across desktop and mobile browsers. You can keep access st
 ## First Access & Headless Initialization
 
 - **On the host machine**: Open `http://127.0.0.1:8787` to set the administrator password.
-- **On a headless Linux server (recommended)**: Open an SSH local port forward from your workstation:
+- **Linux one-click install**: Open the public setup link printed by the installer to set the administrator password. If you use a cloud security group, allow inbound TCP `8787` there as well.
+- **Over SSH on a headless server**: Forward port `8787` from your workstation, then open `http://127.0.0.1:8787`:
 
   ```bash
   ssh -N -L 127.0.0.1:8787:127.0.0.1:8787 deploy@server.example.com
