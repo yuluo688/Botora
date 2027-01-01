@@ -29,11 +29,11 @@ jobs:
       CGO_ENABLED: ${{ matrix.os == 'macos-15' && '1' || '0' }}
       BOTORA_UPDATE_PUBLIC_KEY: ${{ vars.BOTORA_UPDATE_PUBLIC_KEY }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.27.4'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '24.15.0'
           cache: npm
@@ -178,7 +178,7 @@ jobs:
             --amd64 bin/darwin-amd64/botora \
             --version "$BOTORA_BUILD_VERSION" \
             --output bin/darwin-universal/botora-macos.dmg
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: botora-${{ matrix.os }}-${{ matrix.arch }}-${{ steps.meta.outputs.version }}
           path: |
@@ -197,8 +197,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
       - name: Package GitHub Release assets and manifest
@@ -232,7 +232,7 @@ jobs:
             --repo "${{ github.repository }}" \
             --signer "artifacts/botora-ubuntu-24.04-amd64-arm64-${VER}/bin/linux-amd64/botora"
           echo "PRERELEASE=$PRERELEASE" >> "$GITHUB_ENV"
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           prerelease: ${{ env.PRERELEASE }}
           generate_release_notes: true
