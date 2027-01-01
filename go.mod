@@ -4,33 +4,33 @@ go 1.27.4
 
 require (
 	fyne.io/systray v1.12.2
-	github.com/anthropics/anthropic-sdk-go v1.56.0
-	github.com/chromedp/cdproto v0.160.8
-	github.com/chromedp/chromedp v0.24.0
-	github.com/cloudwego/eino v0.9.23
+	github.com/anthropics/anthropic-sdk-go v1.84.0
+	github.com/chromedp/cdproto v0.162.8
+	github.com/chromedp/chromedp v0.25.0
+	github.com/cloudwego/eino v0.9.24
 	github.com/cloudwego/eino-ext/components/model/claude v0.1.26
 	github.com/cloudwego/eino-ext/components/model/gemini v0.1.37
 	github.com/cloudwego/eino-ext/components/tool/mcp v0.0.9
-	github.com/coder/websocket v1.8.15
-	github.com/expr-lang/expr v1.18.1
-	github.com/go-json-experiment/json v0.0.0-20260820222146-c27c302e5fc3
-	github.com/godbus/dbus/v5 v5.2.2
-	github.com/jezek/xgb v1.3.0
-	github.com/mark3labs/mcp-go v1.5.1-0.20261109144041-2f5b9637ea84
-	github.com/pion/interceptor v0.1.51
-	github.com/pion/rtcp v1.2.20
+	github.com/coder/websocket v1.8.17
+	github.com/expr-lang/expr v1.18.2
+	github.com/go-json-experiment/json v1.27.2
+	github.com/godbus/dbus/v5 v5.2.4
+	github.com/jezek/xgb v1.3.1
+	github.com/mark3labs/mcp-go v1.10.0
+	github.com/pion/interceptor v0.1.54
+	github.com/pion/rtcp v1.2.21
 	github.com/pion/stun/v4 v4.0.1
-	github.com/pion/transport/v5 v5.1.5
-	github.com/pion/webrtc/v4 v4.2.29
+	github.com/pion/transport/v5 v5.1.7
+	github.com/pion/webrtc/v4 v4.2.32
 	github.com/tetratelabs/wazero v1.12.0
-	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.63.0
-	golang.org/x/sys v0.50.0
-	google.golang.org/genai v1.70.0
+	golang.org/x/crypto v0.62.0
+	golang.org/x/net v0.65.0
+	golang.org/x/sys v0.51.0
+	google.golang.org/genai v1.85.0
 	gopkg.in/yaml.v3 v3.0.1
-	modernc.org/sqlite v1.63.0
+	modernc.org/sqlite v1.64.0
 	mvdan.cc/sh/v3 v3.15.0
-	tailscale.com v1.106.3
+	tailscale.com v1.106.8
 )
 
 require (
@@ -102,15 +102,15 @@ require (
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/pion/datachannel v1.6.4 // indirect
 	github.com/pion/dtls/v3 v3.1.16 // indirect
-	github.com/pion/ice/v4 v4.4.9 // indirect
+	github.com/pion/ice/v4 v4.4.11 // indirect
 	github.com/pion/logging v0.2.4 // indirect
 	github.com/pion/mdns/v2 v2.2.2 // indirect
 	github.com/pion/randutil v0.1.0 // indirect
 	github.com/pion/rtp v1.10.6 // indirect
-	github.com/pion/sctp v1.12.1 // indirect
+	github.com/pion/sctp v1.12.4 // indirect
 	github.com/pion/sdp/v3 v3.0.20 // indirect
 	github.com/pion/srtp/v3 v3.1.3 // indirect
-	github.com/pion/turn/v5 v5.1.3 // indirect
+	github.com/pion/turn/v5 v5.1.5 // indirect
 	github.com/pires/go-proxyproto v0.15.0 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
@@ -125,7 +125,7 @@ require (
 	github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f // indirect
 	github.com/tailscale/peercred v0.0.0-20250107143737-35a0c7bd7edc // indirect
 	github.com/tailscale/web-client-prebuilt v0.0.0-20260917222731-e0ed2d0d0fea // indirect
-	github.com/tailscale/wireguard-go v0.0.0-20261121000637-a8c4fbf26d6c // indirect
+	github.com/tailscale/wireguard-go v0.0.0-20261204003109-5d2f71d36889 // indirect
 	github.com/tidwall/gjson v1.18.0 // indirect
 	github.com/tidwall/match v1.1.1 // indirect
 	github.com/tidwall/pretty v1.2.1 // indirect
@@ -150,8 +150,8 @@ require (
 	golang.org/x/exp v0.0.0-20260908205506-85c1c2202aba // indirect
 	golang.org/x/oauth2 v0.37.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/term v0.48.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/term v0.49.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
 	golang.zx2c4.com/wireguard/windows v1.0.1 // indirect
